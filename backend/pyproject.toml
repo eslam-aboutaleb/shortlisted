@@ -138,7 +138,9 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["../tests"]
-pythonpath = ["."]
+# "." is the backend package root; ".." makes the sibling `tests`
+# package importable so the fake ATS can be shared with the browser suite.
+pythonpath = [".", ".."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = [

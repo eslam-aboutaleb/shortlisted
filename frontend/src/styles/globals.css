@@ -6,18 +6,22 @@
    declared in tokens.css. One source of truth, checked by the token snapshot
    test. */
 @theme inline {
-  --color-canvas: var(--surface-canvas);
-  --color-raised: var(--surface-raised);
+  --color-canvas: var(--background);
+  --color-raised: var(--surface);
   --color-sunken: var(--surface-sunken);
   --color-overlay: var(--surface-overlay);
+  --color-input: var(--input-background);
+  --color-sidebar: var(--sidebar-background);
+  --color-surface-hover: var(--surface-hover);
 
   --color-border-subtle: var(--border-subtle);
-  --color-border-default: var(--border-default);
+  --color-border: var(--border);
   --color-border-strong: var(--border-strong);
 
   --color-primary: var(--text-primary);
   --color-secondary: var(--text-secondary);
   --color-muted: var(--text-muted);
+  --color-muted-safe: var(--text-muted-safe);
   --color-inverted: var(--text-inverted);
 
   --color-accent: var(--accent-default);
