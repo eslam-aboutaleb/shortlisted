@@ -57,18 +57,21 @@ def _is_loopback(host: str) -> bool:
 
 
 def _blank_to_empty_list(value: object) -> object:
-    """Treat a blank env var as an empty list.
+    """Normalise a list-valued environment variable.
 
-    `.env.example` documents every key, so list settings are present but empty
-    by default. Without this, `KEY=` would fail to parse and a blank value
-    would look like a misconfiguration rather than "not set".
+    Three shapes arrive in practice, and all three must work:
 
-    Applied only to list fields via `EnvList`. A catch-all validator would turn
-    every blank *string* into `[]` too, which is why this is not a
-    `field_validator("*")`.
+    * a blank value (``KEY=``), which means "not set" rather than an error;
+    * a JSON array of strings (``KEY=["a","b"]``);
+    * a JSON array of numbers (``KEY=[5173,8000]``), which is how a port list
+      reads in an env file and would otherwise fail ``list[str]``.
     """
     if isinstance(value, str) and not value.strip():
         return []
+    if isinstance(value, (list, tuple)):
+        # Ports and numbers arrive unquoted; the field is typed as str so a
+        # single code path handles both.
+        return [item if isinstance(item, str) else str(item) for item in value]
     return value
 
 
@@ -203,7 +206,12 @@ class BrowserSettings(_Group):
     navigation_timeout_ms: int = Field(default=30_000, ge=1_000)
     default_action_timeout_ms: int = Field(default=10_000, ge=500)
     max_concurrent: int = Field(default=1, ge=1, le=4)
+    # Dev origins a local fixture page may always load assets from.
     always_allowed_hosts: EnvList = Field(default_factory=lambda: ["localhost", "127.0.0.1"])
+    # Loopback is allowed **per port**, never per host. `localhost` covers every
+    # port on the machine and this application runs Postgres and Redis there,
+    # so a host-level allowance would expose them to a job page.
+    allowed_local_ports: EnvList = Field(default_factory=lambda: ["5173", "8000"])
 
 
 class S3Settings(_Group):

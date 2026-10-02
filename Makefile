@@ -111,8 +111,12 @@ coverage: ## Tests with coverage report
 	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml $(TEST_ARGS) --cov --cov-report=term-missing --cov-report=html $(TEST_ARGS_EXTRA)
 
 .PHONY: e2e
-e2e: ## Browser end-to-end tests (needs fake ATS server)
+e2e: ## Browser end-to-end tests (starts the API, the UI and the fake ATS)
 	@cd $(FRONTEND) && pnpm test:e2e $(E2E_ARGS)
+
+.PHONY: test-browser
+test-browser: ## Playwright-driven backend browser tests
+	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml ../tests/browser -m ""
 
 .PHONY: evals
 evals: ## Scoring eval suites

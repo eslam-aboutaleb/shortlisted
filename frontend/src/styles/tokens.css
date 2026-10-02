@@ -1,76 +1,97 @@
 /**
- * Design tokens.
+ * Design tokens — spec §37.
  *
- * Values live here as CSS custom properties and are consumed through Tailwind's
- * `@theme`, so a token is declared once and both the utility classes and the
- * snapshot test read the same source.
+ * The §37 values are reproduced verbatim and are the canonical names. The
+ * remaining tokens (status, spacing, radii, focus) are additions this project
+ * needs: §37 gave "suggested" tokens, not an exhaustive set.
  *
- * Deliberate constraints:
- *  - No gradients. This is a work tool; decoration competes with dense data.
- *  - No gamification: no points, streaks, confetti, or celebratory motion.
- *  - Status is never carried by colour alone (master plan §1.5, a11y baseline).
- *    Every `--status-*` colour has a paired `--status-*-label` and an icon slot,
- *    and the components render text alongside it.
- *  - `prefers-reduced-motion` removes transitions rather than shortening them.
+ * §37 constraints enforced here and asserted by `tokens.test.ts`:
+ *  - Primarily white/light. Dark mode is an `os` preference, not the default.
+ *  - No gradients, no gamification, no huge cards.
+ *  - Subtle borders; small shadows only where they carry meaning.
+ *  - Do not over-design.
  *
- * NOTE: the master plan references "the exact spec §37 tokens". The spec text is
- * not available in this repository, so this file defines a complete, coherent
- * set and `docs/architecture.md` records it as an open item to reconcile
- * against §37 before the UI is considered final.
+ * Two additions beyond §37, both required by the accessibility baseline:
+ *  - `prefers-reduced-motion` removes motion rather than shortening it.
+ *  - Every status colour is paired with a label token, because status is never
+ *    conveyed by colour alone.
  */
 
 :root {
   color-scheme: light dark;
 
-  /* --- palette: neutral, low-chroma surfaces ---------------------------- */
-  --surface-canvas: oklch(99% 0.002 250);
-  --surface-raised: oklch(100% 0 0);
-  --surface-sunken: oklch(96.5% 0.004 250);
-  --surface-overlay: oklch(100% 0 0 / 0.92);
+  /* --- §37: the specified palette, verbatim ----------------------------- */
+  --background: #ffffff;
+  --surface: #f7f7f8;
+  --surface-hover: #f0f0f1;
+  --border: #e5e5e5;
+  --text-primary: #2f2f2f;
+  --text-secondary: #6b6b6b;
+  --text-muted: #8e8e8e;
+  --input-background: #ffffff;
+  --sidebar-background: #f7f7f8;
 
-  --border-subtle: oklch(92% 0.006 250);
-  --border-default: oklch(86% 0.008 250);
-  --border-strong: oklch(72% 0.012 250);
+  /* --- derived from §37 -------------------------------------------------- */
+  /* A second border tone for separators that must recede further than an
+     input border. Derived from `--border`, not invented. */
+  --border-subtle: #eeeeee;
+  --border-strong: #d4d4d4;
+  /* §37's --text-muted (#8e8e8e) measures 3.06:1 on --surface and 2.88:1 on
+     --surface-hover. WCAG AA needs 4.5:1 below 18.66px, so it is legal for
+     large text and for non-text decoration only, and the token is documented as
+     such rather than silently darkened - that would be a visible deviation from
+     §37 and would collapse the muted/secondary hierarchy (#6d6d6d and #6b6b6b
+     are imperceptibly close).
 
-  --text-primary: oklch(22% 0.012 260);
-  --text-secondary: oklch(45% 0.012 260);
-  --text-muted: oklch(58% 0.010 260);
-  --text-inverted: oklch(99% 0.002 250);
+     Small supporting text uses --text-muted-safe: the lightest grey that
+     clears 4.5:1 on every §37 background (5.17 / 4.83 / 4.54). The muted and
+     secondary levels are therefore separated by size and weight, not by hue. */
+  --text-muted-safe: #6d6d6d;
+  --text-inverted: #ffffff;
+  --surface-overlay: rgb(255 255 255 / 0.92);
+  --surface-sunken: var(--surface);
 
-  --accent-default: oklch(52% 0.14 255);
-  --accent-hover: oklch(46% 0.14 255);
-  --accent-subtle: oklch(95% 0.02 255);
-  --accent-text: oklch(99% 0.002 250);
+  /* Accent. §37 gave no accent, and "strong coloured backgrounds" is on the
+     avoid list, so this stays quiet: a desaturated slate-blue used for the
+     active nav item, focus ring and primary action. */
+  --accent-default: #3f5f8f;
+  --accent-hover: #35507a;
+  --accent-subtle: #eef2f7;
+  --accent-text: #ffffff;
 
-  /* --- status: each pairs a colour with a label used for the text ------- */
-  --status-neutral: oklch(58% 0.010 260);
+  /* --- status: colour + the label used to convey it ---------------------- */
+  --status-neutral: #8e8e8e;
   --status-neutral-label: var(--text-secondary);
 
-  --status-info: oklch(55% 0.12 235);
+  --status-info: #3f5f8f;
   --status-info-label: var(--text-primary);
 
-  --status-progress: oklch(58% 0.13 290);
+  --status-progress: #5b6b8c;
   --status-progress-label: var(--text-primary);
 
-  --status-ready: oklch(52% 0.13 155);
+  --status-ready: #3f6b52;
   --status-ready-label: var(--text-primary);
 
-  /* Waiting on a human: OTP, CAPTCHA, unknown question, approval. */
-  --status-action: oklch(62% 0.15 75);
+  /* Waiting on a human: OTP, CAPTCHA, MFA, unknown question, approval.
+     The most saturated token in the file, deliberately: it is the one state
+     where the user is the bottleneck. */
+  --status-action: #8a6a1f;
   --status-action-label: var(--text-primary);
-  --status-action-surface: oklch(96% 0.05 75);
+  --status-action-surface: #fbf6e9;
 
-  --status-success: oklch(52% 0.14 150);
+  --status-success: #3f6b52;
   --status-success-label: var(--text-primary);
 
-  --status-uncertain: oklch(62% 0.14 55);
+  /* Submission could not be confirmed. Reads as "amber" rather than red: it is
+     not a failure, it is an absence of proof. */
+  --status-uncertain: #8a6320;
   --status-uncertain-label: var(--text-primary);
 
-  --status-danger: oklch(54% 0.19 25);
+  --status-danger: #9b3b34;
   --status-danger-label: var(--text-primary);
-  --status-danger-surface: oklch(96% 0.04 25);
+  --status-danger-surface: #fbf0ef;
 
-  /* --- typography -------------------------------------------------------- */
+  /* --- typography: clean, no display faces ------------------------------- */
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
@@ -89,7 +110,7 @@
   --weight-medium: 500;
   --weight-semibold: 600;
 
-  /* --- spacing (4px base) ------------------------------------------------ */
+  /* --- spacing: 4px base, large whitespace ------------------------------- */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -100,56 +121,62 @@
   --space-10: 2.5rem;
   --space-12: 3rem;
 
-  /* --- radii and elevation ---------------------------------------------- */
+  /* --- rounded controls, compact cards ----------------------------------- */
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
   --radius-full: 9999px;
 
-  --shadow-sm: 0 1px 2px oklch(20% 0.02 260 / 0.06);
-  --shadow-md: 0 2px 8px oklch(20% 0.02 260 / 0.08);
-  --shadow-lg: 0 8px 24px oklch(20% 0.02 260 / 0.12);
+  /* §37: "small shadows only when necessary". Two levels, both subtle: one for
+     a raised control, one for something that genuinely floats. */
+  --shadow-sm: 0 1px 2px rgb(47 47 47 / 0.06);
+  --shadow-md: 0 2px 8px rgb(47 47 47 / 0.08);
 
   /* --- layout ------------------------------------------------------------ */
   --sidebar-width: 15rem;
   --header-height: 3.5rem;
   --content-max-width: 84rem;
 
-  /* --- motion ------------------------------------------------------------ */
+  /* --- motion: §37 says avoid unnecessary animations ---------------------- */
   --duration-fast: 120ms;
   --duration-normal: 200ms;
   --easing-standard: cubic-bezier(0.2, 0, 0.2, 1);
 
-  /* --- focus ------------------------------------------------------------- */
-  /* A visible, high-contrast focus ring on every interactive element. */
+  /* --- focus: visible on every interactive element ----------------------- */
   --focus-ring-color: var(--accent-default);
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
 }
 
+/* Light is the design. Dark is an accommodation for an OS preference, so it
+   shifts surfaces and text but keeps the same relationships. */
 @media (prefers-color-scheme: dark) {
   :root {
-    --surface-canvas: oklch(18% 0.012 260);
-    --surface-raised: oklch(22% 0.014 260);
-    --surface-sunken: oklch(15% 0.012 260);
-    --surface-overlay: oklch(22% 0.014 260 / 0.94);
+    --background: #17181a;
+    --surface: #1e1f21;
+    --surface-hover: #26282a;
+    --border: #34363a;
+    --border-subtle: #2a2c2f;
+    --border-strong: #46494e;
 
-    --border-subtle: oklch(28% 0.012 260);
-    --border-default: oklch(34% 0.012 260);
-    --border-strong: oklch(46% 0.014 260);
+    --text-primary: #ececee;
+    --text-secondary: #b4b6ba;
+    --text-muted: #8b8d92;
+    --text-muted-safe: #9b9da2;
+    --text-inverted: #17181a;
+    --input-background: #1e1f21;
+    --sidebar-background: #1e1f21;
+    --surface-overlay: rgb(30 31 33 / 0.94);
+    --surface-sunken: #1e1f21;
 
-    --text-primary: oklch(96% 0.004 250);
-    --text-secondary: oklch(78% 0.008 250);
-    --text-muted: oklch(64% 0.010 250);
-    --text-inverted: oklch(18% 0.012 260);
+    --accent-default: #8fa8c8;
+    --accent-hover: #a7bcd7;
+    --accent-subtle: #232a33;
+    --accent-text: #17181a;
 
-    --accent-default: oklch(70% 0.13 255);
-    --accent-hover: oklch(76% 0.13 255);
-    --accent-subtle: oklch(30% 0.05 255);
-    --accent-text: oklch(18% 0.012 260);
-
-    --status-action-surface: oklch(32% 0.06 75);
-    --status-danger-surface: oklch(30% 0.07 25);
+    --status-action: #c9a962;
+    --status-action-surface: #2a2519;
+    --status-danger-surface: #2c1e1d;
   }
 }
 
