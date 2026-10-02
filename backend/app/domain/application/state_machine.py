@@ -1,0 +1,247 @@
+"""Application lifecycle: the state machine and the transition table.
+
+This is the load-bearing invariant of the whole system (master plan §2.4).
+LangGraph checkpoints and `applications.status` could disagree, and when they
+do the user gets a double submission or a silently lost application. So:
+
+* `TRANSITIONS` is a total, typed function table - the only place a status
+  change is defined.
+* `ApplicationStateMachine.transition()` is the only code allowed to write
+  `applications.status`. LangGraph nodes and command handlers call it; nothing
+  else assigns a status.
+* Graph state is a *cache* of execution position. On resume the status is
+  re-asserted from Postgres, never from the checkpoint.
+* Terminal states have no outgoing transitions, so a finished application
+  cannot be resurrected by a late event.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Final
+
+from app.domain.common.errors import PermanentError
+from app.domain.common.ids import ApplicationId, CandidateId
+from app.domain.ports import ApplicationStatus, Event, OperationMode
+
+
+class ApplicationEvent(StrEnum):
+    """Alias kept so callers can import the vocabulary from one place."""
+
+    START_PLANNING = Event.START_PLANNING
+    START_GATHERING = Event.START_GATHERING
+    START_GENERATING = Event.START_GENERATING
+    START_VALIDATING = Event.START_VALIDATING
+    START_PREPARING = Event.START_PREPARING
+    READY_FOR_REVIEW = Event.READY_FOR_REVIEW
+    USER_APPROVED = Event.USER_APPROVED
+    START_SUBMITTING = Event.START_SUBMITTING
+    SUBMISSION_CONFIRMED = Event.SUBMISSION_CONFIRMED
+    REJECT = Event.REJECT
+    MARK_DUPLICATE = Event.MARK_DUPLICATE
+    EXPIRE = Event.EXPIRE
+    FAIL = Event.FAIL
+    BLOCK = Event.BLOCK
+    SKIP = Event.SKIP
+    USER_DECLINED = Event.USER_DECLINED
+    RETRY = Event.RETRY
+    SUBMISSION_UNVERIFIED = Event.SUBMISSION_UNVERIFIED
+
+
+#: ``TRANSITIONS[current][event] -> next``.
+#:
+#: Read it as the whole lifecycle. Note that `SUBMITTED` is reachable *only*
+#: from `SUBMITTING` via `SUBMISSION_CONFIRMED`, which the submission use case
+#: raises only after confirming a confirmation artefact. `SUBMISSION_UNCERTAIN`
+#: is the honest outcome when confirmation cannot be verified - never `SUBMITTED`
+#: inferred from a click.
+TRANSITIONS: Final[dict[ApplicationStatus, dict[ApplicationEvent, ApplicationStatus]]] = {
+    ApplicationStatus.DISCOVERED: {
+        ApplicationEvent.START_PLANNING: ApplicationStatus.PLANNING,
+        ApplicationEvent.SKIP: ApplicationStatus.SKIPPED,
+        ApplicationEvent.BLOCK: ApplicationStatus.BLOCKED,
+        ApplicationEvent.EXPIRE: ApplicationStatus.EXPIRED,
+        ApplicationEvent.FAIL: ApplicationStatus.FAILED,
+        ApplicationEvent.MARK_DUPLICATE: ApplicationStatus.DUPLICATE,
+        ApplicationEvent.REJECT: ApplicationStatus.REJECTED,
+    },
+    ApplicationStatus.PLANNING: {
+        ApplicationEvent.START_GATHERING: ApplicationStatus.GATHERING_CONTEXT,
+        ApplicationEvent.SKIP: ApplicationStatus.SKIPPED,
+        ApplicationEvent.BLOCK: ApplicationStatus.BLOCKED,
+        ApplicationEvent.EXPIRE: ApplicationStatus.EXPIRED,
+        ApplicationEvent.FAIL: ApplicationStatus.FAILED,
+        ApplicationEvent.REJECT: ApplicationStatus.REJECTED,
+    },
+    ApplicationStatus.GATHERING_CONTEXT: {
+        ApplicationEvent.START_GENERATING: ApplicationStatus.GENERATING_ANSWERS,
+        ApplicationEvent.SKIP: ApplicationStatus.SKIPPED,
+        ApplicationEvent.BLOCK: ApplicationStatus.BLOCKED,
+        ApplicationEvent.EXPIRE: ApplicationStatus.EXPIRED,
+        ApplicationEvent.FAIL: ApplicationStatus.FAILED,
+        ApplicationEvent.REJECT: ApplicationStatus.REJECTED,
+    },
+    ApplicationStatus.GENERATING_ANSWERS: {
+        ApplicationEvent.START_VALIDATING: ApplicationStatus.VALIDATING,
+        ApplicationEvent.SKIP: ApplicationStatus.SKIPPED,
+        ApplicationEvent.BLOCK: ApplicationStatus.BLOCKED,
+        ApplicationEvent.EXPIRE: ApplicationStatus.EXPIRED,
+        ApplicationEvent.FAIL: ApplicationStatus.FAILED,
+        ApplicationEvent.REJECT: ApplicationStatus.REJECTED,
+    },
+    ApplicationStatus.VALIDATING: {
+        ApplicationEvent.START_PREPARING: ApplicationStatus.PREPARING,
+        ApplicationEvent.SKIP: ApplicationStatus.SKIPPED,
+        ApplicationEvent.BLOCK: ApplicationStatus.BLOCKED,
+        ApplicationEvent.EXPIRE: ApplicationStatus.EXPIRED,
+        ApplicationEvent.FAIL: ApplicationStatus.FAILED,
+        ApplicationEvent.REJECT: ApplicationStatus.REJECTED,
+    },
+    ApplicationStatus.PREPARING: {
+        ApplicationEvent.READY_FOR_REVIEW: ApplicationStatus.READY_FOR_REVIEW,
+        ApplicationEvent.SKIP: ApplicationStatus.SKIPPED,
+        ApplicationEvent.BLOCK: ApplicationStatus.BLOCKED,
+        ApplicationEvent.EXPIRE: ApplicationStatus.EXPIRED,
+        ApplicationEvent.FAIL: ApplicationStatus.FAILED,
+        ApplicationEvent.REJECT: ApplicationStatus.REJECTED,
+        ApplicationEvent.USER_DECLINED: ApplicationStatus.USER_DECLINED,
+    },
+    ApplicationStatus.READY_FOR_REVIEW: {
+        ApplicationEvent.USER_APPROVED: ApplicationStatus.SUBMITTING,
+        ApplicationEvent.USER_DECLINED: ApplicationStatus.USER_DECLINED,
+        ApplicationEvent.REJECT: ApplicationStatus.REJECTED,
+        ApplicationEvent.SKIP: ApplicationStatus.SKIPPED,
+        ApplicationEvent.EXPIRE: ApplicationStatus.EXPIRED,
+        ApplicationEvent.FAIL: ApplicationStatus.FAILED,
+    },
+    ApplicationStatus.SUBMITTING: {
+        ApplicationEvent.SUBMISSION_CONFIRMED: ApplicationStatus.SUBMITTED,
+        ApplicationEvent.SUBMISSION_UNVERIFIED: ApplicationStatus.SUBMISSION_UNCERTAIN,
+        ApplicationEvent.FAIL: ApplicationStatus.FAILED,
+        ApplicationEvent.BLOCK: ApplicationStatus.BLOCKED,
+        ApplicationEvent.EXPIRE: ApplicationStatus.EXPIRED,
+        # A crashed submit is retryable; a *confirmed* submit is not, and
+        # compare-and-set on submission_token is the second line of defence.
+        ApplicationEvent.RETRY: ApplicationStatus.READY_FOR_REVIEW,
+    },
+    # --- terminal states: present in the table, with no outgoing edges ------
+    ApplicationStatus.SUBMITTED: {},
+    ApplicationStatus.SUBMISSION_UNCERTAIN: {
+        # The user may confirm by hand; the app never assumes success.
+        ApplicationEvent.REJECT: ApplicationStatus.REJECTED,
+    },
+    ApplicationStatus.REJECTED: {},
+    ApplicationStatus.DUPLICATE: {},
+    ApplicationStatus.EXPIRED: {},
+    ApplicationStatus.FAILED: {
+        # A failed application is retryable up to the configured attempt cap.
+        ApplicationEvent.RETRY: ApplicationStatus.DISCOVERED,
+    },
+    ApplicationStatus.BLOCKED: {
+        ApplicationEvent.RETRY: ApplicationStatus.DISCOVERED,
+    },
+    ApplicationStatus.SKIPPED: {
+        ApplicationEvent.RETRY: ApplicationStatus.DISCOVERED,
+    },
+    ApplicationStatus.USER_DECLINED: {
+        ApplicationEvent.RETRY: ApplicationStatus.DISCOVERED,
+    },
+}
+
+#: No outgoing event. Reaching one of these means the run is over.
+TERMINAL_STATES: Final[frozenset[ApplicationStatus]] = frozenset(
+    status for status, events in TRANSITIONS.items() if not events
+)
+
+#: States from which a submission may still be attempted.
+SUBMITTABLE_STATES: Final[frozenset[ApplicationStatus]] = frozenset(
+    {ApplicationStatus.READY_FOR_REVIEW, ApplicationStatus.SUBMITTING}
+)
+
+
+def next_status(current: ApplicationStatus, event: ApplicationEvent) -> ApplicationStatus:
+    """Resolve an event against the table, or raise.
+
+    Pure and total over the table. Raising rather than returning None keeps
+    every illegal transition loud: a silent no-op here is how an application
+    gets stuck without explanation.
+    """
+    if event not in set(ApplicationEvent):
+        raise PermanentError(f"unknown application event: {event!r}")
+
+    allowed = TRANSITIONS.get(current)
+    if allowed is None:
+        raise PermanentError(f"unknown application status: {current!r}")
+
+    target = allowed.get(event)
+    if target is None:
+        raise PermanentError(
+            f"illegal transition for application: cannot apply {event.value!r} "
+            f"while in {current.value}",
+            details={
+                "current_status": current.value,
+                "event": event.value,
+                "allowed_events": sorted(e.value for e in allowed),
+                "is_terminal": current in TERMINAL_STATES,
+            },
+        )
+    return target
+
+
+def can_transition(current: ApplicationStatus, event: ApplicationEvent) -> bool:
+    """Whether an event is legal right now, without raising."""
+    return event in TRANSITIONS.get(current, {})
+
+
+def allowed_events(current: ApplicationStatus) -> tuple[ApplicationEvent, ...]:
+    """Events legal from `current`, for UI affordances and error messages."""
+    return tuple(TRANSITIONS.get(current, {}))
+
+
+def is_terminal(status: ApplicationStatus) -> bool:
+    return status in TERMINAL_STATES
+
+
+@dataclass(frozen=True, slots=True)
+class TransitionRequest:
+    """A status change requested by a use case or a LangGraph node."""
+
+    application_id: ApplicationId
+    candidate_id: CandidateId
+    event: ApplicationEvent
+    mode: OperationMode = OperationMode.PREPARE_ONLY
+    reason: str | None = None
+
+    def describe(self) -> str:
+        base = f"{self.application_id}: {self.event.value}"
+        return f"{base} ({self.reason})" if self.reason else base
+
+
+def assert_mode_allows_submission(mode: OperationMode) -> None:
+    """Guard the submission gate.
+
+    `PREPARE_ONLY` can never reach `SUBMITTING`, whatever the UI or a Celery
+    task asks for. Autonomous submission does not exist in this system.
+    """
+    if mode is OperationMode.PREPARE_ONLY:
+        raise PermanentError(
+            "submission is not permitted in PREPARE_ONLY mode; "
+            "the run must be explicitly started in REVIEW_AND_SUBMIT mode",
+            details={"mode": mode.value},
+        )
+
+
+__all__ = [
+    "SUBMITTABLE_STATES",
+    "TERMINAL_STATES",
+    "TRANSITIONS",
+    "ApplicationEvent",
+    "OperationMode",
+    "TransitionRequest",
+    "allowed_events",
+    "assert_mode_allows_submission",
+    "can_transition",
+    "is_terminal",
+    "next_status",
+]

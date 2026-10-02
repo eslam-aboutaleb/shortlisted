@@ -1,0 +1,40 @@
+# Local environment / secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+coverage.xml
+*.egg-info/
+dist/
+build/
+
+# Node
+node_modules/
+.pnpm-store/
+frontend/dist/
+frontend/.vite/
+frontend/playwright-report/
+frontend/test-results/
+frontend/coverage/
+
+# Runtime state (local-first app: never commit candidate data)
+var/
+data/
+screenshots/
+logs/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

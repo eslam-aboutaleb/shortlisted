@@ -1,0 +1,150 @@
+SHELL := /usr/bin/env bash
+.SHELLFLAGS := -eu -o pipefail -c
+.DEFAULT_GOAL := help
+
+BACKEND := backend
+FRONTEND := frontend
+VENV := $(BACKEND)/.venv
+UV ?= $(shell command -v uv 2>/dev/null || echo /opt/homebrew/bin/uv)
+COMPOSE := docker compose
+
+# Everything the backend runs comes from the pinned venv, never the system Python.
+BIN := $(VENV)/bin
+PYTEST := $(BIN)/pytest
+RUFF := $(BIN)/ruff
+MYPY := $(BIN)/mypy
+ALEMBIC := $(BIN)/alembic
+
+# `llm` and `eval` are nightly-only: they hit a real provider and are slow.
+TEST_ARGS ?= -m "not llm and not eval"
+E2E_ARGS ?=
+
+.PHONY: help
+help: ## Show this help
+	@grep -hE '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
+
+# --- Phase 0: toolchain ------------------------------------------------------
+
+.PHONY: bootstrap
+bootstrap: ## Install toolchain + deps (idempotent)
+	@bash scripts/bootstrap.sh
+
+.PHONY: check-toolchain
+check-toolchain: ## Verify toolchain only (CI uses this)
+	@bash scripts/bootstrap.sh --check
+
+# --- Services ----------------------------------------------------------------
+
+.PHONY: up
+up: ## Start Postgres + Redis
+	@$(COMPOSE) up -d
+	@$(COMPOSE) ps
+
+.PHONY: down
+down: ## Stop services (keeps volumes)
+	@$(COMPOSE) down
+
+.PHONY: destroy
+destroy: ## Stop services and DELETE all local data
+	@read -p "This deletes Postgres and Redis volumes. Continue? [y/N] " a; [ "$$a" = y ] || exit 1; $(COMPOSE) down -v
+
+# --- Database ----------------------------------------------------------------
+
+.PHONY: migrate
+migrate: ## Apply migrations
+	@cd $(BACKEND) && $(ALEMBIC) upgrade head
+
+.PHONY: migrate-down
+migrate-down: ## Roll back one migration
+	@cd $(BACKEND) && $(ALEMBIC) downgrade -1
+
+.PHONY: revision
+revision: ## Autogenerate a migration: make revision M="add x"
+	@cd $(BACKEND) && $(ALEMBIC) revision --autogenerate -m "$(M)"
+
+.PHONY: seed
+seed: ## Load development seed data
+	@cd $(BACKEND) && $(BIN)/python -m app.infrastructure.db.seed
+
+# --- Quality -----------------------------------------------------------------
+
+.PHONY: lint
+lint: ## ruff check + format check, frontend eslint/prettier
+	@cd $(BACKEND) && $(RUFF) check .
+	@cd $(BACKEND) && $(RUFF) format --check .
+	@cd $(FRONTEND) && pnpm lint
+
+.PHONY: format
+format: ## Apply formatters
+	@cd $(BACKEND) && $(RUFF) check --fix . && $(RUFF) format .
+	@cd $(FRONTEND) && pnpm format
+
+.PHONY: typecheck
+typecheck: ## mypy --strict, tsc --noEmit
+	@cd $(BACKEND) && $(MYPY)
+	@cd $(FRONTEND) && pnpm typecheck
+
+.PHONY: contracts
+contracts: ## Architecture import contracts (domain must stay framework-free)
+	@cd $(BACKEND) && $(BIN)/lint-imports
+
+# --- Tests -------------------------------------------------------------------
+
+.PHONY: test
+test: ## Unit + integration tests (skips llm/eval)
+	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml $(TEST_ARGS) $(TEST_ARGS_EXTRA)
+
+.PHONY: test-unit
+test-unit: ## Unit tests only
+	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml -m unit $(TEST_ARGS_EXTRA)
+
+.PHONY: test-integration
+test-integration: ## Integration tests (starts testcontainers)
+	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml -m integration $(TEST_ARGS_EXTRA)
+
+.PHONY: test-all
+test-all: ## Everything including llm/eval (needs real provider keys)
+	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml -m "" $(TEST_ARGS_EXTRA)
+
+.PHONY: coverage
+coverage: ## Tests with coverage report
+	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml $(TEST_ARGS) --cov --cov-report=term-missing --cov-report=html $(TEST_ARGS_EXTRA)
+
+.PHONY: e2e
+e2e: ## Browser end-to-end tests (needs fake ATS server)
+	@cd $(FRONTEND) && pnpm test:e2e $(E2E_ARGS)
+
+.PHONY: evals
+evals: ## Scoring eval suites
+	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml -m "llm or eval" -v
+
+# --- Dev servers -------------------------------------------------------------
+
+.PHONY: dev
+dev: ## Run API, worker and frontend together
+	@bash scripts/dev.sh
+
+.PHONY: dev-api
+dev-api: ## Run the API only
+	@cd $(BACKEND) && $(BIN)/uvicorn app.interfaces.api.app:create_app --factory --reload --host 127.0.0.1 --port 8000
+
+.PHONY: dev-worker
+dev-worker: ## Run the Celery worker
+	@cd $(BACKEND) && $(BIN)/celery -A app.infrastructure.queue.celery_app:celery_app worker --loglevel=info
+
+.PHONY: dev-beat
+dev-beat: ## Run Celery beat (scheduled discovery)
+	@cd $(BACKEND) && $(BIN)/celery -A app.infrastructure.queue.celery_app:celery_app beat --loglevel=info
+
+.PHONY: dev-frontend
+dev-frontend: ## Run Vite dev server
+	@cd $(FRONTEND) && pnpm dev
+
+.PHONY: fake-ats
+fake-ats: ## Run the local fake ATS server (e2e target)
+	@cd $(BACKEND) && $(BIN)/python -m tests.fake_ats.server
+
+.PHONY: clean
+clean: ## Remove build/test artifacts
+	@rm -rf $(BACKEND)/.pytest_cache $(BACKEND)/.mypy_cache $(BACKEND)/.ruff_cache $(BACKEND)/htmlcov
+	@rm -rf $(FRONTEND)/node_modules/.vite $(FRONTEND)/playwright-report $(FRONTEND)/test-results
