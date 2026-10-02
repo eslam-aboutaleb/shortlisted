@@ -40,7 +40,7 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="rounded-lg border border-dashed border-border-default p-8 text-center">
+    <div className="rounded-lg border border-dashed border-border p-8 text-center">
       <h2 className="text-lg font-semibold">{title}</h2>
       <p className="mx-auto mt-2 max-w-prose text-sm text-secondary">{description}</p>
       {action ? <div className="mt-4 flex justify-center">{action}</div> : null}
@@ -67,13 +67,13 @@ export function ErrorState({ error }: { error: unknown }) {
         <h2 className="text-base font-semibold">{heading}</h2>
         <p className="mt-1 text-sm text-secondary">{error.message}</p>
         {error.rule ? (
-          <p className="mt-2 text-xs text-muted">
+          <p className="mt-2 text-xs text-muted-safe">
             Rule: <code>{error.rule}</code>
           </p>
         ) : null}
         {error.prompt ? <p className="mt-2 text-sm">{error.prompt}</p> : null}
         {error.traceId ? (
-          <p className="mt-2 text-xs text-muted">
+          <p className="mt-2 text-xs text-muted-safe">
             Trace: <code>{error.traceId}</code>
           </p>
         ) : null}

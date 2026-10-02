@@ -69,7 +69,7 @@ export function AppShell() {
         >
           <div className="p-4">
             <p className="text-sm font-semibold">Job Agent</p>
-            <p className="text-xs text-muted">Local &middot; single candidate</p>
+            <p className="text-xs text-muted-safe">Local &middot; single candidate</p>
           </div>
           <ul className="flex flex-col gap-1 px-2">
             {NAV_ITEMS.map((item) => {
@@ -117,7 +117,7 @@ export function AppShell() {
                 type="button"
                 onClick={() => setPauseRequested((value) => !value)}
                 aria-pressed={pauseRequested}
-                className="rounded-md border border-border-default px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken"
+                className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken"
               >
                 {pauseRequested ? "Resume agent" : "Pause agent"}
               </button>
