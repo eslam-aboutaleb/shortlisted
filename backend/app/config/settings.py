@@ -1,0 +1,458 @@
+"""Application settings.
+
+Every knob the app reads is declared here; `.env.example` documents each one.
+Nested groups use the `APP_` prefix with a `__` delimiter, e.g.
+`APP_DATABASE__URL=postgresql+asyncpg://...`.
+
+Startup fails fast on a misconfigured service: a missing required key raises a
+`ConfigurationError` naming the key rather than surfacing later as a confusing
+connection or decode failure.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ENV_PREFIX = "APP_"
+NESTED_DELIMITER = "__"
+
+#: `<repo>/backend/config/settings.py` -> `<repo>/.env`. Resolved absolutely
+#: because Alembic, Celery and uvicorn each run from a different working
+#: directory; a relative `env_file` is found by some of them and not others.
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DOTENV_PATH = REPO_ROOT / ".env"
+
+Environment = Literal["local", "test", "ci", "production"]
+LogFormat = Literal["json", "console"]
+ApplicationMode = Literal["PREPARE_ONLY", "REVIEW_AND_SUBMIT"]
+FXProviderName = Literal["frankfurter", "exchangeratehost", "openexchangerates", "manual"]
+StorageBackend = Literal["local", "s3"]
+LLMGatewayMode = Literal["litellm", "proxy"]
+
+
+class ConfigurationError(RuntimeError):
+    """Raised when settings are missing or internally inconsistent."""
+
+
+def _is_loopback(host: str) -> bool:
+    if host in {"localhost"}:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _blank_to_empty_list(value: object) -> object:
+    """Treat a blank env var as an empty list.
+
+    `.env.example` documents every key, so list settings are present but empty
+    by default. Without this, `KEY=` would fail to parse and a blank value
+    would look like a misconfiguration rather than "not set".
+
+    Applied only to list fields via `EnvList`. A catch-all validator would turn
+    every blank *string* into `[]` too, which is why this is not a
+    `field_validator("*")`.
+    """
+    if isinstance(value, str) and not value.strip():
+        return []
+    return value
+
+
+EnvList = Annotated[list[str], BeforeValidator(_blank_to_empty_list)]
+
+
+class _Group(BaseModel):
+    """Base for a nested settings group.
+
+    Nested groups are plain models, *not* `BaseSettings`. Only the root
+    `Settings` reads the environment. A nested `BaseSettings` would open its own
+    env namespace and pick up sibling groups' keys, so
+    `APP_SOURCES__USAJOBS__API_KEY` would also be offered to `SourceConfig` for
+    every source, and every field would collide.
+    """
+
+
+class ServerSettings(_Group):
+    host: str = "127.0.0.1"
+    port: int = Field(default=8000, ge=1, le=65535)
+    allow_remote_bind: bool = False
+    cors_origins: EnvList = Field(default_factory=lambda: ["http://localhost:5173"])
+
+    @model_validator(mode="after")
+    def _guard_loopback(self) -> ServerSettings:
+        # A remote bind exposes CVs, answers and a browser-driving API. It must
+        # be an explicit, deliberate decision, never a default.
+        if not _is_loopback(self.host) and not self.allow_remote_bind:
+            raise ValueError(
+                f"refusing to bind {self.host!r}: it is not a loopback address. "
+                "Set APP_SERVER__ALLOW_REMOTE_BIND=true only if you understand that "
+                "this exposes candidate data and the browser automation API."
+            )
+        return self
+
+
+class DatabaseSettings(_Group):
+    url: str = "postgresql+asyncpg://jobagent:jobagent@127.0.0.1:5432/jobagent"
+    sync_url: str = "postgresql+psycopg://jobagent:jobagent@127.0.0.1:5432/jobagent"
+    db_schema: str = "public"
+    pool_size: int = Field(default=5, ge=1)
+    max_overflow: int = Field(default=5, ge=0)
+    pool_timeout_seconds: int = Field(default=30, ge=1)
+    echo: bool = False
+
+    @field_validator("db_schema")
+    @classmethod
+    def _valid_schema(cls, value: str) -> str:
+        if not value.replace("_", "").isalnum():
+            raise ValueError(f"invalid database schema name: {value!r}")
+        return value
+
+
+class RedisSettings(_Group):
+    url: str = "redis://127.0.0.1:6379/0"
+    queue_url: str = "redis://127.0.0.1:6379/1"
+    result_url: str = "redis://127.0.0.1:6379/2"
+
+
+class AuthSettings(_Group):
+    provider: Literal["local_single_user"] = "local_single_user"
+    api_token: str = ""
+    require_token: bool = False
+
+    @model_validator(mode="after")
+    def _token_consistency(self) -> AuthSettings:
+        if self.require_token and not self.api_token:
+            raise ValueError("APP_AUTH__REQUIRE_TOKEN=true requires APP_AUTH__API_TOKEN to be set")
+        return self
+
+
+class SecuritySettings(_Group):
+    master_key: str = ""
+    keyring_service: str = "job-agent"
+    redaction_patterns: EnvList = Field(default_factory=list)
+    screenshot_retention_days: int = Field(default=30, ge=0)
+
+
+class LLMBudgetSettings(_Group):
+    """Hard spend caps. Loops must terminate within them."""
+
+    per_run_usd: float = Field(default=2.00, gt=0)
+    per_application_usd: float = Field(default=0.40, gt=0)
+    daily_usd: float = Field(default=10.00, gt=0)
+
+
+class LLMSettings(_Group):
+    gateway_mode: LLMGatewayMode = "litellm"
+    proxy_url: str = "http://127.0.0.1:4000"
+    api_key: str = ""
+    request_timeout_seconds: int = Field(default=60, ge=1)
+    max_retries: int = Field(default=2, ge=0, le=10)
+    fallback_enabled: bool = True
+    temperature: float = Field(default=0.1, ge=0.0, le=2.0)
+    budget: LLMBudgetSettings = Field(default_factory=LLMBudgetSettings)
+    models: dict[str, str] = Field(default_factory=dict)
+
+    def model_for(self, role: str) -> str:
+        try:
+            return self.models[role]
+        except KeyError as exc:
+            known = ", ".join(sorted(self.models)) or "<none configured>"
+            raise ConfigurationError(
+                f"no LLM model configured for role {role!r}; configured roles: {known}"
+            ) from exc
+
+    @model_validator(mode="after")
+    def _roles_present(self) -> LLMSettings:
+        required = {
+            "extraction",
+            "classification",
+            "embeddings",
+            "job_matching",
+            "answer_generation",
+            "validation",
+        }
+        missing = required - self.models.keys()
+        if missing:
+            raise ValueError(
+                "missing LLM model roles: "
+                + ", ".join(sorted(missing))
+                + " (set APP_LLM__MODELS__<ROLE>=<provider/model>)"
+            )
+        return self
+
+
+class BrowserSettings(_Group):
+    headless: bool = True
+    profile_dir: Path = Path("var/browser/profile")
+    user_data_dir: Path = Path("var/browser")
+    slow_mo_ms: int = Field(default=0, ge=0)
+    navigation_timeout_ms: int = Field(default=30_000, ge=1_000)
+    default_action_timeout_ms: int = Field(default=10_000, ge=500)
+    max_concurrent: int = Field(default=1, ge=1, le=4)
+    always_allowed_hosts: EnvList = Field(default_factory=lambda: ["localhost", "127.0.0.1"])
+
+
+class S3Settings(_Group):
+    bucket: str = ""
+    region: str = ""
+    endpoint_url: str = ""
+    access_key_id: str = ""
+    secret_access_key: str = ""
+
+
+class StorageSettings(_Group):
+    backend: StorageBackend = "local"
+    local_root: Path = Path("var/storage")
+    max_upload_mb: int = Field(default=25, ge=1)
+    s3: S3Settings = Field(default_factory=S3Settings)
+
+    @model_validator(mode="after")
+    def _s3_configured(self) -> StorageSettings:
+        if self.backend == "s3":
+            required = {
+                "bucket": self.s3.bucket,
+                "region": self.s3.region,
+                "access_key_id": self.s3.access_key_id,
+                "secret_access_key": self.s3.secret_access_key,
+            }
+            missing = [k for k, v in required.items() if not v]
+            if missing:
+                raise ValueError(f"APP_STORAGE__BACKEND=s3 requires: {', '.join(sorted(missing))}")
+        return self
+
+
+class FXSettings(_Group):
+    default_provider: FXProviderName = "frankfurter"
+    base_currency: str = "USD"
+    fallback_currency: str = "EGP"
+    max_age_hours: int = Field(default=24, ge=1)
+    cache_ttl_seconds: int = Field(default=21_600, ge=60)
+    manual_rates_json: str = ""
+    openexchangerates_app_id: str = ""
+    exchangeratehost_access_key: str = ""
+
+    @field_validator("base_currency", "fallback_currency")
+    @classmethod
+    def _upper_iso(cls, value: str) -> str:
+        code = value.strip().upper()
+        if len(code) != 3 or not code.isalpha():
+            raise ValueError(f"currency must be a 3-letter ISO code, got {value!r}")
+        return code
+
+    @model_validator(mode="after")
+    def _parse_manual_rates(self) -> FXSettings:
+        # Parsed eagerly so a typo in the JSON fails at startup, not on the
+        # first salary lookup halfway through a discovery run.
+        _ = self.manual_rates
+        return self
+
+    @property
+    def manual_rates(self) -> dict[str, float]:
+        import json
+
+        if not self.manual_rates_json.strip():
+            return {}
+        try:
+            raw = json.loads(self.manual_rates_json)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"APP_FX__MANUAL_RATES_JSON is not valid JSON: {exc}") from exc
+        if not isinstance(raw, dict):
+            raise ValueError("APP_FX__MANUAL_RATES_JSON must be a JSON object")
+        return {str(k).upper(): float(v) for k, v in raw.items()}
+
+
+class QueueConcurrency(_Group):
+    discovery: int = Field(default=4, ge=1)
+    enrichment: int = Field(default=4, ge=1)
+    scoring: int = Field(default=2, ge=1)
+    applications: int = Field(default=1, ge=1)
+
+
+class QueueSettings(_Group):
+    default_queue: str = "discovery"
+    prefetch_multiplier: int = Field(default=1, ge=1)
+    visibility_timeout_seconds: int = Field(default=1800, ge=60)
+    queues: QueueConcurrency = Field(default_factory=QueueConcurrency)
+    discovery_cron: str = "*/30 * * * *"
+    redis_url: str = "redis://127.0.0.1:6379/1"
+
+
+class ObservabilitySettings(_Group):
+    service_name: str = "job-agent"
+    metrics_enabled: bool = True
+    metrics_path: str = "/metrics"
+    otel_enabled: bool = False
+    otlp_endpoint: str = "http://127.0.0.1:4318"
+
+    @field_validator("metrics_path")
+    @classmethod
+    def _metrics_path(cls, value: str) -> str:
+        if not value.startswith("/"):
+            raise ValueError("APP_OBSERVABILITY__METRICS_PATH must start with '/'")
+        return value
+
+
+class SSESettings(_Group):
+    heartbeat_seconds: int = Field(default=15, ge=1)
+    reconnect_ms: int = Field(default=2000, ge=100)
+
+
+class DiscoverySettings(_Group):
+    max_applications_per_run: int = Field(default=25, ge=1)
+    rate_limit_per_host_rps: float = Field(default=0.5, gt=0)
+    robots_cache_ttl_seconds: int = Field(default=3600, ge=60)
+    web_search_enabled: bool = False
+    google_cse_api_key: str = ""
+    google_cse_cx: str = ""
+    serpapi_api_key: str = ""
+
+    @model_validator(mode="after")
+    def _web_search_credentials(self) -> DiscoverySettings:
+        # Default-off, per the locked decisions: an unconfigured web-search
+        # adapter must silently no-op rather than fail a discovery run.
+        if not self.web_search_enabled:
+            return self
+        if not (self.google_cse_api_key and self.google_cse_cx) and not self.serpapi_api_key:
+            raise ValueError(
+                "APP_DISCOVERY__WEB_SEARCH_ENABLED=true requires either "
+                "APP_DISCOVERY__GOOGLE_CSE_API_KEY + APP_DISCOVERY__GOOGLE_CSE_CX "
+                "or APP_DISCOVERY__SERPAPI_API_KEY"
+            )
+        return self
+
+
+class ApplicationSettings(_Group):
+    default_mode: ApplicationMode = "PREPARE_ONLY"
+    require_review: bool = True
+    max_retries: int = Field(default=2, ge=0, le=10)
+    snapshot_enabled: bool = True
+
+
+class TestSettings(_Group):
+    container_image: str = "pgvector/pgvector:pg16"
+    redis_image: str = "redis:7-alpine"
+
+
+class SourceConfig(_Group):
+    adzuna_app_id: str = ""
+    adzuna_app_key: str = ""
+    usajobs_api_key: str = ""
+    usajobs_email: str = ""
+    remotive_base_url: str = "https://remotive.com/api"
+
+
+class SourcesSettings(_Group):
+    """Per-source credentials. ``APP_SOURCES__ADZUNA__APP_ID`` -> ``adzuna.app_id``."""
+
+    adzuna: SourceConfig = Field(default_factory=SourceConfig)
+    usajobs: SourceConfig = Field(default_factory=SourceConfig)
+    remotive: SourceConfig = Field(default_factory=SourceConfig)
+
+
+class Settings(BaseSettings):
+    """Root settings object."""
+
+    model_config = SettingsConfigDict(
+        env_prefix=ENV_PREFIX,
+        env_nested_delimiter=NESTED_DELIMITER,
+        env_file=DOTENV_PATH,
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    environment: Environment = "local"
+    debug: bool = False
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_format: LogFormat = "json"
+
+    server: ServerSettings = Field(default_factory=ServerSettings)
+    database: DatabaseSettings = Field(default_factory=DatabaseSettings)
+    redis: RedisSettings = Field(default_factory=RedisSettings)
+    auth: AuthSettings = Field(default_factory=AuthSettings)
+    security: SecuritySettings = Field(default_factory=SecuritySettings)
+    llm: LLMSettings = Field(default_factory=LLMSettings)
+    browser: BrowserSettings = Field(default_factory=BrowserSettings)
+    storage: StorageSettings = Field(default_factory=StorageSettings)
+    fx: FXSettings = Field(default_factory=FXSettings)
+    queue: QueueSettings = Field(default_factory=QueueSettings)
+    observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings)
+    sse: SSESettings = Field(default_factory=SSESettings)
+    discovery: DiscoverySettings = Field(default_factory=DiscoverySettings)
+    applications: ApplicationSettings = Field(default_factory=ApplicationSettings)
+    test: TestSettings = Field(default_factory=TestSettings)
+    sources: SourcesSettings = Field(default_factory=SourcesSettings)
+
+    @property
+    def is_test(self) -> bool:
+        return self.environment == "test"
+
+    @property
+    def llm_api_key_required(self) -> bool:
+        """Whether a provider key is needed for the work being requested."""
+        return self.llm.gateway_mode == "litellm" and not self.is_test
+
+    def model_post_init(self, _context: object) -> None:
+        if self.environment == "test":
+            # A test run must never inherit a developer's real master key or
+            # reach a live provider. The fixed test key keeps encryption tests
+            # hermetic and reproducible.
+            if self.llm.api_key:
+                object.__setattr__(self.llm, "api_key", "")
+            if not self.security.master_key:
+                object.__setattr__(self.security, "master_key", "test-only-master-key-not-a-secret")
+        if self.environment == "ci" and not self.security.master_key:
+            raise ValueError(
+                "APP_SECURITY__MASTER_KEY is required in CI "
+                "(generate one with: openssl rand -base64 32)"
+            )
+
+    def require_llm_api_key(self) -> str:
+        if not self.llm.api_key:
+            raise ConfigurationError(
+                "APP_LLM__API_KEY is not set; it is required to reach the LLM provider"
+            )
+        return self.llm.api_key
+
+
+def load_settings(**overrides: object) -> Settings:
+    """Build `Settings`, converting validation errors into a named failure."""
+    try:
+        return Settings(**overrides)  # type: ignore[arg-type]
+    except ValidationError as exc:
+        problems = []
+        for err in exc.errors():
+            loc = ".".join(str(part) for part in err["loc"]) or "<root>"
+            problems.append(f"  - {loc}: {err['msg']}")
+        raise ConfigurationError(
+            "invalid configuration:\n" + "\n".join(problems) + "\n"
+            "See .env.example for the full set of supported keys."
+        ) from exc
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Process-wide settings singleton."""
+    return load_settings()
+
+
+def reset_settings_cache() -> None:
+    """Clear the cached settings. Tests only."""
+    get_settings.cache_clear()
+
+
+CandidateId = Annotated[str, Field(min_length=1)]

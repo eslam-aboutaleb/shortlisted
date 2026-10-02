@@ -1,0 +1,171 @@
+/**
+ * Design tokens.
+ *
+ * Values live here as CSS custom properties and are consumed through Tailwind's
+ * `@theme`, so a token is declared once and both the utility classes and the
+ * snapshot test read the same source.
+ *
+ * Deliberate constraints:
+ *  - No gradients. This is a work tool; decoration competes with dense data.
+ *  - No gamification: no points, streaks, confetti, or celebratory motion.
+ *  - Status is never carried by colour alone (master plan §1.5, a11y baseline).
+ *    Every `--status-*` colour has a paired `--status-*-label` and an icon slot,
+ *    and the components render text alongside it.
+ *  - `prefers-reduced-motion` removes transitions rather than shortening them.
+ *
+ * NOTE: the master plan references "the exact spec §37 tokens". The spec text is
+ * not available in this repository, so this file defines a complete, coherent
+ * set and `docs/architecture.md` records it as an open item to reconcile
+ * against §37 before the UI is considered final.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* --- palette: neutral, low-chroma surfaces ---------------------------- */
+  --surface-canvas: oklch(99% 0.002 250);
+  --surface-raised: oklch(100% 0 0);
+  --surface-sunken: oklch(96.5% 0.004 250);
+  --surface-overlay: oklch(100% 0 0 / 0.92);
+
+  --border-subtle: oklch(92% 0.006 250);
+  --border-default: oklch(86% 0.008 250);
+  --border-strong: oklch(72% 0.012 250);
+
+  --text-primary: oklch(22% 0.012 260);
+  --text-secondary: oklch(45% 0.012 260);
+  --text-muted: oklch(58% 0.010 260);
+  --text-inverted: oklch(99% 0.002 250);
+
+  --accent-default: oklch(52% 0.14 255);
+  --accent-hover: oklch(46% 0.14 255);
+  --accent-subtle: oklch(95% 0.02 255);
+  --accent-text: oklch(99% 0.002 250);
+
+  /* --- status: each pairs a colour with a label used for the text ------- */
+  --status-neutral: oklch(58% 0.010 260);
+  --status-neutral-label: var(--text-secondary);
+
+  --status-info: oklch(55% 0.12 235);
+  --status-info-label: var(--text-primary);
+
+  --status-progress: oklch(58% 0.13 290);
+  --status-progress-label: var(--text-primary);
+
+  --status-ready: oklch(52% 0.13 155);
+  --status-ready-label: var(--text-primary);
+
+  /* Waiting on a human: OTP, CAPTCHA, unknown question, approval. */
+  --status-action: oklch(62% 0.15 75);
+  --status-action-label: var(--text-primary);
+  --status-action-surface: oklch(96% 0.05 75);
+
+  --status-success: oklch(52% 0.14 150);
+  --status-success-label: var(--text-primary);
+
+  --status-uncertain: oklch(62% 0.14 55);
+  --status-uncertain-label: var(--text-primary);
+
+  --status-danger: oklch(54% 0.19 25);
+  --status-danger-label: var(--text-primary);
+  --status-danger-surface: oklch(96% 0.04 25);
+
+  /* --- typography -------------------------------------------------------- */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  /* --- spacing (4px base) ------------------------------------------------ */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  /* --- radii and elevation ---------------------------------------------- */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-full: 9999px;
+
+  --shadow-sm: 0 1px 2px oklch(20% 0.02 260 / 0.06);
+  --shadow-md: 0 2px 8px oklch(20% 0.02 260 / 0.08);
+  --shadow-lg: 0 8px 24px oklch(20% 0.02 260 / 0.12);
+
+  /* --- layout ------------------------------------------------------------ */
+  --sidebar-width: 15rem;
+  --header-height: 3.5rem;
+  --content-max-width: 84rem;
+
+  /* --- motion ------------------------------------------------------------ */
+  --duration-fast: 120ms;
+  --duration-normal: 200ms;
+  --easing-standard: cubic-bezier(0.2, 0, 0.2, 1);
+
+  /* --- focus ------------------------------------------------------------- */
+  /* A visible, high-contrast focus ring on every interactive element. */
+  --focus-ring-color: var(--accent-default);
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface-canvas: oklch(18% 0.012 260);
+    --surface-raised: oklch(22% 0.014 260);
+    --surface-sunken: oklch(15% 0.012 260);
+    --surface-overlay: oklch(22% 0.014 260 / 0.94);
+
+    --border-subtle: oklch(28% 0.012 260);
+    --border-default: oklch(34% 0.012 260);
+    --border-strong: oklch(46% 0.014 260);
+
+    --text-primary: oklch(96% 0.004 250);
+    --text-secondary: oklch(78% 0.008 250);
+    --text-muted: oklch(64% 0.010 250);
+    --text-inverted: oklch(18% 0.012 260);
+
+    --accent-default: oklch(70% 0.13 255);
+    --accent-hover: oklch(76% 0.13 255);
+    --accent-subtle: oklch(30% 0.05 255);
+    --accent-text: oklch(18% 0.012 260);
+
+    --status-action-surface: oklch(32% 0.06 75);
+    --status-danger-surface: oklch(30% 0.07 25);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    /* Remove motion rather than shorten it: a 1ms transition still repaints. */
+    --duration-fast: 0ms;
+    --duration-normal: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
