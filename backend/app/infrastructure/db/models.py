@@ -1,0 +1,787 @@
+"""SQLAlchemy ORM models.
+
+These mirror the Alembic migrations; `alembic revision --autogenerate` compares
+against them, so a schema change with no model change (or the reverse) shows up
+as a diff rather than as drift.
+
+Domain value objects (`Money`, `Seniority`, `ApplicationStatus`) are deliberately
+*not* mapped automatically. `mappers/` contains explicit conversion functions,
+so a domain change cannot silently alter a column.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Float,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    Numeric,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.orm import Mapped, declared_attr, mapped_column
+
+from app.infrastructure.db.base import Base
+from app.infrastructure.db.migrations.versions.v0002_phase1_schema import (
+    APPLICATION_STATUSES,
+    EMBEDDING_DIMENSIONS,
+    JOB_STATUSES,
+)
+
+
+def _embedding() -> Vector:
+    """A *fresh* Vector type per column.
+
+    Sharing one `Vector` instance across tables makes pgvector attach it to a
+    single parent, which fails at import time with an opaque assertion inside
+    SQLAlchemy. A factory keeps each column independent.
+    """
+    return Vector(EMBEDDING_DIMENSIONS)
+
+
+class _Base(Base):
+    """Shared id and timestamps.
+
+    A declarative mixin: `__abstract__` keeps the mixin itself unmapped, and
+    `declared_attr` builds a *fresh* Column per subclass. Sharing one
+    `mapped_column` object across tables makes SQLAlchemy attach it to only the
+    first parent, which is exactly the assertion this replaces.
+    """
+
+    __abstract__ = True
+
+    @declared_attr.directive
+    def id(cls) -> Mapped[uuid.UUID]:  # noqa: N805 - SQLAlchemy requires `cls` for declared_attr
+        return mapped_column(
+            UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+        )
+
+    @declared_attr.directive
+    def created_at(cls) -> Mapped[datetime]:  # noqa: N805 - SQLAlchemy requires `cls` for declared_attr
+        return mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    def __repr__(self) -> str:
+        return f"<{type(self).__name__} id={self.id}>"
+
+
+class _Stamped(_Base):
+    """Adds a mutable `updated_at`."""
+
+    __abstract__ = True
+
+    @declared_attr.directive
+    def updated_at(cls) -> Mapped[datetime]:  # noqa: N805 - SQLAlchemy requires `cls` for declared_attr
+        return mapped_column(
+            DateTime(timezone=True),
+            server_default=func.now(),
+            onupdate=func.now(),
+            nullable=False,
+        )
+
+
+class User(_Base):
+    __tablename__ = "users"
+    __table_args__ = (UniqueConstraint("external_subject", name="uq_users_external_subject"),)
+
+    external_subject: Mapped[str] = mapped_column(Text, nullable=False)
+    display_name: Mapped[str | None] = mapped_column(Text)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+
+
+class CandidateProfile(_Stamped):
+    __tablename__ = "candidate_profiles"
+    __table_args__ = (
+        UniqueConstraint("candidate_id", name="uq_candidate_profiles_candidate_id"),
+        ForeignKeyConstraint(
+            ["user_id"],
+            ["users.id"],
+            name="fk_candidate_profiles_user_id_users",
+            ondelete="CASCADE",
+        ),
+        Index("ix_candidate_profiles_candidate_id", "candidate_id"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    full_name: Mapped[str] = mapped_column(Text, nullable=False)
+    email: Mapped[str] = mapped_column(Text, nullable=False)
+    phone: Mapped[str | None] = mapped_column(Text)
+    location_city: Mapped[str | None] = mapped_column(Text)
+    location_country: Mapped[str | None] = mapped_column(Text)
+    headline: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(Text)
+    original_resume_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    embedding: Mapped[list[float] | None] = mapped_column(_embedding())
+
+
+class Resume(_Base):
+    __tablename__ = "resumes"
+    __table_args__ = (
+        UniqueConstraint(
+            "candidate_id", "content_hash", name="uq_resumes_candidate_id_content_hash"
+        ),
+        Index("ix_resumes_candidate_id", "candidate_id"),
+        Index("ix_resumes_candidate_id_is_original", "candidate_id", "is_original"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    filename: Mapped[str] = mapped_column(Text, nullable=False)
+    content_type: Mapped[str] = mapped_column(Text, nullable=False)
+    storage_object_id: Mapped[str] = mapped_column(Text, nullable=False)
+    content_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_original: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    is_scanned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    page_count: Mapped[int | None] = mapped_column(Integer)
+    text_extracted: Mapped[str | None] = mapped_column(Text)
+    embedding: Mapped[list[float] | None] = mapped_column(_embedding())
+
+
+class ResumeVersion(_Base):
+    __tablename__ = "resume_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "resume_id", "version_number", name="uq_resume_versions_resume_id_version_number"
+        ),
+        ForeignKeyConstraint(
+            ["resume_id"],
+            ["resumes.id"],
+            name="fk_resume_versions_resume_id_resumes",
+            ondelete="CASCADE",
+        ),
+        Index("ix_resume_versions_candidate_id", "candidate_id"),
+        Index("ix_resume_versions_resume_id", "resume_id"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    resume_id: Mapped[Any] = mapped_column(UUID(as_uuid=True), nullable=False)
+    parent_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    tailored_text: Mapped[str] = mapped_column(Text, nullable=False)
+    tailoring_rationale: Mapped[str | None] = mapped_column(Text)
+    reordered_fact_ids: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    pdf_object_id: Mapped[str | None] = mapped_column(Text)
+    prompt_version: Mapped[str | None] = mapped_column(Text)
+    is_ats_safe: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    validation_report: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+
+class CareerFact(_Base):
+    __tablename__ = "career_facts"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["resume_id"],
+            ["resumes.id"],
+            name="fk_career_facts_resume_id_resumes",
+            ondelete="SET NULL",
+        ),
+        Index("ix_career_facts_candidate_id", "candidate_id"),
+        Index("ix_career_facts_candidate_id_category", "candidate_id", "category"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    resume_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    category: Mapped[str] = mapped_column(Text, nullable=False)
+    subcategory: Mapped[str | None] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    organization: Mapped[str | None] = mapped_column(Text)
+    started_on: Mapped[date | None] = mapped_column(Date)
+    ended_on: Mapped[date | None] = mapped_column(Date)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    months_duration: Mapped[int | None] = mapped_column(Integer)
+    description: Mapped[str | None] = mapped_column(Text)
+    embedding: Mapped[list[float] | None] = mapped_column(_embedding())
+
+
+class JobSource(_Stamped):
+    __tablename__ = "job_sources"
+    __table_args__ = (
+        UniqueConstraint("candidate_id", "name", name="uq_job_sources_candidate_id_name"),
+        Index("ix_job_sources_candidate_id", "candidate_id"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class SourceConfig(_Stamped):
+    __tablename__ = "source_configs"
+    __table_args__ = (UniqueConstraint("source_name", name="uq_source_configs_source_name"),)
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    source_name: Mapped[str] = mapped_column(Text, nullable=False)
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+
+
+class SourceComplianceOverride(_Base):
+    __tablename__ = "source_compliance_overrides"
+    __table_args__ = (
+        Index("ix_source_compliance_overrides_candidate_id_host", "candidate_id", "host"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    host: Mapped[str] = mapped_column(Text, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    decided_by: Mapped[str] = mapped_column(Text, nullable=False)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    robots_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+
+class SearchRun(_Stamped):
+    __tablename__ = "search_runs"
+    __table_args__ = (
+        CheckConstraint("status IN ('RUNNING','COMPLETED','FAILED','CANCELLED')", name="status"),
+        UniqueConstraint("run_key", name="uq_search_runs_run_key"),
+        Index("ix_search_runs_candidate_id", "candidate_id"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    run_key: Mapped[str] = mapped_column(Text, nullable=False)
+    preferences_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(Text, default="RUNNING", server_default="RUNNING")
+    jobs_discovered: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    jobs_deduplicated: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    jobs_filtered_out: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class SearchMatrixEntry(_Stamped):
+    __tablename__ = "search_matrix_entries"
+    __table_args__ = (
+        Index("ix_search_matrix_entries_candidate_id_is_active", "candidate_id", "is_active"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    role_family: Mapped[str] = mapped_column(Text, nullable=False)
+    seniority: Mapped[str] = mapped_column(Text, nullable=False)
+    locations: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")
+    remote_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    keywords: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")
+    excluded_companies: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), default=list, server_default="{}"
+    )
+    min_salary_egp_annual: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    min_salary_usd_annual: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    currency_floor_mode: Mapped[str] = mapped_column(Text, default="MAX", server_default="MAX")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    max_applications: Mapped[int | None] = mapped_column(Integer)
+
+
+class FXRateRecord(_Base):
+    __tablename__ = "fx_rates"
+    __table_args__ = (
+        UniqueConstraint(
+            "base", "quote", "rate_timestamp", "source", name="uq_fx_rates_pair_timestamp_source"
+        ),
+        Index("ix_fx_rates_base_quote_timestamp", "base", "quote", "rate_timestamp"),
+    )
+
+    base: Mapped[str] = mapped_column(Text, nullable=False)
+    quote: Mapped[str] = mapped_column(Text, nullable=False)
+    rate: Mapped[Decimal] = mapped_column(Numeric(20, 10), nullable=False)
+    rate_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class Job(_Stamped):
+    __tablename__ = "jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN (" + ",".join(f"'{s}'" for s in JOB_STATUSES) + ")", name="status"
+        ),
+        CheckConstraint(
+            "salary_state IN ('SALARY_KNOWN','SALARY_UNKNOWN','SALARY_STALE')",
+            name="salary_state",
+        ),
+        UniqueConstraint("candidate_id", "fingerprint", name="uq_jobs_candidate_id_fingerprint"),
+        Index("ix_jobs_company_normalized", "company_normalized"),
+        Index("ix_jobs_posted_at", "posted_at"),
+        Index("ix_jobs_status", "status"),
+        Index("ix_jobs_candidate_id_status", "candidate_id", "status"),
+        Index("ix_jobs_candidate_id_discovered_at", "candidate_id", "discovered_at"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    external_id: Mapped[str] = mapped_column(Text, nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    company: Mapped[str] = mapped_column(Text, nullable=False)
+    company_normalized: Mapped[str] = mapped_column(Text, nullable=False)
+    description_text: Mapped[str] = mapped_column(Text, nullable=False)
+    location_raw: Mapped[str | None] = mapped_column(Text)
+    remote: Mapped[bool | None] = mapped_column(Boolean)
+    seniority: Mapped[str] = mapped_column(Text, default="UNKNOWN", server_default="UNKNOWN")
+    employment_type: Mapped[str | None] = mapped_column(Text)
+    salary_min: Mapped[Decimal | None] = mapped_column(Numeric(16, 2))
+    salary_max: Mapped[Decimal | None] = mapped_column(Numeric(16, 2))
+    salary_currency: Mapped[str | None] = mapped_column(Text)
+    salary_period: Mapped[str] = mapped_column(Text, default="UNKNOWN", server_default="UNKNOWN")
+    salary_kind: Mapped[str] = mapped_column(Text, default="UNKNOWN", server_default="UNKNOWN")
+    salary_state: Mapped[str] = mapped_column(
+        Text, default="SALARY_UNKNOWN", server_default="SALARY_UNKNOWN"
+    )
+    salary_raw: Mapped[str | None] = mapped_column(Text)
+    tags: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")
+    status: Mapped[str] = mapped_column(Text, default="DISCOVERED", server_default="DISCOVERED")
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    discovered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    embedding: Mapped[list[float] | None] = mapped_column(_embedding())
+
+
+class JobMatch(_Base):
+    __tablename__ = "job_matches"
+    __table_args__ = (
+        UniqueConstraint("job_id", name="uq_job_matches_job_id"),
+        ForeignKeyConstraint(
+            ["job_id"], ["jobs.id"], name="fk_job_matches_job_id_jobs", ondelete="CASCADE"
+        ),
+        Index("ix_job_matches_candidate_id", "candidate_id"),
+        Index("ix_job_matches_candidate_id_score", "candidate_id", "weighted_score"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    job_id: Mapped[Any] = mapped_column(UUID(as_uuid=True), nullable=False)
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+    weighted_score: Mapped[float] = mapped_column(Float, nullable=False)
+    components: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    strengths: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")
+    gaps: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")
+    model_version: Mapped[str | None] = mapped_column(Text)
+    prompt_version: Mapped[str | None] = mapped_column(Text)
+    is_shortlisted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    scored_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Application(_Stamped):
+    __tablename__ = "applications"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN (" + ",".join(f"'{s}'" for s in APPLICATION_STATUSES) + ")",
+            name="status",
+        ),
+        CheckConstraint("mode IN ('PREPARE_ONLY','REVIEW_AND_SUBMIT')", name="status"),
+        CheckConstraint("attempt >= 1", name="attempt_positive"),
+        UniqueConstraint(
+            "candidate_id", "idempotency_key", name="uq_applications_candidate_id_idempotency_key"
+        ),
+        ForeignKeyConstraint(["job_id"], ["jobs.id"], name="fk_applications_job_id_jobs"),
+        Index("ix_applications_job_id", "job_id"),
+        Index("ix_applications_status", "status"),
+        Index("ix_applications_candidate_id", "candidate_id"),
+        Index("ix_applications_candidate_id_status", "candidate_id", "status"),
+        Index("ix_applications_candidate_id_created_at", "candidate_id", "created_at"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    job_id: Mapped[Any] = mapped_column(UUID(as_uuid=True), nullable=False)
+    status: Mapped[str] = mapped_column(Text, default="DISCOVERED", server_default="DISCOVERED")
+    mode: Mapped[str] = mapped_column(Text, default="PREPARE_ONLY", server_default="PREPARE_ONLY")
+    idempotency_key: Mapped[str] = mapped_column(Text, nullable=False)
+    attempt: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    submission_token: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=func.text("gen_random_uuid()::text")
+    )
+    status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmation_reference: Mapped[str | None] = mapped_column(Text)
+    confirmation_evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    blocked_reason: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    langgraph_thread_id: Mapped[str | None] = mapped_column(Text)
+
+
+class ApplicationPlan(_Stamped):
+    __tablename__ = "application_plans"
+    __table_args__ = (
+        UniqueConstraint("application_id", name="uq_application_plans_application_id"),
+        ForeignKeyConstraint(
+            ["application_id"],
+            ["applications.id"],
+            name="fk_application_plans_application_id_applications",
+            ondelete="CASCADE",
+        ),
+        Index("ix_application_plans_candidate_id", "candidate_id"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    application_id: Mapped[Any] = mapped_column(UUID(as_uuid=True), nullable=False)
+    steps: Mapped[list[Any]] = mapped_column(JSONB, default=list, server_default="[]")
+    complexity: Mapped[str] = mapped_column(Text, default="STANDARD", server_default="STANDARD")
+    requires_manual_assessment: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
+    ats_hint: Mapped[str | None] = mapped_column(Text)
+    estimated_fields: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    resume_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+
+
+class ApplicationAnswer(_Stamped):
+    __tablename__ = "application_answers"
+    __table_args__ = (
+        CheckConstraint(
+            "question_type IN ('TEXT','EMAIL','PHONE','TEXTAREA','SELECT','MULTISELECT',"
+            "'CHECKBOX','RADIO','DATE','URL','FILE','SALARY','EEO','CONSENT','UNKNOWN')",
+            name="origin",
+        ),
+        CheckConstraint(
+            "origin IN ('PROFILE','RESUME','ANSWER_BANK','INFERRED','MANUAL','DEFAULT','UNKNOWN')",
+            name="question_type",
+        ),
+        ForeignKeyConstraint(
+            ["application_id"],
+            ["applications.id"],
+            name="fk_application_answers_application_id_applications",
+            ondelete="CASCADE",
+        ),
+        Index("ix_application_answers_application_id", "application_id"),
+        Index("ix_application_answers_candidate_id", "candidate_id"),
+        Index("ix_application_answers_needs_user_input", "application_id", "needs_user_input"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    application_id: Mapped[Any] = mapped_column(UUID(as_uuid=True), nullable=False)
+    question_type: Mapped[str] = mapped_column(Text, nullable=False)
+    question_text: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_question: Mapped[str] = mapped_column(Text, nullable=False)
+    field_id: Mapped[str] = mapped_column(Text, nullable=False)
+    value: Mapped[str | None] = mapped_column(Text)
+    origin: Mapped[str] = mapped_column(Text, default="UNKNOWN", server_default="UNKNOWN")
+    confidence: Mapped[float | None] = mapped_column(Float)
+    needs_user_input: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    edited_by_user: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    prompt_version: Mapped[str | None] = mapped_column(Text)
+    resume_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+
+
+class ApplicationClaim(_Stamped):
+    __tablename__ = "application_claims"
+    __table_args__ = (
+        UniqueConstraint(
+            "application_id", "claim_text", name="uq_application_claims_application_id_claim_text"
+        ),
+        ForeignKeyConstraint(
+            ["application_id"],
+            ["applications.id"],
+            name="fk_application_claims_application_id_applications",
+            ondelete="CASCADE",
+        ),
+        Index("ix_application_claims_application_id", "application_id"),
+        Index("ix_application_claims_is_verified", "application_id", "is_verified"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    application_id: Mapped[Any] = mapped_column(UUID(as_uuid=True), nullable=False)
+    answer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    claim_text: Mapped[str] = mapped_column(Text, nullable=False)
+    claim_type: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")
+    is_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    verification_method: Mapped[str] = mapped_column(
+        Text, default="DETERMINISTIC", server_default="DETERMINISTIC"
+    )
+    verifier_note: Mapped[str | None] = mapped_column(Text)
+
+
+class ApplicationScreenshot(_Base):
+    __tablename__ = "application_screenshots"
+    __table_args__ = (
+        UniqueConstraint(
+            "application_id",
+            "label",
+            "step_index",
+            name="uq_application_screenshots_application_id_label",
+        ),
+        ForeignKeyConstraint(
+            ["application_id"],
+            ["applications.id"],
+            name="fk_application_screenshots_application_id_applications",
+            ondelete="CASCADE",
+        ),
+        Index("ix_application_screenshots_application_id", "application_id"),
+        Index("ix_application_screenshots_captured_at", "captured_at"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    application_id: Mapped[Any] = mapped_column(UUID(as_uuid=True), nullable=False)
+    label: Mapped[str] = mapped_column(Text, nullable=False)
+    step_index: Mapped[int | None] = mapped_column(Integer)
+    storage_object_id: Mapped[str] = mapped_column(Text, nullable=False)
+    content_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    is_redacted: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    page_url: Mapped[str | None] = mapped_column(Text)
+    captured_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class AnswerBank(_Stamped):
+    __tablename__ = "answer_bank"
+    __table_args__ = (
+        Index(
+            "ix_answer_bank_candidate_id_normalized_question", "candidate_id", "normalized_question"
+        ),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_question: Mapped[str] = mapped_column(Text, nullable=False)
+    question_text: Mapped[str] = mapped_column(Text, nullable=False)
+    answer_text: Mapped[str] = mapped_column(Text, nullable=False)
+    question_type: Mapped[str] = mapped_column(Text, default="TEXT", server_default="TEXT")
+    is_preferred: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    is_eeo: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    embedding: Mapped[list[float] | None] = mapped_column(_embedding())
+    times_used: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class BrowserSession(_Stamped):
+    __tablename__ = "browser_sessions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["application_id"],
+            ["applications.id"],
+            name="fk_browser_sessions_application_id_applications",
+            ondelete="CASCADE",
+        ),
+        Index("ix_browser_sessions_candidate_id_is_active", "candidate_id", "is_active"),
+        Index("ix_browser_sessions_application_id", "application_id"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    application_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    ats_name: Mapped[str | None] = mapped_column(Text)
+    target_host: Mapped[str] = mapped_column(Text, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    is_headless: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    current_url: Mapped[str | None] = mapped_column(Text)
+    current_step: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    checkpoint: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    interrupt_reason: Mapped[str | None] = mapped_column(Text)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Credential(_Stamped):
+    __tablename__ = "credentials"
+    __table_args__ = (
+        UniqueConstraint(
+            "candidate_id",
+            "ats_host",
+            "username",
+            name="uq_credentials_candidate_id_ats_host_username",
+        ),
+        Index("ix_credentials_candidate_id", "candidate_id"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    ats_host: Mapped[str] = mapped_column(Text, nullable=False)
+    username: Mapped[str] = mapped_column(Text, nullable=False)
+    secret_envelope: Mapped[str] = mapped_column(Text, nullable=False)
+    encryption_context: Mapped[str] = mapped_column(Text, nullable=False)
+    key_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkflowRun(_Stamped):
+    __tablename__ = "workflow_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('PENDING','RUNNING','PAUSED','SUCCEEDED','FAILED','CANCELLED')",
+            name="status",
+        ),
+        ForeignKeyConstraint(
+            ["application_id"],
+            ["applications.id"],
+            name="fk_workflow_runs_application_id_applications",
+            ondelete="CASCADE",
+        ),
+        Index("ix_workflow_runs_candidate_id", "candidate_id"),
+        Index("ix_workflow_runs_status", "status"),
+        Index("ix_workflow_runs_application_id", "application_id"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, default="PENDING", server_default="PENDING")
+    application_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    celery_task_id: Mapped[str | None] = mapped_column(Text)
+    is_paused: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    pause_reason: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkflowEvent(_Base):
+    __tablename__ = "workflow_events"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workflow_id"],
+            ["workflow_runs.id"],
+            name="fk_workflow_events_workflow_id_workflow_runs",
+            ondelete="CASCADE",
+        ),
+        Index("ix_workflow_events_workflow_id", "workflow_id"),
+        Index("ix_workflow_events_occurred_at", "occurred_at"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    workflow_id: Mapped[Any] = mapped_column(UUID(as_uuid=True), nullable=False)
+    step_index: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, default="RUNNING", server_default="RUNNING")
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    error: Mapped[str | None] = mapped_column(Text)
+    idempotency_key: Mapped[str | None] = mapped_column(Text)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class Notification(_Base):
+    __tablename__ = "notifications"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["application_id"],
+            ["applications.id"],
+            name="fk_notifications_application_id_applications",
+            ondelete="CASCADE",
+        ),
+        Index("ix_notifications_candidate_id_created_at", "candidate_id", "created_at"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    channel: Mapped[str] = mapped_column(Text, nullable=False)
+    recipient: Mapped[str | None] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    event_name: Mapped[str | None] = mapped_column(Text)
+    application_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class Setting(_Stamped):
+    __tablename__ = "settings"
+    __table_args__ = (UniqueConstraint("candidate_id", "key", name="uq_settings_candidate_id_key"),)
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    key: Mapped[str] = mapped_column(Text, nullable=False)
+    value: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+
+
+class PromptVersion(_Base):
+    __tablename__ = "prompt_versions"
+    __table_args__ = (
+        UniqueConstraint("name", "version", name="uq_prompt_versions_name_version"),
+        Index("ix_prompt_versions_name_is_active", "name", "is_active"),
+    )
+
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    content_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    input_schema: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    output_schema: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+
+class LLMCallLog(_Base):
+    __tablename__ = "llm_call_log"
+    __table_args__ = (
+        Index("ix_llm_call_log_candidate_id_called_at", "candidate_id", "called_at"),
+        Index("ix_llm_call_log_application_id", "application_id"),
+        Index("ix_llm_call_log_purpose", "purpose"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+    prompt_version: Mapped[str] = mapped_column(Text, nullable=False)
+    prompt_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    application_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cost_usd: Mapped[Decimal] = mapped_column(
+        Numeric(12, 6), default=Decimal("0"), server_default="0"
+    )
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    finish_reason: Mapped[str | None] = mapped_column(Text)
+    is_schema_valid: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    error: Mapped[str | None] = mapped_column(Text)
+    trace_id: Mapped[str | None] = mapped_column(Text)
+    called_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class IdempotencyKey(_Base):
+    __tablename__ = "idempotency_keys"
+    __table_args__ = (
+        UniqueConstraint("candidate_id", "key", name="uq_idempotency_keys_candidate_id_key"),
+        Index("ix_idempotency_keys_expires_at", "expires_at"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    key: Mapped[str] = mapped_column(Text, nullable=False)
+    operation: Mapped[str] = mapped_column(Text, nullable=False)
+    result_ref: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+__all__ = [
+    "AnswerBank",
+    "Application",
+    "ApplicationAnswer",
+    "ApplicationClaim",
+    "ApplicationPlan",
+    "ApplicationScreenshot",
+    "BrowserSession",
+    "CandidateProfile",
+    "CareerFact",
+    "Credential",
+    "FXRateRecord",
+    "IdempotencyKey",
+    "Job",
+    "JobMatch",
+    "JobSource",
+    "LLMCallLog",
+    "Notification",
+    "PromptVersion",
+    "Resume",
+    "ResumeVersion",
+    "SearchMatrixEntry",
+    "SearchRun",
+    "Setting",
+    "SourceComplianceOverride",
+    "SourceConfig",
+    "User",
+    "WorkflowEvent",
+    "WorkflowRun",
+]

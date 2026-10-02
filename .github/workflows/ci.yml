@@ -1,0 +1,197 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Cancel superseded runs on the same branch: no value in finishing an outdated
+# build, and the integration suite is not cheap.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # A test run must never reach a live provider or inherit a real master key.
+  APP_ENVIRONMENT: ci
+  APP_SECURITY__MASTER_KEY: ci-only-not-a-real-secret
+  APP_LLM__MODELS__EXTRACTION: openai/gpt-4o-mini
+  APP_LLM__MODELS__CLASSIFICATION: openai/gpt-4o-mini
+  APP_LLM__MODELS__EMBEDDINGS: openai/text-embedding-3-small
+  APP_LLM__MODELS__JOB_MATCHING: openai/gpt-4o
+  APP_LLM__MODELS__ANSWER_GENERATION: openai/gpt-4o
+  APP_LLM__MODELS__VALIDATION: openai/gpt-4o-mini
+  POSTGRES_USER: jobagent
+  POSTGRES_PASSWORD: jobagent
+  POSTGRES_DB: jobagent
+
+jobs:
+  backend:
+    name: backend (lint, types, tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.22"
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --all-groups --frozen
+
+      # The toolchain gate runs in CI exactly as it does on a clean shell.
+      - name: Verify toolchain
+        run: bash ../scripts/bootstrap.sh --check
+
+      - name: Lint
+        run: .venv/bin/ruff check . && .venv/bin/ruff format --check .
+
+      - name: Typecheck
+        run: .venv/bin/mypy
+
+      # A broken contract means the domain layer reached for a framework.
+      - name: Architecture contracts
+        run: .venv/bin/lint-imports
+
+      - name: Services
+        run: |
+          docker compose up -d
+          for i in $(seq 1 60); do
+            docker compose exec -T postgres pg_isready -U jobagent -d jobagent && break
+            sleep 1
+          done
+
+      - name: Migrations are idempotent
+        run: |
+          .venv/bin/alembic upgrade head
+          .venv/bin/alembic upgrade head
+          .venv/bin/alembic downgrade base
+          .venv/bin/alembic upgrade head
+
+      - name: Unit and integration tests
+        run: .venv/bin/pytest -c pyproject.toml -m "not llm and not eval" --cov --cov-report=xml
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: backend/htmlcov
+          if-no-files-found: ignore
+
+  frontend:
+    name: frontend (types, lint, tests, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Enable pnpm
+        run: npm install -g pnpm@12.8.1
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm exec tsc -b
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+  browser:
+    name: browser (playwright)
+    runs-on: ubuntu-latest
+    needs: [backend]
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Enable pnpm
+        run: npm install -g pnpm@12.8.1
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Start services
+        working-directory: .
+        run: docker compose up -d
+
+      - name: Apply migrations
+        working-directory: backend
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          uv python install 3.12
+          uv sync --all-groups
+          .venv/bin/alembic upgrade head
+
+      - name: Browser tests
+        run: pnpm test:e2e
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/playwright-report
+          if-no-files-found: ignore
+
+  # llm and eval suites hit a real provider and are slow, so they run on a
+  # schedule and on prompt/model changes rather than on every push.
+  nightly:
+    name: nightly (llm + eval)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: [backend]
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.22"
+
+      - run: uv python install 3.12
+      - run: uv sync --all-groups
+
+      - name: LLM and eval suites
+        env:
+          # Secrets are unavailable to pull requests from forks.
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          APP_LLM__API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: .venv/bin/pytest -c pyproject.toml -m "llm or eval" -v

@@ -1,0 +1,227 @@
+[project]
+name = "job-agent"
+version = "0.1.0"
+description = "AI job search and application agent (local-first, single candidate)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # web / api
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic-settings",
+    "orjson",
+    "httpx",
+    # persistence
+    "sqlalchemy[asyncio]>=2.0",
+    "asyncpg",
+    "alembic",
+    "pgvector",
+    "psycopg[binary,pool]",
+    # workflow orchestration
+    "langgraph",
+    "langgraph-checkpoint-postgres",
+    # queue
+    "celery[redis]",
+    "redis",
+    # llm gateway
+    "litellm",
+    # browser automation
+    "playwright",
+    # document parsing (PyMuPDF deliberately avoided - AGPL)
+    "pdfminer.six",
+    "pypdf",
+    "python-docx",
+    # html
+    "beautifulsoup4",
+    "selectolax",
+    # security
+    "keyring",
+    "cryptography",
+    # observability
+    "structlog",
+    "tenacity",
+    "prometheus-client",
+    "opentelemetry-api",
+    "opentelemetry-sdk",
+    "opentelemetry-instrumentation-fastapi",
+    "opentelemetry-exporter-otlp-proto-http",
+]
+
+[dependency-groups]
+dev = [
+    "ruff",
+    "mypy",
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov",
+    "hypothesis",
+    "testcontainers[postgres,redis]",
+    "respx",
+    "import-linter",
+    "types-orjson",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["app", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "N",        # pep8-naming
+    "UP",       # pyupgrade
+    "ASYNC",    # flake8-async
+    "B",        # bugbear
+    "C4",       # comprehensions
+    "DTZ",      # naive datetimes
+    "T20",      # no print
+    "SIM",      # simplify
+    "PTH",      # pathlib
+    "RUF",
+    "ANN",      # annotations
+    "ARG",      # unused args
+    "PLR",      # pylint refactor
+    "S",        # bandit
+    "TID",      # tidy imports
+]
+ignore = [
+    "ANN401",  # Any is legitimate at LLM/schema boundaries
+    "S101",    # assert - fine in tests and domain invariants
+    "PLR0913", # many args is explicit DI, clearer than a bag
+    "PLR2004", # magic values are often domain constants
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Long SQL/robots-pattern literals and test data are not worth wrapping.
+"tests/**" = ["S", "PLR", "ARG", "ANN", "N802", "N803", "T20"]
+"app/domain/common/text_norm.py" = ["E501"]
+"app/infrastructure/observability/logging_setup.py" = ["E501"]
+"app/infrastructure/db/migrations/**" = ["E501"]
+"app/interfaces/api/app.py" = ["E501"]
+"**/migrations/**" = ["E501"]
+"scripts/**" = ["T20"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = "app"
+packages = ["app"]
+warn_unreachable = true
+disallow_any_generics = true
+show_error_codes = true
+exclude = ["^app/infrastructure/db/migrations/"]
+
+[[tool.mypy.overrides]]
+module = [
+    "litellm.*",
+    "langgraph.*",
+    "langgraph_checkpoint_postgres.*",
+    "selectolax.*",
+    "pdfminer.*",
+    "keyring.*",
+]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["../tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = [
+    "-m", "not llm and not eval",
+    "--strict-markers",
+    "--strict-config",
+    "-p", "no:cacheprovider",
+]
+markers = [
+    "unit: fast, no I/O",
+    "integration: needs real Postgres/Redis containers",
+    "browser: needs Playwright chromium",
+    "llm: hits a real LLM provider (nightly only)",
+    "eval: scoring/regression eval suites",
+    "slow: long running",
+    "api: HTTP contract tests against the real app factory",
+]
+filterwarnings = [
+    "error",
+    "ignore::DeprecationWarning:litellm.*",
+    # The Docker SDK probes for a credential helper on every call and warns when
+    # it finds `docker-credential-desktop`. Third-party noise in the
+    # integration suite, not a defect in this codebase.
+    "ignore:docker-credential-:UserWarning",
+    "ignore:.*credential helper.*:UserWarning",
+]
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "@abstractmethod",
+]
+
+[tool.importlinter]
+root_package = "app"
+# The domain contract names third-party packages (fastapi, sqlalchemy, ...), so
+# external packages have to be resolvable for the check to mean anything.
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Domain layer is framework-free"
+type = "forbidden"
+source_modules = ["app.domain"]
+forbidden_modules = [
+    "fastapi",
+    "starlette",
+    "sqlalchemy",
+    "alembic",
+    "playwright",
+    "litellm",
+    "langgraph",
+    "celery",
+    "redis",
+    "asyncpg",
+    "psycopg",
+    "pydantic_settings",
+    "app.infrastructure",
+    "app.interfaces",
+    "app.application",
+]
+
+[[tool.importlinter.contracts]]
+name = "Layering: application depends on domain only"
+type = "forbidden"
+source_modules = ["app.application"]
+forbidden_modules = [
+    "app.infrastructure",
+    "app.interfaces",
+    "fastapi",
+    "sqlalchemy",
+    "playwright",
+    "litellm",
+    "celery",
+]
+
+[[tool.importlinter.contracts]]
+name = "Infrastructure never imports interfaces"
+type = "forbidden"
+source_modules = ["app.infrastructure"]
+forbidden_modules = ["app.interfaces"]
