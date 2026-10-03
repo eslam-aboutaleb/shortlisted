@@ -835,6 +835,12 @@ class JobRepository(Protocol):
         self, fingerprint: str, *, candidate_id: CandidateId
     ) -> JobRecord | None: ...
 
+    async def add(self, record: JobRecord) -> JobRecord:
+        """Insert a new job. A duplicate (candidate_id, fingerprint)
+        is rejected: that pair is the dedup key, so a second insert
+        is an error rather than a silent duplicate row."""
+        ...
+
     async def upsert(self, record: JobRecord) -> JobRecord:
         """Insert or update by fingerprint. Returns the stored record."""
         ...
@@ -844,6 +850,8 @@ class JobRepository(Protocol):
         *,
         candidate_id: CandidateId,
         status: JobStatus,
+        source: str | None = None,
+        posted_since: datetime | None = None,
         cursor: Cursor | None = None,
         limit: int = 50,
     ) -> Page[JobRecord]: ...
@@ -883,7 +891,17 @@ class ApplicationRepository(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class JobRecord:
-    """A normalised job at the persistence boundary."""
+    """A normalised job at the persistence boundary.
+
+    The classification fields (`remote_type`, `employment_type`,
+    `salary_period`) are stored as their string values, exactly
+    as the `jobs` table stores them; the mapper is the boundary
+    that converts between these strings and the domain enums.
+    `salary` carries the full salary value object so a round
+    trip loses nothing, while `salary_min`/`salary_max`/
+    `salary_currency`/`salary_period` are the queryable
+    projection of `salary.original` kept for SQL filtering.
+    """
 
     id: JobId
     candidate_id: CandidateId
@@ -894,18 +912,27 @@ class JobRecord:
     title: str
     company: str
     company_normalized: str
-    description_text: str
-    location: str | None
-    remote: bool | None
-    seniority: Seniority
-    salary_min: MoneyLike
-    salary_max: MoneyLike
-    salary_currency: str | None
-    salary_period: str
-    status: JobStatus
-    posted_at: datetime | None
     discovered_at: datetime
+    description_text: str = ""
+    location: tuple[str, ...] = ()
+    remote_type: str = "UNKNOWN"
+    employment_type: str = "UNKNOWN"
+    seniority: Seniority = Seniority.UNKNOWN
+    salary: SalaryInfo | None = None
+    salary_min: MoneyLike | None = None
+    salary_max: MoneyLike | None = None
+    salary_currency: str | None = None
+    salary_period: str = "UNKNOWN"
+    status: JobStatus = JobStatus.DISCOVERED
+    posted_at: datetime | None = None
     tags: tuple[str, ...] = ()
+    requirements: tuple[str, ...] = ()
+    preferred_requirements: tuple[str, ...] = ()
+    skills: tuple[str, ...] = ()
+    deadline: datetime | None = None
+    apply_url: str | None = None
+    easy_apply: bool | None = None
+    raw_source_data: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -959,6 +986,7 @@ class Registry(Protocol):
 
 
 if typing.TYPE_CHECKING:
+    from app.domain.job.salary import SalaryInfo
     from app.domain.resume.resume import Resume
 
 
