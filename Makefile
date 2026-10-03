@@ -4,7 +4,7 @@ SHELL := /usr/bin/env bash
 
 BACKEND := backend
 FRONTEND := frontend
-VENV := $(BACKEND)/.venv
+VENV := $(abspath $(BACKEND))/.venv
 UV ?= $(shell command -v uv 2>/dev/null || echo /opt/homebrew/bin/uv)
 COMPOSE := docker compose
 
