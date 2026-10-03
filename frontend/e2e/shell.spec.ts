@@ -103,22 +103,24 @@ test.describe("api surface", () => {
   test("health is reachable from the browser", async ({ request }) => {
     const response = await request.get(`${API_BASE}/api/health`);
     expect(response.status()).toBe(200);
-    const body = await response.json();
+    const body = (await response.json()) as { status: string };
     expect(body.status).toBe("ok");
   });
 
   test("readiness reports dependencies", async ({ request }) => {
     const response = await request.get(`${API_BASE}/api/health/ready`);
     expect([200, 503]).toContain(response.status());
-    const body = await response.json();
-    const names = (body.dependencies as Array<{ name: string }>).map((d) => d.name);
+    const body = (await response.json()) as {
+      dependencies: Array<{ name: string }>;
+    };
+    const names = body.dependencies.map((d) => d.name);
     expect(names).toEqual(expect.arrayContaining(["database", "redis", "llm_gateway"]));
   });
 
   test("a scaffold route returns 501 with a stable problem body", async ({ request }) => {
     const response = await request.get(`${API_BASE}/api/jobs`);
     expect(response.status()).toBe(501);
-    const body = await response.json();
+    const body = (await response.json()) as { code: string; type: string };
     expect(body.code).toBe("not_implemented");
     expect(body.type).toContain("not_implemented");
   });

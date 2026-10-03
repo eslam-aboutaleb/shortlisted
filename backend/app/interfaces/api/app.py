@@ -15,7 +15,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
-from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config.settings import Settings, get_settings
@@ -25,7 +25,9 @@ from app.infrastructure.events.bus import InProcessEventBus
 from app.infrastructure.observability.logging_setup import Redactor, configure_logging
 from app.interfaces.api.middleware.errors import register_exception_handlers
 from app.interfaces.api.middleware.trace import TraceIdMiddleware
-from app.interfaces.api.routers import health
+from app.interfaces.api.routers import health, profile, resumes
+from app.interfaces.api.routers import settings as settings_router
+from app.interfaces.api.routers.deps import get_principal
 from app.interfaces.api.sse import stream as sse
 
 logger = logging.getLogger(__name__)
@@ -116,6 +118,9 @@ def create_app(
 
     # --- routes -----------------------------------------------------------
     app.include_router(health.router, prefix=API_PREFIX)
+    app.include_router(profile.router, prefix=API_PREFIX)
+    app.include_router(resumes.router, prefix=API_PREFIX)
+    app.include_router(settings_router.router, prefix=API_PREFIX)
     app.include_router(sse.router, prefix=API_PREFIX)
     app.include_router(_build_scaffold_router(), prefix=API_PREFIX)
 
@@ -146,10 +151,10 @@ def _build_scaffold_router() -> APIRouter:
     """
     router = APIRouter(tags=["scaffold"])
     specs: tuple[tuple[str, tuple[str, ...], str], ...] = (
-        ("/profile", ("GET", "PUT"), "Candidate profile"),
-        ("/profile/facts", ("GET", "POST"), "Career facts"),
+        ("/profile", ("PUT",), "Candidate profile"),
+        ("/profile/facts", ("POST",), "Career facts"),
         ("/profile/facts/{fact_id}", ("DELETE", "PATCH"), "A career fact"),
-        ("/resumes", ("GET", "POST"), "Uploaded resumes"),
+        ("/resumes", ("GET",), "Uploaded resumes"),
         ("/resumes/{resume_id}/versions", ("GET", "POST"), "Tailored resume versions"),
         ("/resumes/{resume_id}/pdf", ("POST",), "Render a tailored resume to PDF"),
         ("/jobs", ("GET",), "Discovered and scored jobs"),
@@ -164,7 +169,6 @@ def _build_scaffold_router() -> APIRouter:
         ("/applications/{application_id}/screenshot", ("GET",), "Latest screenshot"),
         ("/answer-bank", ("GET", "POST"), "Reusable answers"),
         ("/answer-bank/{answer_id}", ("PATCH", "DELETE"), "One reusable answer"),
-        ("/settings", ("GET", "PUT"), "Search preferences and limits"),
         ("/dashboard/summary", ("GET",), "Funnel summary"),
         ("/sources", ("GET", "POST"), "Job sources"),
         ("/sources/{source_name}/compliance", ("GET", "POST"), "Compliance decision and override"),
@@ -217,22 +221,5 @@ def _make_shutdown(settings: Settings) -> Callable[[], Awaitable[None]]:
 def _wrap(lifespan: Callable[[FastAPI], Any], app: FastAPI) -> Any:
     return lifespan(app)
 
-
-async def get_principal(request: Request) -> Any:
-    """FastAPI dependency: the authenticated candidate."""
-    auth: AuthProvider = request.app.state.auth
-    from app.interfaces.api.middleware.errors import trace_id_of  # noqa: F401
-    from app.interfaces.api.routers.deps import normalize_headers
-
-    principal = await auth.authenticate(normalize_headers(request.headers))
-    if principal is None:
-        from app.domain.common.errors import NeedsUserActionError
-
-        raise NeedsUserActionError("authentication required")
-    request.state.candidate_id = principal.candidate_id
-    return principal
-
-
-Depends_principal = Depends(get_principal)
 
 __all__ = ["API_PREFIX", "create_app", "get_principal"]

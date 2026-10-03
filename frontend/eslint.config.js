@@ -15,6 +15,14 @@ export default tseslint.config(
     ],
   },
   js.configs.recommended,
+  {
+    // JavaScript config files (vite.config.js, playwright.config.js)
+    // run in Node and legitimately read process.env.
+    files: ["*.config.js"],
+    languageOptions: {
+      globals: { ...globals.node },
+    },
+  },
   // Type-checked rules need type information, so they apply only to files the
   // TypeScript project actually includes. Leaving them global makes ESLint fail on
   // its own JavaScript config.

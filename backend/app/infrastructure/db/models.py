@@ -123,6 +123,7 @@ class CandidateProfile(_Stamped):
     location_country: Mapped[str | None] = mapped_column(Text)
     headline: Mapped[str | None] = mapped_column(Text)
     summary: Mapped[str | None] = mapped_column(Text)
+    links: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     original_resume_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     embedding: Mapped[list[float] | None] = mapped_column(_embedding())
 
@@ -143,6 +144,16 @@ class Resume(_Base):
     storage_object_id: Mapped[str] = mapped_column(Text, nullable=False)
     content_hash: Mapped[str] = mapped_column(Text, nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Variant identity (§2.4.1): the label the candidate gave
+    # the derivation, how it relates to the upload, and the
+    # one-level parent chain. `kind` stores the `ResumeKind`
+    # name, so the column default reads as the enum member
+    # it denotes.
+    label: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    kind: Mapped[str] = mapped_column(Text, nullable=False, server_default="ORIGINAL")
+    parent_resume_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # Derived from `kind` when persisting, never written
+    # independently: the two must not be able to disagree.
     is_original: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     is_scanned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     page_count: Mapped[int | None] = mapped_column(Integer)
@@ -171,6 +182,10 @@ class ResumeVersion(_Base):
     parent_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
     tailored_text: Mapped[str] = mapped_column(Text, nullable=False)
+    # The operation list that produced this version (§2.4.8):
+    # recorded so the tailoring is reconstructable and
+    # auditable, never re-run.
+    operations: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     tailoring_rationale: Mapped[str | None] = mapped_column(Text)
     reordered_fact_ids: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     pdf_object_id: Mapped[str | None] = mapped_column(Text)
@@ -203,6 +218,15 @@ class CareerFact(_Base):
     is_current: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     months_duration: Mapped[int | None] = mapped_column(Integer)
     description: Mapped[str | None] = mapped_column(Text)
+    # Where the fact came from and how much we trust it. A fact with no
+    # evidence cannot be quoted in an application, so the span is stored
+    # beside the fact rather than reconstructed.
+    origin: Mapped[str] = mapped_column(Text, nullable=False, server_default="cv")
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, server_default="1.0")
+    allowed_for_application: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="true"
+    )
+    evidence: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     embedding: Mapped[list[float] | None] = mapped_column(_embedding())
 
 
@@ -695,6 +719,11 @@ class Setting(_Stamped):
     candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
     key: Mapped[str] = mapped_column(Text, nullable=False)
     value: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    # Optimistic-concurrency token for PATCH /api/settings: the
+    # UPDATE's WHERE clause carries it, so a stale write affects zero
+    # rows instead of overwriting a newer edit. The never-persisted
+    # baseline is version 0; the first save stores version 1.
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
 
 class PromptVersion(_Base):
