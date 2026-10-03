@@ -44,6 +44,9 @@ dependencies = [
     "opentelemetry-sdk",
     "opentelemetry-instrumentation-fastapi",
     "opentelemetry-exporter-otlp-proto-http",
+    "python-multipart>=0.0.32",
+    "pyyaml>=6.0.3",
+    "jinja2>=3.1.6",
 ]
 
 [dependency-groups]
@@ -58,6 +61,7 @@ dev = [
     "respx",
     "import-linter",
     "types-orjson",
+    "reportlab>=5.0.1",
 ]
 
 [build-system]

@@ -11,6 +11,7 @@ an ATS must not require editing the orchestrator.
 
 from __future__ import annotations
 
+import typing
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -952,6 +953,32 @@ class Registry(Protocol):
     def register_notification_provider(self, provider: NotificationProvider) -> None: ...
 
 
+# ---------------------------------------------------------------------------
+# Resume selection
+# ---------------------------------------------------------------------------
+
+
+if typing.TYPE_CHECKING:
+    from app.domain.resume.resume import Resume
+
+
+@runtime_checkable
+class ResumeSelectionStrategy(Protocol):
+    """Picks the best resume for a job description.
+
+    Selection is a domain decision: given the candidate's
+    resumes and the text of a job description, return the
+    resume that should be sent, or None when the candidate
+    has none. Implementations must be deterministic: the same
+    inputs must always yield the same resume, because
+    re-running an application must not send a different CV.
+    """
+
+    async def select(self, job_description: str, resumes: tuple[Resume, ...]) -> Resume | None:
+        """Return the best-matching resume, or None when `resumes` is empty."""
+        ...
+
+
 __all__ = [
     "ATSAdapter",
     "ApplicationField",
@@ -1001,6 +1028,7 @@ __all__ = [
     "RandomSource",
     "RawJob",
     "Registry",
+    "ResumeSelectionStrategy",
     "RetrievedChunk",
     "Retriever",
     "SecretCipher",
