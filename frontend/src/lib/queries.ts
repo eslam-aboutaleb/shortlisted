@@ -22,9 +22,7 @@ export const queryKeys = {
 
 const READINESS_STALE_MS = 5_000;
 
-export function useReadiness(
-  options?: Partial<UseQueryOptions<ReadinessResponse>>,
-) {
+export function useReadiness(options?: Partial<UseQueryOptions<ReadinessResponse>>) {
   return useQuery({
     queryKey: queryKeys.readiness,
     queryFn: () => api.readiness(),

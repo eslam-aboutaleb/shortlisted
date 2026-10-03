@@ -9,7 +9,15 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
-const ROUTES = ["/", "/jobs", "/applications", "/profile", "/resumes", "/answer-bank", "/settings"];
+const ROUTES = [
+  "/",
+  "/jobs",
+  "/applications",
+  "/profile",
+  "/resumes",
+  "/answer-bank",
+  "/settings",
+];
 
 test.describe("accessibility", () => {
   for (const path of ROUTES) {
@@ -54,13 +62,17 @@ test.describe("accessibility", () => {
     await page.goto("/");
     const unnamed = await page.evaluate(() => {
       const nodes = Array.from(
-        document.querySelectorAll<HTMLElement>("button, a[href], input, select, textarea"),
+        document.querySelectorAll<HTMLElement>(
+          "button, a[href], input, select, textarea",
+        ),
       );
       return nodes
         .filter((node) => {
           const label =
             node.getAttribute("aria-label") ??
-            (node.id ? document.querySelector(`label[for="${CSS.escape(node.id)}"]`)?.textContent : null) ??
+            (node.id
+              ? document.querySelector(`label[for="${CSS.escape(node.id)}"]`)?.textContent
+              : null) ??
             node.textContent ??
             "";
           return label.trim() === "";
