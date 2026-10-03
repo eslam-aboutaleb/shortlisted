@@ -151,7 +151,8 @@ function MobileNav() {
     >
       <ul className="flex overflow-x-auto">
         {NAV_ITEMS.map((item) => {
-          const active = item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
+          const active =
+            item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
           return (
             <li key={item.to} className="flex-1">
               <Link
@@ -185,7 +186,9 @@ export function PageHeader({
     <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        {description ? <p className="mt-1 text-sm text-secondary">{description}</p> : null}
+        {description ? (
+          <p className="mt-1 text-sm text-secondary">{description}</p>
+        ) : null}
       </div>
       {actions ? <div className="flex gap-2">{actions}</div> : null}
     </div>

@@ -68,7 +68,9 @@ describe("useEventStream", () => {
       useEventStream({ onEvent: (event) => received.push(event.name) }),
     );
     await waitFor(() => expect(FakeEventSource.instances.length).toBe(1));
-    act(() => FakeEventSource.latest().emit("application.submitted", { candidate_id: "c" }));
+    act(() =>
+      FakeEventSource.latest().emit("application.submitted", { candidate_id: "c" }),
+    );
     expect(received).toEqual(["application.submitted"]);
     expect(result.current.lastEvent?.name).toBe("application.submitted");
   });
@@ -135,7 +137,9 @@ describe("useEventStream", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
       });
-      await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(before));
+      await waitFor(() =>
+        expect(FakeEventSource.instances.length).toBeGreaterThan(before),
+      );
     }
 
     // Strictly increasing until the cap, then flat.
