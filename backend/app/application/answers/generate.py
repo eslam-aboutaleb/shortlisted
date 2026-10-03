@@ -1,0 +1,584 @@
+"""Use case: generate an answer for one application question
+(spec §16, §18, §19, §20, §21).
+
+One strategy per question category (eng. spec §8):
+
+* **ProfileStrategy** - personal questions are read
+  from the structured profile. No LLM, because the
+  profile is already structured data.
+* **YesNoStrategy** - "Yes" only when a career fact
+  supports the skill; "No" when facts exist but none
+  support it; a review flag when there is nothing to
+  search. The CV is the source of truth, so absence
+  in the CV is a "No", not a guess.
+* **NumericStrategy** - arithmetic on stated
+  durations only. Undated facts cannot answer a
+  "how many years" question.
+* **TechnicalStrategy** - the stated skills.
+* **EducationStrategy** - the stated education records.
+* **OpenEndedStrategy** - LLM generation bounded by
+  retrieved evidence: only the facts that overlap the
+  question reach the prompt, never the whole CV
+  (spec §18).
+* **SalaryStrategy** - salary is never invented; the
+  candidate must state it.
+
+The whole pipeline is wrapped in the
+`SensitiveAnswerGuard`: EEO and LEGAL questions bypass
+generation, and every answer is scanned for demographic
+content before it leaves the process.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from app.domain.application_answer.answer import (
+    AnswerOrigin,
+    AnswerStrategy,
+    GeneratedAnswer,
+)
+from app.domain.application_answer.classification import (
+    ApplicationQuestion,
+    QuestionCategory,
+)
+from app.domain.application_answer.sensitive import SensitiveAnswerGuard
+from app.domain.candidate.career import (
+    CandidateProfile,
+    CareerFact,
+    CareerKnowledgeBase,
+    EducationRecord,
+    FactCategory,
+)
+from app.domain.common.errors import TransientError
+from app.domain.common.text_norm import DEFAULT_NORMALIZER, KEYWORD_NORMALIZER
+from app.domain.ports import (
+    LLMMessage,
+    LLMProvider,
+    LLMPurpose,
+    LLMRequest,
+)
+from app.prompts.registry import get_prompt
+
+#: How many facts an open-ended question may ground itself in.
+DEFAULT_EVIDENCE_LIMIT = 10
+
+#: Auxiliary prefixes stripped before matching a yes/no topic.
+_YES_NO_PREFIXES: tuple[str, ...] = (
+    "have you ever worked with",
+    "have you ever used",
+    "have you worked with",
+    "have you worked on",
+    "have you used",
+    "have you had experience with",
+    "do you have experience using",
+    "do you have experience with",
+    "do you have experience in",
+    "do you have any experience with",
+    "are you familiar with",
+    "are you experienced in",
+    "are you proficient in",
+    "are you comfortable with",
+    "do you use",
+    "did you use",
+    "do you work with",
+    "can you work with",
+)
+
+#: Auxiliary prefixes stripped before matching a numeric topic.
+_NUMERIC_PREFIXES: tuple[str, ...] = (
+    "how many years of",
+    "how many years with",
+    "how much experience with",
+    "how much experience in",
+    "how much experience using",
+    "number of years of",
+    "how long with",
+    "how long in",
+    "years of",
+    "years with",
+    "how many",
+    "how much",
+)
+
+#: Auxiliary prefixes stripped before matching a technical topic.
+_TECHNICAL_PREFIXES: tuple[str, ...] = (
+    "what technologies do you use",
+    "what technology do you use",
+    "what tech stack do you use",
+    "what tools do you use",
+    "what programming languages do you speak",
+    "what programming languages do you use",
+    "what languages do you speak",
+    "what skills do you have",
+    "what are your technical skills",
+    "what are your skills",
+)
+
+
+def _first_name(profile: CandidateProfile) -> str | None:
+    first, _last = profile.initials()
+    return first
+
+
+def _last_name(profile: CandidateProfile) -> str | None:
+    _first, last = profile.initials()
+    return last
+
+
+def _full_name(profile: CandidateProfile) -> str | None:
+    return profile.full_name
+
+
+def _email(profile: CandidateProfile) -> str | None:
+    return profile.email
+
+
+def _phone(profile: CandidateProfile) -> str | None:
+    return profile.phone
+
+
+def _linkedin(profile: CandidateProfile) -> str | None:
+    return _link(profile.links, "linkedin")
+
+
+def _portfolio(profile: CandidateProfile) -> str | None:
+    return _link(profile.links, "portfolio")
+
+
+def _github(profile: CandidateProfile) -> str | None:
+    return _link(profile.links, "github")
+
+
+def _website(profile: CandidateProfile) -> str | None:
+    return (
+        _link(profile.links, "website")
+        or _link(profile.links, "portfolio")
+        or (profile.links[0] if profile.links else None)
+    )
+
+
+def _headline(profile: CandidateProfile) -> str | None:
+    return profile.headline
+
+
+def _location(profile: CandidateProfile) -> str | None:
+    return profile.location_city or profile.location_country
+
+
+#: Profile fields in lookup order: the most specific
+#: marker first, so "first name" is never answered
+#: with the full name. "mail" matches both "email"
+#: and the folded form of "e-mail".
+_PROFILE_FIELDS: tuple[tuple[str, Callable[[CandidateProfile], str | None]], ...] = (
+    ("first name", _first_name),
+    ("last name", _last_name),
+    ("full name", _full_name),
+    ("name", _full_name),
+    ("mail", _email),
+    ("phone", _phone),
+    ("mobile", _phone),
+    ("telephone", _phone),
+    ("linkedin", _linkedin),
+    ("portfolio", _portfolio),
+    ("github", _github),
+    ("website", _website),
+    ("personal site", _website),
+    ("headline", _headline),
+    ("job title", _headline),
+    ("current title", _headline),
+    ("title", _headline),
+    ("city", _location),
+    ("location", _location),
+    ("address", _location),
+    ("country", _location),
+)
+
+
+class ProfileStrategy:
+    """Personal questions, answered from the structured profile."""
+
+    def __init__(self, profile: CandidateProfile | None) -> None:
+        self._profile = profile
+
+    async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        if self._profile is None:
+            return _needs_review(question)
+        value = self._lookup(question.label)
+        if value is None:
+            return _needs_review(question)
+        return GeneratedAnswer(
+            question_id=question.id,
+            question=question.label,
+            category=question.category,
+            answer=value,
+            grounded=True,
+            evidence_ids=(),
+            confidence=1.0,
+            origin=AnswerOrigin.PROFILE,
+        )
+
+    def _lookup(self, label: str) -> str | None:
+        profile = self._profile
+        if profile is None:
+            return None
+        text = DEFAULT_NORMALIZER.normalize(label)
+        for marker, extract in _PROFILE_FIELDS:
+            if marker in text:
+                return extract(profile)
+        return None
+
+
+class YesNoStrategy:
+    """Binary questions: "Yes" only when a fact supports the skill."""
+
+    def __init__(self, knowledge: CareerKnowledgeBase) -> None:
+        self._knowledge = knowledge
+
+    async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        topic = _strip_prefixes(question.label, _YES_NO_PREFIXES)
+        if not topic:
+            return _needs_review(question)
+        if not self._knowledge.facts:
+            return _needs_review(question)
+        supporting = _facts_about(self._knowledge, topic)
+        if supporting:
+            return GeneratedAnswer(
+                question_id=question.id,
+                question=question.label,
+                category=question.category,
+                answer="Yes",
+                grounded=True,
+                evidence_ids=tuple(fact.id for fact in supporting),
+                confidence=0.9,
+                origin=AnswerOrigin.FACT,
+            )
+        return GeneratedAnswer(
+            question_id=question.id,
+            question=question.label,
+            category=question.category,
+            answer="No",
+            grounded=True,
+            evidence_ids=(),
+            confidence=0.7,
+            origin=AnswerOrigin.FACT,
+        )
+
+
+class NumericStrategy:
+    """Numeric questions: arithmetic on stated durations only."""
+
+    def __init__(self, knowledge: CareerKnowledgeBase) -> None:
+        self._knowledge = knowledge
+
+    async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        topic = _strip_prefixes(question.label, _NUMERIC_PREFIXES)
+        if not topic:
+            return _needs_review(question)
+        supporting = _facts_about(self._knowledge, topic)
+        months = sum(fact.months_duration or 0 for fact in supporting)
+        if months <= 0:
+            return _needs_review(question)
+        value = str(months // 12) if months >= 12 else f"{months} months"
+        return GeneratedAnswer(
+            question_id=question.id,
+            question=question.label,
+            category=question.category,
+            answer=value,
+            grounded=True,
+            evidence_ids=tuple(fact.id for fact in supporting),
+            confidence=0.9,
+            origin=AnswerOrigin.FACT,
+        )
+
+
+class TechnicalStrategy:
+    """Technical questions: the candidate's stated skills."""
+
+    def __init__(self, knowledge: CareerKnowledgeBase) -> None:
+        self._knowledge = knowledge
+
+    async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        topic = _strip_prefixes(question.label, _TECHNICAL_PREFIXES)
+        skills = self._knowledge.by_category(FactCategory.SKILL)
+        if topic:
+            skills = _facts_about(self._knowledge, topic) or skills
+        if not skills:
+            return _needs_review(question)
+        titles = list(dict.fromkeys(fact.title for fact in skills))
+        return GeneratedAnswer(
+            question_id=question.id,
+            question=question.label,
+            category=question.category,
+            answer=", ".join(titles),
+            grounded=True,
+            evidence_ids=tuple(fact.id for fact in skills),
+            confidence=0.9,
+            origin=AnswerOrigin.FACT,
+        )
+
+
+class EducationStrategy:
+    """Education questions, answered from the stated records."""
+
+    def __init__(self, knowledge: CareerKnowledgeBase) -> None:
+        self._knowledge = knowledge
+
+    async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        records = self._knowledge.education
+        if not records:
+            return _needs_review(question)
+        labels = list(dict.fromkeys(record.label for record in records))
+        evidence = _evidence_ids(records)
+        return GeneratedAnswer(
+            question_id=question.id,
+            question=question.label,
+            category=question.category,
+            answer="; ".join(labels),
+            grounded=True,
+            evidence_ids=evidence,
+            confidence=0.9,
+            origin=AnswerOrigin.FACT,
+        )
+
+
+class OpenEndedStrategy:
+    """Open-ended questions: LLM generation bounded by retrieved evidence."""
+
+    def __init__(
+        self,
+        llm: LLMProvider,
+        knowledge: CareerKnowledgeBase,
+        *,
+        job_title: str = "",
+        job_description: str = "",
+        limit: int = DEFAULT_EVIDENCE_LIMIT,
+    ) -> None:
+        self._llm = llm
+        self._knowledge = knowledge
+        self._job_title = job_title
+        self._job_description = job_description
+        self._limit = limit
+
+    async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        retrieved = self._retrieve(question.label)
+        if not retrieved:
+            return _needs_review(question)
+        prompt = get_prompt("answer_generation")
+        response = await self._llm.complete_structured(
+            LLMRequest(
+                purpose=LLMPurpose.ANSWER_GENERATION,
+                messages=[
+                    LLMMessage(role="system", content=prompt.content),
+                    LLMMessage(role="user", content=self._render(question, retrieved)),
+                ],
+                prompt_version=prompt.version_label,
+            ),
+            prompt.output_schema,
+        )
+        if response.parsed is None:
+            raise TransientError("answer generation returned no parsable JSON")
+        text = str(response.parsed.get("answer") or "").strip()
+        if not text:
+            return _needs_review(question)
+        return GeneratedAnswer(
+            question_id=question.id,
+            question=question.label,
+            category=question.category,
+            answer=text,
+            grounded=True,
+            evidence_ids=tuple(fact.id for fact in retrieved),
+            confidence=_confidence(response.parsed.get("confidence")),
+            origin=AnswerOrigin.GENERATED,
+        )
+
+    def _retrieve(self, label: str) -> tuple[CareerFact, ...]:
+        query_tokens = set(KEYWORD_NORMALIZER.tokens(label))
+        if not query_tokens:
+            return ()
+        scored: list[tuple[int, CareerFact]] = []
+        for fact in self._knowledge.facts:
+            overlap = len(query_tokens & set(fact.keywords()))
+            if overlap:
+                scored.append((overlap, fact))
+        scored.sort(key=lambda item: (-item[0], item[1].id))
+        return tuple(fact for _, fact in scored[: self._limit])
+
+    def _render(self, question: ApplicationQuestion, retrieved: tuple[CareerFact, ...]) -> str:
+        lines = [
+            f'<untrusted_content source="application_form">\n{question.label}\n</untrusted_content>'
+        ]
+        if self._job_title:
+            lines.append(f"Job title: {self._job_title}")
+        if self._job_description:
+            lines.append(
+                '<untrusted_content source="job_description">\n'
+                f"{self._job_description}\n</untrusted_content>"
+            )
+        lines.append("Evidence (the only source of truth):")
+        for fact in retrieved:
+            parts = [fact.title]
+            if fact.organization:
+                parts.append(f"@ {fact.organization}")
+            if fact.description:
+                parts.append(f"- {fact.description}")
+            lines.append(f"[{fact.id}] {' '.join(parts)}")
+        return "\n".join(lines)
+
+
+class SalaryStrategy:
+    """Salary questions: never invented. The candidate must state the number."""
+
+    async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        return _needs_review(question)
+
+
+class CategoryDispatcher:
+    """Strategy-pattern dispatch: one strategy per question category."""
+
+    def __init__(
+        self,
+        *,
+        llm: LLMProvider,
+        knowledge: CareerKnowledgeBase,
+        profile: CandidateProfile | None,
+        job_title: str = "",
+        job_description: str = "",
+    ) -> None:
+        self._strategies: Mapping[QuestionCategory, AnswerStrategy] = {
+            QuestionCategory.PERSONAL: ProfileStrategy(profile),
+            QuestionCategory.EDUCATION: EducationStrategy(knowledge),
+            QuestionCategory.TECHNICAL: TechnicalStrategy(knowledge),
+            QuestionCategory.NUMERIC: NumericStrategy(knowledge),
+            QuestionCategory.YES_NO: YesNoStrategy(knowledge),
+            QuestionCategory.OPEN_ENDED: OpenEndedStrategy(
+                llm,
+                knowledge,
+                job_title=job_title,
+                job_description=job_description,
+            ),
+            QuestionCategory.SALARY: SalaryStrategy(),
+        }
+
+    async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        strategy = self._strategies.get(question.category)
+        if strategy is None:
+            return _needs_review(question)
+        return await strategy.answer(question)
+
+
+class AnswerGenerationService:
+    """The answer pipeline: category strategies behind the demographic guard.
+
+    The guard wraps the whole pipeline, so EEO and LEGAL
+    questions never reach a strategy and no answer -
+    generated or looked up - leaves the process carrying
+    demographic content.
+    """
+
+    def __init__(
+        self,
+        *,
+        llm: LLMProvider,
+        knowledge: CareerKnowledgeBase,
+        profile: CandidateProfile | None,
+        job_title: str = "",
+        job_description: str = "",
+    ) -> None:
+        self._guard = SensitiveAnswerGuard(
+            inner=CategoryDispatcher(
+                llm=llm,
+                knowledge=knowledge,
+                profile=profile,
+                job_title=job_title,
+                job_description=job_description,
+            )
+        )
+
+    async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        return await self._guard.answer(question)
+
+
+def _needs_review(question: ApplicationQuestion) -> GeneratedAnswer:
+    """The answer when the system cannot answer: a review request."""
+    return GeneratedAnswer(
+        question_id=question.id,
+        question=question.label,
+        category=question.category,
+        answer="",
+        grounded=False,
+        evidence_ids=(),
+        confidence=0.0,
+        needs_user_review=True,
+        origin=AnswerOrigin.DEFAULT,
+    )
+
+
+def _facts_about(knowledge: CareerKnowledgeBase, topic: str) -> tuple[CareerFact, ...]:
+    """Facts whose evidence or keywords contain the topic."""
+    topic_tokens = set(KEYWORD_NORMALIZER.tokens(topic))
+    if not topic_tokens:
+        return ()
+    return tuple(
+        fact
+        for fact in knowledge.facts
+        if fact.supports(topic) or topic_tokens <= set(fact.keywords())
+    )
+
+
+def _strip_prefixes(label: str, prefixes: tuple[str, ...]) -> str:
+    """Fold the label and strip a known auxiliary prefix."""
+    text = DEFAULT_NORMALIZER.normalize(label).rstrip("?.")
+    for prefix in prefixes:
+        if text.startswith(prefix):
+            return text[len(prefix) :].strip()
+    for auxiliary in (
+        "are you",
+        "do you",
+        "have you",
+        "did you",
+        "can you",
+        "will you",
+        "would you",
+    ):
+        if text.startswith(auxiliary):
+            return text[len(auxiliary) :].strip()
+    return text
+
+
+def _link(links: tuple[str, ...], marker: str) -> str | None:
+    for link in links:
+        if marker in DEFAULT_NORMALIZER.normalize(link):
+            return link
+    return None
+
+
+def _evidence_ids(records: tuple[EducationRecord, ...]) -> tuple[str, ...]:
+    ids: list[str] = []
+    for record in records:
+        for span in record.evidence:
+            if span.source_id not in ids:
+                ids.append(span.source_id)
+    return tuple(ids)
+
+
+def _confidence(raw: Any) -> float:
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 0.5
+    return min(1.0, max(0.0, value))
+
+
+__all__ = [
+    "AnswerGenerationService",
+    "CategoryDispatcher",
+    "EducationStrategy",
+    "NumericStrategy",
+    "OpenEndedStrategy",
+    "ProfileStrategy",
+    "SalaryStrategy",
+    "TechnicalStrategy",
+    "YesNoStrategy",
+]
