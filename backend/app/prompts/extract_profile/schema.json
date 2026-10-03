@@ -1,0 +1,99 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["candidate", "facts", "education"],
+  "properties": {
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["full_name", "email"],
+      "properties": {
+        "full_name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "location_city": { "type": "string" },
+        "location_country": { "type": "string" },
+        "headline": { "type": "string" },
+        "summary": { "type": "string" },
+        "links": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["category", "title", "evidence"],
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "experience",
+              "project",
+              "skill",
+              "education",
+              "certification",
+              "language",
+              "achievement",
+              "industry",
+              "portfolio"
+            ]
+          },
+          "title": { "type": "string" },
+          "organization": { "type": "string" },
+          "description": { "type": "string" },
+          "started_on": { "type": "string" },
+          "ended_on": { "type": "string" },
+          "is_current": { "type": "boolean" },
+          "months_duration": { "type": "integer", "minimum": 0, "maximum": 600 },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["excerpt", "start", "end"],
+              "properties": {
+                "excerpt": { "type": "string", "minLength": 1 },
+                "start": { "type": "integer", "minimum": 0 },
+                "end": { "type": "integer", "minimum": 0 },
+                "section": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "education": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "degree": { "type": "string" },
+          "field_of_study": { "type": "string" },
+          "institution": { "type": "string" },
+          "started_on": { "type": "string" },
+          "ended_on": { "type": "string" },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["excerpt", "start", "end"],
+              "properties": {
+                "excerpt": { "type": "string", "minLength": 1 },
+                "start": { "type": "integer", "minimum": 0 },
+                "end": { "type": "integer", "minimum": 0 },
+                "section": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "warnings": { "type": "array", "items": { "type": "string" } }
+  }
+}
