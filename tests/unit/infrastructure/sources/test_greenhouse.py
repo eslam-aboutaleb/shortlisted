@@ -1,0 +1,217 @@
+"""The Greenhouse boards adapter, against a mocked API.
+
+No network: `httpx.MockTransport` serves the public
+boards API shapes, and the clock and sleeper are
+injected so rate limiting and 429 backoff are
+observable without waiting real time.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+
+from app.domain.common.errors import PermanentError, TransientError
+from app.domain.ports import JobQuery
+from app.infrastructure.sources.greenhouse import GreenhouseSource
+
+BOARD_TOKEN = "acme"
+
+_LISTING = {
+    "absolute_url": f"https://boards.greenhouse.io/{BOARD_TOKEN}/jobs",
+    "content": [
+        {
+            "id": 123456,
+            "title": "Senior Engineer",
+            "location": {"name": "Remote"},
+            "created_at": "2026-01-15T10:30:00Z",
+            "absolute_url": (
+                f"https://boards.greenhouse.io/{BOARD_TOKEN}/jobs/123456"
+            ),
+            "tags": ["python", "backend"],
+        },
+        {
+            "id": 789012,
+            "title": "Product Designer",
+            "location": {"name": "Berlin"},
+            "created_at": "2026-02-01T08:00:00Z",
+            "absolute_url": (
+                f"https://boards.greenhouse.io/{BOARD_TOKEN}/jobs/789012"
+            ),
+            "tags": [],
+        },
+    ],
+    "page": 1,
+    "total": 2,
+    "total_pages": 1,
+}
+
+_DETAILED = {
+    "id": 123456,
+    "title": "Senior Engineer",
+    "content": "<p>Build the platform. Requires Python and Kubernetes.</p>",
+    "location": {"name": "Remote"},
+    "created_at": "2026-01-15T10:30:00Z",
+    "tags": ["python", "backend"],
+}
+
+
+class _FakeClock:
+    """A clock that jumps forward, so pacing never delays."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        self.now += 100.0
+        return self.now
+
+
+class _Sleeper:
+    """Records delays instead of sleeping."""
+
+    def __init__(self) -> None:
+        self.delays: list[float] = []
+
+    async def __call__(self, seconds: float) -> None:
+        self.delays.append(seconds)
+
+
+def _source(
+    handler: httpx.MockTransport,
+    *,
+    board_token: str = BOARD_TOKEN,
+    sleeper: _Sleeper | None = None,
+) -> GreenhouseSource:
+    return GreenhouseSource(
+        board_token,
+        company="Acme",
+        client=httpx.AsyncClient(transport=handler),
+        rate_limit_per_host_rps=1000,
+        clock=_FakeClock(),
+        sleeper=sleeper or _Sleeper(),
+    )
+
+
+async def test_search_maps_the_board_listing() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_LISTING)
+
+    source = _source(httpx.MockTransport(handler))
+    jobs = await source.search(JobQuery(keywords=("engineer",)))
+    assert len(jobs) == 2
+    assert jobs[0].source == "greenhouse"
+    assert jobs[0].external_id == "123456"
+    assert jobs[0].title == "Senior Engineer"
+    assert jobs[0].location_raw == "Remote"
+    assert jobs[0].remote is True
+    assert jobs[0].company_raw == "Acme"
+    assert jobs[0].posted_at == datetime(
+        2026, 1, 15, 10, 30, tzinfo=UTC
+    )
+    assert jobs[0].tags == ("python", "backend")
+    assert jobs[0].raw["id"] == 123456
+
+
+async def test_search_requests_the_requested_page() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json=_LISTING)
+
+    source = _source(httpx.MockTransport(handler))
+    await source.search(JobQuery(keywords=("x",), page=2, limit=10))
+    assert "page=2" in seen[0]
+    assert "limit=10" in seen[0]
+
+
+async def test_get_job_fetches_the_full_posting() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_DETAILED)
+
+    source = _source(httpx.MockTransport(handler))
+    job = await source.get_job(
+        f"https://boards.greenhouse.io/{BOARD_TOKEN}/jobs/123456"
+    )
+    assert job.external_id == "123456"
+    assert job.title == "Senior Engineer"
+    assert "Requires Python and Kubernetes" in job.description_html
+    assert job.remote is True
+
+
+async def test_get_job_rejects_a_non_greenhouse_url() -> None:
+    source = _source(
+        httpx.MockTransport(lambda request: httpx.Response(200, json={}))
+    )
+    with pytest.raises(PermanentError):
+        await source.get_job("https://example.com/jobs/abc")
+
+
+async def test_a_server_error_is_transient() -> None:
+    source = _source(
+        httpx.MockTransport(lambda request: httpx.Response(503))
+    )
+    with pytest.raises(TransientError):
+        await source.search(JobQuery(keywords=("x",)))
+
+
+async def test_a_client_error_is_permanent() -> None:
+    source = _source(
+        httpx.MockTransport(lambda request: httpx.Response(404))
+    )
+    with pytest.raises(PermanentError):
+        await source.search(JobQuery(keywords=("x",)))
+
+
+async def test_a_malformed_payload_is_permanent() -> None:
+    source = _source(
+        httpx.MockTransport(
+            lambda request: httpx.Response(200, json={"content": "oops"})
+        )
+    )
+    with pytest.raises(PermanentError):
+        await source.search(JobQuery(keywords=("x",)))
+
+
+async def test_a_network_error_is_transient() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route")
+
+    source = _source(httpx.MockTransport(handler))
+    with pytest.raises(TransientError):
+        await source.search(JobQuery(keywords=("x",)))
+
+
+async def test_a_rate_limit_backs_off_and_retries() -> None:
+    sleeper = _Sleeper()
+    responses = [
+        httpx.Response(429, headers={"Retry-After": "2"}),
+        httpx.Response(200, json=_LISTING),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return responses.pop(0)
+
+    source = _source(httpx.MockTransport(handler), sleeper=sleeper)
+    jobs = await source.search(JobQuery(keywords=("x",)))
+    assert len(jobs) == 2
+    assert sleeper.delays == [2.0]
+
+
+async def test_supports_application_is_true() -> None:
+    source = _source(
+        httpx.MockTransport(lambda request: httpx.Response(200, json={}))
+    )
+    assert await source.supports_application() is True
+
+
+async def test_an_empty_board_token_is_unconfigured() -> None:
+    source = _source(
+        httpx.MockTransport(lambda request: httpx.Response(200, json={})),
+        board_token="",
+    )
+    assert await source.is_configured() is False
+    assert source.requires_credentials is False

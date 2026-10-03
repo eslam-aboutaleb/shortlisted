@@ -371,6 +371,19 @@ class SourcesSettings(_Group):
     remotive: SourceConfig = Field(default_factory=SourceConfig)
 
 
+class ComplianceSettings(_Group):
+    """Which sources may register, and how (spec §11).
+
+    Default-deny: a source name that is not listed here cannot
+    be registered at all. LinkedIn is listed, but its policy
+    (`infrastructure/sources/compliance.py`) restricts it to
+    user-pasted URLs, job alerts and manual handoff — never
+    search, scraping or browser automation.
+    """
+
+    allowed_sources: tuple[str, ...] = ("greenhouse", "generic", "linkedin")
+
+
 class Settings(BaseSettings):
     """Root settings object."""
 
@@ -404,6 +417,7 @@ class Settings(BaseSettings):
     applications: ApplicationSettings = Field(default_factory=ApplicationSettings)
     test: TestSettings = Field(default_factory=TestSettings)
     sources: SourcesSettings = Field(default_factory=SourcesSettings)
+    compliance: ComplianceSettings = Field(default_factory=ComplianceSettings)
 
     @property
     def is_test(self) -> bool:
