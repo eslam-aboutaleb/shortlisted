@@ -9,16 +9,80 @@ one, because a second connection would make a partial commit invisible.
 from __future__ import annotations
 
 from types import TracebackType
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.domain.common.errors import PermanentError
 from app.domain.ports import UnitOfWork
 
+if TYPE_CHECKING:
+    from app.infrastructure.db.repositories.in_memory.candidate_profile import (
+        InMemoryCandidateProfileRepository,
+    )
+    from app.infrastructure.db.repositories.in_memory.career_fact import (
+        InMemoryCareerFactRepository,
+    )
+    from app.infrastructure.db.repositories.in_memory.resume import (
+        InMemoryResumeRepository,
+    )
+    from app.infrastructure.db.repositories.in_memory.settings import (
+        InMemorySettingsRepository,
+    )
+    from app.infrastructure.db.repositories.sql.candidate_profile import (
+        SqlCandidateProfileRepository,
+    )
+    from app.infrastructure.db.repositories.sql.career_fact import (
+        SqlCareerFactRepository,
+    )
+    from app.infrastructure.db.repositories.sql.resume import (
+        SqlResumeRepository,
+    )
+    from app.infrastructure.db.repositories.sql.settings import (
+        SqlSettingsRepository,
+    )
+
 
 class _RepositoryBag:
-    """Repositories, created once per UoW and sharing its session."""
+    """SQL repositories, created once per UoW and sharing its session.
+
+    The attributes are the union of the SQL and in-memory
+    implementations: `InMemoryUnitOfWork` swaps the bag for the
+    in-memory one, and every method a use case calls exists on
+    both with the same signature.
+    """
+
+    candidate_profiles: SqlCandidateProfileRepository | InMemoryCandidateProfileRepository
+    resumes: SqlResumeRepository | InMemoryResumeRepository
+    career_facts: SqlCareerFactRepository | InMemoryCareerFactRepository
+    settings: SqlSettingsRepository | InMemorySettingsRepository
+
+    def __init__(self, session: Any) -> None:
+        from app.infrastructure.db.repositories.sql.candidate_profile import (
+            SqlCandidateProfileRepository,
+        )
+        from app.infrastructure.db.repositories.sql.career_fact import (
+            SqlCareerFactRepository,
+        )
+        from app.infrastructure.db.repositories.sql.resume import (
+            SqlResumeRepository,
+        )
+        from app.infrastructure.db.repositories.sql.settings import (
+            SqlSettingsRepository,
+        )
+
+        self.session = session
+        self.candidate_profiles = SqlCandidateProfileRepository(session)
+        self.resumes = SqlResumeRepository(session)
+        self.career_facts = SqlCareerFactRepository(session)
+        self.settings = SqlSettingsRepository(session)
+
+    async def flush(self) -> None:
+        await self.session.flush()
+
+
+class _InMemoryRepositoryBag(_RepositoryBag):
+    """In-memory repositories, for `InMemoryUnitOfWork`."""
 
     def __init__(self, session: Any) -> None:
         from app.infrastructure.db.repositories.in_memory.candidate_profile import (
@@ -39,9 +103,6 @@ class _RepositoryBag:
         self.resumes = InMemoryResumeRepository(session)
         self.career_facts = InMemoryCareerFactRepository(session)
         self.settings = InMemorySettingsRepository(session)
-
-    async def flush(self) -> None:
-        await self.session.flush()
 
 
 class SqlAlchemyUnitOfWork(UnitOfWork):
@@ -73,6 +134,14 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.repositories: _RepositoryBag | None = None
         self._committed = False
 
+    def _build_repositories(self, session: AsyncSession) -> _RepositoryBag:
+        """The repository bag for a new transaction.
+
+        A subclass swaps the bag to change the repository
+        implementation without touching the transaction logic.
+        """
+        return _RepositoryBag(session)
+
     async def __aenter__(self) -> Self:
         if self._session is not None:
             raise PermanentError(
@@ -92,7 +161,7 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
                 )
             )
         self._session = self._session_factory()
-        self.repositories = _RepositoryBag(self._session)
+        self.repositories = self._build_repositories(self._session)
         self._committed = False
         return self
 
@@ -154,13 +223,15 @@ class InMemoryUnitOfWork(SqlAlchemyUnitOfWork):
         self._session_factory = None
         self._schema = None
         self.repositories = None
-        self._bag: Any = None
+
+    def _build_repositories(self, session: Any) -> _RepositoryBag:
+        return _InMemoryRepositoryBag(session)
 
     async def __aenter__(self) -> Self:
         from app.infrastructure.db.repositories.in_memory._base import MemorySession
 
         self._session = MemorySession()  # type: ignore[assignment]
-        self.repositories = _RepositoryBag(self._session)
+        self.repositories = self._build_repositories(self._session)
         self._committed = False
         return self
 
