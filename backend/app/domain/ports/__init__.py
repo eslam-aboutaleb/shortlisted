@@ -33,6 +33,7 @@ from app.domain.common.ids import (
 from app.domain.common.money import Money, MoneyLike
 from app.domain.common.pagination import Cursor, Page
 from app.domain.common.text_norm import JobStatus, Seniority
+from app.domain.job_search.preferences import RemoteScope
 
 # ---------------------------------------------------------------------------
 # LLM
@@ -247,16 +248,9 @@ class JobQuery:
     page: int = 1
     limit: int = 50
     since: datetime | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class SourceResult:
-    """One page of results from a source."""
-
-    jobs: list[RawJob]
-    has_more: bool
-    next_page: int | None = None
-    total_estimate: int | None = None
+    roles: tuple[str, ...] = ()
+    locations: tuple[str, ...] = ()
+    remote_scope: RemoteScope = RemoteScope.GLOBAL
 
 
 @runtime_checkable
@@ -277,8 +271,17 @@ class JobSource(Protocol):
         """False when required keys are absent; the source is then skipped."""
         ...
 
-    async def fetch(self, query: JobQuery) -> SourceResult:
-        """Fetch one page. Raises `BlockedError` on a compliance refusal."""
+    async def search(self, query: JobQuery) -> list[RawJob]:
+        """Every posting matching the query. Raises `BlockedError` on a
+        compliance refusal."""
+        ...
+
+    async def get_job(self, job_url: str) -> RawJob:
+        """One posting by its canonical URL, description included."""
+        ...
+
+    async def supports_application(self) -> bool:
+        """True when applications through this source are supported."""
         ...
 
     async def close(self) -> None: ...
