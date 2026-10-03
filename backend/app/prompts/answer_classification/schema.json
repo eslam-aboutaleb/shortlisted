@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["category", "confidence"],
+  "properties": {
+    "category": {
+      "type": "string",
+      "enum": [
+        "personal",
+        "education",
+        "technical",
+        "numeric",
+        "yes_no",
+        "open_ended",
+        "salary",
+        "work_authorization",
+        "sponsorship",
+        "relocation",
+        "remote",
+        "eeo",
+        "legal",
+        "unknown"
+      ]
+    },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+  }
+}
