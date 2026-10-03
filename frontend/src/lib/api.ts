@@ -76,6 +76,17 @@ function headers(extra?: Record<string, string>): Record<string, string> {
   return { ...base, ...extra };
 }
 
+/**
+ * Headers for a JSON request, including the API token
+ * when one has been set via `setApiToken`. Feature
+ * clients that build their own requests (for example an
+ * `XMLHttpRequest` upload) must use these, or every
+ * call fails on a token-protected backend.
+ */
+export function jsonHeaders(extra?: Record<string, string>): Record<string, string> {
+  return headers(extra);
+}
+
 async function toProblem(response: Response): Promise<ApiProblem> {
   let body: ProblemBody;
   try {
@@ -100,9 +111,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers: headers(init?.headers as Record<string, string> | undefined),
     });
   } catch (cause) {
-    throw new NetworkError(
-      cause instanceof Error ? cause.message : undefined,
-    );
+    throw new NetworkError(cause instanceof Error ? cause.message : undefined);
   }
   if (!response.ok) throw await toProblem(response);
   if (response.status === 204) return undefined as T;
