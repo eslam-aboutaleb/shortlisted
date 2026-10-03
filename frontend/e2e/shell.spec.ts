@@ -42,10 +42,9 @@ test.describe("shell", () => {
       await expect(
         page.getByRole("heading", { level: 1, name: route.heading }),
       ).toBeVisible();
-      await expect(nav.getByRole("link", { name: route.heading }).first()).toHaveAttribute(
-        "aria-current",
-        "page",
-      );
+      await expect(
+        nav.getByRole("link", { name: route.heading }).first(),
+      ).toHaveAttribute("aria-current", "page");
     }
   });
 
@@ -92,7 +91,9 @@ test.describe("routes", () => {
     test(`${route.path} loads with a real empty state`, async ({ page }) => {
       const response = await page.goto(route.path);
       expect(response?.status()).toBeLessThan(400);
-      await expect(page.getByRole("heading", { level: 1, name: route.heading })).toBeVisible();
+      await expect(
+        page.getByRole("heading", { level: 1, name: route.heading }),
+      ).toBeVisible();
       // A blank screen is the failure mode this asserts against.
       await expect(page.getByText(route.empty)).toBeVisible();
     });

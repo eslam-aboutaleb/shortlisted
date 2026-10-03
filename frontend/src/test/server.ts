@@ -5,7 +5,13 @@ import { setupServer } from "msw/node";
 
 export const problem = (status: number, code: string, detail: string) =>
   HttpResponse.json(
-    { type: `https://job-agent.local/problems/${code}`, title: "Error", status, code, detail },
+    {
+      type: `https://job-agent.local/problems/${code}`,
+      title: "Error",
+      status,
+      code,
+      detail,
+    },
     { status },
   );
 
@@ -25,7 +31,11 @@ export const handlers = [
       dependencies: [
         { name: "database", healthy: true, latency_ms: 1.2 },
         { name: "redis", healthy: true, latency_ms: 0.4 },
-        { name: "llm_gateway", healthy: false, detail: "no API key configured (optional)" },
+        {
+          name: "llm_gateway",
+          healthy: false,
+          detail: "no API key configured (optional)",
+        },
       ],
       checked_at: new Date().toISOString(),
     }),
@@ -33,7 +43,11 @@ export const handlers = [
   ...["/api/jobs", "/api/applications", "/api/answer-bank", "/api/dashboard/summary"].map(
     (path) =>
       http.get(path, () =>
-        problem(501, "not_implemented", `GET ${path} is declared but not yet implemented.`),
+        problem(
+          501,
+          "not_implemented",
+          `GET ${path} is declared but not yet implemented.`,
+        ),
       ),
   ),
 ];

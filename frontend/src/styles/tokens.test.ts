@@ -100,7 +100,9 @@ describe("design tokens", () => {
 
     const safe = token("text-muted-safe");
     for (const background of ["#ffffff", "#f7f7f8", "#f0f0f1"]) {
-      expect(ratio(safe, background), `${safe} on ${background}`).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(safe, background), `${safe} on ${background}`).toBeGreaterThanOrEqual(
+        4.5,
+      );
     }
     // And the guard that keeps the spec value honest about its own limit.
     expect(ratio("#8e8e8e", "#f7f7f8")).toBeLessThan(4.5);
@@ -137,7 +139,9 @@ describe("design tokens", () => {
 
   it("honours prefers-reduced-motion by removing motion, not shortening it", () => {
     expect(tokens).toContain("@media (prefers-reduced-motion: reduce)");
-    const reduced = tokens.slice(tokens.indexOf("@media (prefers-reduced-motion: reduce)"));
+    const reduced = tokens.slice(
+      tokens.indexOf("@media (prefers-reduced-motion: reduce)"),
+    );
     expect(reduced).toMatch(/--duration-fast:\s*0ms/);
     expect(reduced).toMatch(/--duration-normal:\s*0ms/);
   });

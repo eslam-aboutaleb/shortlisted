@@ -89,7 +89,9 @@ describe("app shell", () => {
     renderAt("/");
     await user.click((await screen.findAllByRole("link", { name: "Settings" }))[0]!);
     await waitFor(() =>
-      expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument(),
+      expect(
+        screen.getByRole("heading", { level: 1, name: "Settings" }),
+      ).toBeInTheDocument(),
     );
   });
 
