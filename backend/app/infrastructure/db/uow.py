@@ -23,6 +23,9 @@ if TYPE_CHECKING:
     from app.infrastructure.db.repositories.in_memory.career_fact import (
         InMemoryCareerFactRepository,
     )
+    from app.infrastructure.db.repositories.in_memory.job import (
+        InMemoryJobRepository,
+    )
     from app.infrastructure.db.repositories.in_memory.resume import (
         InMemoryResumeRepository,
     )
@@ -35,6 +38,7 @@ if TYPE_CHECKING:
     from app.infrastructure.db.repositories.sql.career_fact import (
         SqlCareerFactRepository,
     )
+    from app.infrastructure.db.repositories.sql.job import SqlJobRepository
     from app.infrastructure.db.repositories.sql.resume import (
         SqlResumeRepository,
     )
@@ -56,6 +60,7 @@ class _RepositoryBag:
     resumes: SqlResumeRepository | InMemoryResumeRepository
     career_facts: SqlCareerFactRepository | InMemoryCareerFactRepository
     settings: SqlSettingsRepository | InMemorySettingsRepository
+    jobs: SqlJobRepository | InMemoryJobRepository
 
     def __init__(self, session: Any) -> None:
         from app.infrastructure.db.repositories.sql.candidate_profile import (
@@ -64,6 +69,7 @@ class _RepositoryBag:
         from app.infrastructure.db.repositories.sql.career_fact import (
             SqlCareerFactRepository,
         )
+        from app.infrastructure.db.repositories.sql.job import SqlJobRepository
         from app.infrastructure.db.repositories.sql.resume import (
             SqlResumeRepository,
         )
@@ -76,6 +82,7 @@ class _RepositoryBag:
         self.resumes = SqlResumeRepository(session)
         self.career_facts = SqlCareerFactRepository(session)
         self.settings = SqlSettingsRepository(session)
+        self.jobs = SqlJobRepository(session)
 
     async def flush(self) -> None:
         await self.session.flush()
@@ -91,6 +98,9 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         from app.infrastructure.db.repositories.in_memory.career_fact import (
             InMemoryCareerFactRepository,
         )
+        from app.infrastructure.db.repositories.in_memory.job import (
+            InMemoryJobRepository,
+        )
         from app.infrastructure.db.repositories.in_memory.resume import (
             InMemoryResumeRepository,
         )
@@ -103,6 +113,7 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         self.resumes = InMemoryResumeRepository(session)
         self.career_facts = InMemoryCareerFactRepository(session)
         self.settings = InMemorySettingsRepository(session)
+        self.jobs = InMemoryJobRepository(session)
 
 
 class SqlAlchemyUnitOfWork(UnitOfWork):

@@ -1,0 +1,147 @@
+"""SQL `Job` repository (spec §12, §13).
+
+`(candidate_id, fingerprint)` is the dedup key: the unique
+constraint is the authority, and a second insert of the pair
+is a `PermanentError`, never a silent duplicate row.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import and_, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.domain.common.errors import PermanentError
+from app.domain.common.ids import CandidateId, JobId
+from app.domain.common.pagination import Cursor, Page, clamp_page_size
+from app.domain.common.text_norm import JobStatus
+from app.domain.ports import JobRecord
+from app.infrastructure.db.mappers.job import (
+    apply_record_to_model,
+    model_to_record,
+    record_to_model,
+)
+from app.infrastructure.db.models import Job as JobModel
+
+
+class SqlJobRepository:
+    """Postgres-backed `Job` store."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get(self, job_id: JobId, *, candidate_id: CandidateId) -> JobRecord | None:
+        row = (
+            await self._session.execute(
+                select(JobModel).where(
+                    JobModel.id == uuid.UUID(str(job_id)),
+                    JobModel.candidate_id == str(candidate_id),
+                )
+            )
+        ).scalar_one_or_none()
+        return model_to_record(row) if row is not None else None
+
+    async def get_by_fingerprint(
+        self, fingerprint: str, *, candidate_id: CandidateId
+    ) -> JobRecord | None:
+        row = (
+            await self._session.execute(
+                select(JobModel).where(
+                    JobModel.fingerprint == fingerprint,
+                    JobModel.candidate_id == str(candidate_id),
+                )
+            )
+        ).scalar_one_or_none()
+        return model_to_record(row) if row is not None else None
+
+    async def add(self, record: JobRecord) -> JobRecord:
+        """Insert a new job.
+
+        The flush is here, not at commit, so a duplicate
+        `(candidate_id, fingerprint)` surfaces at the
+        repository boundary as a `PermanentError` instead
+        of poisoning the commit.
+        """
+        try:
+            self._session.add(record_to_model(record))
+            await self._session.flush()
+        except IntegrityError as exc:
+            raise PermanentError(
+                "a job with this fingerprint already exists for the candidate",
+                details={
+                    "candidate_id": str(record.candidate_id),
+                    "fingerprint": record.fingerprint,
+                },
+            ) from exc
+        return record
+
+    async def upsert(self, record: JobRecord) -> JobRecord:
+        """Insert or update by fingerprint. Returns the stored record."""
+        row = (
+            await self._session.execute(
+                select(JobModel).where(
+                    JobModel.fingerprint == record.fingerprint,
+                    JobModel.candidate_id == str(record.candidate_id),
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            self._session.add(record_to_model(record))
+        else:
+            apply_record_to_model(row, record)
+        return record
+
+    async def list_by_status(
+        self,
+        *,
+        candidate_id: CandidateId,
+        status: JobStatus,
+        source: str | None = None,
+        posted_since: datetime | None = None,
+        cursor: Cursor | None = None,
+        limit: int = 50,
+    ) -> Page[JobRecord]:
+        """Jobs of one candidate in a status, newest discovery first.
+
+        The cursor is the `(discovered_at, id)` position of the
+        last row of the previous page, so a job discovered between
+        two pages cannot shift the window.
+        """
+        size = clamp_page_size(limit)
+        stmt = select(JobModel).where(
+            JobModel.candidate_id == str(candidate_id),
+            JobModel.status == status.value,
+        )
+        if source is not None:
+            stmt = stmt.where(JobModel.source == source)
+        if posted_since is not None:
+            stmt = stmt.where(JobModel.posted_at >= posted_since)
+        if cursor is not None:
+            stmt = stmt.where(
+                or_(
+                    JobModel.discovered_at > cursor.created_at,
+                    and_(
+                        JobModel.discovered_at == cursor.created_at,
+                        JobModel.id > uuid.UUID(cursor.entity_id),
+                    ),
+                )
+            )
+        stmt = stmt.order_by(JobModel.discovered_at, JobModel.id).limit(size + 1)
+        rows = (await self._session.execute(stmt)).scalars().all()
+        has_more = len(rows) > size
+        page_rows = rows[:size]
+        next_cursor: str | None = None
+        if has_more and page_rows:
+            last = page_rows[-1]
+            next_cursor = Cursor(created_at=last.discovered_at, entity_id=str(last.id)).encode()
+        return Page(
+            items=[model_to_record(row) for row in page_rows],
+            next_cursor=next_cursor,
+            has_more=has_more,
+        )
+
+
+__all__ = ["SqlJobRepository"]
