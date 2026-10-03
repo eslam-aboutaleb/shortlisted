@@ -12,9 +12,11 @@ import {
   createRoute,
   createRouter,
   Outlet,
+  redirect,
 } from "@tanstack/react-router";
 
 import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { OnboardingPage } from "@/features/onboarding/OnboardingPage";
 import { api, ApiProblem, type ReadinessResponse } from "@/lib/api";
 import { useReadiness } from "@/lib/queries";
 
@@ -24,7 +26,11 @@ import { useReadiness } from "@/lib/queries";
 
 export function LoadingState({ label = "Loading" }: { label?: string }) {
   return (
-    <div role="status" aria-live="polite" className="rounded-lg border border-border-subtle p-6">
+    <div
+      role="status"
+      aria-live="polite"
+      className="rounded-lg border border-border-subtle p-6"
+    >
       <span className="text-sm text-secondary">{label}&hellip;</span>
     </div>
   );
@@ -114,14 +120,14 @@ function PlaceholderPage({
   useQuery,
 }: PageProps) {
   const { data, isPending, error } = useQuery();
-  const ready = data?.dependencies.some((d) => !d.healthy) ?? false;
+  const anyUnhealthy = data?.dependencies.some((d) => !d.healthy) ?? false;
 
   return (
     <>
       <PageHeader title={title} description={description} />
       {isPending ? <LoadingState label={`Loading ${title.toLowerCase()}`} /> : null}
       {error ? <ErrorState error={error} /> : null}
-      {!isPending && !error && ready ? (
+      {!isPending && !error && anyUnhealthy ? (
         <div
           role="status"
           className="mb-4 rounded-lg border border-status-action bg-status-action-surface p-4 text-sm"
@@ -141,8 +147,6 @@ function PlaceholderPage({
   );
 }
 
-const useReadinessResult = useReadiness;
-
 function DashboardPage() {
   return (
     <PlaceholderPage
@@ -150,7 +154,7 @@ function DashboardPage() {
       description="Discovery funnel, applications in flight, and anything waiting on you."
       emptyTitle="No runs yet"
       emptyDescription="Start a discovery run and the funnel, your shortlist, and every paused application will appear here."
-      useQuery={useReadinessResult}
+      useQuery={useReadiness}
     />
   );
 }
@@ -162,7 +166,7 @@ function JobsPage() {
       description="Discovered jobs, their fit analysis, and your shortlist."
       emptyTitle="No jobs discovered"
       emptyDescription="Configure your search matrix on the Settings page, then run discovery. Salary-unknown postings are kept and labelled, never hidden."
-      useQuery={useReadinessResult}
+      useQuery={useReadiness}
     />
   );
 }
@@ -174,7 +178,7 @@ function ApplicationsPage() {
       description="Every application, its status, and the answers awaiting your review."
       emptyTitle="No applications"
       emptyDescription="Applications are prepared to READY_FOR_REVIEW first. Nothing is ever submitted without you clicking Submit."
-      useQuery={useReadinessResult}
+      useQuery={useReadiness}
     />
   );
 }
@@ -186,7 +190,7 @@ function ProfilePage() {
       description="The extracted profile and the career facts behind it."
       emptyTitle="No profile yet"
       emptyDescription="Upload your CV to extract a profile. Every extracted fact keeps a link to the passage it came from."
-      useQuery={useReadinessResult}
+      useQuery={useReadiness}
     />
   );
 }
@@ -198,7 +202,7 @@ function ResumesPage() {
       description="Your original CV and the tailored versions generated per application."
       emptyTitle="No resumes"
       emptyDescription="Your original upload is immutable. Tailored versions reorder and emphasise existing facts; they never introduce new claims."
-      useQuery={useReadinessResult}
+      useQuery={useReadiness}
     />
   );
 }
@@ -210,7 +214,7 @@ function AnswerBankPage() {
       description="Reusable answers to the questions ATS forms keep asking."
       emptyTitle="No saved answers"
       emptyDescription="Answers you confirm once can be reused. EEO answers default to “prefer not to answer” and are never inferred."
-      useQuery={useReadinessResult}
+      useQuery={useReadiness}
     />
   );
 }
@@ -222,7 +226,7 @@ function SettingsPage() {
       description="Search preferences, salary floors, exclusions, and per-source compliance decisions."
       emptyTitle="Nothing configured"
       emptyDescription="Set your role families, locations, excluded companies, and EGP/USD salary floors. The default mode is PREPARE_ONLY."
-      useQuery={useReadinessResult}
+      useQuery={useReadiness}
     />
   );
 }
@@ -245,6 +249,20 @@ const shellRoute = createRoute({
   component: AppShell,
 });
 
+/** `/onboarding` with no step redirects to the first step. */
+const onboardingIndexRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "onboarding",
+  beforeLoad: () => {
+    // TanStack Router signals a redirect by throwing a
+    // Response object, which the router catches; it is
+    // not an Error, so the lint rule does not apply.
+    // eslint-disable-next-line @typescript-eslint/only-throw-error
+    throw redirect({ to: "/onboarding/1" });
+  },
+  component: () => null,
+});
+
 function child(path: string, component: () => React.JSX.Element) {
   return createRoute({
     getParentRoute: () => shellRoute,
@@ -262,12 +280,14 @@ const indexRoute = createRoute({
 export const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
     indexRoute,
+    onboardingIndexRoute,
     child("jobs", JobsPage),
     child("applications", ApplicationsPage),
     child("profile", ProfilePage),
     child("resumes", ResumesPage),
     child("answer-bank", AnswerBankPage),
     child("settings", SettingsPage),
+    child("onboarding/$step", OnboardingPage),
   ]),
 ]);
 
@@ -280,6 +300,7 @@ export const APP_ROUTE_PATHS = [
   "/resumes",
   "/answer-bank",
   "/settings",
+  "/onboarding",
 ] as const;
 
 export type AppRoutePath = (typeof APP_ROUTE_PATHS)[number];
@@ -289,7 +310,9 @@ export function createAppRouter() {
     routeTree,
     defaultPreload: "intent",
     defaultPendingComponent: () => <LoadingState />,
-    defaultErrorComponent: ({ error }: { error: unknown }) => <ErrorState error={error} />,
+    defaultErrorComponent: ({ error }: { error: unknown }) => (
+      <ErrorState error={error} />
+    ),
   });
 }
 
