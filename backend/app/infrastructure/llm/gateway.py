@@ -14,6 +14,7 @@ model. Two consequences that matter:
 
 from __future__ import annotations
 
+import contextlib
 import time
 from decimal import Decimal
 from typing import Any
@@ -60,6 +61,22 @@ class LiteLLMGateway:
         self._settings = settings
         self._redactor = redactor
         self._recorder = recorder
+        #: Built on first use, not here: constructing a database engine at
+        #: import-adjacent time would open a connection pool for a gateway that
+        #: may never be asked for anything.
+        self._audit: _AuditSink | None = None
+
+    async def aclose(self) -> None:
+        """Release the audit engine this gateway opened.
+
+        Called from the application shutdown hook. Idempotent, and safe on a
+        gateway that never recorded anything - a shutdown path runs on every
+        exit, including the ones where nothing was ever asked of this object.
+        """
+        sink = self._audit
+        self._audit = None
+        if sink is not None:
+            await sink.aclose()
 
     # -- public interface --------------------------------------------------
 
@@ -70,12 +87,36 @@ class LiteLLMGateway:
         started = time.perf_counter()
         try:
             raw = await self._invoke(model, messages, request)
-        except (TransientError, PermanentError):
+        except (TransientError, PermanentError) as exc:
+            # The attempt is audited before it is re-raised. A failed call is the
+            # one a cost report most needs: an unanswered prompt still costs
+            # tokens, and a failure nobody measured is a failure the report
+            # cannot explain. The row carries the taxonomy code, never the
+            # message, which can quote a provider response.
+            latency = time.perf_counter() - started
             metrics.LLM_CALLS.labels(purpose=request.purpose, outcome="error").inc()
+            await self._record(
+                request,
+                model=model,
+                usage=LLMUsage(),
+                latency=latency,
+                schema_valid=False,
+                error=exc,
+            )
             raise
         except Exception as exc:
+            latency = time.perf_counter() - started
             metrics.LLM_CALLS.labels(purpose=request.purpose, outcome="error").inc()
-            raise _classify(exc, request) from exc
+            classified = _classify(exc, request)
+            await self._record(
+                request,
+                model=model,
+                usage=LLMUsage(),
+                latency=latency,
+                schema_valid=False,
+                error=classified,
+            )
+            raise classified from exc
 
         latency = time.perf_counter() - started
         usage = _usage_from(raw, model)
@@ -205,20 +246,80 @@ class LiteLLMGateway:
         usage: LLMUsage,
         latency: float,
         schema_valid: bool,
-        error: str | None,
+        error: BaseException | str | None,
     ) -> None:
-        if self._recorder is None:
+        recorder = self._recorder
+        if recorder is None:
+            recorder = await self._default_recorder()
+        if recorder is None:
             return
-        await self._recorder.record(
-            purpose=request.purpose,
-            model=model,
-            prompt_version=request.prompt_version,
-            usage=usage,
-            latency_ms=int(latency * 1000),
-            schema_valid=schema_valid,
-            error=error,
-            metadata=request.metadata,
-        )
+        # The audit write is telemetry: a cost row nobody can read is a minor
+        # loss, refusing to answer a candidate because the metrics table is
+        # unreachable is not one. `SqlLLMCallRecorder.record` already swallows
+        # its own failures, and this guards the case where building the sink
+        # failed.
+        with contextlib.suppress(Exception):
+            await recorder.record(
+                purpose=request.purpose,
+                model=model,
+                prompt_version=request.prompt_version,
+                usage=usage,
+                latency_ms=int(latency * 1000),
+                schema_valid=schema_valid,
+                error=error,
+                metadata=request.metadata,
+            )
+
+    async def _default_recorder(self) -> Any | None:
+        """The gateway's own `llm_call_log` sink, opened on first use.
+
+        Every production construction site - `create_app` and the worker runtime
+        - passes no recorder, so without this the `recorder` hook the gateway has
+        carried since Plan 07 was dead code and `llm_call_log` was always empty.
+        Attaching it here rather than at each call site means the table is
+        written by default and an injected recorder still wins.
+
+        Returns `None` when no database is configured, which is a legitimate
+        state for a unit test: an un-audited call is a gap in reporting, not a
+        reason to refuse the call.
+        """
+        if self._audit is not None:
+            return self._audit
+        url = getattr(getattr(self._settings, "database", None), "url", "")
+        if not url:
+            return None
+        from app.infrastructure.observability.llm_call_log import SqlLLMCallRecorder
+
+        self._audit = _AuditSink(self._settings, SqlLLMCallRecorder)
+        return self._audit
+
+
+class _AuditSink:
+    """One engine for the gateway's life, writing one audit row per call.
+
+    A sink rather than a bare recorder because the recorder is session-scoped and
+    the gateway is a long-lived singleton: opening a pool per LLM call would be
+    a cost the candidate pays in latency, and the sink keeps exactly one.
+    """
+
+    def __init__(self, settings: Settings, recorder_factory: Any) -> None:
+        from app.infrastructure.db.engine import build_engine
+
+        self._recorder_factory = recorder_factory
+        self._engine = build_engine(settings)
+
+    async def record(self, **kwargs: Any) -> Any:
+        from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+
+        async with SqlAlchemyUnitOfWork(engine=self._engine) as uow:
+            repositories = uow.repositories
+            assert repositories is not None  # published by `__aenter__`
+            recorded = await self._recorder_factory(repositories.session).record(**kwargs)
+            await uow.commit()
+        return recorded
+
+    async def aclose(self) -> None:
+        await self._engine.dispose()
 
 
 async def check_llm_gateway(settings: Settings) -> bool:
