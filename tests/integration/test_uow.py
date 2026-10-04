@@ -43,9 +43,7 @@ def migrated_db(settings: Settings) -> Iterator[str]:
         text=True,
         env={**os.environ, "APP_ENVIRONMENT": "test"},
     )
-    assert result.returncode == 0, (
-        f"alembic upgrade failed:\n{result.stderr[-2000:]}"
-    )
+    assert result.returncode == 0, f"alembic upgrade failed:\n{result.stderr[-2000:]}"
     yield settings.database.url
 
 

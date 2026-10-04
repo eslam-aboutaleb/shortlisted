@@ -11,7 +11,9 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from hypothesis import given, settings as hyp_settings, strategies as st
+from hypothesis import given
+from hypothesis import settings as hyp_settings
+from hypothesis import strategies as st
 
 from app.domain.job.fingerprint import (
     JobFingerprint,
@@ -30,10 +32,7 @@ FIXED_NOW = datetime(2024, 6, 1, 12, 0, tzinfo=UTC)
 #: stripped from the clean URL but not from the one with
 #: parameters appended, so both are excluded by construction.
 _URL_PATH_ALPHABET = (
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    "abcdefghijklmnopqrstuvwxyz"
-    "0123456789"
-    "-._~!$&'()*+,;=:@/%"
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@/%"
 )
 
 
@@ -52,31 +51,25 @@ def test_utm_variants_collapse() -> None:
 
 
 def test_query_params_are_sorted_and_kept() -> None:
-    assert canonicalize_url(
-        "https://example.com/jobs?b=2&a=1"
-    ) == "https://example.com/jobs?a=1&b=2"
-    assert canonicalize_url(
-        "https://example.com/jobs?a=1&b=2"
-    ) == "https://example.com/jobs?a=1&b=2"
+    assert (
+        canonicalize_url("https://example.com/jobs?b=2&a=1") == "https://example.com/jobs?a=1&b=2"
+    )
+    assert (
+        canonicalize_url("https://example.com/jobs?a=1&b=2") == "https://example.com/jobs?a=1&b=2"
+    )
 
 
 def test_fragment_and_trailing_slash_are_dropped() -> None:
-    assert canonicalize_url("https://example.com/jobs/1/#section") == (
-        "https://example.com/jobs/1"
-    )
+    assert canonicalize_url("https://example.com/jobs/1/#section") == ("https://example.com/jobs/1")
     assert canonicalize_url("https://example.com/") == "https://example.com"
 
 
 def test_host_and_scheme_are_lowercased() -> None:
-    assert canonicalize_url("HTTPS://Example.COM/Jobs/1") == (
-        "https://example.com/Jobs/1"
-    )
+    assert canonicalize_url("HTTPS://Example.COM/Jobs/1") == ("https://example.com/Jobs/1")
 
 
 def test_scheme_less_url_is_treated_as_https() -> None:
-    assert canonicalize_url("example.com/jobs/1") == (
-        "https://example.com/jobs/1"
-    )
+    assert canonicalize_url("example.com/jobs/1") == ("https://example.com/jobs/1")
 
 
 def test_unicode_whitespace_is_not_stripped_from_the_path() -> None:
@@ -89,13 +82,9 @@ def test_unicode_whitespace_is_not_stripped_from_the_path() -> None:
     fingerprint differently. Only ASCII whitespace is padding.
     """
     clean = canonicalize_url("https://example.com/jobs/\x85")
-    noisy = canonicalize_url(
-        "https://example.com/jobs/\x85?utm_source=x&fbclid=y"
-    )
+    noisy = canonicalize_url("https://example.com/jobs/\x85?utm_source=x&fbclid=y")
     assert clean == noisy == "https://example.com/jobs/\x85"
-    assert canonicalize_url("  https://example.com/jobs/1 \n") == (
-        "https://example.com/jobs/1"
-    )
+    assert canonicalize_url("  https://example.com/jobs/1 \n") == ("https://example.com/jobs/1")
 
 
 def test_port_is_kept() -> None:
@@ -280,9 +269,9 @@ def test_candidates_without_url_or_id() -> None:
 @hyp_settings(max_examples=200, deadline=None)
 def test_fingerprint_is_deterministic(company: str, title: str, path: str) -> None:
     url = f"https://example.com/{path}"
-    assert JobFingerprint.primary(
+    assert JobFingerprint.primary(company=company, title=title, url=url) == JobFingerprint.primary(
         company=company, title=title, url=url
-    ) == JobFingerprint.primary(company=company, title=title, url=url)
+    )
 
 
 @given(
@@ -304,15 +293,12 @@ def test_utm_noise_never_changes_the_fingerprint(
     company: str, title: str, path: str, day: int
 ) -> None:
     """Tracking parameters are not identity, so they cannot matter."""
-    clean = JobFingerprint.primary(
-        company=company, title=title, url=f"https://example.com/{path}"
-    )
+    clean = JobFingerprint.primary(company=company, title=title, url=f"https://example.com/{path}")
     noisy = JobFingerprint.primary(
         company=company,
         title=title,
         url=(
-            f"https://example.com/{path}"
-            f"?utm_source=x&utm_medium=y&fbclid=z&gclid=w&ref=q&source=r"
+            f"https://example.com/{path}?utm_source=x&utm_medium=y&fbclid=z&gclid=w&ref=q&source=r"
         ),
     )
     assert clean == noisy
@@ -338,9 +324,7 @@ def test_distinct_corpus_never_collides() -> None:
         ("Acme", "Senior ML Engineer", "https://acme.com/jobs/ml-1"),
         ("Acme Inc", "Senior AI Engineer", "https://acme.com/jobs/ai-1"),
     ]
-    fingerprints = {
-        JobFingerprint.primary(company=c, title=t, url=u) for c, t, u in postings
-    }
+    fingerprints = {JobFingerprint.primary(company=c, title=t, url=u) for c, t, u in postings}
     # "Acme" and "Acme Inc" normalize to the same company key, so
     # the last posting is the same job as the first: 6 postings,
     # 5 fingerprints.

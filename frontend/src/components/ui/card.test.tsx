@@ -22,9 +22,7 @@ describe("Card", () => {
       <Card>
         <CardHeader>
           <CardTitle>Job agent</CardTitle>
-          <CardDescription>
-            Searching for roles
-          </CardDescription>
+          <CardDescription>Searching for roles</CardDescription>
         </CardHeader>
         <CardContent>
           <p>Three applications sent.</p>
@@ -34,18 +32,10 @@ describe("Card", () => {
         </CardFooter>
       </Card>,
     );
-    expect(
-      screen.getByText("Job agent"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Searching for roles"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Three applications sent."),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Updated today"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Job agent")).toBeInTheDocument();
+    expect(screen.getByText("Searching for roles")).toBeInTheDocument();
+    expect(screen.getByText("Three applications sent.")).toBeInTheDocument();
+    expect(screen.getByText("Updated today")).toBeInTheDocument();
   });
 
   it("renders every section as token classes", () => {
@@ -63,29 +53,13 @@ describe("Card", () => {
         </CardFooter>
       </Card>,
     );
-    for (const id of [
-      "card",
-      "header",
-      "content",
-      "footer",
-    ]) {
+    for (const id of ["card", "header", "content", "footer"]) {
       const element = screen.getByTestId(id);
-      expect(
-        renderedClassViolations(element.className),
-        id,
-      ).toEqual([]);
+      expect(renderedClassViolations(element.className), id).toEqual([]);
     }
     // The title and description carry the text
     // tokens, so they are checked too.
-    expect(
-      renderedClassViolations(
-        screen.getByText("Job agent").className,
-      ),
-    ).toEqual([]);
-    expect(
-      renderedClassViolations(
-        screen.getByText("Searching").className,
-      ),
-    ).toEqual([]);
+    expect(renderedClassViolations(screen.getByText("Job agent").className)).toEqual([]);
+    expect(renderedClassViolations(screen.getByText("Searching").className)).toEqual([]);
   });
 });

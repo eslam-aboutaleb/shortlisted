@@ -24,7 +24,6 @@ from app.domain.candidate.career import (
     EvidenceKind,
     EvidenceSpan,
     FactCategory,
-    FactOrigin,
 )
 from app.domain.common.ids import CandidateId, FactId, ResumeId
 from app.domain.ports import RetrievedChunk
@@ -87,9 +86,7 @@ def _facts() -> list[CareerFact]:
 
 class TestStructuredArm:
     async def test_category_filter_matches_exactly(self) -> None:
-        retriever = HybridRetriever(
-            _facts(), FakeEmbeddingProvider()
-        )
+        retriever = HybridRetriever(_facts(), FakeEmbeddingProvider())
         results = await retriever.search(
             "anything",
             candidate_id=CANDIDATE_ID,
@@ -107,14 +104,10 @@ class TestStructuredArm:
             candidate_id=CANDIDATE_ID,
             filters={"category": "skill"},
         )
-        assert embeddings.calls == [], (
-            "a structured query must not invoke vector search"
-        )
+        assert embeddings.calls == [], "a structured query must not invoke vector search"
 
     async def test_organization_filter(self) -> None:
-        retriever = HybridRetriever(
-            _facts(), FakeEmbeddingProvider()
-        )
+        retriever = HybridRetriever(_facts(), FakeEmbeddingProvider())
         results = await retriever.search(
             "x",
             candidate_id=CANDIDATE_ID,
@@ -131,17 +124,13 @@ class TestStructuredArm:
             title="Python",
             evidence=(_span("Python"),),
         )
-        retriever = HybridRetriever(
-            [*_facts(), other], FakeEmbeddingProvider()
-        )
+        retriever = HybridRetriever([*_facts(), other], FakeEmbeddingProvider())
         results = await retriever.search(
             "x",
             candidate_id=CANDIDATE_ID,
             filters={"category": "skill"},
         )
-        assert all(
-            c.source_id != "f9" for c in results
-        )
+        assert all(c.source_id != "f9" for c in results)
 
 
 class _ZeroEmbeddings:
@@ -165,23 +154,15 @@ class _ZeroEmbeddings:
 
 class TestKeywordArm:
     async def test_keyword_match_ranks_relevant_first(self) -> None:
-        retriever = HybridRetriever(
-            _facts(), FakeEmbeddingProvider()
-        )
-        results = await retriever.search(
-            "Python FastAPI", candidate_id=CANDIDATE_ID
-        )
+        retriever = HybridRetriever(_facts(), FakeEmbeddingProvider())
+        results = await retriever.search("Python FastAPI", candidate_id=CANDIDATE_ID)
         titles = [c.content for c in results]
         assert "Python" in titles[:2]
         assert "FastAPI" in titles[:2]
 
     async def test_no_match_returns_empty(self) -> None:
-        retriever = HybridRetriever(
-            _facts(), _ZeroEmbeddings()
-        )
-        results = await retriever.search(
-            "zzzzz qqqq", candidate_id=CANDIDATE_ID
-        )
+        retriever = HybridRetriever(_facts(), _ZeroEmbeddings())
+        results = await retriever.search("zzzzz qqqq", candidate_id=CANDIDATE_ID)
         assert results == []
 
 
@@ -189,9 +170,7 @@ class TestVectorArm:
     async def test_vector_search_uses_embeddings(self) -> None:
         embeddings = FakeEmbeddingProvider()
         retriever = HybridRetriever(_facts(), embeddings)
-        await retriever.search(
-            "Python", candidate_id=CANDIDATE_ID
-        )
+        await retriever.search("Python", candidate_id=CANDIDATE_ID)
         # The query was embedded exactly once.
         assert "Python" in embeddings.calls
 
@@ -205,9 +184,7 @@ class TestFusion:
             _fact("f2", "Python framework"),
         ]
         retriever = HybridRetriever(facts, FakeEmbeddingProvider())
-        results = await retriever.search(
-            "Python", candidate_id=CANDIDATE_ID
-        )
+        results = await retriever.search("Python", candidate_id=CANDIDATE_ID)
         assert len(results) == 2
         # Both match; the one with more overlap ranks first.
         assert results[0].score >= results[1].score
@@ -230,12 +207,8 @@ class TestFusion:
 
 class TestResultShape:
     async def test_results_are_retrieved_chunks(self) -> None:
-        retriever = HybridRetriever(
-            _facts(), FakeEmbeddingProvider()
-        )
-        results = await retriever.search(
-            "Python", candidate_id=CANDIDATE_ID
-        )
+        retriever = HybridRetriever(_facts(), FakeEmbeddingProvider())
+        results = await retriever.search("Python", candidate_id=CANDIDATE_ID)
         for chunk in results:
             assert isinstance(chunk, RetrievedChunk)
             assert chunk.source_type == "career_fact"
@@ -243,22 +216,14 @@ class TestResultShape:
             assert chunk.score > 0
 
     async def test_limit_is_respected(self) -> None:
-        retriever = HybridRetriever(
-            _facts(), FakeEmbeddingProvider()
-        )
-        results = await retriever.search(
-            "Python", candidate_id=CANDIDATE_ID, limit=2
-        )
+        retriever = HybridRetriever(_facts(), FakeEmbeddingProvider())
+        results = await retriever.search("Python", candidate_id=CANDIDATE_ID, limit=2)
         assert len(results) <= 2
 
     async def test_every_result_is_source_labelled(self) -> None:
         """Every returned chunk maps back to a fact id."""
-        retriever = HybridRetriever(
-            _facts(), FakeEmbeddingProvider()
-        )
-        results = await retriever.search(
-            "Python", candidate_id=CANDIDATE_ID
-        )
+        retriever = HybridRetriever(_facts(), FakeEmbeddingProvider())
+        results = await retriever.search("Python", candidate_id=CANDIDATE_ID)
         known = {"f1", "f2", "f3", "f4"}
         assert {c.source_id for c in results} <= known
 

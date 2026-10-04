@@ -23,9 +23,7 @@ describe("cn", () => {
     // literals, so the merge is actually exercised.
     const isHidden: boolean | undefined = false;
     const note: string | undefined = undefined;
-    expect(
-      cn("base", isHidden && "hidden", note && "nope", "extra"),
-    ).toBe("base extra");
+    expect(cn("base", isHidden && "hidden", note && "nope", "extra")).toBe("base extra");
   });
 
   it("dedupes conflicting utilities, last one wins", () => {

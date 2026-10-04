@@ -2,8 +2,9 @@
 
 The base class asserts the Protocol shape, not adapter behaviour: an
 adapter that cannot satisfy this contract cannot be registered. The
-stub suite below proves the contract is satisfiable today; Plan 13
-extends the file with per-adapter suites against the real platforms.
+stub suite proves the contract is satisfiable with a trivial
+implementation, and the five platform suites prove it against the real
+adapters — generic, Greenhouse, Lever, Ashby and Workday.
 
 The shape is the spec §24 vocabulary: `can_handle` decides whether
 the adapter claims a URL, `detect_application` whether the page is a
@@ -11,20 +12,30 @@ form, `extract_form` maps the DOM to typed fields, and
 `fill_field`/`navigate_next`/`detect_submission` execute a
 prevalidated plan one step at a time. `detect_auth_requirement` and
 `detect_captcha` feed the interrupt flow and stay on the port.
+
+Filling goes through a `_FakePage`: the adapters resolve controls with
+Playwright's locator vocabulary (`get_by_label`, `get_by_role`, ...),
+so the double answers that vocabulary and records what was filled. The
+page's `content()` serves real markup, so extraction and detection run
+against the same HTML a real vendor page would provide.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from app.domain.common.ids import ApplicationId
 from app.domain.ports import (
-    ATSAdapter,
     ApplicationField,
     ApplicationForm,
+    ATSAdapter,
     FieldKind,
     InterruptReason,
 )
+from app.infrastructure.ats.ashby import AshbyAdapter
+from app.infrastructure.ats.generic import GenericATSAdapter
+from app.infrastructure.ats.greenhouse import GreenhouseAdapter
+from app.infrastructure.ats.lever import LeverAdapter
+from app.infrastructure.ats.workday import WorkdayAdapter
 
 #: The spec §24 method vocabulary. A port that loses one of these
 #: cannot drive an application flow.
@@ -38,6 +49,107 @@ SPEC_24_METHODS: tuple[str, ...] = (
     "detect_auth_requirement",
     "detect_captcha",
 )
+
+#: A form with one control of every kind the extractor resolves: a
+#: text input, a select, a radio group (two controls, one field) and
+#: a checkbox, plus the next and submit buttons a multi-step form
+#: carries.
+_FORM_HTML = """<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply - Fake ATS</title></head>
+<body>
+<main>
+  <h1>Senior Backend Engineer</h1>
+  <form id="application" method="post" action="/step/2">
+    <fieldset>
+      <legend>Your details</legend>
+      <label for="first_name">First name</label>
+      <input id="first_name" name="first_name" type="text" required>
+      <label for="employment_type">Employment type</label>
+      <select id="employment_type" name="employment_type" required>
+        <option value="">Select one</option>
+        <option value="full_time">Full-time</option>
+        <option value="part_time">Part-time</option>
+      </select>
+      <fieldset>
+        <legend>Work authorization</legend>
+        <input id="auth_yes" name="work_authorization" type="radio"
+               value="yes" required>
+        <label for="auth_yes">Authorized</label>
+        <input id="auth_no" name="work_authorization" type="radio" value="no">
+        <label for="auth_no">Needs sponsorship</label>
+      </fieldset>
+      <input id="sponsorship" name="sponsorship" type="checkbox" value="yes">
+      <label for="sponsorship">I require visa sponsorship</label>
+    </fieldset>
+    <button type="submit" id="next">Continue</button>
+    <button type="submit" id="submit">Submit application</button>
+  </form>
+</main>
+</body>
+</html>
+"""
+
+
+class _FakeLocator:
+    """A locator that always resolves and records what it was asked to do."""
+
+    def __init__(self, page: _FakePage, description: str) -> None:
+        self._page = page
+        self._description = description
+
+    async def count(self) -> int:
+        return 1
+
+    async def fill(self, value: str) -> None:
+        self._page.filled.append((self._description, value))
+
+    async def select_option(self, value: str) -> None:
+        self._page.filled.append((self._description, value))
+
+    async def check(self) -> None:
+        self._page.filled.append((self._description, "checked"))
+
+    async def uncheck(self) -> None:
+        self._page.filled.append((self._description, "unchecked"))
+
+    async def click(self) -> None:
+        self._page.filled.append((self._description, "clicked"))
+
+
+class _FakePage:
+    """The page surface the selector strategy (spec §94) probes.
+
+    `content()` serves real markup for extraction and detection; the
+    locator methods answer the Playwright vocabulary the adapter uses
+    to resolve and fill controls, recording every fill so a test can
+    assert the answer reached the page.
+    """
+
+    def __init__(self, html: str = _FORM_HTML) -> None:
+        self._html = html
+        self.filled: list[tuple[str, str]] = []
+
+    async def content(self) -> str:
+        return self._html
+
+    def get_by_label(self, label: str, *, exact: bool = False) -> _FakeLocator:
+        return _FakeLocator(self, f"label:{label}")
+
+    def get_by_role(self, role: str, *, name: str | None = None) -> _FakeLocator:
+        return _FakeLocator(self, f"role:{role}:{name or ''}")
+
+    def get_by_placeholder(self, placeholder: str) -> _FakeLocator:
+        return _FakeLocator(self, f"placeholder:{placeholder}")
+
+    def get_by_name(self, name: str) -> _FakeLocator:
+        return _FakeLocator(self, f"name:{name}")
+
+    def get_by_test_id(self, test_id: str) -> _FakeLocator:
+        return _FakeLocator(self, f"testid:{test_id}")
+
+    def locator(self, selector: str) -> _FakeLocator:
+        return _FakeLocator(self, f"selector:{selector}")
 
 
 class _StubAdapter:
@@ -61,7 +173,6 @@ class _StubAdapter:
 
     async def extract_form(self, page: Any, *, step_index: int) -> ApplicationForm:
         return ApplicationForm(
-            application_id=ApplicationId("stub-application"),
             step_index=step_index,
             fields=(
                 ApplicationField(
@@ -73,9 +184,7 @@ class _StubAdapter:
             ),
         )
 
-    async def fill_field(
-        self, page: Any, field: ApplicationField, answer: str
-    ) -> None:
+    async def fill_field(self, page: Any, field: ApplicationField, answer: str) -> None:
         return None
 
     async def navigate_next(self, page: Any) -> bool:
@@ -147,13 +256,104 @@ class ATSAdapterContractTests:
     async def test_detect_submission_returns_a_bool(self) -> None:
         assert isinstance(await self.adapter.detect_submission(self.page), bool)
 
+    async def test_the_port_is_runtime_checkable(self) -> None:
+        assert isinstance(self.adapter, ATSAdapter)
+
 
 class TestStubAdapterSatisfiesTheContract(ATSAdapterContractTests):
     """Proves the contract is satisfiable with a trivial implementation."""
 
     adapter = _StubAdapter()
     url = "https://stub.example.com/apply"
-    page = object()
+    page = _FakePage()
 
-    async def test_the_port_is_runtime_checkable(self) -> None:
-        assert isinstance(self.adapter, ATSAdapter)
+
+# ---------------------------------------------------------------------------
+# The five platform adapters
+# ---------------------------------------------------------------------------
+
+
+class TestGenericAdapterSatisfiesTheContract(ATSAdapterContractTests):
+    """The heuristic fallback: claims no host, resolves any form."""
+
+    adapter = GenericATSAdapter()
+    url = "https://any-vendor.example.com/apply"
+    page = _FakePage()
+
+    async def test_claims_no_host_and_falls_back_to_everything(self) -> None:
+        assert self.adapter.host_patterns == ()
+        assert self.adapter.can_handle(self.url) is False
+
+    async def test_extracts_every_control_kind(self) -> None:
+        form = await self.adapter.extract_form(self.page, step_index=0)
+        by_id = {field.field_id: field for field in form.fields}
+        assert by_id["first_name"].kind is FieldKind.TEXT
+        assert by_id["employment_type"].kind is FieldKind.SELECT
+        assert by_id["work_authorization"].kind is FieldKind.RADIO
+        assert by_id["work_authorization"].radio_options == (
+            "Authorized",
+            "Needs sponsorship",
+        )
+        assert by_id["sponsorship"].kind is FieldKind.CHECKBOX
+
+
+class TestGreenhouseAdapterSatisfiesTheContract(ATSAdapterContractTests):
+    """The Greenhouse-hosted form adapter."""
+
+    adapter = GreenhouseAdapter()
+    url = "https://boards.greenhouse.io/acme/jobs/123456/apply"
+    page = _FakePage()
+
+    async def test_claims_its_own_host_and_no_others(self) -> None:
+        assert self.adapter.can_handle(self.url) is True
+        assert self.adapter.can_handle("https://acme.lever.co/apply/1") is False
+
+
+class TestLeverAdapterSatisfiesTheContract(ATSAdapterContractTests):
+    """The Lever-hosted form adapter."""
+
+    adapter = LeverAdapter()
+    url = "https://acme.lever.co/apply/123456"
+    page = _FakePage()
+
+    async def test_claims_its_own_host_and_no_others(self) -> None:
+        assert self.adapter.can_handle(self.url) is True
+        assert self.adapter.can_handle("https://acme.ashbyhq.com/apply/1") is False
+
+
+class TestAshbyAdapterSatisfiesTheContract(ATSAdapterContractTests):
+    """The Ashby-hosted form adapter."""
+
+    adapter = AshbyAdapter()
+    url = "https://acme.ashbyhq.com/apply/123456"
+    page = _FakePage()
+
+    async def test_claims_its_own_host_and_no_others(self) -> None:
+        assert self.adapter.can_handle(self.url) is True
+        assert self.adapter.can_handle("https://acme.myworkdayjobs.com/apply/1") is False
+
+    async def test_promotes_the_test_id_strategy(self) -> None:
+        """Ashby stamps data-testid, so it is probed before placeholder."""
+        from app.domain.ats.form import ResolutionStrategy
+
+        assert ResolutionStrategy.TEST_ID in self.adapter.SELECTOR_CHAIN
+        assert self.adapter.SELECTOR_CHAIN.index(ResolutionStrategy.TEST_ID) < (
+            self.adapter.SELECTOR_CHAIN.index(ResolutionStrategy.PLACEHOLDER)
+        )
+
+
+class TestWorkdayAdapterSatisfiesTheContract(ATSAdapterContractTests):
+    """The Workday-hosted form adapter."""
+
+    adapter = WorkdayAdapter()
+    url = "https://acme.myworkdayjobs.com/apply/123456"
+    page = _FakePage()
+
+    async def test_claims_both_workday_hosts(self) -> None:
+        assert self.adapter.can_handle(self.url) is True
+        assert self.adapter.can_handle("https://acme.workday.com/apply/1") is True
+        assert self.adapter.can_handle("https://acme.ashbyhq.com/apply/1") is False
+
+    async def test_treats_vendor_ids_as_unstable(self) -> None:
+        """Workday renders ids at request time, so the ID strategy is off."""
+        assert self.adapter.ids_are_stable is False

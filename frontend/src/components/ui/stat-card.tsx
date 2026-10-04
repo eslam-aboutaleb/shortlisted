@@ -20,21 +20,10 @@ export function StatCard({
   className?: string;
 }) {
   return (
-    <div
-      className={cn(
-        "rounded-lg border border-border bg-canvas p-4",
-        className,
-      )}
-    >
+    <div className={cn("rounded-lg border border-border bg-canvas p-4", className)}>
       <p className="text-sm text-secondary">{label}</p>
-      <p className="mt-1 text-2xl font-semibold text-primary">
-        {value}
-      </p>
-      {delta ? (
-        <p className="mt-1 text-sm text-secondary">
-          {delta}
-        </p>
-      ) : null}
+      <p className="mt-1 text-2xl font-semibold text-primary">{value}</p>
+      {delta ? <p className="mt-1 text-sm text-secondary">{delta}</p> : null}
     </div>
   );
 }

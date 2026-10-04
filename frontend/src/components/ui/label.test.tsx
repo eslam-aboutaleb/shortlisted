@@ -13,9 +13,7 @@ import { Label } from "./label";
 describe("Label", () => {
   it("renders its text", () => {
     render(<Label>Email</Label>);
-    expect(
-      screen.getByText("Email"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Email")).toBeInTheDocument();
   });
 
   it("associates with its control", () => {
@@ -25,9 +23,7 @@ describe("Label", () => {
         <Input id="email" />
       </>,
     );
-    expect(
-      screen.getByLabelText("Email"),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Email")).toBeInTheDocument();
   });
 
   it("is keyboard-focusable through its control", () => {
@@ -44,11 +40,7 @@ describe("Label", () => {
 
   it("renders only token classes", () => {
     render(<Label>Email</Label>);
-    expect(
-      renderedClassViolations(
-        screen.getByText("Email").className,
-      ),
-    ).toEqual([]);
+    expect(renderedClassViolations(screen.getByText("Email").className)).toEqual([]);
   });
 
   it("forwards the ref", () => {

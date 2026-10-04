@@ -58,12 +58,8 @@ class TestPlaceholder:
 class TestGuard:
     async def test_restricted_questions_never_reach_generation(self) -> None:
         class _ExplodingStrategy:
-            async def answer(
-                self, question: ApplicationQuestion
-            ) -> GeneratedAnswer:
-                raise AssertionError(
-                    "restricted questions must not reach generation"
-                )
+            async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
+                raise AssertionError("restricted questions must not reach generation")
 
         guard = SensitiveAnswerGuard(inner=_ExplodingStrategy())
         question = ApplicationQuestion(
@@ -75,12 +71,8 @@ class TestGuard:
 
     async def test_legal_questions_never_reach_generation(self) -> None:
         class _ExplodingStrategy:
-            async def answer(
-                self, question: ApplicationQuestion
-            ) -> GeneratedAnswer:
-                raise AssertionError(
-                    "restricted questions must not reach generation"
-                )
+            async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
+                raise AssertionError("restricted questions must not reach generation")
 
         guard = SensitiveAnswerGuard(inner=_ExplodingStrategy())
         question = ApplicationQuestion(
@@ -95,9 +87,7 @@ class TestGuard:
         self,
     ) -> None:
         class _LeakyStrategy:
-            async def answer(
-                self, question: ApplicationQuestion
-            ) -> GeneratedAnswer:
+            async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
                 return GeneratedAnswer(
                     question_id=question.id,
                     question=question.label,
@@ -116,9 +106,7 @@ class TestGuard:
 
     async def test_clean_answers_pass_through(self) -> None:
         class _CleanStrategy:
-            async def answer(
-                self, question: ApplicationQuestion
-            ) -> GeneratedAnswer:
+            async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
                 return GeneratedAnswer(
                     question_id=question.id,
                     question=question.label,
@@ -160,15 +148,9 @@ class TestNoDemographicInference:
         assert classify_question(label) is QuestionCategory.EEO
 
     def test_name_education_and_language_are_not_demographic(self) -> None:
-        assert (
-            classify_question("What is your full name?")
-            is QuestionCategory.PERSONAL
-        )
+        assert classify_question("What is your full name?") is QuestionCategory.PERSONAL
         assert (
             classify_question("What is your highest level of education?")
             is QuestionCategory.EDUCATION
         )
-        assert (
-            classify_question("What languages do you speak?")
-            is QuestionCategory.TECHNICAL
-        )
+        assert classify_question("What languages do you speak?") is QuestionCategory.TECHNICAL

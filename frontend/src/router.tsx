@@ -24,19 +24,12 @@ import {
 } from "@tanstack/react-router";
 
 import { AppShell } from "@/components/layout/AppShell";
-import {
-  ErrorState,
-  LoadingState,
-} from "@/components/ui/page-states";
+import { ErrorState, LoadingState } from "@/components/ui/page-states";
 import { api } from "@/lib/api";
 
 // Re-exported: `ErrorState` is part of this module's public
 // surface (tests and the router's error component use it).
-export {
-  EmptyState,
-  ErrorState,
-  LoadingState,
-} from "@/components/ui/page-states";
+export { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
 
 /* -------------------------------------------------------------------------- */
 /* lazy pages                                                                 */
@@ -69,28 +62,32 @@ const JobDetailsPage = lazyPage(() =>
   })),
 );
 const ApplicationsPage = lazyPage(() =>
-  import("@/pages/ApplicationsPage").then((m) => ({
+  import("@/features/applications/ApplicationsPage").then((m) => ({
     default: m.ApplicationsPage,
   })),
 );
-const ApplicationReviewPage = lazyPage(() =>
-  import("@/pages/ApplicationReviewPage").then((m) => ({
-    default: m.ApplicationReviewPage,
+const ReviewPage = lazyPage(() =>
+  import("@/features/applications/ReviewPage").then((m) => ({
+    default: m.ReviewRoute,
   })),
 );
-const ApplicationBrowserPage = lazyPage(() =>
-  import("@/pages/ApplicationBrowserPage").then((m) => ({
-    default: m.ApplicationBrowserPage,
+const BrowserView = lazyPage(() =>
+  import("@/features/applications/BrowserView").then((m) => ({
+    default: m.BrowserRoute,
   })),
 );
 const ProfilePage = lazyPage(() =>
-  import("@/pages/ProfilePage").then((m) => ({ default: m.ProfilePage })),
+  import("@/features/profile/ProfilePage").then((m) => ({
+    default: m.ProfilePage,
+  })),
 );
 const ResumesPage = lazyPage(() =>
-  import("@/pages/ResumesPage").then((m) => ({ default: m.ResumesPage })),
+  import("@/features/resumes/ResumesPage").then((m) => ({
+    default: m.ResumesPage,
+  })),
 );
 const AnswerBankPage = lazyPage(() =>
-  import("@/pages/AnswerBankPage").then((m) => ({
+  import("@/features/answer-bank/AnswerBankPage").then((m) => ({
     default: m.AnswerBankPage,
   })),
 );
@@ -159,8 +156,8 @@ export const routeTree = rootRoute.addChildren([
     child("jobs", JobsPage),
     child("jobs/$id", JobDetailsPage),
     child("applications", ApplicationsPage),
-    child("applications/$id/review", ApplicationReviewPage),
-    child("applications/$id/browser", ApplicationBrowserPage),
+    child("applications/$id/review", ReviewPage),
+    child("applications/$id/browser", BrowserView),
     child("profile", ProfilePage),
     child("resumes", ResumesPage),
     child("answer-bank", AnswerBankPage),

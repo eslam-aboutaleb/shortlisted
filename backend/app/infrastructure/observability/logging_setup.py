@@ -29,6 +29,13 @@ DEFAULT_REDACTION_PATTERNS: tuple[tuple[str, str], ...] = (
         r"(?i)\b(bearer|token|api[_-]?key|apikey|secret|password|passwd|pwd)\b\s*[:=]\s*\S+",
         r"\1=" + REDACTION_PLACEHOLDER,
     ),
+    # An `Authorization: Bearer <token>` header line. The scheme word is
+    # separated from the credential by a space, so the assignment pattern above
+    # cannot see it and the raw token would reach the log intact.
+    (
+        r"(?i)\bauthorization\b\s*[:=]\s*(?:bearer|basic|digest|token)?\s*\S+",
+        "authorization=" + REDACTION_PLACEHOLDER,
+    ),
     # Provider key shapes, matched without needing the field name
     (r"\bsk-[A-Za-z0-9_\-]{16,}\b", REDACTION_PLACEHOLDER),
     (r"\bsk-ant-[A-Za-z0-9_\-]{16,}\b", REDACTION_PLACEHOLDER),

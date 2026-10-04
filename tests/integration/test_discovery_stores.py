@@ -69,9 +69,7 @@ def migrated_db(settings: Settings) -> Iterator[str]:
 
 
 @pytest.fixture
-async def uow(
-    migrated_db: str, settings: Settings
-) -> AsyncIterator[SqlAlchemyUnitOfWork]:
+async def uow(migrated_db: str, settings: Settings) -> AsyncIterator[SqlAlchemyUnitOfWork]:
     """A UoW over the migrated database."""
     engine: AsyncEngine = build_engine(settings, dsn=migrated_db)
     try:
@@ -85,9 +83,7 @@ def _candidate() -> CandidateId:
     return CandidateId(f"discovery-{uuid.uuid4().hex[:12]}")
 
 
-def _run(
-    candidate: CandidateId | None = None, run_key: str | None = None
-) -> dict[str, Any]:
+def _run(candidate: CandidateId | None = None, run_key: str | None = None) -> dict[str, Any]:
     """A run mapping with a unique `run_key`."""
     return {
         "candidate_id": str(candidate if candidate is not None else _candidate()),
@@ -138,9 +134,7 @@ def _job(fingerprint: str, *, title: str = "Senior Engineer") -> Job:
     )
 
 
-async def _matrix_rows(
-    uow: SqlAlchemyUnitOfWork, candidate: CandidateId
-) -> list[dict[str, Any]]:
+async def _matrix_rows(uow: SqlAlchemyUnitOfWork, candidate: CandidateId) -> list[dict[str, Any]]:
     """The candidate's matrix rows as plain data.
 
     The attributes are read inside the transaction: a UoW that
@@ -149,12 +143,16 @@ async def _matrix_rows(
     """
     async with uow:
         rows = (
-            await uow.session.execute(
-                select(SearchMatrixEntryModel).where(
-                    SearchMatrixEntryModel.candidate_id == str(candidate)
+            (
+                await uow.session.execute(
+                    select(SearchMatrixEntryModel).where(
+                        SearchMatrixEntryModel.candidate_id == str(candidate)
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         return [
             {
                 "role_family": row.role_family,
@@ -173,18 +171,18 @@ async def _matrix_rows(
         ]
 
 
-async def _job_rows(
-    uow: SqlAlchemyUnitOfWork, candidate: CandidateId
-) -> list[dict[str, Any]]:
+async def _job_rows(uow: SqlAlchemyUnitOfWork, candidate: CandidateId) -> list[dict[str, Any]]:
     """The candidate's jobs as plain data (see `_matrix_rows`)."""
     async with uow:
         rows = (
-            await uow.session.execute(
-                select(JobModel).where(
-                    JobModel.candidate_id == str(candidate)
+            (
+                await uow.session.execute(
+                    select(JobModel).where(JobModel.candidate_id == str(candidate))
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         return [
             {
                 "fingerprint": row.fingerprint,
@@ -411,14 +409,16 @@ async def test_save_discovered_allows_the_same_fingerprint_for_another_candidate
         await uow.commit()
     async with uow:
         rows = (
-            await uow.session.execute(
-                select(JobModel).where(
-                    JobModel.fingerprint == "fp-1",
-                    JobModel.candidate_id.in_(
-                        [str(candidate), str(other)]
-                    ),
+            (
+                await uow.session.execute(
+                    select(JobModel).where(
+                        JobModel.fingerprint == "fp-1",
+                        JobModel.candidate_id.in_([str(candidate), str(other)]),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         candidates = {row.candidate_id for row in rows}
     assert candidates == {str(candidate), str(other)}

@@ -13,20 +13,13 @@ import { Textarea } from "./textarea";
 describe("Textarea", () => {
   it("renders", () => {
     render(<Textarea aria-label="Notes" />);
-    expect(
-      screen.getByLabelText("Notes"),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Notes")).toBeInTheDocument();
   });
 
   it("accepts typing", async () => {
     const onChange = vi.fn();
-    render(
-      <Textarea aria-label="Notes" onChange={onChange} />,
-    );
-    await userEvent.type(
-      screen.getByLabelText("Notes"),
-      "hello",
-    );
+    render(<Textarea aria-label="Notes" onChange={onChange} />);
+    await userEvent.type(screen.getByLabelText("Notes"), "hello");
     expect(onChange).toHaveBeenCalled();
   });
 
@@ -35,20 +28,12 @@ describe("Textarea", () => {
     const textarea = screen.getByLabelText("Notes");
     textarea.focus();
     expect(document.activeElement).toBe(textarea);
-    expect(
-      renderedClassViolations(textarea.className),
-    ).toEqual([]);
+    expect(renderedClassViolations(textarea.className)).toEqual([]);
   });
 
   it("is disabled and does not accept input", async () => {
     const onChange = vi.fn();
-    render(
-      <Textarea
-        aria-label="Notes"
-        disabled
-        onChange={onChange}
-      />,
-    );
+    render(<Textarea aria-label="Notes" disabled onChange={onChange} />);
     const textarea = screen.getByLabelText("Notes");
     expect(textarea).toBeDisabled();
     await userEvent.type(textarea, "x");
@@ -56,14 +41,10 @@ describe("Textarea", () => {
   });
 
   it("renders only token classes, including a caller override", () => {
-    render(
-      <Textarea aria-label="Notes" className="bg-canvas" />,
-    );
+    render(<Textarea aria-label="Notes" className="bg-canvas" />);
     const textarea = screen.getByLabelText("Notes");
     expect(textarea.className).toContain("bg-canvas");
-    expect(
-      renderedClassViolations(textarea.className),
-    ).toEqual([]);
+    expect(renderedClassViolations(textarea.className)).toEqual([]);
   });
 
   it("forwards the ref", () => {

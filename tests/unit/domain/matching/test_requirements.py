@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.domain.common.errors import PermanentError
 from app.domain.matching.requirements import JobRequirements, parse_requirements
 
 pytestmark = pytest.mark.unit
@@ -92,9 +93,7 @@ def test_must_have_phrasing() -> None:
 
 def test_multiline_requirements_merge() -> None:
     reqs = parse_requirements(
-        "5+ years Python required\n"
-        "Kubernetes preferred\n"
-        "Docker and Terraform required"
+        "5+ years Python required\nKubernetes preferred\nDocker and Terraform required"
     )
     assert reqs.required_years == 5
     assert reqs.required_tech == ("docker", "python", "terraform")
@@ -137,7 +136,7 @@ def test_role_words_are_not_technologies() -> None:
 
 
 def test_negative_years_are_rejected() -> None:
-    with pytest.raises(Exception):
+    with pytest.raises(PermanentError):
         JobRequirements(required_years=-1)
 
 

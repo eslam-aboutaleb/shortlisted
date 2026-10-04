@@ -151,9 +151,7 @@ def bus() -> InProcessEventBus:
 
 
 @pytest.fixture
-async def browser_session(
-    fake_ats: str, tmp_path: Path
-) -> AsyncIterator[PlaywrightBrowserSession]:
+async def browser_session(fake_ats: str, tmp_path: Path) -> AsyncIterator[PlaywrightBrowserSession]:
     """A real Chromium session, pointed at the fake ATS and nothing else.
 
     The allow-list is built from the port the fake ATS actually bound, so the
@@ -354,9 +352,7 @@ async def test_prepare_only_produces_a_plan_without_a_browser(
 ) -> None:
     """`PREPARE_ONLY` plans from the form it was handed and stops at review."""
     start, _fill = use_cases
-    request = _request(
-        OperationMode.PREPARE_ONLY, fake_ats, resume, form=_step_one_form()
-    )
+    request = _request(OperationMode.PREPARE_ONLY, fake_ats, resume, form=_step_one_form())
 
     outcome = await start.execute(request)
 
@@ -417,9 +413,7 @@ async def test_a_run_walks_both_steps_and_stops_on_the_review_page(
     started = await start.execute(request)
     assert started.opened_browser is True
     assert started.pause is None
-    outcome = await fill.execute(
-        replace(request, status=started.status), run=started.run
-    )
+    outcome = await fill.execute(replace(request, status=started.status), run=started.run)
 
     assert outcome.is_at_review
     assert outcome.status is ApplicationStatus.READY_FOR_REVIEW
@@ -600,9 +594,7 @@ async def test_a_filled_form_is_never_submitted_by_the_engine(
     for mode in (OperationMode.FILL_ONLY, OperationMode.REVIEW_AND_SUBMIT):
         _script(fake_llm, claims=[SUPPORTED_CLAIM])
         start, fill = use_cases
-        request = _request(
-            mode, fake_ats, resume, application_id=_application_for(mode)
-        )
+        request = _request(mode, fake_ats, resume, application_id=_application_for(mode))
 
         _started, outcome = await _start_and_fill(start, fill, request)
 
@@ -660,9 +652,7 @@ async def test_a_position_is_checkpointed_after_every_phase(
 
     _started, outcome = await _start_and_fill(start, fill, request)
 
-    assert [
-        (checkpoint.step_index, checkpoint.phase) for checkpoint in checkpoints.history
-    ] == [
+    assert [(checkpoint.step_index, checkpoint.phase) for checkpoint in checkpoints.history] == [
         (0, ExecutionPhase.OPENED),
         (0, ExecutionPhase.FILLED),
         (1, ExecutionPhase.NAVIGATED),
@@ -693,9 +683,7 @@ async def test_events_report_progress_and_never_carry_an_answer(
     """An audit trail is readable: ids, reasons and provenance, never answers."""
     _script(fake_llm, claims=[SUPPORTED_CLAIM])
     start, fill = use_cases
-    request = _request(
-        OperationMode.REVIEW_AND_SUBMIT, fake_ats, resume, trace_id="trace-7"
-    )
+    request = _request(OperationMode.REVIEW_AND_SUBMIT, fake_ats, resume, trace_id="trace-7")
 
     await _start_and_fill(start, fill, request)
 
@@ -747,9 +735,7 @@ async def _start_and_fill(
     the transition table rather than quietly papered over.
     """
     started = await start.execute(request)
-    outcome = await fill.execute(
-        replace(request, status=started.status), run=started.run
-    )
+    outcome = await fill.execute(replace(request, status=started.status), run=started.run)
     return started, outcome
 
 

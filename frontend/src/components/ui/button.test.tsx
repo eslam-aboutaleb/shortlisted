@@ -20,9 +20,7 @@ import { Button } from "./button";
 describe("Button", () => {
   it("renders its label", () => {
     render(<Button>Save</Button>);
-    expect(
-      screen.getByRole("button", { name: "Save" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
   });
 
   it("fires onClick when clicked", async () => {
@@ -52,9 +50,7 @@ describe("Button", () => {
     const button = screen.getByRole("button");
     button.focus();
     expect(document.activeElement).toBe(button);
-    expect(renderedClassViolations(button.className)).toEqual(
-      [],
-    );
+    expect(renderedClassViolations(button.className)).toEqual([]);
   });
 
   it("is disabled and does not fire", async () => {
@@ -79,12 +75,7 @@ describe("Button", () => {
       "ghost",
       "link",
     ] as const) {
-      for (const size of [
-        "default",
-        "sm",
-        "lg",
-        "icon",
-      ] as const) {
+      for (const size of ["default", "sm", "lg", "icon"] as const) {
         const { unmount } = render(
           <Button variant={variant} size={size}>
             Save
@@ -108,9 +99,7 @@ describe("Button", () => {
     const classes = button.className.split(/\s+/);
     expect(classes).toContain("bg-canvas");
     expect(classes).not.toContain("bg-accent");
-    expect(renderedClassViolations(button.className)).toEqual(
-      [],
-    );
+    expect(renderedClassViolations(button.className)).toEqual([]);
   });
 
   it("renders through a Slot when asChild is set", () => {

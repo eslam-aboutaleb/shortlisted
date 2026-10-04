@@ -17,13 +17,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { renderedClassViolations } from "./token-classes";
 
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "./select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select";
 
 // jsdom implements neither pointer capture
 // nor `scrollIntoView`; Radix Select's
@@ -33,20 +27,12 @@ import {
 // into view on open, so the missing
 // methods are stubbed before the suite
 // runs.
-if (
-  typeof Element.prototype.hasPointerCapture !==
-  "function"
-) {
-  Element.prototype.hasPointerCapture =
-    () => false;
+if (typeof Element.prototype.hasPointerCapture !== "function") {
+  Element.prototype.hasPointerCapture = () => false;
   Element.prototype.setPointerCapture = () => {};
-  Element.prototype.releasePointerCapture =
-    () => {};
+  Element.prototype.releasePointerCapture = () => {};
 }
-if (
-  typeof Element.prototype.scrollIntoView !==
-  "function"
-) {
+if (typeof Element.prototype.scrollIntoView !== "function") {
   Element.prototype.scrollIntoView = () => {};
 }
 
@@ -58,10 +44,7 @@ function SelectFixture({
   disabled?: boolean;
 }) {
   return (
-    <Select
-      onValueChange={onValueChange}
-      disabled={disabled}
-    >
+    <Select onValueChange={onValueChange} disabled={disabled}>
       <SelectTrigger aria-label="Role">
         <SelectValue placeholder="Choose a role" />
       </SelectTrigger>
@@ -76,31 +59,21 @@ function SelectFixture({
 describe("Select", () => {
   it("renders a trigger with the placeholder", () => {
     render(<SelectFixture />);
-    expect(
-      screen.getByRole("combobox", { name: "Role" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Choose a role"),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Role" })).toBeInTheDocument();
+    expect(screen.getByText("Choose a role")).toBeInTheDocument();
   });
 
   it("opens on click and selects an item", async () => {
     const onValueChange = vi.fn();
     render(<SelectFixture onValueChange={onValueChange} />);
-    await userEvent.click(
-      screen.getByRole("combobox"),
-    );
+    await userEvent.click(screen.getByRole("combobox"));
     expect(
       await screen.findByRole("option", {
         name: "Engineer",
       }),
     ).toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole("option", { name: "Designer" }),
-    );
-    expect(onValueChange).toHaveBeenCalledWith(
-      "designer",
-    );
+    await userEvent.click(screen.getByRole("option", { name: "Designer" }));
+    expect(onValueChange).toHaveBeenCalledWith("designer");
   });
 
   it("opens with the keyboard and selects with Enter", async () => {
@@ -117,9 +90,7 @@ describe("Select", () => {
       }),
     ).toBeInTheDocument();
     await userEvent.keyboard("{Enter}");
-    expect(onValueChange).toHaveBeenCalledWith(
-      "engineer",
-    );
+    expect(onValueChange).toHaveBeenCalledWith("engineer");
   });
 
   it("moves the highlight with the arrow keys", async () => {
@@ -135,23 +106,16 @@ describe("Select", () => {
     // open; the down arrow moves to the
     // second.
     await userEvent.keyboard("{ArrowDown}");
-    expect(
-      screen.getByRole("option", { name: "Designer" }),
-    ).toHaveAttribute("data-highlighted");
-    await userEvent.keyboard("{Enter}");
-    expect(onValueChange).toHaveBeenCalledWith(
-      "designer",
+    expect(screen.getByRole("option", { name: "Designer" })).toHaveAttribute(
+      "data-highlighted",
     );
+    await userEvent.keyboard("{Enter}");
+    expect(onValueChange).toHaveBeenCalledWith("designer");
   });
 
   it("is disabled", async () => {
     const onValueChange = vi.fn();
-    render(
-      <SelectFixture
-        onValueChange={onValueChange}
-        disabled
-      />,
-    );
+    render(<SelectFixture onValueChange={onValueChange} disabled />);
     const trigger = screen.getByRole("combobox");
     expect(trigger).toBeDisabled();
     await userEvent.click(trigger);
@@ -161,18 +125,12 @@ describe("Select", () => {
   it("renders the trigger and options as token classes", async () => {
     render(<SelectFixture />);
     const trigger = screen.getByRole("combobox");
-    expect(renderedClassViolations(trigger.className)).toEqual(
-      [],
-    );
+    expect(renderedClassViolations(trigger.className)).toEqual([]);
     await userEvent.click(trigger);
     const content = await screen.findByRole("listbox");
-    expect(renderedClassViolations(content.className)).toEqual(
-      [],
-    );
+    expect(renderedClassViolations(content.className)).toEqual([]);
     for (const option of screen.getAllByRole("option")) {
-      expect(
-        renderedClassViolations(option.className),
-      ).toEqual([]);
+      expect(renderedClassViolations(option.className)).toEqual([]);
     }
   });
 });

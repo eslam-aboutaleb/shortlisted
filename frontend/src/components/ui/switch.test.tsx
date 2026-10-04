@@ -20,12 +20,7 @@ describe("Switch", () => {
 
   it("toggles when clicked", async () => {
     const onCheckedChange = vi.fn();
-    render(
-      <Switch
-        aria-label="Notifications"
-        onCheckedChange={onCheckedChange}
-      />,
-    );
+    render(<Switch aria-label="Notifications" onCheckedChange={onCheckedChange} />);
     const toggle = screen.getByRole("switch");
     await userEvent.click(toggle);
     expect(toggle).toBeChecked();
@@ -37,12 +32,7 @@ describe("Switch", () => {
 
   it("toggles with the Space key", async () => {
     const onCheckedChange = vi.fn();
-    render(
-      <Switch
-        aria-label="Notifications"
-        onCheckedChange={onCheckedChange}
-      />,
-    );
+    render(<Switch aria-label="Notifications" onCheckedChange={onCheckedChange} />);
     const toggle = screen.getByRole("switch");
     toggle.focus();
     await userEvent.keyboard(" ");
@@ -58,11 +48,7 @@ describe("Switch", () => {
   it("is disabled", async () => {
     const onCheckedChange = vi.fn();
     render(
-      <Switch
-        aria-label="Notifications"
-        disabled
-        onCheckedChange={onCheckedChange}
-      />,
+      <Switch aria-label="Notifications" disabled onCheckedChange={onCheckedChange} />,
     );
     const toggle = screen.getByRole("switch");
     expect(toggle).toBeDisabled();
@@ -75,17 +61,11 @@ describe("Switch", () => {
     const toggle = screen.getByRole("switch");
     toggle.focus();
     expect(document.activeElement).toBe(toggle);
-    expect(renderedClassViolations(toggle.className)).toEqual(
-      [],
-    );
+    expect(renderedClassViolations(toggle.className)).toEqual([]);
   });
 
   it("renders only token classes", () => {
     render(<Switch aria-label="Notifications" />);
-    expect(
-      renderedClassViolations(
-        screen.getByRole("switch").className,
-      ),
-    ).toEqual([]);
+    expect(renderedClassViolations(screen.getByRole("switch").className)).toEqual([]);
   });
 });

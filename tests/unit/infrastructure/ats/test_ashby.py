@@ -14,13 +14,12 @@ from collections.abc import AsyncIterator
 
 import httpx
 import pytest
+from tests.fake_ats.server import serve_fake_ats
+from tests.unit.infrastructure.ats.conftest import FakePage
 
 from app.domain.ats.form import ResolutionStrategy
 from app.domain.ports import ApplicationField, FieldKind
 from app.infrastructure.ats.ashby import AshbyAdapter
-
-from tests.fake_ats.server import serve_fake_ats
-from tests.unit.infrastructure.ats.conftest import FakePage
 
 pytestmark = pytest.mark.unit
 
@@ -66,9 +65,7 @@ class TestAshbyCanHandle:
 
 
 class TestAshbyExtraction:
-    async def test_extraction_produces_the_application_form_contract(
-        self, fake_ats: str
-    ) -> None:
+    async def test_extraction_produces_the_application_form_contract(self, fake_ats: str) -> None:
         form = await AshbyAdapter().extract_form(
             await _page(fake_ats, "/ashby/apply"), step_index=0
         )
@@ -100,9 +97,7 @@ class TestAshbyExtraction:
 
     async def test_the_confirmation_page_is_detected(self, fake_ats: str) -> None:
         assert (
-            await AshbyAdapter().detect_submission(
-                await _page(fake_ats, "/ashby/submitted")
-            )
+            await AshbyAdapter().detect_submission(await _page(fake_ats, "/ashby/submitted"))
             is True
         )
 

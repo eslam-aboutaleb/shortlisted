@@ -63,9 +63,7 @@ describe("ErrorState", () => {
       />,
     );
     expect(screen.getByText("Waiting for you")).toBeInTheDocument();
-    expect(
-      screen.getByText(/open the ats and check/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/open the ats and check/i)).toBeInTheDocument();
   });
 
   it("shows the trace id for a server error", () => {

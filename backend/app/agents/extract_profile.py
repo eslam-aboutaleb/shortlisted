@@ -176,7 +176,10 @@ class ExtractProfileAgent:
             cv_text=cv_text,
             resume_id=resume_id,
         )
-        if report.kept_education and not report.kept_facts and not report.kept_education:
+        # An extraction that verified nothing at all is refused rather than
+        # stored: an empty profile is indistinguishable from a candidate with no
+        # history, and the run would look like a successful extraction.
+        if not report.kept_facts and not report.kept_education:
             raise PermanentError("extraction produced no verifiable facts")
 
         profile = _build_profile(

@@ -20,12 +20,7 @@ describe("Checkbox", () => {
 
   it("toggles when clicked", async () => {
     const onCheckedChange = vi.fn();
-    render(
-      <Checkbox
-        aria-label="Accept terms"
-        onCheckedChange={onCheckedChange}
-      />,
-    );
+    render(<Checkbox aria-label="Accept terms" onCheckedChange={onCheckedChange} />);
     const checkbox = screen.getByRole("checkbox");
     await userEvent.click(checkbox);
     expect(checkbox).toBeChecked();
@@ -37,12 +32,7 @@ describe("Checkbox", () => {
 
   it("toggles with the Space key", async () => {
     const onCheckedChange = vi.fn();
-    render(
-      <Checkbox
-        aria-label="Accept terms"
-        onCheckedChange={onCheckedChange}
-      />,
-    );
+    render(<Checkbox aria-label="Accept terms" onCheckedChange={onCheckedChange} />);
     const checkbox = screen.getByRole("checkbox");
     checkbox.focus();
     await userEvent.keyboard(" ");
@@ -58,11 +48,7 @@ describe("Checkbox", () => {
   it("is disabled", async () => {
     const onCheckedChange = vi.fn();
     render(
-      <Checkbox
-        aria-label="Accept terms"
-        disabled
-        onCheckedChange={onCheckedChange}
-      />,
+      <Checkbox aria-label="Accept terms" disabled onCheckedChange={onCheckedChange} />,
     );
     const checkbox = screen.getByRole("checkbox");
     expect(checkbox).toBeDisabled();
@@ -75,17 +61,11 @@ describe("Checkbox", () => {
     const checkbox = screen.getByRole("checkbox");
     checkbox.focus();
     expect(document.activeElement).toBe(checkbox);
-    expect(renderedClassViolations(checkbox.className)).toEqual(
-      [],
-    );
+    expect(renderedClassViolations(checkbox.className)).toEqual([]);
   });
 
   it("renders only token classes", () => {
     render(<Checkbox aria-label="Accept terms" />);
-    expect(
-      renderedClassViolations(
-        screen.getByRole("checkbox").className,
-      ),
-    ).toEqual([]);
+    expect(renderedClassViolations(screen.getByRole("checkbox").className)).toEqual([]);
   });
 });

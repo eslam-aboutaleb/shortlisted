@@ -13,18 +13,13 @@ import { Input } from "./input";
 describe("Input", () => {
   it("renders", () => {
     render(<Input aria-label="Email" />);
-    expect(
-      screen.getByLabelText("Email"),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Email")).toBeInTheDocument();
   });
 
   it("accepts typing", async () => {
     const onChange = vi.fn();
     render(<Input aria-label="Email" onChange={onChange} />);
-    await userEvent.type(
-      screen.getByLabelText("Email"),
-      "a@b.c",
-    );
+    await userEvent.type(screen.getByLabelText("Email"), "a@b.c");
     expect(onChange).toHaveBeenCalled();
   });
 
@@ -33,16 +28,12 @@ describe("Input", () => {
     const input = screen.getByLabelText("Email");
     input.focus();
     expect(document.activeElement).toBe(input);
-    expect(renderedClassViolations(input.className)).toEqual(
-      [],
-    );
+    expect(renderedClassViolations(input.className)).toEqual([]);
   });
 
   it("is disabled and does not accept input", async () => {
     const onChange = vi.fn();
-    render(
-      <Input aria-label="Email" disabled onChange={onChange} />,
-    );
+    render(<Input aria-label="Email" disabled onChange={onChange} />);
     const input = screen.getByLabelText("Email");
     expect(input).toBeDisabled();
     await userEvent.type(input, "x");
@@ -50,14 +41,10 @@ describe("Input", () => {
   });
 
   it("renders only token classes, including a caller override", () => {
-    render(
-      <Input aria-label="Email" className="bg-canvas" />,
-    );
+    render(<Input aria-label="Email" className="bg-canvas" />);
     const input = screen.getByLabelText("Email");
     expect(input.className).toContain("bg-canvas");
-    expect(renderedClassViolations(input.className)).toEqual(
-      [],
-    );
+    expect(renderedClassViolations(input.className)).toEqual([]);
   });
 
   it("forwards the ref", () => {

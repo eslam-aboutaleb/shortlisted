@@ -15,13 +15,12 @@ from collections.abc import AsyncIterator
 
 import httpx
 import pytest
+from tests.fake_ats.server import serve_fake_ats
+from tests.unit.infrastructure.ats.conftest import FakePage
 
 from app.domain.ats.form import ResolutionStrategy
 from app.domain.ports import ApplicationField, FieldKind
 from app.infrastructure.ats.workday import WorkdayAdapter
-
-from tests.fake_ats.server import serve_fake_ats
-from tests.unit.infrastructure.ats.conftest import FakePage
 
 pytestmark = pytest.mark.unit
 
@@ -69,9 +68,7 @@ class TestWorkdayCanHandle:
 
 
 class TestWorkdayExtraction:
-    async def test_extraction_produces_the_application_form_contract(
-        self, fake_ats: str
-    ) -> None:
+    async def test_extraction_produces_the_application_form_contract(self, fake_ats: str) -> None:
         form = await WorkdayAdapter().extract_form(
             await _page(fake_ats, "/workday/apply"), step_index=0
         )
@@ -111,9 +108,7 @@ class TestWorkdayExtraction:
 
     async def test_the_confirmation_page_is_detected(self, fake_ats: str) -> None:
         assert (
-            await WorkdayAdapter().detect_submission(
-                await _page(fake_ats, "/workday/submitted")
-            )
+            await WorkdayAdapter().detect_submission(await _page(fake_ats, "/workday/submitted"))
             is True
         )
 

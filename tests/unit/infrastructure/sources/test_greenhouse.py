@@ -27,9 +27,7 @@ _LISTING = {
             "title": "Senior Engineer",
             "location": {"name": "Remote"},
             "created_at": "2026-01-15T10:30:00Z",
-            "absolute_url": (
-                f"https://boards.greenhouse.io/{BOARD_TOKEN}/jobs/123456"
-            ),
+            "absolute_url": (f"https://boards.greenhouse.io/{BOARD_TOKEN}/jobs/123456"),
             "tags": ["python", "backend"],
         },
         {
@@ -37,9 +35,7 @@ _LISTING = {
             "title": "Product Designer",
             "location": {"name": "Berlin"},
             "created_at": "2026-02-01T08:00:00Z",
-            "absolute_url": (
-                f"https://boards.greenhouse.io/{BOARD_TOKEN}/jobs/789012"
-            ),
+            "absolute_url": (f"https://boards.greenhouse.io/{BOARD_TOKEN}/jobs/789012"),
             "tags": [],
         },
     ],
@@ -108,9 +104,7 @@ async def test_search_maps_the_board_listing() -> None:
     assert jobs[0].location_raw == "Remote"
     assert jobs[0].remote is True
     assert jobs[0].company_raw == "Acme"
-    assert jobs[0].posted_at == datetime(
-        2026, 1, 15, 10, 30, tzinfo=UTC
-    )
+    assert jobs[0].posted_at == datetime(2026, 1, 15, 10, 30, tzinfo=UTC)
     assert jobs[0].tags == ("python", "backend")
     assert jobs[0].raw["id"] == 123456
 
@@ -133,9 +127,7 @@ async def test_get_job_fetches_the_full_posting() -> None:
         return httpx.Response(200, json=_DETAILED)
 
     source = _source(httpx.MockTransport(handler))
-    job = await source.get_job(
-        f"https://boards.greenhouse.io/{BOARD_TOKEN}/jobs/123456"
-    )
+    job = await source.get_job(f"https://boards.greenhouse.io/{BOARD_TOKEN}/jobs/123456")
     assert job.external_id == "123456"
     assert job.title == "Senior Engineer"
     assert "Requires Python and Kubernetes" in job.description_html
@@ -143,34 +135,26 @@ async def test_get_job_fetches_the_full_posting() -> None:
 
 
 async def test_get_job_rejects_a_non_greenhouse_url() -> None:
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(200, json={}))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(200, json={})))
     with pytest.raises(PermanentError):
         await source.get_job("https://example.com/jobs/abc")
 
 
 async def test_a_server_error_is_transient() -> None:
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(503))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(503)))
     with pytest.raises(TransientError):
         await source.search(JobQuery(keywords=("x",)))
 
 
 async def test_a_client_error_is_permanent() -> None:
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(404))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(404)))
     with pytest.raises(PermanentError):
         await source.search(JobQuery(keywords=("x",)))
 
 
 async def test_a_malformed_payload_is_permanent() -> None:
     source = _source(
-        httpx.MockTransport(
-            lambda request: httpx.Response(200, json={"content": "oops"})
-        )
+        httpx.MockTransport(lambda request: httpx.Response(200, json={"content": "oops"}))
     )
     with pytest.raises(PermanentError):
         await source.search(JobQuery(keywords=("x",)))
@@ -202,9 +186,7 @@ async def test_a_rate_limit_backs_off_and_retries() -> None:
 
 
 async def test_supports_application_is_true() -> None:
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(200, json={}))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(200, json={})))
     assert await source.supports_application() is True
 
 

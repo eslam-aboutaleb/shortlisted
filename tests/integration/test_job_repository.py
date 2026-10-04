@@ -55,9 +55,7 @@ def migrated_db(settings: Settings) -> Iterator[str]:
 
 
 @pytest.fixture
-async def uow(
-    migrated_db: str, settings: Settings
-) -> AsyncIterator[SqlAlchemyUnitOfWork]:
+async def uow(migrated_db: str, settings: Settings) -> AsyncIterator[SqlAlchemyUnitOfWork]:
     """A UoW over the migrated database."""
     engine: AsyncEngine = build_engine(settings, dsn=migrated_db)
     try:
@@ -158,9 +156,7 @@ async def test_a_duplicate_fingerprint_is_rejected_for_the_same_candidate(
     await _save(uow, _record(candidate))
     with pytest.raises(PermanentError):
         async with uow:
-            await uow.repositories.jobs.add(
-                _record(candidate, fingerprint="fp-1")
-            )
+            await uow.repositories.jobs.add(_record(candidate, fingerprint="fp-1"))
 
 
 async def test_the_same_fingerprint_is_allowed_for_a_different_candidate(
@@ -172,9 +168,7 @@ async def test_the_same_fingerprint_is_allowed_for_a_different_candidate(
     other_record = _record(other)
     await _save(uow, other_record)
     async with uow:
-        stored = await uow.repositories.jobs.get(
-            other_record.id, candidate_id=other
-        )
+        stored = await uow.repositories.jobs.get(other_record.id, candidate_id=other)
     assert stored is not None
     assert stored.candidate_id == other
 
@@ -275,9 +269,7 @@ async def test_upsert_updates_the_existing_job_by_fingerprint(
         await uow.repositories.jobs.upsert(updated)
         await uow.commit()
     async with uow:
-        stored = await uow.repositories.jobs.get_by_fingerprint(
-            "fp-1", candidate_id=candidate
-        )
+        stored = await uow.repositories.jobs.get_by_fingerprint("fp-1", candidate_id=candidate)
         page = await uow.repositories.jobs.list_by_status(
             candidate_id=candidate, status=JobStatus.DISCOVERED, limit=500
         )

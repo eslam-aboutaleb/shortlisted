@@ -55,7 +55,7 @@ def _normalize_whitespace(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\u00a0", " ")
     # Soft hyphen and zero-width marks survive PDF extraction and would break
     # both matching and span offsets.
-    text = re.sub("[­‌‍﻿]", "", text)
+    text = re.sub("[­​‌‍﻿]", "", text)
     lines = [re.sub(r"[ \t\f\v]+", " ", line).strip() for line in text.split("\n")]
     out: list[str] = []
     blank = 0

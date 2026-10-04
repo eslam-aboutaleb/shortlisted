@@ -373,11 +373,7 @@ export interface ReadinessResponse {
  * is a decision only the candidate can make.
  */
 export type FieldOrigin =
-  | "PROFILE"
-  | "CV_FACT"
-  | "GENERATED_FROM_CV_AND_JD"
-  | "USER_PROVIDED"
-  | "NEEDS_USER";
+  "PROFILE" | "CV_FACT" | "GENERATED_FROM_CV_AND_JD" | "USER_PROVIDED" | "NEEDS_USER";
 
 /** One planned field, as the review screen renders it. */
 export interface FieldPayload {

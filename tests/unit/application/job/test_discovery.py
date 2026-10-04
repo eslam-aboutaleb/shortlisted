@@ -113,9 +113,7 @@ class BlockedSource(FakeSource):
     """A source that refuses every search (a compliance refusal)."""
 
     async def search(self, query: JobQuery) -> list[RawJob]:
-        raise BlockedError(
-            "source refused the search", rule="source_allow_list"
-        )
+        raise BlockedError("source refused the search", rule="source_allow_list")
 
 
 class FakeEventBus:
@@ -173,9 +171,7 @@ class FakeSearchMatrixStore:
         run_key: str,
         entries: Sequence[Mapping[str, Any]],
     ) -> None:
-        self.replacements.append(
-            (str(candidate_id), run_key, [dict(entry) for entry in entries])
-        )
+        self.replacements.append((str(candidate_id), run_key, [dict(entry) for entry in entries]))
 
 
 class FakeJobStore:
@@ -336,9 +332,7 @@ class Harness:
 
 
 async def test_a_thousand_postings_collapse_onto_the_shortlist_cap() -> None:
-    source = FakeSource(
-        jobs=[_raw_job(index=i, company=f"c{i}") for i in range(1000)]
-    )
+    source = FakeSource(jobs=[_raw_job(index=i, company=f"c{i}") for i in range(1000)])
     harness = Harness(source, scorer=FakeScorer())
 
     summary = await harness.run()
@@ -356,9 +350,7 @@ async def test_a_thousand_postings_collapse_onto_the_shortlist_cap() -> None:
 
 
 async def test_max_applications_bounds_applications_not_discovery() -> None:
-    source = FakeSource(
-        jobs=[_raw_job(index=i, company=f"c{i}") for i in range(1000)]
-    )
+    source = FakeSource(jobs=[_raw_job(index=i, company=f"c{i}") for i in range(1000)])
     harness = Harness(source)
 
     summary = await harness.run(

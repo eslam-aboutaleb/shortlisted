@@ -298,9 +298,7 @@ class Harness:
         return ApplicationStatus((await self.row())["status"])
 
 
-async def _stored(
-    repository: RecordingRepository, status: ApplicationStatus
-) -> ApplicationRecord:
+async def _stored(repository: RecordingRepository, status: ApplicationStatus) -> ApplicationRecord:
     record = ApplicationRecord(
         id=APPLICATION_ID,
         candidate_id=CANDIDATE,
@@ -658,6 +656,4 @@ async def test_the_status_change_is_published_once_per_transition() -> None:
     await harness.use_case.execute(harness.request)
 
     assert harness.bus.names() == ["user_approved", "submission_confirmed"]
-    assert all(
-        event.name == "application.status_changed" for event in harness.bus.published
-    )
+    assert all(event.name == "application.status_changed" for event in harness.bus.published)

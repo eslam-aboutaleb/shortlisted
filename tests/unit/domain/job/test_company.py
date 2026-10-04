@@ -10,7 +10,9 @@ a subsidiary is only the same employer as its parent when the
 from __future__ import annotations
 
 import pytest
-from hypothesis import given, settings as hyp_settings, strategies as st
+from hypothesis import given
+from hypothesis import settings as hyp_settings
+from hypothesis import strategies as st
 
 from app.domain.job.company import (
     CompanyNormalizer,
@@ -138,8 +140,12 @@ def test_company_key_is_idempotent_property(name: str) -> None:
 
 
 @given(
-    name=st.text(alphabet=st.characters(blacklist_categories=("Cs", "Mn")), min_size=1, max_size=30),
-    suffix=st.sampled_from(["Inc", "LLC", "Ltd", "GmbH", "S.A.", "PLC", "Technologies", "Holdings"]),
+    name=st.text(
+        alphabet=st.characters(blacklist_categories=("Cs", "Mn")), min_size=1, max_size=30
+    ),
+    suffix=st.sampled_from(
+        ["Inc", "LLC", "Ltd", "GmbH", "S.A.", "PLC", "Technologies", "Holdings"]
+    ),
 )
 @hyp_settings(max_examples=200, deadline=None)
 def test_suffix_stripping_is_stable_property(name: str, suffix: str) -> None:

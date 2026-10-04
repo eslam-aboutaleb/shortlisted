@@ -90,9 +90,7 @@ def migrated_db(settings: Settings) -> Iterator[str]:
 
 
 @pytest.fixture
-async def uow(
-    migrated_db: str, settings: Settings
-) -> AsyncIterator[SqlAlchemyUnitOfWork]:
+async def uow(migrated_db: str, settings: Settings) -> AsyncIterator[SqlAlchemyUnitOfWork]:
     """A UoW over the migrated database."""
     engine: AsyncEngine = build_engine(settings, dsn=migrated_db)
     try:
@@ -146,7 +144,9 @@ async def _create_schema(dsn: str) -> None:
             await connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pgcrypto")
             await connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pg_trgm")
             await connection.run_sync(Base.metadata.create_all)
-            await connection.exec_driver_sql("ALTER TABLE applications DROP COLUMN failure_evidence")
+            await connection.exec_driver_sql(
+                "ALTER TABLE applications DROP COLUMN failure_evidence"
+            )
     finally:
         await engine.dispose()
 

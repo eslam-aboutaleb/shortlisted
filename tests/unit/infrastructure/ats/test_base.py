@@ -10,13 +10,14 @@ is worse than an error: it fills the wrong control, or none.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 import structlog
+from tests.unit.infrastructure.ats.conftest import FORM_HTML, FakePage
 
-from app.domain.common.errors import PermanentError
 from app.domain.ats.form import ResolutionStrategy
+from app.domain.common.errors import PermanentError
 from app.domain.ports import (
     ApplicationField,
     FieldKind,
@@ -27,8 +28,6 @@ from app.infrastructure.ats.base import (
     BaseATSAdapter,
     guard_selector,
 )
-
-from tests.unit.infrastructure.ats.conftest import FORM_HTML, FakePage
 
 
 def _field(**overrides: Any) -> ApplicationField:
@@ -139,7 +138,7 @@ async def test_generated_ids_are_never_used_as_selectors() -> None:
 async def test_a_platform_selector_is_the_guarded_last_resort() -> None:
     class _PlatformAdapter(BaseATSAdapter):
         name = "platform"
-        FIELD_SELECTORS = {"first_name": "#application_first_name"}
+        FIELD_SELECTORS: ClassVar[dict[str, str]] = {"first_name": "#application_first_name"}
 
     page = FakePage(FORM_HTML)
     page.will_find("locator", "#application_first_name")
@@ -254,7 +253,9 @@ def test_reasonable_selectors_pass_the_guard() -> None:
 async def test_a_deep_platform_selector_is_rejected_before_it_reaches_the_page() -> None:
     class _BadAdapter(BaseATSAdapter):
         name = "bad"
-        FIELD_SELECTORS = {"first_name": "html body main form fieldset div input"}
+        FIELD_SELECTORS: ClassVar[dict[str, str]] = {
+            "first_name": "html body main form fieldset div input"
+        }
 
     page = FakePage(FORM_HTML)
     with pytest.raises(PermanentError):
@@ -388,10 +389,7 @@ async def test_a_password_input_is_a_login_interrupt() -> None:
 
 
 async def test_a_one_time_code_input_is_an_otp_interrupt() -> None:
-    html = (
-        '<html><body><form><input id="otp" autocomplete="one-time-code">'
-        "</form></body></html>"
-    )
+    html = '<html><body><form><input id="otp" autocomplete="one-time-code"></form></body></html>'
     assert await BaseATSAdapter().detect_auth_requirement(FakePage(html)) is (
         InterruptReason.OTP_REQUIRED
     )

@@ -52,13 +52,13 @@ test.describe("layout breakpoints", () => {
   // (768px): from there up the sidebar carries the
   // navigation; below it the compact bottom bar takes
   // over. A tablet (834px) keeps the sidebar.
-  test("desktop shows the sidebar and hides the bottom bar", async ({
-    page,
-  }) => {
+  test("desktop shows the sidebar and hides the bottom bar", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await expect(page.locator("h1")).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Primary", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("navigation", { name: "Primary", exact: true }),
+    ).toBeVisible();
     await expect(
       page.getByRole("navigation", { name: "Primary (compact)" }),
     ).toBeHidden();
@@ -68,7 +68,9 @@ test.describe("layout breakpoints", () => {
     await page.setViewportSize({ width: 834, height: 1112 });
     await page.goto("/");
     await expect(page.locator("h1")).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Primary", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("navigation", { name: "Primary", exact: true }),
+    ).toBeVisible();
     await expect(
       page.getByRole("navigation", { name: "Primary (compact)" }),
     ).toBeHidden();
@@ -86,7 +88,9 @@ test.describe("layout breakpoints", () => {
       await expect(page.locator("h1")).toBeVisible();
       // The sidebar is display:none below md; the compact
       // bar takes over. Both landmarks exist, only one shows.
-      await expect(page.getByRole("navigation", { name: "Primary", exact: true })).toBeHidden();
+      await expect(
+        page.getByRole("navigation", { name: "Primary", exact: true }),
+      ).toBeHidden();
       const bottom = page.getByRole("navigation", { name: "Primary (compact)" });
       await expect(bottom).toBeVisible();
       for (const label of NAV_ORDER) {
@@ -112,9 +116,7 @@ test.describe("mobile bottom bar", () => {
       const name = await page.evaluate(() => {
         const el = document.activeElement as HTMLElement | null;
         if (!el || el === document.body) return null;
-        return (
-          el.getAttribute("aria-label") ?? el.textContent?.trim() ?? null
-        );
+        return el.getAttribute("aria-label") ?? el.textContent?.trim() ?? null;
       });
       if (name === null) break;
       focused.push(name);
@@ -126,32 +128,27 @@ test.describe("mobile bottom bar", () => {
     await page.goto("/jobs");
     await expect(page.locator("h1")).toBeVisible();
     const bottom = page.getByRole("navigation", { name: "Primary (compact)" });
-    await expect(
-      bottom.getByRole("link", { name: "Jobs" }),
-    ).toHaveAttribute("aria-current", "page");
+    await expect(bottom.getByRole("link", { name: "Jobs" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     for (const label of NAV_ORDER) {
       if (label === "Jobs") continue;
-      await expect(
-        bottom.getByRole("link", { name: label }),
-      ).not.toHaveAttribute("aria-current");
+      await expect(bottom.getByRole("link", { name: label })).not.toHaveAttribute(
+        "aria-current",
+      );
     }
   });
 
-  test("navigates to a route when a bar item is activated", async ({
-    page,
-  }) => {
+  test("navigates to a route when a bar item is activated", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("h1")).toBeVisible();
     const bottom = page.getByRole("navigation", { name: "Primary (compact)" });
     await bottom.getByRole("link", { name: "Settings" }).click();
-    await expect(
-      page.getByRole("heading", { level: 1, name: "Settings" }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
   });
 
-  test("pause/resume control works by touch and reports state", async ({
-    page,
-  }) => {
+  test("pause/resume control works by touch and reports state", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("h1")).toBeVisible();
     const pause = page.getByRole("button", { name: /pause agent/i });
@@ -162,9 +159,7 @@ test.describe("mobile bottom bar", () => {
       "true",
     );
     // The state change is announced, not merely visual.
-    await expect(page.locator('span[aria-live="polite"]')).toHaveText(
-      "Pause requested",
-    );
+    await expect(page.locator('span[aria-live="polite"]')).toHaveText("Pause requested");
   });
 
   test("views the applications list", async ({ page }) => {

@@ -27,10 +27,8 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default:
-          "border-transparent bg-accent text-accent-text hover:bg-accent-hover",
-        secondary:
-          "border-transparent bg-raised text-primary hover:bg-surface-hover",
+        default: "border-transparent bg-accent text-accent-text hover:bg-accent-hover",
+        secondary: "border-transparent bg-raised text-primary hover:bg-surface-hover",
         destructive:
           "border-transparent bg-status-danger-surface text-status-danger hover:bg-status-danger-surface/90",
         outline: "border-border text-primary",
@@ -43,16 +41,10 @@ const badgeVariants = cva(
 );
 
 export interface BadgeProps
-  extends React.HTMLAttributes<HTMLDivElement>,
-    VariantProps<typeof badgeVariants> {}
+  extends React.HTMLAttributes<HTMLDivElement>, VariantProps<typeof badgeVariants> {}
 
 function Badge({ className, variant, ...props }: BadgeProps) {
-  return (
-    <div
-      className={cn(badgeVariants({ variant }), className)}
-      {...props}
-    />
-  );
+  return <div className={cn(badgeVariants({ variant }), className)} {...props} />;
 }
 
 export { Badge, badgeVariants };

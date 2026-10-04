@@ -11,6 +11,7 @@ which layer built them.
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from typing import Any
 
 import pytest
@@ -71,7 +72,7 @@ def test_construction_carries_every_field() -> None:
 
 def test_is_frozen() -> None:
     score = _full_score()
-    with pytest.raises(Exception):
+    with pytest.raises(FrozenInstanceError):
         score.fit_score = 99  # type: ignore[misc]
 
 

@@ -39,11 +39,7 @@ function uiSources(): Array<{ file: string; source: string }> {
     recursive: true,
   }).map((file) => String(file));
   return files
-    .filter(
-      (file) =>
-        file.endsWith(".tsx") &&
-        !file.endsWith(".test.tsx"),
-    )
+    .filter((file) => file.endsWith(".tsx") && !file.endsWith(".test.tsx"))
     .map((file) => ({
       file,
       source: readFileSync(resolve(UI_DIR, file), "utf8"),
@@ -61,12 +57,8 @@ describe("component token guard", () => {
   });
 
   it("fails on a hex colour", () => {
-    const violations = sourceTokenViolations(
-      'const colour = "#fff";',
-    );
-    expect(violations).toEqual([
-      'hex colour "#fff" — use a token',
-    ]);
+    const violations = sourceTokenViolations('const colour = "#fff";');
+    expect(violations).toEqual(['hex colour "#fff" — use a token']);
   });
 
   it("fails on arbitrary colour values", () => {
@@ -76,10 +68,7 @@ describe("component token guard", () => {
       "border-[1px_#000]",
       "hover:bg-[#eee]",
     ]) {
-      expect(
-        classViolations(className),
-        className,
-      ).not.toEqual([]);
+      expect(classViolations(className), className).not.toEqual([]);
     }
   });
 
@@ -106,10 +95,7 @@ describe("component token guard", () => {
       "hover:bg-primary/90",
       "focus-visible:text-muted-foreground",
     ]) {
-      expect(
-        classViolations(className),
-        className,
-      ).not.toEqual([]);
+      expect(classViolations(className), className).not.toEqual([]);
     }
   });
 
@@ -121,24 +107,13 @@ describe("component token guard", () => {
       "border-slate-200",
       "hover:bg-zinc-100",
     ]) {
-      expect(
-        classViolations(className),
-        className,
-      ).not.toEqual([]);
+      expect(classViolations(className), className).not.toEqual([]);
     }
   });
 
   it("fails on gradients", () => {
-    for (const className of [
-      "bg-gradient-to-r",
-      "from-black",
-      "via-white",
-      "to-black",
-    ]) {
-      expect(
-        classViolations(className),
-        className,
-      ).not.toEqual([]);
+    for (const className of ["bg-gradient-to-r", "from-black", "via-white", "to-black"]) {
+      expect(classViolations(className), className).not.toEqual([]);
     }
   });
 
@@ -151,10 +126,7 @@ describe("component token guard", () => {
       "ring-offset-background",
       "focus-visible:ring-2",
     ]) {
-      expect(
-        classViolations(className),
-        className,
-      ).not.toEqual([]);
+      expect(classViolations(className), className).not.toEqual([]);
     }
   });
 
@@ -207,9 +179,7 @@ describe("component token guard", () => {
   });
 
   it("checks rendered class strings the same way", () => {
-    expect(
-      renderedClassViolations("bg-raised hover:bg-primary/90"),
-    ).toEqual([
+    expect(renderedClassViolations("bg-raised hover:bg-primary/90")).toEqual([
       'shadcn semantic class "hover:bg-primary/90" — not a project token',
     ]);
   });

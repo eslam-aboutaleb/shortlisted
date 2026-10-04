@@ -5,7 +5,9 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
-from hypothesis import given, settings as hyp_settings, strategies as st
+from hypothesis import given
+from hypothesis import settings as hyp_settings
+from hypothesis import strategies as st
 
 from app.domain.common.errors import PermanentError
 from app.domain.common.money import (
@@ -89,12 +91,8 @@ def test_unknown_money_default_reason() -> None:
 
 @hyp_settings(max_examples=150, deadline=None)
 @given(
-    small=st.decimals(
-        min_value=Decimal("0"), max_value=Decimal("1000"), places=2, allow_nan=False
-    ),
-    large=st.decimals(
-        min_value=Decimal("0"), max_value=Decimal("1000"), places=2, allow_nan=False
-    ),
+    small=st.decimals(min_value=Decimal("0"), max_value=Decimal("1000"), places=2, allow_nan=False),
+    large=st.decimals(min_value=Decimal("0"), max_value=Decimal("1000"), places=2, allow_nan=False),
     rate=st.decimals(
         min_value=Decimal("0.000001"), max_value=Decimal("1000"), places=6, allow_nan=False
     ),
@@ -102,9 +100,10 @@ def test_unknown_money_default_reason() -> None:
 def test_conversion_is_monotonic(small: Decimal, large: Decimal, rate: Decimal) -> None:
     """A larger amount never converts to less than a smaller one."""
     low, high = sorted((small, large))
-    assert Money(amount=high, currency="USD").convert(
-        rate, "EGP"
-    ).amount >= Money(amount=low, currency="USD").convert(rate, "EGP").amount
+    assert (
+        Money(amount=high, currency="USD").convert(rate, "EGP").amount
+        >= Money(amount=low, currency="USD").convert(rate, "EGP").amount
+    )
 
 
 @hyp_settings(max_examples=150, deadline=None)
@@ -124,7 +123,9 @@ def test_conversion_never_inflates_beyond_half_a_cent(amount: Decimal, rate: Dec
 
 
 @hyp_settings(max_examples=100, deadline=None)
-@given(code=st.text(min_size=3, max_size=3, alphabet=st.characters(min_codepoint=65, max_codepoint=90)))
+@given(
+    code=st.text(min_size=3, max_size=3, alphabet=st.characters(min_codepoint=65, max_codepoint=90))
+)
 def test_validate_currency_accepts_iso_shaped_codes(code: str) -> None:
     assert validate_currency(code) == code
 

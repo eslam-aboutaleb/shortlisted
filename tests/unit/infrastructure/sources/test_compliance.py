@@ -69,8 +69,6 @@ def test_compliance_for_reports_the_source_modes() -> None:
 
 
 def test_the_allow_list_is_configurable() -> None:
-    policy = CompliancePolicy(
-        ComplianceSettings(allowed_sources=("only-this",))
-    )
+    policy = CompliancePolicy(ComplianceSettings(allowed_sources=("only-this",)))
     assert policy.can_register("only-this")
     assert not policy.can_register("greenhouse")
