@@ -303,8 +303,13 @@ class ObservabilitySettings(_Group):
     service_name: str = "job-agent"
     metrics_enabled: bool = True
     metrics_path: str = "/metrics"
+    #: Tracing is **off by default**. An enabled exporter ships spans off this
+    #: machine, which is a performance and privacy decision nobody opted into,
+    #: so it has to be a deliberate `APP_OBSERVABILITY__OTEL_ENABLED=true`.
     otel_enabled: bool = False
     otlp_endpoint: str = "http://127.0.0.1:4318"
+    #: Ratio of root spans recorded, 0.0-1.0. Only read when tracing is on.
+    otel_sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
 
     @field_validator("metrics_path")
     @classmethod
@@ -312,6 +317,109 @@ class ObservabilitySettings(_Group):
         if not value.startswith("/"):
             raise ValueError("APP_OBSERVABILITY__METRICS_PATH must start with '/'")
         return value
+
+
+class NotificationSettings(_Group):
+    """Outbound notification channels (spec §60).
+
+    Default-deny: `enabled` is `False` and each channel carries its own switch,
+    so a half-configured channel cannot deliver anything. Enabling a channel
+    without its credentials is a startup error rather than a runtime no-op -
+    a notification that silently never arrives is worse than a refusal that
+    names the missing key.
+    """
+
+    enabled: bool = False
+    #: Bounded attempts per notification. `1` means no retry at all.
+    max_attempts: int = Field(default=3, ge=1, le=10)
+    email_enabled: bool = False
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_starttls: bool = True
+    smtp_timeout_seconds: int = Field(default=10, ge=1)
+    telegram_enabled: bool = False
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    telegram_api_base: str = "https://api.telegram.org"
+    http_timeout_seconds: int = Field(default=10, ge=1)
+
+    @model_validator(mode="after")
+    def _channel_credentials(self) -> NotificationSettings:
+        if not self.enabled:
+            return self
+        if self.email_enabled:
+            missing = [
+                key
+                for key, value in (("SMTP_HOST", self.smtp_host), ("SMTP_FROM", self.smtp_from))
+                if not value
+            ]
+            if missing:
+                raise ValueError(
+                    "APP_NOTIFICATIONS__EMAIL_ENABLED=true requires: "
+                    + ", ".join(f"APP_NOTIFICATIONS__{key}" for key in missing)
+                )
+        if self.telegram_enabled:
+            missing = [
+                key
+                for key, value in (
+                    ("TELEGRAM_BOT_TOKEN", self.telegram_bot_token),
+                    ("TELEGRAM_CHAT_ID", self.telegram_chat_id),
+                )
+                if not value
+            ]
+            if missing:
+                raise ValueError(
+                    "APP_NOTIFICATIONS__TELEGRAM_ENABLED=true requires: "
+                    + ", ".join(f"APP_NOTIFICATIONS__{key}" for key in missing)
+                )
+        return self
+
+
+class OTELSettings(_Group):
+    """OpenTelemetry tracing (spec §64, `.env.example` `APP_OTEL__*`).
+
+    `.env.example` and the local `.env` have always documented
+    `APP_OTEL__ENABLED` / `APP_OTEL__OTLP_ENDPOINT`, so this group is where
+    those keys bind. `ObservabilitySettings` keeps the older
+    `otel_enabled` / `otlp_endpoint` names for the metrics group, and
+    `Settings.telemetry_enabled` is the single place the two are reconciled,
+    so a caller never has to know which name won.
+
+    Off is the default and is a *real* off: with `enabled=False` no
+    `TracerProvider` is installed, no exporter is constructed and no
+    instrumentation is attached, so a disabled deployment pays nothing and
+    cannot fail. Shipping spans off this machine is a deliberate act.
+    """
+
+    enabled: bool = False
+    otlp_endpoint: str = "http://127.0.0.1:4318"
+    #: Root spans recorded, 0.0-1.0. `0.0` records nothing even when enabled,
+    #: which is a useful way to keep instrumentation attached and stop paying
+    #: for export.
+    sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
+    #: Seconds the batch processor waits before exporting.
+    export_timeout_seconds: int = Field(default=5, ge=1)
+    #: Bind the active trace/span id into the logging context so a log line
+    #: can be tied to a span. Requires `enabled`.
+    log_correlation: bool = True
+
+    @model_validator(mode="after")
+    def _correlation_needs_tracing(self) -> OTELSettings:
+        if self.log_correlation and not self.enabled:
+            # Not an error: this is the default combination, and raising here
+            # would make `load_settings()` fail for every deployment that has
+            # never touched the key. The reconciler resolves it to off.
+            object.__setattr__(self, "log_correlation", False)
+        return self
+
+    @model_validator(mode="after")
+    def _endpoint_scheme(self) -> OTELSettings:
+        if not self.otlp_endpoint.startswith(("http://", "https://")):
+            raise ValueError("APP_OTEL__OTLP_ENDPOINT must be an http(s) URL")
+        return self
 
 
 class SSESettings(_Group):
@@ -413,6 +521,8 @@ class Settings(BaseSettings):
     fx: FXSettings = Field(default_factory=FXSettings)
     queue: QueueSettings = Field(default_factory=QueueSettings)
     observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings)
+    notifications: NotificationSettings = Field(default_factory=NotificationSettings)
+    otel: OTELSettings = Field(default_factory=OTELSettings)
     sse: SSESettings = Field(default_factory=SSESettings)
     discovery: DiscoverySettings = Field(default_factory=DiscoverySettings)
     applications: ApplicationSettings = Field(default_factory=ApplicationSettings)
@@ -428,6 +538,27 @@ class Settings(BaseSettings):
     def llm_api_key_required(self) -> bool:
         """Whether a provider key is needed for the work being requested."""
         return self.llm.gateway_mode == "litellm" and not self.is_test
+
+    @property
+    def telemetry_enabled(self) -> bool:
+        """Whether tracing is on, reconciling the two names that set it.
+
+        `APP_OTEL__ENABLED` is the documented key and is the one that decides
+        on its own; the older `APP_OBSERVABILITY__OTEL_ENABLED` can only turn
+        tracing *on* for a deployment that set the documented key, never off
+        for one that turned it on. Two switches that could disagree are one
+        switch here.
+        """
+        return bool(self.otel.enabled or self.observability.otel_enabled)
+
+    @property
+    def otlp_endpoint(self) -> str:
+        """Where spans go. `APP_OTEL__OTLP_ENDPOINT` wins when tracing is on."""
+        return self.otel.otlp_endpoint or self.observability.otlp_endpoint
+
+    @property
+    def otel_sample_ratio(self) -> float:
+        return self.otel.sample_ratio or self.observability.otel_sample_ratio
 
     def model_post_init(self, _context: object) -> None:
         if self.environment == "test":

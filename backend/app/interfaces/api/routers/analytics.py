@@ -1,44 +1,40 @@
-"""Analytics funnel endpoint (spec §55).
+"""Analytics endpoints (spec §55).
 
-This is deliberately a skeleton: the funnel *shape* the dashboard needs,
-not the analytics product. Response rates, interview rates and everything
-else that needs history land in Plan 14. What ships here is the part that
-can be answered honestly from the rows that exist today, which is why one
-stage is reported as unsupported instead of as a zero.
+Two surfaces, one read model. `/funnel` is the pipeline shape: how many
+postings reached each stage, and how the candidate's applications group four
+ways. `/responses` is the outcome view: what happened to the applications
+that were actually sent, and over time.
 
-**Stages come from real statuses, or they are not reported.** Each stage
-names the table and the exact statuses behind its number. Six of the
-seven have both. `filtered` does not, and the reason is structural
-rather than a missing feature: `DiscoverJobsUseCase` publishes a
-`job.filtered` event for a rejected posting and records a
-`search_runs.jobs_filtered_out` counter, but it persists only the
-shortlist, so there is no row anywhere holding a filtered-out posting.
-`jobs.status = REJECTED` is therefore always empty *by construction*, and
-reporting `0` would claim a measurement that was never taken. The stage
-is emitted with `supported: false` and `count: null`, so it cannot be
-read as a measured zero.
+**Two rules run through both, and they are why the payloads look the way they
+do.**
 
-**A count is a count.** No repository on the port has a count method, so
-every count walks the candidate's pages to exhaustion: exact at any row
-count, one round trip per `COUNT_PAGE_SIZE` rows, and peak memory bounded
-by the page size rather than by the total.
+First, **a count is a count.** Every number is either measured — a real row
+count, published with the statuses behind it — or reported as
+`supported: false` with `count: null` and a note naming the part of the schema
+that is missing. A `0` is never invented for a stage nothing measured. The
+funnel's `filtered` stage is the standing example; on the outcome view,
+`responses`, `interviews` and `offers` are three more, for a structural reason
+rather than a missing feature (see `RESPONSES_UNMEASURED`).
 
-**Groupings name their column.** `source`, `company`, `role` and
-`location` are four different questions and four different columns; the
-payload says which column answered each. Each is a top-N ranking, so a
-truncated list says `truncated: true` rather than looking like the whole
-distribution. An application whose posting cannot be read is counted
-under `unknown` - never dropped, because a dropped row is a total that
-does not add up.
+Second, **every read is candidate-scoped by construction.** There is no
+parameter that could widen it: the principal supplies the `candidate_id` and a
+posting the candidate cannot read is not read at all, so another candidate's
+row is a zero or a `404`, never data.
 
-Like the dashboard, every read is scoped to the authenticated candidate,
-so another candidate's rows read as zero.
+**Groupings name their column.** `source`, `company`, `role` and `location`
+are four different questions and four different columns; the payload says
+which column answered each. Each is a top-N ranking, so a truncated list says
+`truncated: true` rather than looking like the whole distribution. An
+application whose posting cannot be read is counted under `unknown` - never
+dropped, because a dropped row is a total that does not add up.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any, Final
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -47,9 +43,21 @@ from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId, JobId
 from app.domain.common.pagination import MAX_PAGE_SIZE, Cursor
 from app.domain.common.text_norm import JobStatus
+from app.domain.job.salary import MoneyRange
+from app.domain.matching.ports import JobMatchRecord
 from app.domain.ports import ApplicationRecord, ApplicationStatus, JobRecord
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.routers.deps import Depends_principal
+from app.interfaces.api.schemas.analytics import (
+    CurrencyAverage,
+    MeasuredAverage,
+    MeasuredCount,
+    MeasuredRate,
+    OutcomeCounts,
+    ResponseAnalytics,
+    SalaryAverages,
+    WeeklyOutcome,
+)
 
 if TYPE_CHECKING:
     from app.infrastructure.db.uow import _RepositoryBag
@@ -420,17 +428,355 @@ async def funnel(
     return FunnelAnalytics(stages=stages, applications_by=grouped, top=limit)
 
 
+# ---------------------------------------------------------------------------
+# Outcome analytics (Plan 14, spec §55)
+# ---------------------------------------------------------------------------
+
+#: `responses`, `interviews` and `offers` have no row set, and the reason is
+#: the schema rather than a missing feature. `ApplicationStatus` has no
+#: `INTERVIEWED` and no `OFFER` member - the state machine stops at
+#: `SUBMITTED` / `SUBMISSION_UNCERTAIN` / `REJECTED` - and no column records
+#: what an employer replied. `REJECTED` is the only reply-shaped status the
+#: machine can express and it is a rejection, so counting it as "a response"
+#: would be inferring the other half of the question from the half that
+#: happens to exist. Each is reported `supported: false` with a `null` count;
+#: a `0` would claim a measurement that was never taken.
+RESPONSES_UNMEASURED: Final = (
+    "no row records an employer reply: applications.status has no INTERVIEWED "
+    "or OFFER member (the state machine stops at SUBMITTED, "
+    "SUBMISSION_UNCERTAIN and REJECTED) and no column stores what a recruiter "
+    "answered. REJECTED is the only reply-shaped status and it is a rejection, "
+    "so it cannot stand in for a response. This is unmeasured, not zero."
+)
+INTERVIEWS_UNMEASURED: Final = (
+    "ApplicationStatus has no INTERVIEWED member and applications carries no "
+    "interview column, so an interview is never recorded. This is unmeasured, "
+    "not zero."
+)
+OFFERS_UNMEASURED: Final = (
+    "ApplicationStatus has no OFFER member and applications carries no offer "
+    "column, so an offer is never recorded. This is unmeasured, not zero."
+)
+
+#: The statuses that mean "the candidate sent this", which is the denominator
+#: every rejection rate is measured against. `SUBMISSION_UNCERTAIN` is
+#: deliberately excluded: nothing confirmed it went out, so counting it would
+#: inflate the denominator with an application that may never have been sent.
+SUBMITTED_STATUSES: Final[tuple[ApplicationStatus, ...]] = (ApplicationStatus.SUBMITTED,)
+
+#: A salary average is rounded to the cent, half-up, like every other money
+#: operation in the project.
+MONEY_QUANTUM: Final = Decimal("0.01")
+
+
+def _iso_week(moment: datetime) -> tuple[str, datetime]:
+    """The ISO week label and its Monday, in UTC.
+
+    `isocalendar()` is the label - which sorts chronologically as a string, so
+    the timeline needs no separate sort key - and the Monday is the bucket's
+    start, so a bucket is anchored to an actual instant.
+    """
+    local = moment.astimezone(UTC)
+    year, week, _ = local.isocalendar()
+    monday = (local - timedelta(days=local.weekday())).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return f"{year}-W{week:02d}", monday
+
+
+def _rate(
+    name: str,
+    numerator: int,
+    denominator: int,
+    *,
+    supported: bool = True,
+    note: str | None = None,
+) -> MeasuredRate:
+    """One ratio, with the two counts it is made of.
+
+    There are two ways a ratio is not a number, and they are not the same:
+
+    * **unsupported** - the numerator does not exist in the schema, so the
+      ratio cannot be formed at all. `value` and `numerator` are `null`
+      whatever the denominator is. Reporting `0 / submitted = 0.0` here would
+      claim "no employer ever replied" out of a table that never records a
+      reply, which is the fabricated zero this project refuses to publish.
+    * **no denominator** - nothing was submitted, so there is no quotient.
+      `value` is `null` and `supported` stays `True`, because the denominator
+      *was* measured exactly; only its reciprocal is undefined.
+    """
+    if not supported:
+        return MeasuredRate(
+            name=name,
+            value=None,
+            numerator=None,
+            denominator=denominator,
+            supported=False,
+            note=note,
+        )
+    if denominator == 0:
+        return MeasuredRate(
+            name=name,
+            value=None,
+            numerator=numerator,
+            denominator=0,
+            supported=True,
+            note=note or "nothing was submitted, so there is no rate to state",
+        )
+    value = float(Decimal(numerator) / Decimal(denominator))
+    return MeasuredRate(
+        name=name,
+        value=round(value, 6),
+        numerator=numerator,
+        denominator=denominator,
+        supported=True,
+        note=note,
+    )
+
+
+def _count_of(applications: Sequence[ApplicationRecord], *statuses: ApplicationStatus) -> int:
+    """How many applications carry one of `statuses`."""
+    wanted = set(statuses)
+    return sum(1 for application in applications if application.status in wanted)
+
+
+async def _matches_for(
+    uow: SqlAlchemyUnitOfWork,
+    postings: Mapping[str, JobRecord | None],
+) -> dict[str, JobMatchRecord]:
+    """The stored fit analysis for each readable posting.
+
+    `job_matches` is keyed by `job_id` alone, so the candidate scope has to
+    come from the posting: a posting the candidate cannot read is never asked
+    about, which is what keeps another candidate's analysis out of the mean.
+    That is also why this takes no `candidate_id` - the postings it is given
+    are already the candidate's, and re-asserting the scope here would be a
+    second place to get it wrong.
+    """
+    repositories = _repositories(uow)
+    found: dict[str, JobMatchRecord] = {}
+    for key, job in postings.items():
+        if job is None:
+            continue
+        record = await repositories.job_matches.get(job_id=job.id)
+        if record is not None:
+            found[key] = record
+    return found
+
+
+def _mean(values: Sequence[float]) -> float | None:
+    """The mean, or `None` when nothing was measured.
+
+    An empty sequence is not a zero: there is no average of no numbers, and `0`
+    would be a claim that the candidate scored nothing.
+    """
+    if not values:
+        return None
+    return round(sum(values) / len(values), 2)
+
+
+def _salary_averages(postings: Mapping[str, JobRecord | None]) -> SalaryAverages:
+    """The average annual base salary, per currency.
+
+    No conversion: averaging across currencies needs a rate, and a rate nobody
+    looked up is exactly the invention the spec forbids. Each posting
+    contributes its own normalized annual range under its own currency, and a
+    posting that stated nothing contributes nothing - counted as zero it would
+    drag the mean down and read as "the market pays nothing".
+    """
+    buckets: dict[str, list[MoneyRange]] = {}
+    for job in postings.values():
+        if job is None or job.salary is None:
+            continue
+        annual = job.salary.normalized.annual
+        currency = job.salary.original.currency
+        if annual is None or currency is None:
+            continue
+        buckets.setdefault(currency, []).append(annual)
+
+    entries = [_currency_average(currency, ranges) for currency, ranges in sorted(buckets.items())]
+    return SalaryAverages(
+        by_currency=entries,
+        sample_size=sum(entry.postings for entry in entries),
+        note=(
+            None
+            if entries
+            else "no posting in this population stated a normalizable salary; "
+            "an average over nothing is absent, not zero"
+        ),
+    )
+
+
+def _currency_average(currency: str, ranges: Sequence[MoneyRange]) -> CurrencyAverage:
+    """Mean of the annual minima and maxima inside one currency.
+
+    `postings` is how many postings contributed, which is the sample size: a
+    posting that stated a minimum but no maximum still counts as a posting,
+    and the bound it did not state contributes to no mean rather than as zero.
+    """
+    return CurrencyAverage(
+        currency=currency,
+        postings=len(ranges),
+        average_min_annual=_money_mean(_bound_amounts(ranges, "min")),
+        average_max_annual=_money_mean(_bound_amounts(ranges, "max")),
+    )
+
+
+def _bound_amounts(ranges: Sequence[MoneyRange], bound: Literal["min", "max"]) -> list[Decimal]:
+    """The stated annual bound of each posting, skipping the absent ones."""
+    amounts: list[Decimal] = []
+    for annual in ranges:
+        money = annual.min if bound == "min" else annual.max
+        if money is not None:
+            amounts.append(money.amount)
+    return amounts
+
+
+def _money_mean(values: Sequence[Decimal]) -> str | None:
+    """A currency mean as a decimal string, half-up to the cent."""
+    if not values:
+        return None
+    total = sum(values, Decimal("0"))
+    return str((total / Decimal(len(values))).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP))
+
+
+def _timeline(applications: Sequence[ApplicationRecord]) -> list[WeeklyOutcome]:
+    """One bucket per ISO week that holds an application, oldest first.
+
+    Two of the three rates are `null` in every bucket for the same structural
+    reason the totals are, and `unmeasured_rates` names them so the `null` is
+    never ambiguous between "nothing happened" and "nothing can be measured".
+    """
+    buckets: dict[tuple[str, datetime], list[ApplicationRecord]] = {}
+    for application in applications:
+        label, monday = _iso_week(application.created_at)
+        buckets.setdefault((label, monday), []).append(application)
+
+    weeks: list[WeeklyOutcome] = []
+    for (label, monday), rows in sorted(buckets.items(), key=lambda item: item[0][1]):
+        rejected = _count_of(rows, ApplicationStatus.REJECTED)
+        submitted = _count_of(rows, *SUBMITTED_STATUSES)
+        weeks.append(
+            WeeklyOutcome(
+                week=label,
+                week_start=monday.date(),
+                applications=len(rows),
+                rejections=rejected,
+                response_rate=None,
+                interview_rate=None,
+                rejection_rate=(None if submitted == 0 else round(rejected / submitted, 6)),
+                unmeasured_rates=["response_rate", "interview_rate"],
+            )
+        )
+    return weeks
+
+
+@router.get(
+    "/responses",
+    response_model=ResponseAnalytics,
+    summary="Outcome counts, rates, averages and a weekly timeline",
+)
+async def responses(
+    *,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+) -> ResponseAnalytics:
+    """What happened to the applications the candidate actually sent.
+
+    Scoped to the principal on every read, and a posting the candidate cannot
+    read is not read at all - so another candidate's application, fit score or
+    salary cannot move any number here.
+
+    Three of the five outcome counts and two of the three rates are reported as
+    unmeasurable with a `null`, because nothing in the schema records an
+    employer reply, an interview or an offer. They are not zeros.
+    """
+    candidate_id = _candidate(principal)
+    async with uow:
+        applications = await _all_applications(uow, candidate_id)
+        postings = await _jobs_by_id(
+            uow,
+            candidate_id,
+            [application.job_id for application in applications],
+        )
+        matches = await _matches_for(uow, postings)
+        await uow.commit()
+
+    rejected = _count_of(applications, ApplicationStatus.REJECTED)
+    submitted = _count_of(applications, *SUBMITTED_STATUSES)
+    scores = [float(record.score) for record in matches.values()]
+    return ResponseAnalytics(
+        outcomes=OutcomeCounts(
+            applications=MeasuredCount(
+                key="applications",
+                count=len(applications),
+                supported=True,
+                statuses=[status.value for status in ApplicationStatus],
+            ),
+            responses=MeasuredCount(
+                key="responses",
+                count=None,
+                supported=False,
+                note=RESPONSES_UNMEASURED,
+            ),
+            interviews=MeasuredCount(
+                key="interviews",
+                count=None,
+                supported=False,
+                note=INTERVIEWS_UNMEASURED,
+            ),
+            rejections=MeasuredCount(
+                key="rejections",
+                count=rejected,
+                supported=True,
+                statuses=[ApplicationStatus.REJECTED.value],
+            ),
+            offers=MeasuredCount(
+                key="offers",
+                count=None,
+                supported=False,
+                note=OFFERS_UNMEASURED,
+            ),
+        ),
+        rates=[
+            _rate("response_rate", 0, submitted, supported=False, note=RESPONSES_UNMEASURED),
+            _rate("interview_rate", 0, submitted, supported=False, note=INTERVIEWS_UNMEASURED),
+            _rate("rejection_rate", rejected, submitted),
+        ],
+        average_fit_score=MeasuredAverage(
+            column="job_matches.score",
+            value=_mean(scores),
+            sample_size=len(scores),
+            supported=True,
+            note=(
+                None
+                if scores
+                else "no posting in this population was ever scored, so there is no "
+                "mean to state - an unmeasured average is not a zero"
+            ),
+        ),
+        average_salary=_salary_averages(postings),
+        timeline=_timeline(applications),
+    )
+
+
 __all__ = [
     "COUNT_PAGE_SIZE",
     "DEFAULT_TOP",
     "DIMENSIONS",
     "FILTERED_UNSUPPORTED",
+    "INTERVIEWS_UNMEASURED",
+    "MONEY_QUANTUM",
+    "OFFERS_UNMEASURED",
+    "RESPONSES_UNMEASURED",
     "STAGE_ORDER",
+    "SUBMITTED_STATUSES",
     "UNKNOWN",
     "DimensionGroups",
     "FunnelAnalytics",
     "FunnelStage",
     "GroupCount",
     "get_uow",
+    "responses",
     "router",
 ]

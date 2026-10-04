@@ -77,7 +77,7 @@ from app.domain.job.job import (
 )
 from app.domain.job.salary import SalaryInfo
 from app.domain.job.salary_parser import parse_salary_text
-from app.domain.job.salary_policy import evaluate
+from app.domain.job.salary_policy import SalaryOutcome, evaluate
 from app.domain.job_search.preferences import SearchPreferences
 from app.domain.ports import (
     CompliancePolicy,
@@ -125,6 +125,16 @@ class DiscoverySummary:
     fuzzy_candidates: int
     #: Postings rejected by the salary policy.
     salary_rejected: int
+    #: Postings KEPT because their cross-currency floor could not be
+    #: evaluated: no rate, a rate too old to trust, or no FX provider wired.
+    #:
+    #: These are not rejections and are deliberately not counted as such. A
+    #: posting must not be dropped because a rate was unavailable, so it stays
+    #: on the list. But it also must not look checked: the candidate set a
+    #: floor they care about, and this posting was never compared against it.
+    #: Without a count, an unwired process silently fails to enforce the floor
+    #: and the only symptom is a shortlist that quietly ignores it.
+    salary_unverified: int
     #: Postings rejected by the hard filters.
     filtered: int
     #: Salary and hard-filter rejections combined.
@@ -162,6 +172,7 @@ class DiscoverySummary:
             duplicates=duplicates,
             fuzzy_candidates=0,
             salary_rejected=0,
+            salary_unverified=0,
             filtered=0,
             filtered_out=filtered_out,
             shortlisted=max(discovered - duplicates - filtered_out, 0),
@@ -256,6 +267,7 @@ class DiscoverJobsUseCase:
 
         survivors: list[Job] = []
         salary_rejected = 0
+        salary_unverified = 0
         for job in deduplicated.unique:
             verdict = await evaluate(
                 job.salary,
@@ -265,6 +277,11 @@ class DiscoverJobsUseCase:
                 clock=self.clock,
             )
             if verdict.passes:
+                # Kept, but only sound if the floor was actually compared.
+                # SALARY_UNKNOWN (and a rate too old to trust) means the
+                # posting was never checked against the candidate's floor.
+                if verdict.outcome is not SalaryOutcome.ELIGIBLE:
+                    salary_unverified += 1
                 survivors.append(job)
             else:
                 salary_rejected += 1
@@ -333,6 +350,11 @@ class DiscoverJobsUseCase:
                 "jobs_discovered": len(jobs),
                 "jobs_deduplicated": len(deduplicated.exact_duplicates),
                 "jobs_filtered_out": salary_rejected + len(rejected),
+                # Persisted beside the rejections because it is the number a
+                # candidate needs to know the floor was not enforced. The
+                # arithmetic above still holds: an unverified posting is
+                # shortlisted, not filtered.
+                "salary_unverified": salary_unverified,
             }
         )
 
@@ -344,6 +366,7 @@ class DiscoverJobsUseCase:
             duplicates=len(deduplicated.exact_duplicates),
             fuzzy_candidates=len(deduplicated.fuzzy_candidates),
             salary_rejected=salary_rejected,
+            salary_unverified=salary_unverified,
             filtered=len(rejected),
             filtered_out=salary_rejected + len(rejected),
             shortlisted=len(shortlist),

@@ -1,0 +1,930 @@
+"""Integration tests for the composition root (spec §14, §15, §56, §58).
+
+`create_app` used to publish no job sources, no scorer and no FX provider, so a
+real `POST /api/search` discovered nothing, `job.scored` was never published and
+every cross-currency salary floor compared as `SALARY_UNKNOWN`. The pieces all
+existed and were tested; nothing composed them. What is pinned here is that both
+paths through the factory work:
+
+* **No providers.** The app builds and runs with nothing wired, a search records
+  an empty cycle instead of failing, and the discovery dependencies answer with
+  the honest "nothing here" values. This is the path the whole suite runs on, so
+  it has to stay cheap and it has to stay honest.
+* **Providers wired.** A real `GreenhouseSource` over a stubbed transport, a
+  scorer on `app.state`, a seeded FX provider and the four vendor ATS adapters -
+  none of which reach the network or a real model.
+
+What is deliberately *not* tested here is any adapter's own behaviour:
+`tests/unit/infrastructure/sources/` and `tests/unit/infrastructure/ats/` own
+that. This file owns the wiring - that a provider given to the factory reaches
+the code that consumes it, and that one which is not given reaches nothing.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+import subprocess
+import sys
+import time
+import uuid
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.config.settings import ComplianceSettings, FXSettings, Settings
+from app.domain.candidate.career import CareerFact, FactCategory, FactOrigin
+from app.domain.common.clock import FrozenClock
+from app.domain.common.errors import PermanentError, TransientError
+from app.domain.common.ids import CandidateId, FactId, JobId
+from app.domain.job.events import ScoreOutcome
+from app.domain.job.job import Job
+from app.domain.job_search.preferences import SearchPreferences
+from app.domain.ports import FXRateProvider, JobQuery, RawJob
+from app.infrastructure.ats.ashby import AshbyAdapter
+from app.infrastructure.ats.generic import GenericATSAdapter
+from app.infrastructure.ats.greenhouse import GreenhouseAdapter
+from app.infrastructure.ats.lever import LeverAdapter
+from app.infrastructure.ats.workday import WorkdayAdapter
+from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
+from app.infrastructure.composition import (
+    DatabaseFitScorer,
+    build_ats_registry,
+    build_fx_provider,
+    build_greenhouse_sources,
+    build_job_scorer,
+    build_source_registry,
+)
+from app.infrastructure.db.engine import build_engine
+from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.infrastructure.embeddings.fake_embeddings import FakeEmbeddingProvider
+from app.infrastructure.events.bus import InProcessEventBus
+from app.infrastructure.fx.fake_fx import FakeFXRateProvider
+from app.infrastructure.fx.frankfurter import FrankfurterRateProvider
+from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
+from app.infrastructure.sources.compliance import SourceMode
+from app.infrastructure.sources.greenhouse import GreenhouseSource
+from app.infrastructure.sources.registry import SourceRegistry
+from app.interfaces.api.app import create_app
+from app.interfaces.api.routers import discovery
+
+pytestmark = [pytest.mark.integration, pytest.mark.api]
+
+#: How long a polling helper waits for a background run to finish.
+RUN_TIMEOUT = 20.0
+
+#: The board the stubbed Greenhouse transport answers for. A Greenhouse board
+#: token is a public board identifier rather than a credential.
+BOARD = "example-labs"
+
+#: A posting inside the freshness window.
+LISTING: dict[str, Any] = {
+    "id": 4242,
+    "title": "Backend Engineer",
+    "absolute_url": "https://boards.greenhouse.io/example-labs/jobs/4242",
+    "location": {"name": "Cairo, Egypt"},
+    "created_at": datetime.now(UTC).isoformat(),
+    "content": "<p>Build ingestion pipelines in Python.</p>",
+}
+
+#: The analysis the scripted model returns for `job_matching`. `strengths` and
+#: `evidence_fact_ids` are empty, so no claim is unsupported, no penalty is
+#: applied and the score that comes back is the one that was scripted.
+SCRIPTED_ANALYSIS: dict[str, Any] = {
+    "fit_score": 72,
+    "confidence": 0.8,
+    "strengths": [],
+    "gaps": [],
+    "hard_failures": [],
+    "required_match": 0.75,
+    "preferred_match": 0.5,
+    "explanations": ["scripted analysis"],
+    "evidence_fact_ids": [],
+}
+
+
+# ---------------------------------------------------------------------------
+# Database
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def migrated_db(settings: Settings) -> Iterator[str]:
+    """Apply migrations through the real Alembic CLI.
+
+    Same fixture as `test_search_api.py`: a subprocess, because `env.py` calls
+    `asyncio.run()`, and two passes so a revision that is not idempotent fails
+    here rather than in the next run.
+    """
+    backend = Path(__file__).resolve().parents[2] / "backend"
+    for attempt in (1, 2):
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=backend,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "APP_ENVIRONMENT": "test"},
+        )
+        assert result.returncode == 0, (
+            f"alembic upgrade failed on attempt {attempt}:\n{result.stderr[-2000:]}"
+        )
+    yield settings.database.url
+
+
+# ---------------------------------------------------------------------------
+# Doubles
+# ---------------------------------------------------------------------------
+
+
+class _FixedSource:
+    """A job source returning one fixed payload, once per cycle.
+
+    Used where the *wiring* is under test rather than an adapter's HTTP
+    behaviour; the real `GreenhouseSource` covers the adapter.
+    """
+
+    name = "recording"
+
+    def __init__(self, jobs: Sequence[RawJob]) -> None:
+        self._jobs = list(jobs)
+        self.search_calls = 0
+
+    @property
+    def requires_credentials(self) -> bool:
+        return False
+
+    async def is_configured(self) -> bool:
+        return True
+
+    async def search(self, query: JobQuery) -> list[RawJob]:
+        self.search_calls += 1
+        return list(self._jobs) if self.search_calls == 1 else []
+
+    async def get_job(self, job_url: str) -> RawJob:
+        raise AssertionError("the discovery path never fetches a single posting")
+
+    async def supports_application(self) -> bool:
+        return False
+
+    async def close(self) -> None:
+        return None
+
+
+class _RecordingScorer:
+    """The pipeline's scoring hook, recording every posting it was asked about."""
+
+    name = "recording"
+
+    def __init__(self, score: int = 72) -> None:
+        self._score = score
+        self.scored: list[str] = []
+
+    async def score(self, job: Job, *, preferences: SearchPreferences) -> ScoreOutcome:
+        self.scored.append(str(job.id))
+        return ScoreOutcome(score=self._score, details={"source": "composition-test"})
+
+
+class _RecordingBus(InProcessEventBus):
+    """The process bus, whose `published` list already keeps what it published."""
+
+    def names(self) -> list[str]:
+        return [event.name for event in self.published]
+
+
+class _ConstantEmbeddings:
+    """Embeddings that give every text the same direction.
+
+    The pre-screen only has to *pass* for the model stage to be reached, and a
+    provider whose answer depends on a hash would make that a coin flip.
+    """
+
+    model = "composition/embeddings"
+    dimensions = 2
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.calls.extend(texts)
+        return [[1.0, 0.0] for _ in texts]
+
+    async def embed_query(self, text: str) -> list[float]:
+        self.calls.append(text)
+        return [1.0, 0.0]
+
+
+class _FakeFactsRepository:
+    """The slice of the career-fact repository the scorer reads.
+
+    Holds the caller's list rather than a copy of it: a test changes the facts
+    to prove the scorer re-reads them, and a copy would make that change
+    invisible to the repository and the assertion vacuous.
+    """
+
+    def __init__(self, facts: list[CareerFact]) -> None:
+        self._facts = facts
+        self.calls = 0
+
+    async def list_for_candidate(
+        self,
+        *,
+        candidate_id: CandidateId,
+        category: FactCategory | None = None,
+    ) -> list[CareerFact]:
+        self.calls += 1
+        return [fact for fact in self._facts if fact.candidate_id == candidate_id]
+
+
+class _FakeRepositories:
+    def __init__(self, facts: list[CareerFact]) -> None:
+        self.career_facts = _FakeFactsRepository(facts)
+
+
+class _FakeUnitOfWork:
+    """A UnitOfWork with no session, for the scorer and nothing else."""
+
+    def __init__(self, repositories: _FakeRepositories) -> None:
+        self.repositories = repositories
+
+    async def __aenter__(self) -> _FakeUnitOfWork:
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        return None
+
+    async def commit(self) -> None:
+        return None
+
+
+def _fact(title: str) -> CareerFact:
+    """A user-stated skill fact, which needs no evidence span."""
+    return CareerFact(
+        id=FactId(f"fact-{title}"),
+        candidate_id=SCORING_CANDIDATE,
+        category=FactCategory.SKILL,
+        title=title,
+        months_duration=24,
+        origin=FactOrigin.USER,
+    )
+
+
+#: The candidate the scorer tests score for. Distinct from any run's candidate,
+#: because those tests never touch a database.
+SCORING_CANDIDATE = CandidateId("composition-scorer")
+
+
+def _posting(**overrides: Any) -> RawJob:
+    fields: dict[str, Any] = {
+        "source": "recording",
+        "external_id": f"ext-{uuid.uuid4().hex[:8]}",
+        "url": "https://jobs.example.test/1",
+        "title": "Backend Engineer",
+        "description_html": "<p>Build ingestion pipelines in Python.</p>",
+        "company_raw": "Example Labs",
+        "location_raw": "Cairo, Egypt",
+        "remote": False,
+        "posted_at": datetime.now(UTC),
+        "tags": ("python",),
+    }
+    fields.update(overrides)
+    return RawJob(**fields)
+
+
+def _scored_job() -> Job:
+    """A posting with no requirements, so the rule filter cannot veto it."""
+    return Job(
+        id=JobId("job-composition"),
+        source="recording",
+        source_job_id="ext-1",
+        title="Backend Engineer",
+        company="Example Labs",
+        company_normalized="example labs",
+        description="Build ingestion pipelines in Python.",
+        requirements=(),
+        fingerprint="fp-composition",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Harness
+# ---------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class Harness:
+    """One test's app, wired through the factory and nothing else."""
+
+    app: FastAPI
+    client: TestClient
+    settings: Settings
+    source: _FixedSource
+    bus: _RecordingBus
+
+    @staticmethod
+    def key(name: str) -> str:
+        """A run key unique to this process.
+
+        `search_runs.run_key` is unique globally, so a fixed key would collide
+        with a previous run of this file and the pipeline would replay it.
+        """
+        return f"{name}-{uuid.uuid4().hex[:8]}"
+
+    def start(self, run_key: str) -> dict[str, Any]:
+        response = self.client.post("/api/search", json={"idempotency_key": run_key})
+        assert response.status_code == 202, response.text
+        return dict(response.json())
+
+    def listed(self) -> list[dict[str, Any]]:
+        response = self.client.get("/api/discovery/runs")
+        assert response.status_code == 200, response.text
+        return [dict(item) for item in response.json()["items"]]
+
+    def await_run(self, run_key: str) -> dict[str, Any]:
+        deadline = time.monotonic() + RUN_TIMEOUT
+        while time.monotonic() < deadline:
+            for item in self.listed():
+                if item["run_key"] == run_key and not item["in_progress"]:
+                    return item
+            time.sleep(0.05)
+        raise AssertionError(f"run {run_key!r} never finished")
+
+
+def _build_app(
+    settings: Settings,
+    *,
+    candidate: CandidateId,
+    sources: SourceRegistry | None,
+    scorer: Any | None,
+    fx_provider: FXRateProvider | None,
+    bus: InProcessEventBus,
+) -> FastAPI:
+    """The real factory, with the engine bound to the loop `TestClient` owns.
+
+    Only the database is overridden: `sources`, `scorer` and `fx_provider` go
+    through `create_app`, because the wiring under test is exactly what
+    `dependency_overrides` on those dependencies would bypass.
+    """
+    app = create_app(
+        settings,
+        llm_provider=FakeLLMProvider(),
+        event_bus=bus,
+        auth_provider=LocalSingleUserAuth(candidate_id=str(candidate)),
+        sources=sources,
+        scorer=scorer,
+        fx_provider=fx_provider,
+    )
+
+    def _uow() -> SqlAlchemyUnitOfWork:
+        engine: AsyncEngine | None = getattr(app.state, "test_engine", None)
+        if engine is None:
+            engine = build_engine(settings)
+            app.state.test_engine = engine
+        return SqlAlchemyUnitOfWork(engine=engine)
+
+    app.dependency_overrides[discovery.get_uow] = _uow
+    app.dependency_overrides[discovery.get_task_uow] = lambda: _uow
+    return app
+
+
+def _configure_search(client: TestClient, **overrides: Any) -> None:
+    """Give the candidate a role (and optionally a floor), so the matrix is not empty."""
+    current = client.get("/api/settings").json()
+    payload = {key: value for key, value in current.items() if key != "version"}
+    payload["included_roles"] = ["backend engineer"]
+    payload.update(overrides)
+    payload["version"] = current["version"]
+    stored = client.put("/api/settings", json=payload)
+    assert stored.status_code == 200, stored.text
+
+
+@pytest.fixture
+def harness(
+    settings: Settings,
+    migrated_db: str,
+) -> Iterator[Callable[..., Harness]]:
+    """Build one harness per test, entering and leaving its client each time.
+
+    The registry the harness builds passes the double's own name through the
+    default-deny policy, exactly as a real adapter would have to: a source the
+    policy refuses is not registered, and a test that wanted one would have to
+    allow it on purpose.
+    """
+    entered: list[TestClient] = []
+
+    def _build(
+        *,
+        postings: Sequence[RawJob] = (),
+        scorer: Any | None = None,
+        fx_provider: FXRateProvider | None = None,
+        sources: SourceRegistry | None = None,
+        **preferences: Any,
+    ) -> Harness:
+        candidate = CandidateId(f"composition-{uuid.uuid4().hex[:12]}")
+        source = _FixedSource(postings)
+        bus = _RecordingBus()
+        app = _build_app(
+            settings,
+            candidate=candidate,
+            sources=(
+                sources
+                if sources is not None
+                else build_source_registry(
+                    _settings_allowing(settings, source.name),
+                    job_sources=(source,),
+                )
+            ),
+            scorer=scorer,
+            fx_provider=fx_provider,
+            bus=bus,
+        )
+        client = TestClient(app)
+        client.__enter__()
+        entered.append(client)
+        _configure_search(client, **preferences)
+        return Harness(app=app, client=client, settings=settings, source=source, bus=bus)
+
+    yield _build
+    for client in entered:
+        with contextlib.suppress(Exception):
+            client.__exit__(None, None, None)
+
+
+def _request_for(app: FastAPI) -> Request:
+    """A request bound to `app`, for calling a dependency directly."""
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/search",
+            "headers": [],
+            "app": app,
+            "state": {},
+        }
+    )
+
+
+def _settings_allowing(settings: Settings, *names: str) -> Settings:
+    """A copy of `settings` whose compliance allow-list also lists `names`.
+
+    The `settings` fixture is session-scoped, so its allow-list is never
+    mutated; and a copy is enough because only this test's composition reads it.
+    """
+    allowed = tuple(sorted({*settings.compliance.allowed_sources, *names}))
+    return settings.model_copy(update={"compliance": ComplianceSettings(allowed_sources=allowed)})
+
+
+# ---------------------------------------------------------------------------
+# No providers: the state the whole suite runs on
+# ---------------------------------------------------------------------------
+
+
+def test_the_app_builds_with_no_providers_at_all(settings: Settings) -> None:
+    """Nothing is built unless a caller supplies it, and that is not an error.
+
+    The three slots the discovery pipeline reads are all `None`, and each
+    dependency answers the honest "nothing here" value: no sources, no scorer,
+    and a provider that quotes no rate rather than a fabricated one.
+    """
+    app = create_app(settings, llm_provider=FakeLLMProvider())
+
+    assert app.state.sources is None
+    assert app.state.scorer is None
+    assert app.state.fx_provider is None
+
+    request = _request_for(app)
+    assert discovery.get_sources(request) == ()
+    assert discovery.get_scorer(request) is None
+    unavailable = discovery.get_fx_provider(request)
+    assert unavailable.name == "unavailable"
+    assert asyncio.run(unavailable.get_rate("USD", "EGP")) is None
+
+
+def test_a_search_with_no_sources_records_an_empty_cycle(
+    settings: Settings,
+    harness: Callable[..., Harness],
+) -> None:
+    """No source is a completed run that found nothing, not a failed run."""
+    built = harness(sources=build_source_registry(settings))
+    run_key = Harness.key("no-sources")
+
+    started = built.start(run_key)
+
+    assert started["replayed"] is False
+    finished = built.await_run(run_key)
+    assert finished["status"] == "COMPLETED"
+    assert finished["jobs_discovered"] == 0
+    assert finished["error"] is None
+    # Nothing was searched, so nothing was normalized either.
+    assert "job.discovered" not in built.bus.names()
+
+
+# ---------------------------------------------------------------------------
+# Sources
+# ---------------------------------------------------------------------------
+
+
+def test_a_registered_source_reaches_the_pipeline(harness: Callable[..., Harness]) -> None:
+    """The wiring that was missing: a registered source is actually searched.
+
+    Asserted through the run's own counters rather than through a spy, because
+    the failure this pins is "the pipeline searched nothing" - and a spy would
+    still pass if the pipeline ignored the sources it was handed.
+    """
+    built = harness(postings=[_posting()])
+    run_key = Harness.key("wired-source")
+
+    built.start(run_key)
+    finished = built.await_run(run_key)
+
+    assert finished["status"] == "COMPLETED"
+    assert finished["jobs_discovered"] == 1
+    assert built.source.search_calls >= 1, "the pipeline never called the source"
+    listed = built.client.get("/api/jobs").json()
+    assert [job["title"] for job in listed["items"]] == ["Backend Engineer"]
+
+
+def test_the_real_greenhouse_adapter_is_what_the_registry_holds(
+    settings: Settings,
+) -> None:
+    """The real adapter, over a stubbed transport, is the source that registers.
+
+    A `GreenhouseSource` is built by `build_greenhouse_sources`, registered by
+    `build_source_registry` and handed to the pipeline through the port. Nothing
+    here reaches `boards-api.greenhouse.io`: the transport is stubbed.
+    """
+    handler = _greenhouse_handler()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    (source,) = build_greenhouse_sources(settings, boards=[BOARD], client=client)
+    registry = build_source_registry(settings, job_sources=(source,))
+
+    assert isinstance(source, GreenhouseSource)
+    assert source.requires_credentials is False
+    assert [registered.name for registered in registry.job_sources()] == ["greenhouse"]
+
+
+def _greenhouse_handler() -> Any:
+    """A transport answering the Greenhouse board listing."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if not request.url.path.startswith("/v1/boards/"):
+            return httpx.Response(404, json={"error": "not found"})
+        return httpx.Response(200, json={"content": [dict(LISTING)]})
+
+    return handle
+
+
+def test_a_source_the_policy_forbids_is_left_unregistered(settings: Settings) -> None:
+    """Default-deny, and a refusal does not stop the other sources registering.
+
+    LinkedIn may never be searched, and a name outside the allow-list cannot
+    register in any mode. Both are skipped rather than raised on, so one unlisted
+    adapter cannot stop the process from starting - and neither is stored, which
+    is the point: an unregistered source fails closed.
+    """
+    assert "linkedin" in settings.compliance.allowed_sources
+
+    linkedin = _FixedSource([_posting()])
+    linkedin.name = "linkedin"
+    unlisted = _FixedSource([_posting()])
+    unlisted.name = "adzuna"
+    generic = _FixedSource([_posting()])
+    generic.name = "generic"
+
+    registry = build_source_registry(
+        settings,
+        job_sources=(linkedin, unlisted, generic),
+        modes={"generic": SourceMode.SEARCH},
+    )
+
+    assert [source.name for source in registry.job_sources()] == ["generic"]
+
+
+def test_build_greenhouse_sources_needs_a_board(settings: Settings) -> None:
+    """No board list means no source: a blank token would refuse every query."""
+    assert build_greenhouse_sources(settings, boards=()) == ()
+    assert build_greenhouse_sources(settings, boards=["  "]) == ()
+
+    sources = build_greenhouse_sources(settings, boards=[BOARD, BOARD])
+
+    assert [source.name for source in sources] == ["greenhouse"]
+
+
+# ---------------------------------------------------------------------------
+# Scoring
+# ---------------------------------------------------------------------------
+
+
+def test_a_wired_scorer_scores_the_shortlist(harness: Callable[..., Harness]) -> None:
+    """`app.state.scorer` reaches the pipeline, and the run publishes `job.scored`.
+
+    The observable is the run's own scored count and the event on the bus, not a
+    spy on the scorer: an unwired pipeline publishes nothing at all, which is the
+    gap this pins shut.
+    """
+    built = harness(postings=[_posting()], scorer=_RecordingScorer())
+    run_key = Harness.key("wired-scorer")
+
+    built.start(run_key)
+    finished = built.await_run(run_key)
+
+    assert finished["jobs_scored"] == 1
+    assert "job.scored" in built.bus.names()
+
+
+def test_an_unwired_scorer_publishes_nothing(harness: Callable[..., Harness]) -> None:
+    """The other half of the same contract: no scorer, no `job.scored`."""
+    built = harness(postings=[_posting()], scorer=None)
+    run_key = Harness.key("unwired-scorer")
+
+    built.start(run_key)
+    finished = built.await_run(run_key)
+
+    assert finished["jobs_scored"] == 0
+    assert "job.scored" not in built.bus.names()
+    assert built.app.state.scorer is None
+
+
+def test_the_database_scorer_scores_against_the_stored_facts() -> None:
+    """The cascade the composition root builds, over the candidate's own facts.
+
+    The facts are read per call rather than captured at startup, so a fact added
+    after the process started is a fact the scorer can see; and an unchanged fact
+    set keeps the cascade's caches, so the same posting is analysed once.
+    """
+    facts = [_fact("Python")]
+    repositories = _FakeRepositories(facts)
+    llm = FakeLLMProvider()
+    llm.when(purpose="job_matching").returns(dict(SCRIPTED_ANALYSIS))
+    scorer = DatabaseFitScorer(
+        llm=llm,
+        embeddings=_ConstantEmbeddings(),
+        uow_factory=lambda: _FakeUnitOfWork(repositories),
+        candidate_id=SCORING_CANDIDATE,
+        clock=FrozenClock(datetime(2026, 1, 15, tzinfo=UTC)),
+    )
+
+    first = asyncio.run(scorer.score(_scored_job(), preferences=SearchPreferences()))
+    second = asyncio.run(scorer.score(_scored_job(), preferences=SearchPreferences()))
+
+    assert first.score == 72
+    assert second.score == 72
+    # The facts were read on every call - they can change under a long-lived
+    # process - but the analysis of an unchanged posting under an unchanged
+    # profile was paid for once.
+    assert repositories.career_facts.calls == 2
+    assert len(llm.calls_for("job_matching")) == 1
+
+    facts.append(_fact("FastAPI"))
+    third = asyncio.run(scorer.score(_scored_job(), preferences=SearchPreferences()))
+
+    assert third.score == 72
+    assert len(llm.calls_for("job_matching")) == 2, (
+        "a changed fact set must rebuild the cascade rather than answer from "
+        "the previous profile's caches"
+    )
+
+
+def test_build_job_scorer_needs_both_model_ports(settings: Settings) -> None:
+    """Half a cascade is worse than none: a stage that prunes or fails, silently."""
+
+    without_llm = build_job_scorer(
+        settings,
+        llm=None,
+        embeddings=FakeEmbeddingProvider(),
+        uow_factory=lambda: None,
+        candidate_id=SCORING_CANDIDATE,
+    )
+    without_embeddings = build_job_scorer(
+        settings,
+        llm=FakeLLMProvider(),
+        embeddings=None,
+        uow_factory=lambda: None,
+        candidate_id=SCORING_CANDIDATE,
+    )
+    both = build_job_scorer(
+        settings,
+        llm=FakeLLMProvider(),
+        embeddings=FakeEmbeddingProvider(),
+        uow_factory=lambda: None,
+        candidate_id=SCORING_CANDIDATE,
+    )
+
+    assert without_llm is None
+    assert without_embeddings is None
+    assert both is not None
+
+
+# ---------------------------------------------------------------------------
+# Exchange rates
+# ---------------------------------------------------------------------------
+
+
+def test_build_fx_provider_returns_the_named_provider(settings: Settings) -> None:
+    """Frankfurter needs no credential, so it is built; the others are not faked."""
+    assert settings.fx.default_provider == "frankfurter"
+    credentialed = settings.model_copy(
+        update={"fx": FXSettings(default_provider="openexchangerates")}
+    )
+
+    provider = build_fx_provider(settings)
+    unimplemented = build_fx_provider(credentialed)
+
+    assert isinstance(provider, FrankfurterRateProvider)
+    assert provider.requires_credentials is False
+    assert unimplemented is None, (
+        "an unimplemented provider must be absent, not a plausible-looking one"
+    )
+
+
+def _frankfurter(handler: Any) -> FrankfurterRateProvider:
+    return FrankfurterRateProvider(
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        clock=FrozenClock(datetime(2026, 1, 15, 12, 0, tzinfo=UTC)),
+    )
+
+
+def test_frankfurter_reports_the_rate_the_api_published() -> None:
+    """The published date is the rate's timestamp, not the moment of the request."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["from"] == "USD"
+        assert request.url.params["to"] == "EGP"
+        return httpx.Response(
+            200,
+            json={"amount": 1.0, "base": "USD", "date": "2026-01-14", "rates": {"EGP": 48.5}},
+        )
+
+    rate = asyncio.run(_frankfurter(handler).get_rate("USD", "EGP"))
+
+    assert rate is not None
+    assert rate.rate == Decimal("48.5")
+    assert rate.base == "USD"
+    assert rate.quote == "EGP"
+    assert rate.source == "frankfurter"
+    assert rate.rate_timestamp == datetime(2026, 1, 14, tzinfo=UTC)
+    assert rate.fetched_at == datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+
+
+def test_frankfurter_answers_none_for_a_pair_it_cannot_quote() -> None:
+    """An omitted currency is "no rate", which is `SALARY_UNKNOWN` upstream."""
+    provider = _frankfurter(
+        lambda request: httpx.Response(
+            200, json={"amount": 1.0, "base": "USD", "date": "2026-01-14", "rates": {}}
+        )
+    )
+
+    assert asyncio.run(provider.get_rate("USD", "EGP")) is None
+    assert asyncio.run(provider.get_rate("USD", "USD")) is None, "an identical pair is not a rate"
+
+
+def test_frankfurter_never_invents_a_rate_from_an_unusable_payload() -> None:
+    """A payload with no date cannot be aged, so it is not a rate.
+
+    A missing date, a non-numeric rate and a zero rate all answer `None`; each
+    would otherwise become a number the salary policy treats as current, and a
+    wrong salary floor is worse than an unknown one. A payload quoting a
+    different base than the one asked for is a provider defect and is refused.
+    """
+    no_date = _frankfurter(
+        lambda request: httpx.Response(200, json={"base": "USD", "rates": {"EGP": 48.5}})
+    )
+    not_a_number = _frankfurter(
+        lambda request: httpx.Response(
+            200, json={"base": "USD", "date": "2026-01-14", "rates": {"EGP": "n/a"}}
+        )
+    )
+    zero = _frankfurter(
+        lambda request: httpx.Response(
+            200, json={"base": "USD", "date": "2026-01-14", "rates": {"EGP": 0}}
+        )
+    )
+    wrong_base = _frankfurter(
+        lambda request: httpx.Response(
+            200, json={"base": "EUR", "date": "2026-01-14", "rates": {"EGP": 48.5}}
+        )
+    )
+
+    assert asyncio.run(no_date.get_rate("USD", "EGP")) is None
+    assert asyncio.run(not_a_number.get_rate("USD", "EGP")) is None
+    assert asyncio.run(zero.get_rate("USD", "EGP")) is None
+    with pytest.raises(PermanentError):
+        asyncio.run(wrong_base.get_rate("USD", "EGP"))
+
+
+def test_frankfurter_classifies_failures_instead_of_quoting_through_them() -> None:
+    """A 404 is "no rate"; a 5xx is retryable; a non-JSON body is not a payload."""
+    missing = _frankfurter(lambda request: httpx.Response(404, json={"error": "unknown"}))
+    broken = _frankfurter(lambda request: httpx.Response(200, text="not json"))
+    server_error = _frankfurter(lambda request: httpx.Response(503, json={}))
+
+    assert asyncio.run(missing.get_rate("USD", "EGP")) is None
+    with pytest.raises(PermanentError):
+        asyncio.run(broken.get_rate("USD", "EGP"))
+    with pytest.raises(TransientError):
+        asyncio.run(server_error.get_rate("USD", "EGP"))
+
+
+def test_an_unwired_fx_provider_cannot_enforce_a_foreign_floor(
+    harness: Callable[..., Harness],
+) -> None:
+    """No rate means no comparison: the floor is not enforced, and nothing says so.
+
+    `SALARY_UNKNOWN` is the least severe outcome the salary policy has, so a run
+    that cannot convert a posting's salary *passes* it rather than refusing it -
+    which is why this posting survives a floor it misses by half. That is the
+    cost of the missing provider, pinned as it is rather than described: an
+    unwired process cannot enforce a cross-currency floor.
+    """
+    built = harness(
+        postings=[_posting(salary_raw="$4000 - $5000 monthly", currency_raw="USD")],
+        scorer=None,
+        salary_floors={"EGP/MONTH": 500_000},
+    )
+    run_key = Harness.key("no-fx")
+
+    built.start(run_key)
+    finished = built.await_run(run_key)
+
+    assert finished["status"] == "COMPLETED"
+    assert finished["jobs_discovered"] == 1
+    assert finished["jobs_filtered_out"] == 0
+    assert "job.filtered" not in built.bus.names()
+
+
+def test_a_seeded_fx_provider_enforces_the_floor(harness: Callable[..., Harness]) -> None:
+    """The same posting and the same floor, with a rate: the comparison happens.
+
+    This is the difference a wired provider makes, and the reason the composition
+    matters: the run's verdict changes because the port behind it is no longer
+    the one that quotes nothing. The rate is a double's, seeded, never guessed.
+    """
+    fx = FakeFXRateProvider({"USD/EGP": Decimal("50")}, rate_timestamp=datetime.now(UTC))
+    built = harness(
+        postings=[_posting(salary_raw="$4000 - $5000 monthly", currency_raw="USD")],
+        scorer=None,
+        fx_provider=fx,
+        salary_floors={"EGP/MONTH": 500_000},
+    )
+    run_key = Harness.key("seeded-fx")
+
+    built.start(run_key)
+    finished = built.await_run(run_key)
+
+    assert fx.calls == ["USD/EGP"], "the provider was never asked"
+    assert finished["jobs_filtered_out"] == 1
+    filtered = [event for event in built.bus.published if event.name == "job.filtered"]
+    assert filtered, "the posting was dropped without a recorded reason"
+    assert "below_minimum" in filtered[0].payload["reasons"]
+
+
+def test_no_provider_is_ever_a_guessed_rate(harness: Callable[..., Harness]) -> None:
+    """The unwired provider's answer for any pair is `None`, never `1.0`."""
+    built = harness(postings=[_posting()])
+    provider = discovery.get_fx_provider(_request_for(built.app))
+
+    assert asyncio.run(provider.get_rate("USD", "EGP")) is None
+    assert asyncio.run(provider.get_rate("EUR", "EGP")) is None
+
+
+# ---------------------------------------------------------------------------
+# ATS adapters
+# ---------------------------------------------------------------------------
+
+
+def test_every_vendor_adapter_is_registered() -> None:
+    """Plan 08's adapters are reachable, and every other URL still resolves.
+
+    The generic adapter is the fallback, so this changes nothing for a host no
+    vendor claims - which is what makes registering them safe.
+    """
+    registry = build_ats_registry()
+
+    cases = {
+        "https://boards.greenhouse.io/acme/jobs/1": GreenhouseAdapter,
+        "https://jobs.lever.co/acme/1": LeverAdapter,
+        "https://jobs.ashbyhq.com/acme/1": AshbyAdapter,
+        "https://acme.wd1.myworkdayjobs.com/en-US/jobs": WorkdayAdapter,
+    }
+    for url, expected in cases.items():
+        assert isinstance(registry.ats_for(url), expected), url
+
+    assert isinstance(registry.ats_for("https://careers.example.test/jobs/1"), GenericATSAdapter)
+
+
+def test_the_applications_router_resolves_vendors_too() -> None:
+    """The dependency the applications router uses is the composed registry."""
+    from app.interfaces.api.routers import applications
+
+    resolver = applications.get_ats()
+
+    assert isinstance(resolver.ats_for("https://boards.greenhouse.io/a/jobs/1"), GreenhouseAdapter)

@@ -6,13 +6,26 @@ to domain ports and stores them on `app.state`; nothing in `domain/` or
 
 Override any dependency by passing it to `create_app`. That is how the tests get
 a `FakeLLMProvider` and an in-memory event bus without patching module globals.
+
+**Providers are opt-in.** `sources`, `scorer` and `fx_provider` are the three
+slots the discovery pipeline reads, and all three default to `None`: an app
+built with no providers registers no job source, scores nothing and reports
+`SALARY_UNKNOWN` for a cross-currency salary floor. That is a supported state,
+not a broken one — it is what lets the whole suite run with no network and no
+model — and it is why `routers/discovery.py` reads these slots with `getattr`
+and a default rather than requiring them.
+
+The factories that build them live in `infrastructure/composition.py`, one per
+capability (`build_source_registry`, `build_job_scorer`, `build_fx_provider`,
+`build_ats_registry`). Nothing is constructed here: a deployment passes what it
+has, and what it does not have stays unset.
 """
 
 from __future__ import annotations
 
 import contextlib
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
 from fastapi import APIRouter, FastAPI
@@ -20,11 +33,18 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.application.application.runs import RunRegistry
 from app.config.settings import Settings, get_settings
-from app.domain.ports import AuthProvider, EventBus, LLMProvider
+from app.domain.job.events import JobScorer
+from app.domain.ports import AuthProvider, EventBus, FXRateProvider, LLMProvider
 from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.events.bus import InProcessEventBus
 from app.infrastructure.observability.logging_setup import Redactor, configure_logging
+from app.infrastructure.observability.otel import (
+    OTLP_TRACE_HEADER,
+    configure_telemetry,
+    trace_propagation,
+)
+from app.infrastructure.sources.registry import SourceRegistry
 from app.interfaces.api.middleware.errors import register_exception_handlers
 from app.interfaces.api.middleware.idempotency import IdempotencyMiddleware
 from app.interfaces.api.middleware.trace import TraceIdMiddleware
@@ -34,6 +54,7 @@ from app.interfaces.api.routers import (
     dashboard,
     discovery,
     health,
+    history,
     jobs,
     profile,
     resumes,
@@ -59,10 +80,21 @@ def create_app(
     llm_provider: LLMProvider | None = None,
     event_bus: EventBus | None = None,
     auth_provider: AuthProvider | None = None,
+    sources: SourceRegistry | None = None,
+    scorer: JobScorer | None = None,
+    fx_provider: FXRateProvider | None = None,
     lifespan: Callable[[FastAPI], Any] | None = None,
     enable_docs: bool | None = None,
 ) -> FastAPI:
-    """Build the ASGI application."""
+    """Build the ASGI application.
+
+    `sources`, `scorer` and `fx_provider` are what the discovery pipeline reads
+    off `app.state`, and each one is left `None` unless a caller supplies it:
+    no registered source discovers nothing, no scorer means no `job.scored`,
+    and no FX provider means every cross-currency floor compares as
+    `SALARY_UNKNOWN`. All three are honest states, and the app builds and runs
+    in every one of them.
+    """
     resolved = settings or get_settings()
     configure_logging(level=resolved.log_level, fmt=resolved.log_format)
     redactor = Redactor(resolved.security.redaction_patterns)
@@ -117,28 +149,61 @@ def create_app(
         api_token=resolved.auth.api_token,
         require_token=resolved.auth.require_token,
     )
-    app.state.shutdown = _make_shutdown(resolved)
+    _publish_providers(app, sources=sources, scorer=scorer, fx_provider=fx_provider)
 
     # --- middleware -------------------------------------------------------
     # Order matters: trace id first, so every later log line and error body has
     # it; CORS outermost, so a preflight failure is still traceable.
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=resolved.server.cors_origins,
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["*"],
-        expose_headers=["X-Trace-Id"],
-        max_age=600,
-    )
+    _register_cors(app, resolved)
     app.add_middleware(TraceIdMiddleware)
     # Added last so it runs innermost: it needs the trace id already assigned,
     # and a replayed response must still carry one.
     app.add_middleware(IdempotencyMiddleware, uow_factory=SqlAlchemyUnitOfWork)
 
+    _register_telemetry(app, resolved)
+    # Bound after telemetry so the same hook flushes the span processor.
+    app.state.shutdown = _make_shutdown(resolved, app)
+
     register_exception_handlers(app)
 
     # --- routes -----------------------------------------------------------
+    _include_routers(app)
+
+    _register_metrics(app, resolved)
+    return app
+
+
+def _publish_providers(
+    app: FastAPI,
+    *,
+    sources: SourceRegistry | None,
+    scorer: JobScorer | None,
+    fx_provider: FXRateProvider | None,
+) -> None:
+    """Put the discovery pipeline's three providers on `app.state`.
+
+    Assigned even when `None`, so what this process is capable of is one
+    attribute read rather than "is the attribute there". `None` is a real answer
+    for all three: the discovery router treats an absent registry as no sources,
+    an absent scorer as no scoring and an absent provider as no rate.
+
+    The providers themselves are built by `infrastructure/composition.py`; this
+    only publishes what the caller was given.
+    """
+    app.state.sources = sources
+    app.state.scorer = scorer
+    app.state.fx_provider = fx_provider
+
+
+def _include_routers(app: FastAPI) -> None:
+    """Every router, in the order that decides which path answers first.
+
+    The lifecycle router for `/applications` is included before the read-only
+    interview-intelligence one, which shares the prefix; the paths do not
+    collide, so the order only has to stay stable. The scaffold router goes
+    last: a path it still declares is outranked by the real router above, which
+    is why a replaced path is *removed* from it rather than left to be shadowed.
+    """
     app.include_router(health.router, prefix=API_PREFIX)
     app.include_router(profile.router, prefix=API_PREFIX)
     app.include_router(resumes.router, prefix=API_PREFIX)
@@ -148,11 +213,54 @@ def create_app(
     app.include_router(discovery.router, prefix=API_PREFIX)
     app.include_router(dashboard.router, prefix=API_PREFIX)
     app.include_router(analytics.router, prefix=API_PREFIX)
+    # Spec §35: the record of what was sent. Two routers because one path hangs
+    # off `/applications/{id}` and the other is its own search surface.
+    app.include_router(history.snapshot_router, prefix=API_PREFIX)
+    app.include_router(history.search_router, prefix=API_PREFIX)
     app.include_router(sse.router, prefix=API_PREFIX)
     app.include_router(_build_scaffold_router(), prefix=API_PREFIX)
 
-    _register_metrics(app, resolved)
-    return app
+
+def _register_cors(
+    app: FastAPI, settings: Settings, *, expose: Sequence[str] = ("X-Trace-Id",)
+) -> None:
+    """CORS, with the headers a browser is allowed to read named explicitly.
+
+    Registered as one middleware and re-registered by `_register_telemetry` when
+    tracing adds a header, because `add_middleware` *prepends*: the second call
+    is the outer one, so the exposed-header set is the union of both rather than
+    whichever was registered last.
+    """
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.server.cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["*"],
+        expose_headers=list(expose),
+        max_age=600,
+    )
+
+
+def _register_telemetry(app: FastAPI, settings: Settings) -> None:
+    """Spec §64: install tracing, or prove by doing nothing that it is off.
+
+    "Off" has to cost *nothing*, not merely little: a deployment that never
+    opted in must not acquire a tracer provider, an exporter thread, or a
+    middleware that opens a span per request. So the handle is configured first
+    and nothing else happens unless it reports itself enabled.
+
+    The handle lands on `app.state` so the lifespan shutdown and the workers
+    reach the same one rather than configuring a second.
+    """
+    handle = configure_telemetry(settings)
+    app.state.telemetry = handle
+    if not handle.enabled:
+        return
+    app.add_middleware(trace_propagation)
+    # A browser has to be able to read the collector's id off the stream it
+    # holds open, so the header joins the exposed set.
+    _register_cors(app, settings, expose=("X-Trace-Id", OTLP_TRACE_HEADER))
 
 
 def _register_metrics(app: FastAPI, settings: Settings) -> None:
@@ -181,6 +289,12 @@ def _build_scaffold_router() -> APIRouter:
     `/api/analytics/funnel` left it in Plan 06, and `/api/applications` in
     Plan 09; each is served by the router its plan added, which is included
     above and therefore matched first.
+
+    `/api/analytics/responses` left it in Plan 14, which is why the analytics
+    router now serves both analytics paths. A path is removed from this tuple
+    rather than left to be shadowed: the OpenAPI document is the contract, and
+    a scaffold that is merely outranked by a real route is still a 501 in the
+    spec a client generates from.
     """
     router = APIRouter(tags=["scaffold"])
     specs: tuple[tuple[str, tuple[str, ...], str], ...] = (
@@ -194,7 +308,6 @@ def _build_scaffold_router() -> APIRouter:
         ("/answer-bank/{answer_id}", ("PATCH", "DELETE"), "One reusable answer"),
         ("/sources", ("GET", "POST"), "Job sources"),
         ("/sources/{source_name}/compliance", ("GET", "POST"), "Compliance decision and override"),
-        ("/analytics/responses", ("GET",), "Response and interview rates"),
     )
 
     def not_implemented(path: str, method: str) -> Callable[..., Any]:
@@ -229,12 +342,19 @@ def _build_scaffold_router() -> APIRouter:
     return router
 
 
-def _make_shutdown(settings: Settings) -> Callable[[], Awaitable[None]]:
+def _make_shutdown(settings: Settings, app: FastAPI | None = None) -> Callable[[], Awaitable[None]]:
     async def _shutdown() -> None:
         engine = getattr(settings, "_engine", None)
         if engine is not None:
             with contextlib.suppress(Exception):
                 await engine.dispose()
+        # Flush the span processor before the process goes away. A batch
+        # processor holds spans in memory, and a clean exit that drops them is
+        # a trace with a hole in the middle of it. `shutdown` is idempotent and
+        # safe on a disabled handle, so this needs no branch.
+        telemetry = getattr(getattr(app, "state", None), "telemetry", None)
+        if telemetry is not None:
+            telemetry.shutdown()
 
     return _shutdown
 
