@@ -189,14 +189,43 @@ def test_error_bodies_include_the_trace_id(failing_app: TestClient) -> None:
 
 def test_scaffold_routes_exist_and_return_501(api: TestClient) -> None:
     # `/api/applications` is deliberately absent: Plan 09 replaced its scaffold
-    # with a real router, and it is covered by test_applications_api.py.
-    for path in ("/api/jobs", "/api/answer-bank", "/api/dashboard/summary"):
+    # with a real router, and it is covered by test_applications_api.py. Plan 06
+    # did the same for `/api/jobs` and `/api/dashboard/summary`, which
+    # test_jobs_api.py and test_dashboard_api.py cover.
+    for path in ("/api/answer-bank",):
         response = api.get(path)
         assert response.status_code == 501, path
         body = response.json()
         # A stable, machine-readable body: the frontend compiles against it.
         assert body["code"] == "not_implemented"
         assert body["status"] == 501
+
+
+def test_plan_06_endpoints_are_no_longer_scaffolds(api: TestClient) -> None:
+    """A replaced scaffold must be gone, not shadowed by a later route."""
+    spec = api.get("/openapi.json").json()
+    scaffolds = {
+        path: methods
+        for path, methods in spec["paths"].items()
+        if any("scaffold" in (tag or "") for tag in _tags_of(spec, path))
+    }
+    for path in (
+        "/api/jobs",
+        "/api/jobs/{job_id}",
+        "/api/jobs/{job_id}/shortlist",
+        "/api/search",
+        "/api/discovery/runs",
+        "/api/dashboard/summary",
+        "/api/analytics/funnel",
+    ):
+        assert path not in scaffolds, f"{path} is still a 501 scaffold"
+
+
+def _tags_of(spec: dict[str, Any], path: str) -> list[str]:
+    tags: list[str] = []
+    for operation in spec["paths"][path].values():
+        tags.extend(operation.get("tags", []))
+    return tags
 
 
 def test_every_spec_endpoint_is_documented(api: TestClient) -> None:

@@ -1,0 +1,143 @@
+"""Response models for the jobs API (spec §73).
+
+The salary models mirror `SalaryInfo` field for field, because a salary
+is a *value object*: an amount is meaningless without its currency and
+its cadence, and a float cannot represent either without drift. What
+arrives here is therefore always `{amount, currency}` inside a stated
+`period`, plus the annual and monthly projections - or an explicit
+`null` when the posting disclosed nothing. A missing figure is never
+rendered as zero.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class MoneyPayload(BaseModel):
+    """An amount in one currency. `amount` is a decimal *string*."""
+
+    amount: str
+    currency: str
+
+
+class MoneyRangePayload(BaseModel):
+    """A possibly-open-ended range in one currency and period."""
+
+    min: MoneyPayload | None = None
+    max: MoneyPayload | None = None
+
+
+class NormalizedSalaryPayload(BaseModel):
+    """One cadence's projection of a salary."""
+
+    annual: MoneyRangePayload | None = None
+    monthly: MoneyRangePayload | None = None
+
+
+class ConvertedSalaryPayload(BaseModel):
+    """The reporting-currency views. Absent when no rate was available."""
+
+    egp: NormalizedSalaryPayload | None = None
+    usd: NormalizedSalaryPayload | None = None
+
+
+class OriginalSalaryPayload(BaseModel):
+    """The figures exactly as the posting stated them."""
+
+    min: MoneyPayload | None = None
+    max: MoneyPayload | None = None
+    currency: str | None = None
+    period: str = "UNKNOWN"
+    raw_text: str | None = None
+
+
+class SalaryPayload(BaseModel):
+    """The complete salary picture of one posting."""
+
+    original: OriginalSalaryPayload = Field(default_factory=OriginalSalaryPayload)
+    normalized: NormalizedSalaryPayload = Field(default_factory=NormalizedSalaryPayload)
+    converted: ConvertedSalaryPayload = Field(default_factory=ConvertedSalaryPayload)
+    bonus: MoneyPayload | None = None
+    equity_raw: str | None = None
+    state: str = "SALARY_UNKNOWN"
+
+
+class FitExplanation(BaseModel):
+    """One line of the stored fit analysis, tagged by what it is."""
+
+    kind: Literal["strength", "gap", "reason"]
+    text: str
+
+
+class JobSummary(BaseModel):
+    """One job in a list: what a job row renders, not the whole posting."""
+
+    id: str
+    title: str
+    company: str
+    source: str
+    url: str
+    status: str
+    remote_type: str
+    employment_type: str
+    seniority: str
+    location: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    posted_at: datetime | None = None
+    discovered_at: datetime
+    deadline: datetime | None = None
+    apply_url: str | None = None
+    easy_apply: bool | None = None
+    salary: SalaryPayload | None = None
+    #: Null when no analysis is stored. Never a fabricated zero.
+    fit_score: int | None = None
+    fit_weighted_score: float | None = None
+    strengths: list[str] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+
+
+class JobDetail(JobSummary):
+    """One job in full: its text, its requirements, and why it scored as it did."""
+
+    description_text: str = ""
+    requirements: list[str] = Field(default_factory=list)
+    preferred_requirements: list[str] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+    fit_model_version: str | None = None
+    fit_prompt_version: str | None = None
+    explanations: list[FitExplanation] = Field(default_factory=list)
+
+
+class JobListResponse(BaseModel):
+    """One page of the candidate's jobs, in the cursor's order."""
+
+    items: list[JobSummary] = Field(default_factory=list)
+    next_cursor: str | None = None
+    has_more: bool = False
+
+
+class ShortlistResponse(BaseModel):
+    """The job's status after a shortlist change."""
+
+    job_id: str
+    status: str
+    shortlisted: bool
+
+
+__all__ = [
+    "ConvertedSalaryPayload",
+    "FitExplanation",
+    "JobDetail",
+    "JobListResponse",
+    "JobSummary",
+    "MoneyPayload",
+    "MoneyRangePayload",
+    "NormalizedSalaryPayload",
+    "OriginalSalaryPayload",
+    "SalaryPayload",
+    "ShortlistResponse",
+]
