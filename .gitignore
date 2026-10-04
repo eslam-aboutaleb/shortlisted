@@ -36,5 +36,6 @@ logs/
 # OS / editor
 .DS_Store
 .idea/
+.kilo/
 .vscode/
 *.swp
