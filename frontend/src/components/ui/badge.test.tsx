@@ -15,21 +15,12 @@ import { Badge } from "./badge";
 describe("Badge", () => {
   it("renders its text", () => {
     render(<Badge>New</Badge>);
-    expect(
-      screen.getByText("New"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("New")).toBeInTheDocument();
   });
 
   it("renders every variant as token classes", () => {
-    for (const variant of [
-      "default",
-      "secondary",
-      "destructive",
-      "outline",
-    ] as const) {
-      const { unmount } = render(
-        <Badge variant={variant}>New</Badge>,
-      );
+    for (const variant of ["default", "secondary", "destructive", "outline"] as const) {
+      const { unmount } = render(<Badge variant={variant}>New</Badge>);
       const badge = screen.getByText("New");
       expect(
         renderedClassViolations(badge.className),
@@ -45,8 +36,6 @@ describe("Badge", () => {
     const classes = badge.className.split(/\s+/);
     expect(classes).toContain("bg-canvas");
     expect(classes).not.toContain("bg-accent");
-    expect(renderedClassViolations(badge.className)).toEqual(
-      [],
-    );
+    expect(renderedClassViolations(badge.className)).toEqual([]);
   });
 });

@@ -30,48 +30,27 @@ import {
   DialogTrigger,
 } from "./dialog";
 
-if (
-  typeof Element.prototype.hasPointerCapture !==
-  "function"
-) {
-  Element.prototype.hasPointerCapture =
-    () => false;
+if (typeof Element.prototype.hasPointerCapture !== "function") {
+  Element.prototype.hasPointerCapture = () => false;
   Element.prototype.setPointerCapture = () => {};
-  Element.prototype.releasePointerCapture =
-    () => {};
+  Element.prototype.releasePointerCapture = () => {};
 }
-if (
-  typeof Element.prototype.scrollIntoView !==
-  "function"
-) {
+if (typeof Element.prototype.scrollIntoView !== "function") {
   Element.prototype.scrollIntoView = () => {};
 }
 
-function DialogFixture({
-  onConfirm,
-}: {
-  onConfirm?: () => void;
-}) {
+function DialogFixture({ onConfirm }: { onConfirm?: () => void }) {
   return (
     <Dialog>
       <DialogTrigger>Delete</DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>
-            Confirm delete
-          </DialogTitle>
-          <DialogDescription>
-            This cannot be undone.
-          </DialogDescription>
+          <DialogTitle>Confirm delete</DialogTitle>
+          <DialogDescription>This cannot be undone.</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="outline">
-            Cancel
-          </Button>
-          <Button
-            variant="destructive"
-            onClick={onConfirm}
-          >
+          <Button variant="outline">Cancel</Button>
+          <Button variant="destructive" onClick={onConfirm}>
             Confirm
           </Button>
         </DialogFooter>
@@ -97,15 +76,9 @@ describe("Dialog", () => {
         name: "Delete",
       }),
     );
-    expect(
-      await screen.findByRole("dialog"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Confirm delete"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("This cannot be undone."),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("Confirm delete")).toBeInTheDocument();
+    expect(screen.getByText("This cannot be undone.")).toBeInTheDocument();
   });
 
   it("is labelled by its title", async () => {
@@ -115,24 +88,14 @@ describe("Dialog", () => {
         name: "Delete",
       }),
     );
-    const dialog = await screen.findByRole(
-      "dialog",
-    );
+    const dialog = await screen.findByRole("dialog");
     // The dialog is labelled by its
     // title, not by a div around it.
-    expect(dialog).toHaveAttribute(
-      "aria-labelledby",
-    );
-    const labelId = dialog.getAttribute(
-      "aria-labelledby",
-    );
+    expect(dialog).toHaveAttribute("aria-labelledby");
+    const labelId = dialog.getAttribute("aria-labelledby");
     expect(labelId).toBeTruthy();
-    expect(
-      document.getElementById(labelId!),
-    ).toHaveTextContent("Confirm delete");
-    expect(dialog).toHaveAccessibleName(
-      "Confirm delete",
-    );
+    expect(document.getElementById(labelId!)).toHaveTextContent("Confirm delete");
+    expect(dialog).toHaveAccessibleName("Confirm delete");
   });
 
   it("closes on Escape", async () => {
@@ -142,13 +105,9 @@ describe("Dialog", () => {
         name: "Delete",
       }),
     );
-    expect(
-      await screen.findByRole("dialog"),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
-    expect(
-      screen.queryByRole("dialog"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("traps focus inside, wrapping Tab", async () => {
@@ -158,20 +117,13 @@ describe("Dialog", () => {
         name: "Delete",
       }),
     );
-    const dialog = await screen.findByRole(
-      "dialog",
-    );
+    const dialog = await screen.findByRole("dialog");
     // Focus starts inside the dialog.
-    expect(
-      dialog.contains(document.activeElement),
-    ).toBe(true);
+    expect(dialog.contains(document.activeElement)).toBe(true);
     // The focusable elements, in DOM
     // order, are Cancel, Confirm and
     // the close control.
-    const confirmButton = screen.getByRole(
-      "button",
-      { name: "Confirm" },
-    );
+    const confirmButton = screen.getByRole("button", { name: "Confirm" });
     confirmButton.focus();
     await userEvent.tab();
     expect(document.activeElement).toBe(
@@ -210,15 +162,9 @@ describe("Dialog", () => {
     const trigger = screen.getByRole("button", {
       name: "Delete",
     });
-    expect(
-      renderedClassViolations(trigger.className),
-    ).toEqual([]);
+    expect(renderedClassViolations(trigger.className)).toEqual([]);
     await userEvent.click(trigger);
-    const dialog = await screen.findByRole(
-      "dialog",
-    );
-    expect(
-      renderedClassViolations(dialog.className),
-    ).toEqual([]);
+    const dialog = await screen.findByRole("dialog");
+    expect(renderedClassViolations(dialog.className)).toEqual([]);
   });
 });

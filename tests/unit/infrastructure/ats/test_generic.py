@@ -20,12 +20,11 @@ from collections.abc import AsyncIterator
 
 import httpx
 import pytest
+from tests.fake_ats.server import serve_fake_ats
+from tests.unit.infrastructure.ats.conftest import FakePage
 
 from app.domain.ports import FieldKind
 from app.infrastructure.ats.generic import GenericATSAdapter
-
-from tests.fake_ats.server import serve_fake_ats
-from tests.unit.infrastructure.ats.conftest import FakePage
 
 pytestmark = pytest.mark.unit
 
@@ -57,16 +56,12 @@ class TestGenericAdapterIdentity:
     async def test_it_detects_the_fake_ats_forms(self, fake_ats: str) -> None:
         adapter = GenericATSAdapter()
         assert await adapter.detect_application(await _page(fake_ats, "/")) is True
-        assert (
-            await adapter.detect_application(await _page(fake_ats, "/step/2")) is True
-        )
+        assert await adapter.detect_application(await _page(fake_ats, "/step/2")) is True
 
 
 class TestStepOneExtraction:
     async def test_step_one_extracts_the_identity_fields(self, fake_ats: str) -> None:
-        form = await GenericATSAdapter().extract_form(
-            await _page(fake_ats, "/"), step_index=0
-        )
+        form = await GenericATSAdapter().extract_form(await _page(fake_ats, "/"), step_index=0)
 
         assert form.step_index == 0
         assert form.next_label == "Continue"
@@ -81,9 +76,7 @@ class TestStepOneExtraction:
         ]
 
     async def test_step_one_carries_full_field_metadata(self, fake_ats: str) -> None:
-        form = await GenericATSAdapter().extract_form(
-            await _page(fake_ats, "/"), step_index=0
-        )
+        form = await GenericATSAdapter().extract_form(await _page(fake_ats, "/"), step_index=0)
         first_name = form.fields[0]
 
         assert first_name.name == "first_name"
@@ -98,9 +91,7 @@ class TestStepOneExtraction:
         assert first_name.needs_user_review is False
 
     async def test_the_email_and_phone_kinds_are_detected(self, fake_ats: str) -> None:
-        form = await GenericATSAdapter().extract_form(
-            await _page(fake_ats, "/"), step_index=0
-        )
+        form = await GenericATSAdapter().extract_form(await _page(fake_ats, "/"), step_index=0)
         by_id = {field.field_id: field for field in form.fields}
 
         assert by_id["email"].kind is FieldKind.EMAIL

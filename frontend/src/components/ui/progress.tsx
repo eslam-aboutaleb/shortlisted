@@ -33,14 +33,9 @@ import { cn } from "@/lib/utils";
 
 const Progress = React.forwardRef<
   React.ElementRef<typeof ProgressPrimitive.Root>,
-  React.ComponentPropsWithoutRef<
-    typeof ProgressPrimitive.Root
-  >
+  React.ComponentPropsWithoutRef<typeof ProgressPrimitive.Root>
 >(({ className, value, max = 100, ...props }, ref) => {
-  const clampedValue =
-    value == null
-      ? undefined
-      : Math.min(Math.max(value, 0), max);
+  const clampedValue = value == null ? undefined : Math.min(Math.max(value, 0), max);
   return (
     <ProgressPrimitive.Root
       ref={ref}
@@ -61,7 +56,6 @@ const Progress = React.forwardRef<
     </ProgressPrimitive.Root>
   );
 });
-Progress.displayName =
-  ProgressPrimitive.Root.displayName;
+Progress.displayName = ProgressPrimitive.Root.displayName;
 
 export { Progress };

@@ -19,9 +19,9 @@ from datetime import UTC, datetime
 import pytest
 
 from app.domain.application_answer.answer_bank import (
+    AnswerBank,
     BankedAnswer,
     BankedAnswerMatch,
-    AnswerBank,
     normalize_question,
 )
 from app.domain.application_answer.classification import QuestionCategory
@@ -103,9 +103,7 @@ def bank(clock: FrozenClock, repository: MemoryAnswerBankRepository) -> AnswerBa
 
 
 class TestSave:
-    async def test_saving_requires_explicit_approval(
-        self, bank: AnswerBank
-    ) -> None:
+    async def test_saving_requires_explicit_approval(self, bank: AnswerBank) -> None:
         with pytest.raises(PermanentError):
             await bank.save(
                 question="Years of Python?",
@@ -154,9 +152,7 @@ class TestSave:
                 approved=True,
             )
 
-    async def test_demographic_content_is_never_banked(
-        self, bank: AnswerBank
-    ) -> None:
+    async def test_demographic_content_is_never_banked(self, bank: AnswerBank) -> None:
         with pytest.raises(PermanentError):
             await bank.save(
                 question="Why this role?",
@@ -215,9 +211,7 @@ class TestBankedAnswer:
 
 
 class TestVariantMatching:
-    async def test_variants_map_to_the_canonical_answer(
-        self, bank: AnswerBank
-    ) -> None:
+    async def test_variants_map_to_the_canonical_answer(self, bank: AnswerBank) -> None:
         await bank.save(
             question="Years of Python?",
             answer="3",
@@ -286,8 +280,7 @@ class TestSemanticSearch:
         assert len(matches) == 2
         assert all(match.answer.is_approved for match in matches)
         assert all(
-            match.answer.answer != "I have 10 years of Rust experience."
-            for match in matches
+            match.answer.answer != "I have 10 years of Rust experience." for match in matches
         )
 
     async def test_company_specific_answers_are_flagged_for_adaptation(
@@ -307,9 +300,7 @@ class TestSemanticSearch:
         assert len(for_same) == 1
         assert for_same[0].needs_adaptation is False
 
-    async def test_generic_answers_are_never_flagged(
-        self, bank: AnswerBank
-    ) -> None:
+    async def test_generic_answers_are_never_flagged(self, bank: AnswerBank) -> None:
         await bank.save(
             question="Why this role?",
             answer="I build RAG platforms.",

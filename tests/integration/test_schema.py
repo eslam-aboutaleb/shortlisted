@@ -12,16 +12,18 @@ retry.
 
 from __future__ import annotations
 
-import uuid
-
-RUN_ID = uuid.uuid4().hex[:8]
 import os
+import uuid
 from collections.abc import AsyncIterator, Iterator
-from datetime import UTC, datetime
+from datetime import datetime
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app.config.settings import Settings
+
+RUN_ID = uuid.uuid4().hex[:8]
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
 
@@ -59,9 +61,7 @@ def migrated_db(settings: Settings) -> Iterator[str]:
 
 
 @pytest.fixture
-async def migrated(
-    migrated_db: str, settings: Settings
-) -> AsyncIterator[AsyncConnection]:
+async def migrated(migrated_db: str, settings: Settings) -> AsyncIterator[AsyncConnection]:
     """A connection to the migrated database."""
     from app.infrastructure.db.engine import build_engine
 
@@ -76,8 +76,7 @@ async def migrated(
 async def _tables(conn: AsyncConnection) -> set[str]:
     result = await conn.execute(
         sa.text(
-            "select table_name from information_schema.tables "
-            "where table_schema = current_schema()"
+            "select table_name from information_schema.tables where table_schema = current_schema()"
         )
     )
     return set(result.scalars().all())
@@ -85,9 +84,7 @@ async def _tables(conn: AsyncConnection) -> set[str]:
 
 async def _index_names(conn: AsyncConnection) -> set[str]:
     result = await conn.execute(
-        sa.text(
-            "select indexname from pg_indexes where schemaname = current_schema()"
-        )
+        sa.text("select indexname from pg_indexes where schemaname = current_schema()")
     )
     return set(result.scalars().all())
 
@@ -107,21 +104,40 @@ async def _constraint_names(conn: AsyncConnection, kind: str) -> set[str]:
 async def test_all_phase1_tables_exist(migrated: AsyncConnection) -> None:
     tables = await _tables(migrated)
     expected = {
-        "users", "candidate_profiles", "career_facts", "resumes", "resume_versions",
-        "job_sources", "source_configs", "source_compliance_overrides", "search_runs",
-        "search_matrix_entries", "jobs", "job_matches", "fx_rates", "application_plans",
-        "applications", "application_answers", "application_claims",
-        "application_screenshots", "answer_bank", "browser_sessions", "credentials",
-        "workflow_runs", "workflow_events", "notifications", "settings",
-        "prompt_versions", "llm_call_log", "idempotency_keys",
+        "users",
+        "candidate_profiles",
+        "career_facts",
+        "resumes",
+        "resume_versions",
+        "job_sources",
+        "source_configs",
+        "source_compliance_overrides",
+        "search_runs",
+        "search_matrix_entries",
+        "jobs",
+        "job_matches",
+        "fx_rates",
+        "application_plans",
+        "applications",
+        "application_answers",
+        "application_claims",
+        "application_screenshots",
+        "answer_bank",
+        "browser_sessions",
+        "credentials",
+        "workflow_runs",
+        "workflow_events",
+        "notifications",
+        "settings",
+        "prompt_versions",
+        "llm_call_log",
+        "idempotency_keys",
     }
     assert expected <= tables, f"missing tables: {sorted(expected - tables)}"
 
 
 async def test_extensions_installed(migrated: AsyncConnection) -> None:
-    result = await migrated.execute(
-        sa.text("select extname from pg_extension")
-    )
+    result = await migrated.execute(sa.text("select extname from pg_extension"))
     assert {"vector", "pgcrypto", "pg_trgm"} <= set(result.scalars().all())
 
 
@@ -154,7 +170,6 @@ async def test_application_status_check_constraint_is_named_and_enforced(
     migrated: AsyncConnection,
 ) -> None:
     """The status vocabulary is enforced by Postgres, not only by Python."""
-    from app.domain.ports import ApplicationStatus
 
     checks = await _constraint_names(migrated, "c")
     assert "ck_applications_status" in checks
@@ -179,10 +194,10 @@ async def test_status_vocabulary_matches_the_domain(migrated: AsyncConnection) -
     A drifted CHECK constraint would silently accept states the state machine
     can never reach, or reject states it can.
     """
+    from app.domain.ports import ApplicationStatus
     from app.infrastructure.db.migrations.versions.v0002_phase1_schema import (
         APPLICATION_STATUSES,
     )
-    from app.domain.ports import ApplicationStatus
 
     assert set(APPLICATION_STATUSES) == {s.value for s in ApplicationStatus}
 
@@ -313,10 +328,7 @@ async def test_career_facts_generated_tsvector(migrated: AsyncConnection) -> Non
         )
     )
     result = await migrated.execute(
-        sa.text(
-            "select search_vector from career_facts "
-            "where title = 'Senior Backend Engineer'"
-        )
+        sa.text("select search_vector from career_facts where title = 'Senior Backend Engineer'")
     )
     vector = result.scalar_one()
     assert vector is not None
@@ -342,7 +354,9 @@ async def test_illegal_status_update_is_possible_but_transitions_are_governed_in
         ),
         {"job": job_id},
     )
-    await migrated.execute(sa.text("update applications set status='SUBMITTED' where idempotency_key='t1'"))
+    await migrated.execute(
+        sa.text("update applications set status='SUBMITTED' where idempotency_key='t1'")
+    )
     result = await migrated.execute(
         sa.text("select status from applications where idempotency_key='t1'")
     )

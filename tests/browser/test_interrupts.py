@@ -159,9 +159,7 @@ def resume() -> Resume:
 
 
 @pytest.fixture
-async def browser_session(
-    fake_ats: str, tmp_path: Path
-) -> AsyncIterator[PlaywrightBrowserSession]:
+async def browser_session(fake_ats: str, tmp_path: Path) -> AsyncIterator[PlaywrightBrowserSession]:
     """A real Chromium session, pointed at the fake ATS and nothing else.
 
     The allow-list carries the port the fake ATS actually bound, so a wall's
@@ -189,9 +187,7 @@ def envelopes() -> InMemoryCredentialEnvelopeStore:
 def credentials(envelopes: InMemoryCredentialEnvelopeStore) -> EncryptedCredentialStore:
     """The real store over the real AES-256-GCM cipher."""
     master_key = EnvMasterKeyProvider("aW50ZXJydXB0cy1zdWl0ZS1tYXN0ZXIta2V5LTMyYnk=")
-    return EncryptedCredentialStore(
-        cipher=AesGcmCipher(master_key), envelopes=envelopes
-    )
+    return EncryptedCredentialStore(cipher=AesGcmCipher(master_key), envelopes=envelopes)
 
 
 @pytest.fixture
@@ -256,13 +252,9 @@ async def test_an_account_wall_pauses_with_a_plan_and_types_nothing(
     """The system will not create an account, so it hands the candidate a plan."""
     _script(fake_llm)
     start, fill = use_cases
-    request = _request(
-        OperationMode.REVIEW_AND_SUBMIT, fake_ats, path="/account-required"
-    )
+    request = _request(OperationMode.REVIEW_AND_SUBMIT, fake_ats, path="/account-required")
 
-    started, outcome = await _start_and_fill(
-        start, fill, request, resume, requires_account=True
-    )
+    started, outcome = await _start_and_fill(start, fill, request, resume, requires_account=True)
 
     pause = started.pause
     assert pause is not None
@@ -298,13 +290,9 @@ async def test_a_login_wall_without_an_account_signal_is_a_different_pause(
     """
     _script(fake_llm)
     start, fill = use_cases
-    request = _request(
-        OperationMode.REVIEW_AND_SUBMIT, fake_ats, path="/account-required"
-    )
+    request = _request(OperationMode.REVIEW_AND_SUBMIT, fake_ats, path="/account-required")
 
-    started, _outcome = await _start_and_fill(
-        start, fill, request, resume, requires_account=False
-    )
+    started, _outcome = await _start_and_fill(start, fill, request, resume, requires_account=False)
 
     pause = started.pause
     assert pause is not None
@@ -331,9 +319,7 @@ async def test_resuming_before_the_account_exists_is_refused(
         user_answers=dict(CANDIDATE_ANSWERS),
     )
 
-    request = replace(
-        request, signals=ATSSignals(requires_account=True), resumes=(resume,)
-    )
+    request = replace(request, signals=ATSSignals(requires_account=True), resumes=(resume,))
     started = await start.execute(request)
     assert started.pause is not None
     resumed = replace(
@@ -368,9 +354,7 @@ async def test_resuming_after_the_account_exists_finishes_the_application(
         user_answers=dict(CANDIDATE_ANSWERS),
     )
 
-    request = replace(
-        request, signals=ATSSignals(requires_account=True), resumes=(resume,)
-    )
+    request = replace(request, signals=ATSSignals(requires_account=True), resumes=(resume,))
     started = await start.execute(request)
     assert started.pause is not None
     await _create_account_by_hand(browser_session, fake_ats)
@@ -520,9 +504,7 @@ async def test_a_required_question_the_system_cannot_resolve_pauses_with_it(
     """The pause carries the questions and the step it stopped on."""
     _script(fake_llm)
     start, fill = use_cases
-    request = _request(
-        OperationMode.REVIEW_AND_SUBMIT, fake_ats, resume, user_answers={}
-    )
+    request = _request(OperationMode.REVIEW_AND_SUBMIT, fake_ats, resume, user_answers={})
 
     _started, outcome = await _start_and_fill(start, fill, request, resume)
 
@@ -558,9 +540,7 @@ async def test_answering_the_pause_finishes_the_run_without_walking_the_form_aga
     """
     _script(fake_llm)
     start, fill = use_cases
-    request = _request(
-        OperationMode.REVIEW_AND_SUBMIT, fake_ats, resume, user_answers={}
-    )
+    request = _request(OperationMode.REVIEW_AND_SUBMIT, fake_ats, resume, user_answers={})
 
     started, paused = await _start_and_fill(start, fill, request, resume)
     pause = _pause_of(paused)
@@ -586,13 +566,9 @@ async def test_answering_the_pause_finishes_the_run_without_walking_the_form_aga
         f"{fake_ats}/",
         f"{fake_ats}/step/2",
     }
-    assert browser_session.navigation_log == [f"{fake_ats}/"], (
-        browser_session.navigation_log
-    )
+    assert browser_session.navigation_log == [f"{fake_ats}/"], browser_session.navigation_log
     assert outcome.is_at_review
-    assert (
-        await browser_session.value_of("referral") == "A colleague at Acme referred me."
-    )
+    assert await browser_session.value_of("referral") == "A colleague at Acme referred me."
     assert await browser_session.value_of("employment_type") == "full_time"
 
 
@@ -606,9 +582,7 @@ async def test_a_resume_without_the_pauses_own_token_is_refused(
     """Resuming is authorised by the pause's token, not by asking nicely."""
     _script(fake_llm)
     start, fill = use_cases
-    request = _request(
-        OperationMode.REVIEW_AND_SUBMIT, fake_ats, resume, user_answers={}
-    )
+    request = _request(OperationMode.REVIEW_AND_SUBMIT, fake_ats, resume, user_answers={})
 
     started, paused = await _start_and_fill(start, fill, request, resume)
     forged = replace(
@@ -662,9 +636,7 @@ async def test_a_stored_credential_is_typed_but_never_told(
 
     assert dict(browser_session.typed)["password"] == PASSWORD
     assert dict(browser_session.typed)["username"] == USERNAME
-    envelope = await envelopes.find(
-        candidate_id=CANDIDATE, host="127.0.0.1", username=USERNAME
-    )
+    envelope = await envelopes.find(candidate_id=CANDIDATE, host="127.0.0.1", username=USERNAME)
     assert envelope is not None
     assert PASSWORD not in envelope.secret_envelope
     assert await credentials.get(reference) == PASSWORD
@@ -698,9 +670,7 @@ async def test_a_login_wall_with_no_stored_credential_never_guesses(
     resumed = replace(
         request,
         status=started.status,
-        resume=ResumeInput(
-            token=started.pause.resume_token, credential_ref="nobody@example.com"
-        ),
+        resume=ResumeInput(token=started.pause.resume_token, credential_ref="nobody@example.com"),
     )
 
     with pytest.raises(NeedsUserActionError, match="no stored credential"):
@@ -763,9 +733,7 @@ async def test_only_approved_answers_are_banked_and_demographics_never_are(
         "Describe your Python services experience",
     ]
     unanswered = await bank.search("How did you hear about us?")
-    assert all(
-        match.answer.question != "How did you hear about us?" for match in unanswered
-    )
+    assert all(match.answer.question != "How did you hear about us?" for match in unanswered)
 
     demographic = ApplicationPlan(
         job_id=JOB,
@@ -808,9 +776,7 @@ async def _start_and_fill(
         signals = ATSSignals(requires_account=requires_account)
     prepared = replace(request, signals=signals, resumes=(resume,))
     started = await start.execute(prepared)
-    outcome = await fill.execute(
-        replace(prepared, status=started.status), run=started.run
-    )
+    outcome = await fill.execute(replace(prepared, status=started.status), run=started.run)
     return started, outcome
 
 
@@ -905,9 +871,7 @@ def _script(fake_llm: FakeLLMProvider) -> None:
     fake_llm.when(purpose="validation").returns({"claims": ["built python services"]})
 
 
-async def _create_account_by_hand(
-    browser: PlaywrightBrowserSession, base_url: str
-) -> None:
+async def _create_account_by_hand(browser: PlaywrightBrowserSession, base_url: str) -> None:
     """The candidate creating the account in the browser window.
 
     Deliberately not the engine: this is the one step in the whole flow that
@@ -932,9 +896,7 @@ class InMemoryAnswerBankRepository:
         return answer
 
     async def list_for(self, candidate_id: CandidateId) -> list[BankedAnswer]:
-        return [
-            answer for answer in self._answers if answer.candidate_id == candidate_id
-        ]
+        return [answer for answer in self._answers if answer.candidate_id == candidate_id]
 
     async def search_similar(
         self, candidate_id: CandidateId, embedding: list[float], *, limit: int

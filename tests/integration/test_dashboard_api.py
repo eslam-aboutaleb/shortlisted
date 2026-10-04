@@ -405,9 +405,7 @@ def test_recommendations_are_top_ranked_by_the_stored_weighted_score(
 ) -> None:
     body = api.get("/api/dashboard/summary").json()
     ranked = [(row["job_id"], row["weighted_score"]) for row in body["recommendations"]]
-    assert [score for _, score in ranked] == sorted(
-        (score for _, score in ranked), reverse=True
-    )
+    assert [score for _, score in ranked] == sorted((score for _, score in ranked), reverse=True)
     assert str(populated["fresh"][0].id) in dict(ranked)
 
 
@@ -430,9 +428,7 @@ def test_a_posting_without_a_stored_analysis_is_never_recommended(
     assert body["recommendations"] == []
 
 
-def test_recommendations_honour_a_smaller_limit(
-    api: TestClient, populated: dict[str, Any]
-) -> None:
+def test_recommendations_honour_a_smaller_limit(api: TestClient, populated: dict[str, Any]) -> None:
     body = api.get("/api/dashboard/summary?limit=2").json()
     assert len(body["recommendations"]) == 2
 

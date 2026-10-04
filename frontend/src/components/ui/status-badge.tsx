@@ -21,10 +21,7 @@ export type StatusBadgeStatus =
   | "danger";
 
 /** The text token that carries each status. */
-const STATUS_TEXT: Record<
-  StatusBadgeStatus,
-  string
-> = {
+const STATUS_TEXT: Record<StatusBadgeStatus, string> = {
   neutral: "text-secondary",
   info: "text-status-info",
   progress: "text-status-progress",

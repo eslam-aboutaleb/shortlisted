@@ -30,9 +30,7 @@ function isPageModule(url: string): boolean {
 }
 
 test.describe("route-level code splitting", () => {
-  test("the initial load fetches only the current route's page", async ({
-    page,
-  }) => {
+  test("the initial load fetches only the current route's page", async ({ page }) => {
     const modules: string[] = [];
     page.on("response", (response) => {
       if (isPageModule(response.url())) {
@@ -45,15 +43,11 @@ test.describe("route-level code splitting", () => {
 
     // The dashboard's own module loads; no other
     // page's module is fetched on first paint.
-    const otherPages = modules.filter(
-      (url) => !url.includes("DashboardPage"),
-    );
+    const otherPages = modules.filter((url) => !url.includes("DashboardPage"));
     expect(otherPages, `unexpected page modules: ${otherPages.join(", ")}`).toEqual([]);
   });
 
-  test("navigating to a route fetches its page module on demand", async ({
-    page,
-  }) => {
+  test("navigating to a route fetches its page module on demand", async ({ page }) => {
     const modules: string[] = [];
     page.on("response", (response) => {
       if (isPageModule(response.url())) {
@@ -63,28 +57,17 @@ test.describe("route-level code splitting", () => {
 
     await page.goto("/");
     await expect(page.locator("h1")).toBeVisible();
-    expect(
-      modules.filter((url) => url.includes("JobsPage")),
-    ).toEqual([]);
+    expect(modules.filter((url) => url.includes("JobsPage"))).toEqual([]);
 
-    await page
-      .getByRole("link", { name: "Jobs", exact: true })
-      .first()
-      .click();
-    await expect(
-      page.getByRole("heading", { level: 1, name: "Jobs" }),
-    ).toBeVisible();
+    await page.getByRole("link", { name: "Jobs", exact: true }).first().click();
+    await expect(page.getByRole("heading", { level: 1, name: "Jobs" })).toBeVisible();
 
     // The jobs page module was fetched because the
     // user navigated to it - not before.
-    expect(
-      modules.filter((url) => url.includes("JobsPage")).length,
-    ).toBeGreaterThan(0);
+    expect(modules.filter((url) => url.includes("JobsPage")).length).toBeGreaterThan(0);
   });
 
-  test("the wizard is its own chunk, fetched when entered", async ({
-    page,
-  }) => {
+  test("the wizard is its own chunk, fetched when entered", async ({ page }) => {
     const modules: string[] = [];
     page.on("response", (response) => {
       // The dev server appends a cache-busting
@@ -98,13 +81,8 @@ test.describe("route-level code splitting", () => {
     await expect(page.locator("h1")).toBeVisible();
     expect(modules).toEqual([]);
 
-    await page
-      .getByRole("link", { name: "Settings", exact: true })
-      .first()
-      .click();
-    await expect(
-      page.getByRole("heading", { level: 1, name: "Settings" }),
-    ).toBeVisible();
+    await page.getByRole("link", { name: "Settings", exact: true }).first().click();
+    await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
 
     // The wizard chunk is still not loaded: it is
     // only fetched when the candidate opens it.

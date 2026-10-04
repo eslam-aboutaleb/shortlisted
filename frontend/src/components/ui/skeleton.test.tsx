@@ -17,36 +17,24 @@ import { Skeleton } from "./skeleton";
 describe("Skeleton", () => {
   it("renders", () => {
     render(<Skeleton data-testid="skel" />);
-    expect(
-      screen.getByTestId("skel"),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId("skel")).toBeInTheDocument();
   });
 
   it("pulses, so the placeholder reads as transient", () => {
     render(<Skeleton data-testid="skel" />);
-    expect(
-      screen.getByTestId("skel").className,
-    ).toContain("animate-pulse");
+    expect(screen.getByTestId("skel").className).toContain("animate-pulse");
   });
 
   it("renders only token classes", () => {
     render(<Skeleton data-testid="skel" />);
-    expect(
-      renderedClassViolations(
-        screen.getByTestId("skel").className,
-      ),
-    ).toEqual([]);
+    expect(renderedClassViolations(screen.getByTestId("skel").className)).toEqual([]);
   });
 
   it("lets a caller size it with token classes", () => {
-    render(
-      <Skeleton data-testid="skel" className="h-4 w-32" />,
-    );
+    render(<Skeleton data-testid="skel" className="h-4 w-32" />);
     const skeleton = screen.getByTestId("skel");
     expect(skeleton.className).toContain("h-4");
     expect(skeleton.className).toContain("w-32");
-    expect(
-      renderedClassViolations(skeleton.className),
-    ).toEqual([]);
+    expect(renderedClassViolations(skeleton.className)).toEqual([]);
   });
 });

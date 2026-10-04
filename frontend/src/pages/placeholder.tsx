@@ -7,11 +7,7 @@
  * the real pages; the states and the banner carry over.
  */
 
-import {
-  EmptyState,
-  ErrorState,
-  LoadingState,
-} from "@/components/layout/PageStates";
+import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { PageHeader } from "@/components/layout/AppShell";
 import type { ReadinessResponse } from "@/lib/api";
 import type { UseQueryOptions } from "@tanstack/react-query";
@@ -21,9 +17,7 @@ interface PlaceholderPageProps {
   readonly description: string;
   readonly emptyTitle: string;
   readonly emptyDescription: string;
-  readonly useQuery: (
-    options?: Partial<UseQueryOptions<ReadinessResponse>>,
-  ) => {
+  readonly useQuery: (options?: Partial<UseQueryOptions<ReadinessResponse>>) => {
     data: ReadinessResponse | undefined;
     isPending: boolean;
     error: unknown;

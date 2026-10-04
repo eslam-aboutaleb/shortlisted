@@ -9,8 +9,4 @@
  * working unchanged.
  */
 
-export {
-  EmptyState,
-  ErrorState,
-  LoadingState,
-} from "@/components/ui/page-states";
+export { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";

@@ -1,0 +1,478 @@
+/**
+ * The browser view (spec §42, §44, §75).
+ *
+ * Progress is reported in the run's own vocabulary and never as
+ * "processing": the candidate is deciding whether to trust a
+ * process that is filling a form in a window they cannot see, so
+ * "analyzing application question 7 of 14" is information and
+ * "working" is not.
+ *
+ * An interrupt is handed to the candidate rather than handled.
+ * The agent does not read an OTP, solve a CAPTCHA or click
+ * through an MFA prompt (spec §91); what it can do is put the
+ * browser in front of the person and mint the token that lets the
+ * run continue afterwards. That is exactly what `POST /pause`
+ * does, which is why "Continue in Browser" calls it.
+ */
+
+import { useMemo, useState } from "react";
+
+import { PageHeader } from "@/components/layout/AppShell";
+import { ErrorState, LoadingState } from "@/components/ui/page-states";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { useEventStream, type DomainEvent } from "@/lib/events";
+import type { PausePayload, StartResponse } from "@/lib/api";
+
+import { useApplicationId } from "./use-application-id";
+import {
+  useApplicationDetail,
+  usePauseApplication,
+  useResumeApplication,
+} from "./queries";
+import { candidateAction, formatStatus, statusTone } from "./types";
+
+/** The run's phases, in the order the state machine moves through them. */
+const PHASES = [
+  "DISCOVERED",
+  "PLANNING",
+  "GATHERING_CONTEXT",
+  "GENERATING_ANSWERS",
+  "VALIDATING",
+  "PREPARING",
+  "READY_FOR_REVIEW",
+  "SUBMITTING",
+  "SUBMITTED",
+] as const;
+
+function rank(status: string): number {
+  const index = PHASES.indexOf(status as (typeof PHASES)[number]);
+  return index;
+}
+
+const RANK_PREPARING = rank("PREPARING");
+const RANK_SUBMITTING = rank("SUBMITTING");
+
+/**
+ * What the run is doing, in a sentence (spec §75).
+ *
+ * The count in the generating message is derived from the plan
+ * the candidate is about to approve, so it is a real denominator
+ * rather than a spinner's pretence of progress.
+ */
+export function activityMessage(detail: {
+  status: string;
+  fields_filled: string[];
+  plan: StartResponse["plan"];
+}): string {
+  const total = detail.plan.fields.length;
+  const done = detail.fields_filled.length;
+  switch (detail.status) {
+    case "DISCOVERED":
+      return "Found this job and added it to your applications";
+    case "PLANNING":
+      return "Planning which questions this application asks";
+    case "GATHERING_CONTEXT":
+      return "Reading the job description against your CV";
+    case "GENERATING_ANSWERS":
+      return total > 0
+        ? `Analyzing application question ${Math.min(done + 1, total)} of ${total}`
+        : "Analyzing the application questions";
+    case "VALIDATING":
+      return "Checking every answer against your CV before anything is sent";
+    case "PREPARING":
+      return "Opening the application form and filling it";
+    case "READY_FOR_REVIEW":
+      return "The form is filled and waiting for your review";
+    case "SUBMITTING":
+      return "Submitting the application";
+    case "SUBMITTED":
+      return "The vendor confirmed the application";
+    default:
+      return candidateAction(detail.status) ?? formatStatus(detail.status);
+  }
+}
+
+interface ChecklistItem {
+  label: string;
+  state: "done" | "current" | "pending";
+  note?: string;
+}
+
+/**
+ * The progress checklist.
+ *
+ * Every item is derived from what the API actually reports -
+ * attachments, filled steps, the current status and the pause -
+ * rather than from a narrative the view would like to tell. An
+ * item whose evidence is missing stays "pending": showing it as
+ * done because the run "probably got there" is the kind of
+ * comfortable lie this screen exists to avoid.
+ */
+export function progressChecklist(detail: StartResponse): ChecklistItem[] {
+  const current = rank(detail.status);
+  const pausedForLogin = detail.pause?.reason === "LOGIN_REQUIRED";
+  const browserHasRun =
+    detail.screenshots.length > 0 ||
+    detail.steps_filled.length > 0 ||
+    current > RANK_PREPARING;
+
+  const items: ChecklistItem[] = [
+    {
+      label: "Opened application",
+      state:
+        browserHasRun || current > RANK_PREPARING
+          ? "done"
+          : detail.status === "PREPARING"
+            ? "current"
+            : "pending",
+    },
+    {
+      label: "Logged in",
+      state: pausedForLogin ? "current" : current >= RANK_PREPARING ? "done" : "pending",
+      note: pausedForLogin ? "The site needs you to sign in" : undefined,
+    },
+    {
+      label: "Resume uploaded",
+      state:
+        detail.attachments.length > 0
+          ? "done"
+          : detail.status === "PREPARING"
+            ? "current"
+            : "pending",
+    },
+  ];
+
+  const steps = detail.steps_filled.length;
+  for (let index = 0; index < Math.max(steps, 1); index += 1) {
+    items.push({
+      label: `Step ${index + 1} complete`,
+      state: index < steps ? "done" : "current",
+    });
+  }
+
+  items.push({
+    label: "Waiting for review",
+    state:
+      detail.status === "READY_FOR_REVIEW"
+        ? "current"
+        : current >= RANK_SUBMITTING
+          ? "done"
+          : "pending",
+  });
+
+  return items;
+}
+
+const STATE_TEXT = {
+  done: "Done",
+  current: "In progress",
+  pending: "Not started",
+} as const;
+
+export function BrowserRoute() {
+  return <BrowserView applicationId={useApplicationId("/shell/applications/$id/browser")} />;
+}
+
+export function BrowserView({ applicationId }: { applicationId: string }) {
+  const detail = useApplicationDetail(applicationId);
+  const pause = usePauseApplication(applicationId);
+  const resume = useResumeApplication(applicationId);
+
+  const [live, setLive] = useState<{
+    status?: string;
+    fieldsFilled?: number;
+  }>({});
+  const [surfaced, setSurfaced] = useState(false);
+  const [controlError, setControlError] = useState<string | null>(null);
+
+  // The stream carries this application's frames only. A frame
+  // about another application must not move this screen's
+  // progress, or one run's progress would be reported on
+  // another's page.
+  useEventStream({
+    events: [
+      "application.status_changed",
+      "application.interrupted",
+      "application.needs_input",
+      "application.resumed",
+    ],
+    onEvent: (event: DomainEvent) => {
+      if (event.application_id && event.application_id !== applicationId) {
+        return;
+      }
+      const fields = event.payload["fields_filled"];
+      setLive((previous) => ({
+        ...previous,
+        status:
+          typeof event.payload["current"] === "string"
+            ? event.payload["current"]
+            : previous.status,
+        fieldsFilled: typeof fields === "number" ? fields : previous.fieldsFilled,
+      }));
+    },
+  });
+
+  const merged = useMemo<StartResponse | null>(() => {
+    if (!detail.data) return null;
+    if (live.status === undefined && live.fieldsFilled === undefined) {
+      return detail.data;
+    }
+    return {
+      ...detail.data,
+      status: live.status ?? detail.data.status,
+      fields_filled:
+        live.fieldsFilled === undefined
+          ? detail.data.fields_filled
+          : // The stream counts answered fields; the review screen
+            // needs ids, so a count is expanded into placeholders
+            // rather than replacing the list.
+            detail.data.plan.fields
+              .slice(0, live.fieldsFilled)
+              .map((field) => field.field_id),
+    };
+  }, [detail.data, live]);
+
+  if (detail.isPending) {
+    return (
+      <>
+        <PageHeader title="Browser Automation" description="Loading the run." />
+        <DesktopFirstNote />
+        <LoadingState label="Loading the browser session" />
+      </>
+    );
+  }
+  if (detail.error) {
+    return (
+      <>
+        <PageHeader
+          title="Browser Automation"
+          description="The run could not be loaded."
+        />
+        <DesktopFirstNote />
+        <ErrorState error={detail.error} />
+      </>
+    );
+  }
+  if (!merged) return null;
+
+  const items = progressChecklist(merged);
+  const activity = activityMessage(merged);
+
+  const onSurface = async () => {
+    setControlError(null);
+    try {
+      await pause.mutateAsync();
+      setSurfaced(true);
+    } catch (error) {
+      setControlError(
+        error instanceof Error ? error.message : "The browser could not be surfaced.",
+      );
+    }
+  };
+
+  const onResume = async (token: string) => {
+    setControlError(null);
+    try {
+      await resume.mutateAsync({ token });
+      setSurfaced(false);
+    } catch (error) {
+      setControlError(
+        error instanceof Error ? error.message : "The run could not be resumed.",
+      );
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Browser Automation"
+        description="Where the run is, and anything it cannot do without you."
+      />
+      <DesktopFirstNote />
+
+      {merged.pause ? (
+        <InterruptPanel
+          pause={merged.pause}
+          surfaced={surfaced}
+          busy={pause.isPending || resume.isPending}
+          onSurface={onSurface}
+          onResume={onResume}
+        />
+      ) : null}
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-6">
+          <section className="rounded-lg border border-border-subtle p-4">
+            <h2 className="text-sm font-semibold">Current activity</h2>
+            <div role="status" aria-live="polite" aria-label="Current activity">
+              <StatusBadge status={statusTone(merged.status)}>
+                {formatStatus(merged.status)}
+              </StatusBadge>
+              <p className="mt-2 text-sm">{activity}</p>
+              <p className="mt-1 text-xs text-secondary">
+                {merged.plan.fields.length} question
+                {merged.plan.fields.length === 1 ? "" : "s"} on this form.
+              </p>
+            </div>
+          </section>
+
+          {candidateAction(merged.status) ? (
+            <div
+              role="alert"
+              className="rounded-lg border border-status-action bg-status-action-surface p-4 text-sm"
+            >
+              <p className="font-semibold">{formatStatus(merged.status)}</p>
+              <p className="mt-1">{candidateAction(merged.status)}</p>
+            </div>
+          ) : null}
+
+          <section
+            aria-label="Progress"
+            className="rounded-lg border border-border-subtle p-4"
+          >
+            <h2 className="text-sm font-semibold">Progress</h2>
+            <ul className="mt-3 space-y-2">
+              {items.map((item) => (
+                <li key={item.label} className="text-sm">
+                  <span className="font-medium">{item.label}</span>
+                  <span className="ml-2 text-xs text-secondary">
+                    {STATE_TEXT[item.state]}
+                    {item.note ? ` — ${item.note}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+
+        <aside className="space-y-4">
+          <section
+            aria-label="Controls"
+            className="rounded-lg border border-border-subtle p-4"
+          >
+            <h2 className="text-sm font-semibold">Controls</h2>
+            <button
+              type="button"
+              disabled
+              className="mt-3 block w-full rounded-md border border-border px-3 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              Mark as failed
+            </button>
+            <p className="mt-2 text-xs text-secondary">
+              Marking a run failed is the engine&apos;s call, and the API has no endpoint
+              for it: a button here would report a failure it did not record. The run
+              records its own failure when it gives up.
+            </p>
+            <p className="mt-2 text-xs text-secondary">
+              Skipping this job and retrying are likewise not available from this screen.
+            </p>
+            {controlError !== null ? (
+              <p role="alert" className="mt-2 text-sm text-status-danger">
+                {controlError}
+              </p>
+            ) : null}
+          </section>
+        </aside>
+      </div>
+    </>
+  );
+}
+
+/**
+ * The desktop-first note.
+ *
+ * The progress list and the controls sit side by side on a wide
+ * screen and stop being usable on a phone. Rather than let the
+ * layout break silently, the view says what it is: the agent
+ * keeps running whether or not anyone is watching it.
+ */
+function DesktopFirstNote() {
+  return (
+    <p className="mb-4 rounded-lg border border-border-subtle p-4 text-sm lg:hidden">
+      This view is desktop-focused. The agent keeps running without you watching
+      it; open it on a wider screen to follow along.
+    </p>
+  );
+}
+
+/** Why the run stopped, and the two actions that can move it on. */
+function InterruptPanel({
+  pause,
+  surfaced,
+  busy,
+  onSurface,
+  onResume,
+}: {
+  pause: PausePayload;
+  surfaced: boolean;
+  busy: boolean;
+  onSurface: () => Promise<void>;
+  onResume: (token: string) => Promise<void>;
+}) {
+  return (
+    <section
+      aria-label="User action required"
+      className="mb-6 rounded-lg border border-status-action bg-status-action-surface p-4"
+    >
+      <h2 className="text-sm font-semibold">User action required</h2>
+      <p className="mt-1 text-sm">{pause.prompt}</p>
+      <p className="mt-1 text-sm text-secondary">
+        The site is asking for {reasonPhrase(pause.reason)}. The agent will not answer
+        this itself: it opens the browser and waits for you.
+      </p>
+      {pause.url ? (
+        <p className="mt-1 break-all text-xs text-secondary">{pause.url}</p>
+      ) : null}
+
+      {surfaced ? (
+        <>
+          <p role="status" className="mt-3 text-sm">
+            The browser window is open. Finish the step there, then continue the run
+            below.
+          </p>
+          <button
+            type="button"
+            onClick={() => void onResume(pause.resume_token)}
+            disabled={busy}
+            className="mt-2 rounded-md border border-border bg-raised px-3 py-2 text-sm font-medium hover:bg-surface-hover disabled:opacity-50"
+          >
+            I have finished — continue the run
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          onClick={() => void onSurface()}
+          disabled={busy}
+          className="mt-3 rounded-md border border-border bg-raised px-3 py-2 text-sm font-medium hover:bg-surface-hover disabled:opacity-50"
+        >
+          Continue in browser
+        </button>
+      )}
+    </section>
+  );
+}
+
+/** The interrupt reason as a person reads it, not as an enum. */
+function reasonPhrase(reason: string): string {
+  switch (reason) {
+    case "OTP_REQUIRED":
+      return "a one-time code";
+    case "MFA_REQUIRED":
+      return "a multi-factor code";
+    case "LOGIN_REQUIRED":
+      return "you to sign in";
+    case "CAPTCHA_DETECTED":
+      return "a CAPTCHA";
+    case "CREDENTIALS_MISSING":
+      return "credentials it does not have";
+    case "UNKNOWN_QUESTION":
+      return "an answer to a question the agent does not know";
+    default:
+      return reason
+        .split("_")
+        .filter((word) => word.length > 0)
+        .map((word) => word.toLowerCase())
+        .join(" ");
+  }
+}

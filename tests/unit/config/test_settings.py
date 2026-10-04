@@ -112,9 +112,7 @@ def test_web_search_enabled_without_credentials_is_rejected() -> None:
 
 
 def test_web_search_enabled_with_a_key_is_accepted() -> None:
-    settings = build(
-        discovery={"web_search_enabled": True, "serpapi_api_key": "k"}
-    )
+    settings = build(discovery={"web_search_enabled": True, "serpapi_api_key": "k"})
     assert settings.discovery.serpapi_api_key == "k"
 
 

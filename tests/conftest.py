@@ -14,15 +14,15 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 
 from app.config.settings import Settings, load_settings
 from app.domain.common.clock import FrozenClock, SeededRandomSource, SequentialGenerator
 from app.domain.common.ids import DEFAULT_CANDIDATE_ID, CandidateId
-from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
 from app.infrastructure.fx.fake_fx import FakeFXRateProvider
+from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
 from app.infrastructure.notify.fake_notification import FakeNotificationProvider
 
 if TYPE_CHECKING:
@@ -119,7 +119,10 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
         },
         redis={"url": "redis://127.0.0.1:6379/15"},
         llm={"models": LLM_MODELS},
-        browser={"user_data_dir": tmp_path / "browser", "profile_dir": tmp_path / "browser" / "profile"},
+        browser={
+            "user_data_dir": tmp_path / "browser",
+            "profile_dir": tmp_path / "browser" / "profile",
+        },
         storage={"local_root": tmp_path / "storage"},
         security={"master_key": "test-master-key-not-a-real-secret"},
     )

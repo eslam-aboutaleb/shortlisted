@@ -167,6 +167,4 @@ class TestVerifiability:
         facts = [_fact("Python and FastAPI"), _fact("Python")]
         once = normalizer.normalize(facts)
         twice = normalizer.normalize(once)
-        assert sorted(f.title for f in once) == sorted(
-            f.title for f in twice
-        )
+        assert sorted(f.title for f in once) == sorted(f.title for f in twice)

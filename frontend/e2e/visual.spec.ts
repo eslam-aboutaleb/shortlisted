@@ -65,9 +65,7 @@ test.describe("visual baselines", () => {
         await expect(
           browserPage.getByRole("status").filter({ hasText: /^Loading / }),
         ).toHaveCount(0);
-        await expect(browserPage).toHaveScreenshot(
-          `${page.name}-${viewport.name}.png`,
-        );
+        await expect(browserPage).toHaveScreenshot(`${page.name}-${viewport.name}.png`);
       });
     }
   }

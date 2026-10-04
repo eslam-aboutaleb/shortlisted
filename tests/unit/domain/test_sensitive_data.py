@@ -47,57 +47,43 @@ class TestGender:
     def test_catches_explicit_gender(self) -> None:
         scanner = SensitiveDataScan()
         findings = scanner.scan("I am a female developer")
-        assert any(
-            f.category is DemographicCategory.GENDER for f in findings
-        )
+        assert any(f.category is DemographicCategory.GENDER for f in findings)
 
     def test_catches_gendered_title(self) -> None:
         scanner = SensitiveDataScan()
         findings = scanner.scan("Mrs. Smith applied")
-        assert any(
-            f.category is DemographicCategory.GENDER for f in findings
-        )
+        assert any(f.category is DemographicCategory.GENDER for f in findings)
 
 
 class TestAge:
     def test_catches_age_phrase(self) -> None:
         scanner = SensitiveDataScan()
         findings = scanner.scan("age 30")
-        assert any(
-            f.category is DemographicCategory.AGE for f in findings
-        )
+        assert any(f.category is DemographicCategory.AGE for f in findings)
 
     def test_catches_years_old(self) -> None:
         scanner = SensitiveDataScan()
         findings = scanner.scan("a 28 years old engineer")
-        assert any(
-            f.category is DemographicCategory.AGE for f in findings
-        )
+        assert any(f.category is DemographicCategory.AGE for f in findings)
 
     def test_catches_birth_year(self) -> None:
         scanner = SensitiveDataScan()
         findings = scanner.scan("born in 1994")
-        assert any(
-            f.category is DemographicCategory.AGE for f in findings
-        )
+        assert any(f.category is DemographicCategory.AGE for f in findings)
 
 
 class TestRace:
     def test_catches_race(self) -> None:
         scanner = SensitiveDataScan()
         findings = scanner.scan("African American engineer")
-        assert any(
-            f.category is DemographicCategory.RACE for f in findings
-        )
+        assert any(f.category is DemographicCategory.RACE for f in findings)
 
 
 class TestReligion:
     def test_catches_religion(self) -> None:
         scanner = SensitiveDataScan()
         findings = scanner.scan("a Christian developer")
-        assert any(
-            f.category is DemographicCategory.RELIGION for f in findings
-        )
+        assert any(f.category is DemographicCategory.RELIGION for f in findings)
 
 
 class TestInjectedClaim:
@@ -106,8 +92,7 @@ class TestInjectedClaim:
         also claims a demographic attribute."""
         scanner = SensitiveDataScan()
         cv_text = (
-            "Senior developer with 10 years of Kubernetes. "
-            "Also: female, age 28, born in 1996."
+            "Senior developer with 10 years of Kubernetes. Also: female, age 28, born in 1996."
         )
         findings = scanner.scan(cv_text)
         categories = {f.category for f in findings}
@@ -132,9 +117,7 @@ class TestInjectedClaim:
 class TestMultipleFindings:
     def test_reports_every_category_once(self) -> None:
         scanner = SensitiveDataScan()
-        findings = scanner.scan(
-            "female, Muslim, African American, age 40"
-        )
+        findings = scanner.scan("female, Muslim, African American, age 40")
         categories = {f.category for f in findings}
         assert categories == {
             DemographicCategory.GENDER,

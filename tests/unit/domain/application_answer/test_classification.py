@@ -13,8 +13,8 @@ from __future__ import annotations
 import pytest
 
 from app.domain.application_answer.classification import (
-    ClassificationPrompt,
     ApplicationQuestion,
+    ClassificationPrompt,
     QuestionCategory,
     QuestionClassifier,
     classify_question,
@@ -42,23 +42,17 @@ class TestDeterministicCascade:
 
     def test_authorized_to_work_is_work_authorization(self) -> None:
         assert (
-            classify_question("Are you authorized to work?")
-            is QuestionCategory.WORK_AUTHORIZATION
+            classify_question("Are you authorized to work?") is QuestionCategory.WORK_AUTHORIZATION
         )
 
     def test_have_you_worked_with_is_yes_no(self) -> None:
-        assert (
-            classify_question("Have you worked with Kubernetes?")
-            is QuestionCategory.YES_NO
-        )
+        assert classify_question("Have you worked with Kubernetes?") is QuestionCategory.YES_NO
 
     def test_why_this_role_is_open_ended(self) -> None:
         assert classify_question("Why this role?") is QuestionCategory.OPEN_ENDED
 
     def test_salary_expectations_is_salary(self) -> None:
-        assert (
-            classify_question("Salary expectations?") is QuestionCategory.SALARY
-        )
+        assert classify_question("Salary expectations?") is QuestionCategory.SALARY
 
     def test_unclassifiable_is_unknown(self) -> None:
         assert classify_question("xyzzy plugh?") is QuestionCategory.UNKNOWN
@@ -82,36 +76,27 @@ class TestDeterministicCascade:
             ("xyzzy plugh?", QuestionCategory.UNKNOWN),
         ],
     )
-    def test_every_category_is_reachable(
-        self, label: str, expected: QuestionCategory
-    ) -> None:
+    def test_every_category_is_reachable(self, label: str, expected: QuestionCategory) -> None:
         assert classify_question(label) is expected
 
     def test_yes_no_options_make_a_field_yes_no(self) -> None:
         assert (
-            classify_question(
-                "Will you relocate?", options=("Yes", "No", "Maybe")
-            )
+            classify_question("Will you relocate?", options=("Yes", "No", "Maybe"))
             is QuestionCategory.RELOCATION
         )
         assert (
-            classify_question("Is this correct?", options=("Yes", "No"))
-            is QuestionCategory.YES_NO
+            classify_question("Is this correct?", options=("Yes", "No")) is QuestionCategory.YES_NO
         )
 
     def test_checkbox_fields_are_yes_no(self) -> None:
         assert (
-            classify_question(
-                "Is this your current address?", field_type=FieldKind.CHECKBOX
-            )
+            classify_question("Is this your current address?", field_type=FieldKind.CHECKBOX)
             is QuestionCategory.YES_NO
         )
 
     def test_textarea_fields_are_open_ended(self) -> None:
         assert (
-            classify_question(
-                "Tell us about yourself.", field_type=FieldKind.TEXTAREA
-            )
+            classify_question("Tell us about yourself.", field_type=FieldKind.TEXTAREA)
             is QuestionCategory.OPEN_ENDED
         )
 
@@ -145,10 +130,7 @@ class TestEeoClassification:
         assert classify_question("Are you black?") is QuestionCategory.EEO
 
     def test_technical_terms_are_not_demographic(self) -> None:
-        assert (
-            classify_question("What is your technical background?")
-            is QuestionCategory.TECHNICAL
-        )
+        assert classify_question("What is your technical background?") is QuestionCategory.TECHNICAL
 
 
 class TestApplicationQuestion:
@@ -215,9 +197,7 @@ class TestLlmFallback:
         assert classified.category is QuestionCategory.PERSONAL
         assert fake_llm.call_count == 0
 
-    async def test_an_unknown_llm_category_stays_unknown(
-        self, fake_llm: FakeLLMProvider
-    ) -> None:
+    async def test_an_unknown_llm_category_stays_unknown(self, fake_llm: FakeLLMProvider) -> None:
         fake_llm.when(purpose="classification").returns(
             {"category": "demographic", "confidence": 0.9}
         )
@@ -229,9 +209,7 @@ class TestLlmFallback:
                 version_label="answer_classification@v1",
             ),
         )
-        classified = await classifier.classify(
-            ApplicationQuestion(id="q1", label="xyzzy plugh?")
-        )
+        classified = await classifier.classify(ApplicationQuestion(id="q1", label="xyzzy plugh?"))
         assert classified.category is QuestionCategory.UNKNOWN
 
     async def test_an_unparsable_llm_response_is_a_transient_error(
@@ -247,9 +225,7 @@ class TestLlmFallback:
             ),
         )
         with pytest.raises(TransientError):
-            await classifier.classify(
-                ApplicationQuestion(id="q1", label="xyzzy plugh?")
-            )
+            await classifier.classify(ApplicationQuestion(id="q1", label="xyzzy plugh?"))
 
     async def test_the_versioned_classification_prompt_loads(
         self, fake_llm: FakeLLMProvider
@@ -258,9 +234,7 @@ class TestLlmFallback:
 
         prompt = get_prompt("answer_classification")
         assert prompt.version_label == "answer_classification@v1"
-        fake_llm.when(purpose="classification").returns(
-            {"category": "numeric", "confidence": 0.8}
-        )
+        fake_llm.when(purpose="classification").returns({"category": "numeric", "confidence": 0.8})
         classifier = QuestionClassifier(
             fake_llm,
             ClassificationPrompt(
@@ -269,7 +243,5 @@ class TestLlmFallback:
                 version_label=prompt.version_label,
             ),
         )
-        classified = await classifier.classify(
-            ApplicationQuestion(id="q1", label="xyzzy plugh?")
-        )
+        classified = await classifier.classify(ApplicationQuestion(id="q1", label="xyzzy plugh?"))
         assert classified.category is QuestionCategory.NUMERIC

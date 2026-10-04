@@ -76,32 +76,25 @@ const ARBITRARY_COLOUR =
 
 /** The colour utilities whose value may be a
  *  default-palette name. */
-const COLOUR_UTILITIES =
-  /^(?:bg|text|border|outline|fill|stroke|from|via|to)-/;
+const COLOUR_UTILITIES = /^(?:bg|text|border|outline|fill|stroke|from|via|to)-/;
 
 /** A class-like token in source: optional variant prefixes
  *  (`hover:`, `focus-visible:`, …), a utility name, an
  *  optional opacity modifier. */
-const CLASS_TOKEN =
-  /(?:[a-z-]+:)*[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\/[0-9]+)?/g;
+const CLASS_TOKEN = /(?:[a-z-]+:)*[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\/[0-9]+)?/g;
 
 /** Strip comments: a guard must not fail on its own
  *  documentation, which legitimately discusses the classes
  *  it forbids. */
 function stripComments(source: string): string {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/\/\/.*$/gm, " ");
+  return source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/.*$/gm, " ");
 }
 
 /** The base utility of a class: `hover:bg-primary/90` →
  *  `bg-primary`. Arbitrary values are handled before this
  *  runs, so a `:` inside `[...]` cannot confuse it. */
 function baseUtility(className: string): string {
-  return className.slice(className.lastIndexOf(":") + 1).replace(
-    /\/[0-9]+$/,
-    "",
-  );
+  return className.slice(className.lastIndexOf(":") + 1).replace(/\/[0-9]+$/, "");
 }
 
 /** Violations carried by a single class. */
@@ -109,9 +102,7 @@ export function classViolations(className: string): string[] {
   const violations: string[] = [];
 
   if (ARBITRARY_COLOUR.test(className)) {
-    violations.push(
-      `arbitrary colour class "${className}" — use a token`,
-    );
+    violations.push(`arbitrary colour class "${className}" — use a token`);
     return violations;
   }
 
@@ -122,22 +113,16 @@ export function classViolations(className: string): string[] {
     );
   }
   if (base.startsWith("bg-gradient")) {
-    violations.push(
-      `gradient utility "${className}" — §37 allows no gradients`,
-    );
+    violations.push(`gradient utility "${className}" — §37 allows no gradients`);
   }
   if (FORBIDDEN_CLASSES.has(base)) {
-    violations.push(
-      `shadcn semantic class "${className}" — not a project token`,
-    );
+    violations.push(`shadcn semantic class "${className}" — not a project token`);
   }
   if (
     COLOUR_UTILITIES.test(base) &&
     DEFAULT_COLOUR.test(base.replace(COLOUR_UTILITIES, ""))
   ) {
-    violations.push(
-      `Tailwind default colour "${className}" — use a token`,
-    );
+    violations.push(`Tailwind default colour "${className}" — use a token`);
   }
   return violations;
 }

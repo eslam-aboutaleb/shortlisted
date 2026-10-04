@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
@@ -303,11 +302,10 @@ def test_sse_frame_never_embeds_a_raw_newline_in_data() -> None:
     hold for a payload that is not JSON-shaped.
     """
     frame = format_sse("x", {"note": "line1\nline2"})
-    body = frame.split("\n\n", 1)[0]
     data_lines = [ln for ln in frame.splitlines() if ln.startswith("data: ")]
     assert len(data_lines) == 1
     # And it round-trips.
-    assert json.loads(data_lines[0][len("data: "):])["note"] == "line1\nline2"
+    assert json.loads(data_lines[0][len("data: ") :])["note"] == "line1\nline2"
 
 
 class _FakeRequest:
@@ -416,7 +414,9 @@ async def test_event_bus_delivers_to_a_subscriber() -> None:
     task = __import__("asyncio").create_task(consume())
     await __import__("asyncio").sleep(0)
     await bus.publish(
-        make_event(EventName.APPLICATION_SUBMITTED, candidate_id=DEFAULT_CANDIDATE_ID, application_id="a1")
+        make_event(
+            EventName.APPLICATION_SUBMITTED, candidate_id=DEFAULT_CANDIDATE_ID, application_id="a1"
+        )
     )
     await __import__("asyncio").wait_for(task, timeout=2)
     assert received[0].name == EventName.APPLICATION_SUBMITTED

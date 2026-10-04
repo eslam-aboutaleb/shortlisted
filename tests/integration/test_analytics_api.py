@@ -450,9 +450,7 @@ def test_the_groupings_are_counted_over_the_candidate_applications(
     ]
 
 
-def test_the_role_grouping_is_the_posting_title(
-    api: TestClient, populated: dict[str, Any]
-) -> None:
+def test_the_role_grouping_is_the_posting_title(api: TestClient, populated: dict[str, Any]) -> None:
     body = api.get("/api/analytics/funnel").json()
     roles = {group["key"] for group in _dimension(body, "role")["groups"]}
     assert roles == {"Shortlisted Role", "Data Engineer", "Awaiting Review"}
@@ -514,7 +512,9 @@ def test_a_top_n_limit_reports_that_it_truncated(
         settings,
         jobs=jobs,
         applications=tuple(
-            _application(candidate, job, status=ApplicationStatus.SUBMITTED, idempotency_key=f"k{index}")
+            _application(
+                candidate, job, status=ApplicationStatus.SUBMITTED, idempotency_key=f"k{index}"
+            )
             for index, job in enumerate(jobs)
         ),
     )
@@ -529,9 +529,7 @@ def test_a_top_n_limit_reports_that_it_truncated(
     assert _dimension(full, "company")["truncated"] is False
 
 
-def test_a_top_n_limit_is_clamped_not_rejected(
-    api: TestClient, populated: dict[str, Any]
-) -> None:
+def test_a_top_n_limit_is_clamped_not_rejected(api: TestClient, populated: dict[str, Any]) -> None:
     response = api.get("/api/analytics/funnel?top=100000")
     assert response.status_code == 200, response.text
     assert response.json()["top"] <= 500
@@ -579,7 +577,9 @@ def test_another_candidate_never_appears_in_the_funnel(
         settings,
         jobs=(theirs,),
         applications=(
-            _application(other, theirs, status=ApplicationStatus.SUBMITTED, idempotency_key="theirs"),
+            _application(
+                other, theirs, status=ApplicationStatus.SUBMITTED, idempotency_key="theirs"
+            ),
         ),
     )
 

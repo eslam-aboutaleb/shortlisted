@@ -25,9 +25,9 @@ from app.domain.application_answer.classification import (
     QuestionCategory,
 )
 from app.domain.candidate.career import (
+    CandidateProfile,
     CareerFact,
     CareerKnowledgeBase,
-    CandidateProfile,
     EvidenceKind,
     EvidenceSpan,
     FactCategory,
@@ -111,9 +111,7 @@ class TestPersonalStrategy:
         assert answer.origin is AnswerOrigin.PROFILE
         assert fake_llm.call_count == 0
 
-    async def test_email_comes_from_the_profile(
-        self, fake_llm: FakeLLMProvider
-    ) -> None:
+    async def test_email_comes_from_the_profile(self, fake_llm: FakeLLMProvider) -> None:
         service = AnswerGenerationService(
             llm=fake_llm,
             knowledge=_knowledge(),
@@ -151,11 +149,14 @@ class TestYesNoStrategy:
         self, fake_llm: FakeLLMProvider
     ) -> None:
         knowledge = _knowledge(
-            _fact("fact-1", "Backend Engineer", "Built a RAG platform with FastAPI and GCP", organization="Acme"),
+            _fact(
+                "fact-1",
+                "Backend Engineer",
+                "Built a RAG platform with FastAPI and GCP",
+                organization="Acme",
+            ),
         )
-        service = AnswerGenerationService(
-            llm=fake_llm, knowledge=knowledge, profile=_profile()
-        )
+        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
         answer = await service.answer(
             _question("Have you worked with GCP?", QuestionCategory.YES_NO)
         )
@@ -169,15 +170,16 @@ class TestYesNoStrategy:
         self, fake_llm: FakeLLMProvider
     ) -> None:
         knowledge = _knowledge(
-            _fact("fact-1", "Backend Engineer", "Built a RAG platform with FastAPI and GCP", organization="Acme"),
+            _fact(
+                "fact-1",
+                "Backend Engineer",
+                "Built a RAG platform with FastAPI and GCP",
+                organization="Acme",
+            ),
         )
-        service = AnswerGenerationService(
-            llm=fake_llm, knowledge=knowledge, profile=_profile()
-        )
+        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
         answer = await service.answer(
-            _question(
-                "Have you worked with Kubernetes?", QuestionCategory.YES_NO
-            )
+            _question("Have you worked with Kubernetes?", QuestionCategory.YES_NO)
         )
         assert answer.answer == "No"
         assert answer.grounded is True
@@ -187,9 +189,7 @@ class TestYesNoStrategy:
     async def test_an_empty_knowledge_base_is_flagged_for_review(
         self, fake_llm: FakeLLMProvider
     ) -> None:
-        service = AnswerGenerationService(
-            llm=fake_llm, knowledge=_knowledge(), profile=_profile()
-        )
+        service = AnswerGenerationService(llm=fake_llm, knowledge=_knowledge(), profile=_profile())
         answer = await service.answer(
             _question("Have you worked with GCP?", QuestionCategory.YES_NO)
         )
@@ -198,50 +198,34 @@ class TestYesNoStrategy:
 
 
 class TestNumericStrategy:
-    async def test_years_are_summed_from_matching_facts(
-        self, fake_llm: FakeLLMProvider
-    ) -> None:
+    async def test_years_are_summed_from_matching_facts(self, fake_llm: FakeLLMProvider) -> None:
         knowledge = _knowledge(
             _fact("fact-1", "Python Developer", "Wrote Python services", months=24),
             _fact("fact-2", "Backend Engineer", "Built APIs in Python", months=12),
             _fact("fact-3", "Consultant", "Advised on Go migrations", months=48),
         )
-        service = AnswerGenerationService(
-            llm=fake_llm, knowledge=knowledge, profile=_profile()
-        )
-        answer = await service.answer(
-            _question("Years of Python?", QuestionCategory.NUMERIC)
-        )
+        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
+        answer = await service.answer(_question("Years of Python?", QuestionCategory.NUMERIC))
         assert answer.answer == "3"
         assert answer.evidence_ids == ("fact-1", "fact-2")
         assert fake_llm.call_count == 0
 
-    async def test_undated_facts_are_flagged_for_review(
-        self, fake_llm: FakeLLMProvider
-    ) -> None:
+    async def test_undated_facts_are_flagged_for_review(self, fake_llm: FakeLLMProvider) -> None:
         knowledge = _knowledge(
             _fact("fact-1", "Python Developer", "Wrote Python services"),
         )
-        service = AnswerGenerationService(
-            llm=fake_llm, knowledge=knowledge, profile=_profile()
-        )
-        answer = await service.answer(
-            _question("Years of Python?", QuestionCategory.NUMERIC)
-        )
+        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
+        answer = await service.answer(_question("Years of Python?", QuestionCategory.NUMERIC))
         assert answer.needs_user_review is True
 
 
 class TestTechnicalStrategy:
-    async def test_skill_questions_list_the_stated_skills(
-        self, fake_llm: FakeLLMProvider
-    ) -> None:
+    async def test_skill_questions_list_the_stated_skills(self, fake_llm: FakeLLMProvider) -> None:
         knowledge = _knowledge(
             _fact("fact-1", "FastAPI", "Built services with FastAPI", category=FactCategory.SKILL),
             _fact("fact-2", "GCP", "Deployed on GCP", category=FactCategory.SKILL),
         )
-        service = AnswerGenerationService(
-            llm=fake_llm, knowledge=knowledge, profile=_profile()
-        )
+        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
         answer = await service.answer(
             _question("What technologies do you use?", QuestionCategory.TECHNICAL)
         )
@@ -267,9 +251,7 @@ class TestEducationStrategy:
             evidence=(_span("BSc Computer Science, University of Example"),),
         )
         knowledge = _knowledge(education=(record,))
-        service = AnswerGenerationService(
-            llm=fake_llm, knowledge=knowledge, profile=_profile()
-        )
+        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
         answer = await service.answer(
             _question("What is your education?", QuestionCategory.EDUCATION)
         )
@@ -284,8 +266,18 @@ class TestOpenEndedStrategy:
         self, fake_llm: FakeLLMProvider
     ) -> None:
         knowledge = _knowledge(
-            _fact("fact-1", "Backend Engineer", "Built a RAG platform with FastAPI and GCP", organization="Acme"),
-            _fact("fact-2", "Certified Kubernetes Administrator", "Administered Kubernetes clusters", category=FactCategory.CERTIFICATION),
+            _fact(
+                "fact-1",
+                "Backend Engineer",
+                "Built a RAG platform with FastAPI and GCP",
+                organization="Acme",
+            ),
+            _fact(
+                "fact-2",
+                "Certified Kubernetes Administrator",
+                "Administered Kubernetes clusters",
+                category=FactCategory.CERTIFICATION,
+            ),
         )
         fake_llm.when(purpose="answer_generation").returns(
             {
@@ -323,14 +315,15 @@ class TestOpenEndedStrategy:
         self, fake_llm: FakeLLMProvider
     ) -> None:
         knowledge = _knowledge(
-            _fact("fact-1", "Backend Engineer", "Built a RAG platform with FastAPI and GCP", organization="Acme"),
+            _fact(
+                "fact-1",
+                "Backend Engineer",
+                "Built a RAG platform with FastAPI and GCP",
+                organization="Acme",
+            ),
         )
-        service = AnswerGenerationService(
-            llm=fake_llm, knowledge=knowledge, profile=_profile()
-        )
-        answer = await service.answer(
-            _question("Why this role?", QuestionCategory.OPEN_ENDED)
-        )
+        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
+        answer = await service.answer(_question("Why this role?", QuestionCategory.OPEN_ENDED))
         assert answer.needs_user_review is True
         assert fake_llm.call_count == 0
 
@@ -340,12 +333,15 @@ class TestOpenEndedStrategy:
         from app.domain.common.errors import TransientError
 
         knowledge = _knowledge(
-            _fact("fact-1", "Backend Engineer", "Built a RAG platform with FastAPI and GCP", organization="Acme"),
+            _fact(
+                "fact-1",
+                "Backend Engineer",
+                "Built a RAG platform with FastAPI and GCP",
+                organization="Acme",
+            ),
         )
         fake_llm.when(purpose="answer_generation").returns("not json")
-        service = AnswerGenerationService(
-            llm=fake_llm, knowledge=knowledge, profile=_profile()
-        )
+        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
         with pytest.raises(TransientError):
             await service.answer(
                 _question(
@@ -356,15 +352,9 @@ class TestOpenEndedStrategy:
 
 
 class TestSalaryAndUnknown:
-    async def test_salary_questions_are_never_invented(
-        self, fake_llm: FakeLLMProvider
-    ) -> None:
-        service = AnswerGenerationService(
-            llm=fake_llm, knowledge=_knowledge(), profile=_profile()
-        )
-        answer = await service.answer(
-            _question("Salary expectations?", QuestionCategory.SALARY)
-        )
+    async def test_salary_questions_are_never_invented(self, fake_llm: FakeLLMProvider) -> None:
+        service = AnswerGenerationService(llm=fake_llm, knowledge=_knowledge(), profile=_profile())
+        answer = await service.answer(_question("Salary expectations?", QuestionCategory.SALARY))
         assert answer.needs_user_review is True
         assert answer.answer == ""
         assert fake_llm.call_count == 0
@@ -372,36 +362,22 @@ class TestSalaryAndUnknown:
     async def test_unknown_questions_are_flagged_for_review(
         self, fake_llm: FakeLLMProvider
     ) -> None:
-        service = AnswerGenerationService(
-            llm=fake_llm, knowledge=_knowledge(), profile=_profile()
-        )
-        answer = await service.answer(
-            _question("xyzzy plugh?", QuestionCategory.UNKNOWN)
-        )
+        service = AnswerGenerationService(llm=fake_llm, knowledge=_knowledge(), profile=_profile())
+        answer = await service.answer(_question("xyzzy plugh?", QuestionCategory.UNKNOWN))
         assert answer.needs_user_review is True
         assert fake_llm.call_count == 0
 
 
 class TestSensitiveGuardInThePipeline:
-    async def test_eeo_questions_bypass_generation(
-        self, fake_llm: FakeLLMProvider
-    ) -> None:
-        service = AnswerGenerationService(
-            llm=fake_llm, knowledge=_knowledge(), profile=_profile()
-        )
-        answer = await service.answer(
-            _question("What is your race?", QuestionCategory.EEO)
-        )
+    async def test_eeo_questions_bypass_generation(self, fake_llm: FakeLLMProvider) -> None:
+        service = AnswerGenerationService(llm=fake_llm, knowledge=_knowledge(), profile=_profile())
+        answer = await service.answer(_question("What is your race?", QuestionCategory.EEO))
         assert answer.answer == "Prefer not to answer"
         assert answer.needs_user_review is True
         assert fake_llm.call_count == 0
 
-    async def test_legal_questions_bypass_generation(
-        self, fake_llm: FakeLLMProvider
-    ) -> None:
-        service = AnswerGenerationService(
-            llm=fake_llm, knowledge=_knowledge(), profile=_profile()
-        )
+    async def test_legal_questions_bypass_generation(self, fake_llm: FakeLLMProvider) -> None:
+        service = AnswerGenerationService(llm=fake_llm, knowledge=_knowledge(), profile=_profile())
         answer = await service.answer(
             _question(
                 "Have you ever been convicted of a felony?",
@@ -416,7 +392,12 @@ class TestSensitiveGuardInThePipeline:
         self, fake_llm: FakeLLMProvider
     ) -> None:
         knowledge = _knowledge(
-            _fact("fact-1", "Backend Engineer", "Built a RAG platform with FastAPI and GCP", organization="Acme"),
+            _fact(
+                "fact-1",
+                "Backend Engineer",
+                "Built a RAG platform with FastAPI and GCP",
+                organization="Acme",
+            ),
         )
         fake_llm.when(purpose="answer_generation").returns(
             {
@@ -424,9 +405,7 @@ class TestSensitiveGuardInThePipeline:
                 "confidence": 0.9,
             }
         )
-        service = AnswerGenerationService(
-            llm=fake_llm, knowledge=knowledge, profile=_profile()
-        )
+        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
         answer = await service.answer(
             _question(
                 "Describe your FastAPI experience?",

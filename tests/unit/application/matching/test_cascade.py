@@ -74,9 +74,7 @@ def _fact(
 
 
 #: The candidate: two years of Python backend experience.
-BACKEND_FACT = _fact(
-    "Python Developer", description="Built Python services", months=24
-)
+BACKEND_FACT = _fact("Python Developer", description="Built Python services", months=24)
 SKILL_FACT = _fact("Python", category=FactCategory.SKILL)
 FACTS = (BACKEND_FACT, SKILL_FACT)
 
@@ -148,9 +146,7 @@ class ScriptedEmbeddings:
         self.document_calls.extend(texts)
         return [self._vector(text) for text in texts]
 
-    async def embed_query(
-        self, text: str, *, purpose: str = "embeddings"
-    ) -> list[float]:
+    async def embed_query(self, text: str, *, purpose: str = "embeddings") -> list[float]:
         self.query_calls.append(text)
         return self._vector(text)
 
@@ -188,9 +184,7 @@ def _cascade(
     facts: Sequence[CareerFact] = FACTS,
     threshold: float = DEFAULT_SIMILARITY_THRESHOLD,
 ) -> FitScoringCascade:
-    analyzer = FitAnalysisAgent(
-        fake_llm, FakeRetriever(RETRIEVED), candidate_id=CANDIDATE
-    )
+    analyzer = FitAnalysisAgent(fake_llm, FakeRetriever(RETRIEVED), candidate_id=CANDIDATE)
     return FitScoringCascade(
         analyzer=analyzer,
         embeddings=embeddings,
@@ -277,9 +271,7 @@ async def test_a_leadership_requirement_the_candidate_has_is_not_a_failure(
         )
         for fact in facts
     ]
-    analyzer = FitAnalysisAgent(
-        fake_llm, FakeRetriever(retrieved), candidate_id=CANDIDATE
-    )
+    analyzer = FitAnalysisAgent(fake_llm, FakeRetriever(retrieved), candidate_id=CANDIDATE)
     embeddings = ScriptedEmbeddings(default=[1.0, 0.0])
     cascade = FitScoringCascade(
         analyzer=analyzer,
@@ -329,9 +321,7 @@ async def test_stated_preferences_count_as_candidate_technologies(
 async def test_a_below_threshold_similarity_is_pruned_before_the_model(
     fake_llm: FakeLLMProvider,
 ) -> None:
-    embeddings = ScriptedEmbeddings(
-        {JOB_TEXT: [0.0, 1.0]}, default=[1.0, 0.0]
-    )
+    embeddings = ScriptedEmbeddings({JOB_TEXT: [0.0, 1.0]}, default=[1.0, 0.0])
     cascade = _cascade(fake_llm, embeddings)
     fake_llm.when(purpose="job_matching").returns(dict(ANALYSIS))
 
@@ -349,9 +339,7 @@ async def test_the_threshold_is_a_parameter_with_a_sensible_default(
 ) -> None:
     # A threshold of 1.0 prunes everything short of an
     # identical vector: near-miss similarity is not identity.
-    embeddings = ScriptedEmbeddings(
-        {JOB_TEXT: [0.9, 0.1]}, default=[1.0, 0.0]
-    )
+    embeddings = ScriptedEmbeddings({JOB_TEXT: [0.9, 0.1]}, default=[1.0, 0.0])
     cascade = _cascade(fake_llm, embeddings, threshold=1.0)
     fake_llm.when(purpose="job_matching").returns(dict(ANALYSIS))
 
@@ -447,9 +435,7 @@ async def test_a_changed_preference_profile_is_reanalyzed(
 
     await cascade.analyze(_job(), preferences=_preferences())
     # A different stated technology set is a different profile.
-    await cascade.analyze(
-        _job(), preferences=_preferences(technologies=("go",))
-    )
+    await cascade.analyze(_job(), preferences=_preferences(technologies=("go",)))
 
     assert fake_llm.call_count == 2
 
