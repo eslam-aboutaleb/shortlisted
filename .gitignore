@@ -33,6 +33,21 @@ data/
 screenshots/
 logs/
 
+# A real CV/resume dropped in the working directory is candidate data: name,
+# email, phone, employer history. Once committed it is in the history
+# permanently, which no later commit can undo.
+#
+# Anchored to the repository root on purpose. A test fixture document belongs
+# in the tree and must stay committable — `frontend/e2e/fixtures/cv.pdf` is one,
+# and the fake ATS serves synthetic CVs from `tests/`. Neither is at the root,
+# so neither is affected. Nothing under this project legitimately keeps a
+# document at the top level.
+/*.pdf
+/*.docx
+/*.doc
+/*.rtf
+/*.odt
+
 # OS / editor
 .DS_Store
 .idea/
