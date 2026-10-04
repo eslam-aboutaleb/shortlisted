@@ -26,7 +26,7 @@ test.describe("shell", () => {
     await page.goto("/");
     await expect(page.getByRole("banner")).toBeVisible();
     await expect(page.getByRole("main")).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Primary" })).toBeAttached();
+    await expect(page.getByRole("navigation", { name: "Primary", exact: true })).toBeAttached();
 
     const skip = page.getByRole("link", { name: /skip to main content/i });
     await expect(skip).toHaveCount(1);
@@ -36,7 +36,7 @@ test.describe("shell", () => {
 
   test("navigates through every primary nav item", async ({ page }) => {
     await page.goto("/");
-    const nav = page.getByRole("navigation", { name: "Primary" });
+    const nav = page.getByRole("navigation", { name: "Primary", exact: true });
     for (const route of ROUTES) {
       await nav.getByRole("link", { name: route.heading }).first().click();
       await expect(

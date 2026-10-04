@@ -63,7 +63,7 @@ export function TextField({ id, label, error, hint, ...inputProps }: TextFieldPr
           id={id}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
-          className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-focus-ring-color"
+          className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm"
           {...inputProps}
         />
       )}
@@ -92,7 +92,7 @@ export function TextAreaField({
           id={id}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
-          className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-focus-ring-color"
+          className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm"
           {...textareaProps}
         />
       )}
@@ -117,7 +117,7 @@ export function NumberField({ id, label, error, hint, ...inputProps }: NumberFie
           inputMode="numeric"
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
-          className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-focus-ring-color"
+          className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm"
           {...inputProps}
         />
       )}
@@ -151,7 +151,7 @@ export function SelectField({
           id={id}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
-          className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-focus-ring-color"
+          className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm"
           {...selectProps}
         >
           {options.map((option) => (
