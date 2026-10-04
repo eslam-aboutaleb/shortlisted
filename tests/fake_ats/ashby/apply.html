@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply - Ashby</title></head>
+<body>
+<main>
+  <h1>Senior Backend Engineer</h1>
+  <p class="company">Example Industries</p>
+  <form id="ashby-apply" method="post" action="/ashby/submit">
+    <fieldset>
+      <legend>Your information</legend>
+      <label for="firstName">First name</label>
+      <input id="firstName" data-testid="firstName" name="firstName" type="text" required>
+      <label for="lastName">Last name</label>
+      <input id="lastName" data-testid="lastName" name="lastName" type="text" required>
+      <label for="emailAddress">Email</label>
+      <input id="emailAddress" data-testid="emailAddress" name="email" type="email" required>
+      <label for="phoneNumber">Phone</label>
+      <input id="phoneNumber" data-testid="phoneNumber" name="phone" type="tel">
+    </fieldset>
+    <button type="submit">Next</button>
+  </form>
+</main>
+</body>
+</html>

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply - Lever</title></head>
+<body>
+<main>
+  <h1>Senior Backend Engineer</h1>
+  <p class="company">Example Industries</p>
+  <form id="apply-form" method="post" action="/lever/submit">
+    <label for="name">Full name</label>
+    <input id="name" name="name" type="text" required>
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" required>
+    <label for="phone">Phone</label>
+    <input id="phone" name="phone" type="tel">
+    <label for="employmentType">Employment type</label>
+    <select id="employmentType" name="employmentType" required>
+      <option value="">Choose...</option>
+      <option value="full_time">Full-time</option>
+      <option value="part_time">Part-time</option>
+    </select>
+    <label for="comments">Anything else we should know?</label>
+    <textarea id="comments" name="comments" rows="4"></textarea>
+    <button type="submit">Submit Application</button>
+  </form>
+</main>
+</body>
+</html>

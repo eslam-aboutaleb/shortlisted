@@ -1,0 +1,867 @@
+"""The base ATS adapter: shared extraction and the selector strategy.
+
+Every platform adapter inherits from `BaseATSAdapter`: the generic
+form extraction (spec §25) and the selector strategy (spec §94) live
+here, so a platform adapter declares only what makes its site
+different - URL patterns, selector priority, confirmation markers.
+
+Selector strategy (spec §94), in order:
+
+1. **label-first**: `get_by_label` before any CSS or XPath, because a
+   label is the one thing a form author writes *for* the user;
+2. the fallback chain: ARIA role → label (partial) → placeholder →
+   name attribute → stable id → data-testid;
+3. the adapter's centralised platform selectors, then the
+   extraction-time selector hint - both through the guard.
+
+The guard rejects deep CSS selectors and absolute XPath before they
+reach a page: a selector that depends on document structure breaks
+the first time the vendor redesigns a page, and a selector that
+silently stops matching is worse than an error.
+
+Every fallback step is logged, so a review can reconstruct why a
+field resolved the way it did - or why it was escalated to the user
+instead of guessed.
+
+All page interaction goes through the page object the engine passes
+in (the `BrowserSession` port's page); this module holds no browser
+state of its own.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from typing import Any, ClassVar
+from urllib.parse import urlparse
+
+import structlog
+from bs4 import BeautifulSoup
+from bs4.element import Tag
+
+from app.domain.ats.form import FieldResolution, ResolutionStrategy
+from app.domain.common.errors import PermanentError
+from app.domain.ports import (
+    ApplicationField,
+    ApplicationForm,
+    FieldKind,
+    InterruptReason,
+    ValidationRule,
+    ValidationRuleKind,
+)
+
+_log = structlog.get_logger()
+
+#: A CSS selector may address at most this many compound selectors.
+MAX_SELECTOR_DEPTH = 4
+
+#: Input types that are controls, not fields.
+_SKIPPED_INPUT_TYPES = frozenset({"hidden", "submit", "button", "image", "reset"})
+
+#: HTML input type → field kind. `number` and `password` are text
+#: controls: the distinction survives in `input_type`, and the kind
+#: drives how an answer is filled, not what the answer means.
+_INPUT_KINDS: Mapping[str, FieldKind] = {
+    "text": FieldKind.TEXT,
+    "email": FieldKind.EMAIL,
+    "tel": FieldKind.PHONE,
+    "url": FieldKind.URL,
+    "search": FieldKind.TEXT,
+    "number": FieldKind.TEXT,
+    "password": FieldKind.TEXT,
+    "date": FieldKind.DATE,
+    "checkbox": FieldKind.CHECKBOX,
+    "radio": FieldKind.RADIO,
+    "file": FieldKind.FILE,
+}
+
+#: Field kind → implicit ARIA role, for the role-based fallback.
+_ROLES: Mapping[FieldKind, str] = {
+    FieldKind.TEXT: "textbox",
+    FieldKind.EMAIL: "textbox",
+    FieldKind.PHONE: "textbox",
+    FieldKind.URL: "textbox",
+    FieldKind.DATE: "textbox",
+    FieldKind.TEXTAREA: "textbox",
+    FieldKind.SELECT: "combobox",
+    FieldKind.MULTISELECT: "listbox",
+    FieldKind.CHECKBOX: "checkbox",
+    FieldKind.RADIO: "radio",
+    FieldKind.FILE: "button",
+}
+
+#: Field kinds filled with a text answer.
+_TEXTUAL_KINDS = frozenset(
+    {
+        FieldKind.TEXT,
+        FieldKind.EMAIL,
+        FieldKind.PHONE,
+        FieldKind.URL,
+        FieldKind.DATE,
+        FieldKind.TEXTAREA,
+    }
+)
+
+#: How much a resolution strategy is trusted, for diagnostics.
+_CONFIDENCE: Mapping[ResolutionStrategy, float] = {
+    ResolutionStrategy.LABEL: 1.0,
+    ResolutionStrategy.ARIA_ROLE: 0.95,
+    ResolutionStrategy.LABEL_PARTIAL: 0.9,
+    ResolutionStrategy.PLACEHOLDER: 0.85,
+    ResolutionStrategy.NAME: 0.8,
+    ResolutionStrategy.ID: 0.75,
+    ResolutionStrategy.TEST_ID: 0.8,
+    ResolutionStrategy.AUTOMATION_ID: 0.85,
+    ResolutionStrategy.PLATFORM: 0.9,
+    ResolutionStrategy.CSS: 0.6,
+    ResolutionStrategy.XPATH: 0.5,
+}
+
+#: How much a label source is trusted, for the field's confidence.
+_LABEL_CONFIDENCE: Mapping[str, float] = {
+    "label": 1.0,
+    "aria": 1.0,
+    "placeholder": 0.9,
+    "name": 0.8,
+    "id": 0.7,
+}
+
+#: Buttons that advance a multi-step form.
+_NEXT_RE = re.compile(r"\b(next|continue)\b", re.I)
+
+#: Buttons that submit the final step.
+_SUBMIT_RE = re.compile(r"\b(submit|send|apply|complete|finish)\b", re.I)
+
+#: One-time-code inputs, with or without the autocomplete hint.
+_CODE_RE = re.compile(r"\b(code|otp|verification)\b", re.I)
+
+#: Confirmation pages: the heading says the application arrived,
+#: or thanks the candidate.
+_CONFIRMATION_RE = re.compile(
+    r"\b(application received|submission received|thank you|confirmation)\b"
+    r"|\bapplication\b.*\b(submitted|received)\b",
+    re.I,
+)
+
+#: Signatures of generated ids: long hex or digit runs.
+_HEX_RUN_RE = re.compile(r"[0-9a-f]{8,}", re.I)
+_DIGIT_RUN_RE = re.compile(r"\d{6,}")
+
+
+def guard_selector(selector: str) -> str:
+    """Refuse fragile selectors before they reach a page (spec §94).
+
+    Deep CSS selectors and absolute XPath are rejected: they depend on
+    document structure a vendor can change without notice. A selector
+    that silently stops matching fills the wrong control or none at
+    all, so refusing it is the correct failure mode.
+    """
+    if _is_absolute_xpath(selector):
+        raise PermanentError(
+            "absolute XPath selectors are not allowed",
+            details={"selector": selector},
+        )
+    depth = _selector_depth(selector)
+    if depth > MAX_SELECTOR_DEPTH:
+        raise PermanentError(
+            "deep CSS selectors are not allowed",
+            details={"selector": selector, "depth": depth, "max_depth": MAX_SELECTOR_DEPTH},
+        )
+    return selector
+
+
+def _is_absolute_xpath(selector: str) -> bool:
+    """XPath is absolute when it starts at the document root."""
+    return selector.startswith("/") or selector.startswith("(")
+
+
+def _selector_depth(selector: str) -> int:
+    """The number of compound selectors a CSS selector addresses.
+
+    Attribute selectors and quoted strings are stripped first, so a
+    value that happens to contain a combinator never counts as
+    structure.
+    """
+    cleaned = re.sub(r"\[[^\]]*\]", "", selector)
+    cleaned = re.sub(r'"[^"]*"', "", cleaned)
+    cleaned = re.sub(r"'[^']*'", "", cleaned)
+    return len([token for token in re.split(r"[\s>+~]+", cleaned) if token])
+
+
+def _is_stable_id(field_id: str) -> bool:
+    """A stable id is a human-chosen identifier, not a generated one.
+
+    Vendors like Workday render ids at request time; a selector built
+    on one breaks on the next page load. Long hex runs and long digit
+    runs are the signature of a generated id.
+    """
+    if not field_id or len(field_id) > 64:
+        return False
+    return _HEX_RUN_RE.search(field_id) is None and _DIGIT_RUN_RE.search(field_id) is None
+
+
+def _attr(tag: Tag, name: str) -> str | None:
+    """An attribute as a plain string, or None.
+
+    BeautifulSoup types multi-valued attributes (like `class`) as
+    lists; a form control's attributes are single-valued, so anything
+    that is not a string is treated as absent.
+    """
+    value = tag.get(name)
+    return value if isinstance(value, str) else None
+
+
+def extract_form_from_html(html: str, *, step_index: int) -> ApplicationForm:
+    """Map one page of HTML to an `ApplicationForm` (spec §25).
+
+    Every control in the page's form becomes a field with its full
+    metadata: label, placeholder, aria-label, input type, the options
+    of its control kind, required status, validation rules, current
+    value, section and step number. A control the extractor cannot
+    resolve - an unknown input type, or one the page marks as
+    unguessable - becomes `UNKNOWN` with `needs_user_review`, never a
+    guess.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    scope = soup.find("form") or soup.body or soup
+    fields: list[ApplicationField] = []
+    for index, control in enumerate(_controls(scope)):
+        group = _radio_group(control, soup)
+        if group is not None:
+            fields.append(_radio_field(group, soup, step_index=step_index))
+        else:
+            fields.append(_extract_field(control, soup, step_index=step_index, index=index))
+    next_label, submit_label = _button_labels(scope)
+    return ApplicationForm(
+        step_index=step_index,
+        fields=tuple(fields),
+        submit_label=submit_label,
+        next_label=next_label,
+        has_file_input=any(field.kind is FieldKind.FILE for field in fields),
+        is_final_step=submit_label is not None and next_label is None,
+    )
+
+
+def _controls(scope: Tag) -> list[Tag]:
+    """Every fillable control in the scope, in document order.
+
+    A radio group is one field, so only the first control of
+    a group is kept: the group's remaining controls are its
+    options, not separate fields.
+    """
+    controls: list[Tag] = []
+    radio_groups: set[str] = set()
+    for tag in scope.find_all(["input", "select", "textarea"]):
+        if tag.name == "input":
+            input_type = (_attr(tag, "type") or "text").lower()
+            if input_type in _SKIPPED_INPUT_TYPES:
+                continue
+            if input_type == "radio":
+                name = _attr(tag, "name") or ""
+                if name:
+                    if name in radio_groups:
+                        continue
+                    radio_groups.add(name)
+        controls.append(tag)
+    return controls
+
+
+def _radio_group(tag: Tag, soup: Tag) -> list[Tag] | None:
+    """The radio group a control heads, when the group has
+    more than one control. A lone radio is its own field."""
+    if tag.name != "input" or (_attr(tag, "type") or "").lower() != "radio":
+        return None
+    name = _attr(tag, "name")
+    if not name:
+        return None
+    group = soup.find_all("input", attrs={"type": "radio", "name": name})
+    return group if len(group) > 1 else None
+
+
+def _radio_field(group: list[Tag], soup: Tag, *, step_index: int) -> ApplicationField:
+    """One field for a whole radio group.
+
+    The group's name is its identity (stable across the
+    group's controls), and the enclosing legend - not the
+    first option's label - is its label. The field carries
+    no single-control selector: filling a radio group
+    resolves the *option's* control by the option's label.
+    """
+    head = group[0]
+    name = _attr(head, "name") or ""
+    options = tuple(label for label in (_label_for(member, soup)[0] for member in group) if label)
+    label, label_source = _group_label(head, soup)
+    return ApplicationField(
+        field_id=name or _field_id(head, 0),
+        name=name or None,
+        label=label,
+        kind=FieldKind.RADIO,
+        required=any(member.has_attr("required") for member in group),
+        options=options,
+        radio_options=options,
+        current_value=_current_value(head),
+        confidence=_LABEL_CONFIDENCE.get(label_source or "", 0.4),
+        page_step=step_index,
+        selector=None,
+        section=_section_for(head),
+        metadata=_metadata_for(head),
+    )
+
+
+def _group_label(tag: Tag, soup: Tag) -> tuple[str, str | None]:
+    """A radio group's label: the enclosing legend, or the
+    first option's label when the group has no legend."""
+    fieldset = tag.find_parent("fieldset")
+    if fieldset is not None:
+        legend = fieldset.find("legend")
+        if legend is not None:
+            text = legend.get_text(strip=True)
+            if text:
+                return text, "label"
+    return _label_for(tag, soup)
+
+
+def _extract_field(tag: Tag, soup: Tag, *, step_index: int, index: int) -> ApplicationField:
+    field_id = _field_id(tag, index)
+    label, label_source = _label_for(tag, soup)
+    kind, input_type = _kind_for(tag)
+    return ApplicationField(
+        field_id=field_id,
+        name=_attr(tag, "name"),
+        label=label,
+        placeholder=_attr(tag, "placeholder"),
+        aria_label=_attr(tag, "aria-label"),
+        input_type=input_type,
+        kind=kind,
+        required=tag.has_attr("required"),
+        options=_options_for(tag, soup),
+        current_value=_current_value(tag),
+        confidence=_LABEL_CONFIDENCE.get(label_source or "", 0.4),
+        page_step=step_index,
+        selector=f"#{field_id}" if _is_stable_id(field_id) else None,
+        select_options=_select_options(tag),
+        radio_options=_group_options(tag, soup, "radio"),
+        checkbox_options=_group_options(tag, soup, "checkbox"),
+        validation_rules=_validation_rules(tag),
+        section=_section_for(tag),
+        metadata=_metadata_for(tag),
+    )
+
+
+def _field_id(tag: Tag, index: int) -> str:
+    """The control's stable identifier: its id, its name, or a
+    deterministic synthesis from its position."""
+    for attribute in ("id", "name"):
+        value = _attr(tag, attribute)
+        if value:
+            return value
+    label, _ = _label_for(tag, tag.parent if tag.parent is not None else tag)
+    slug = re.sub(r"[^a-z0-9]+", "-", label.strip().lower()).strip("-")
+    return f"{slug or 'field'}-{index}"
+
+
+def _label_for(tag: Tag, soup: Tag) -> tuple[str, str | None]:
+    """The control's label and how it was found.
+
+    A `<label for>` is the strongest signal, then a wrapping label,
+    then the accessibility and form attributes. The source decides
+    the field's confidence: a label the author wrote is trusted, an
+    id is not.
+    """
+    control_id = _attr(tag, "id")
+    if control_id:
+        for label in soup.find_all("label", attrs={"for": control_id}):
+            text = label.get_text(strip=True)
+            if text:
+                return text, "label"
+    wrapping = tag.find_parent("label")
+    if wrapping is not None:
+        text = wrapping.get_text(strip=True)
+        if text:
+            return text, "label"
+    for attribute, source in (
+        ("aria-label", "aria"),
+        ("placeholder", "placeholder"),
+        ("name", "name"),
+        ("id", "id"),
+    ):
+        value = _attr(tag, attribute)
+        if value:
+            return value, source
+    return "", None
+
+
+def _kind_for(tag: Tag) -> tuple[FieldKind, str | None]:
+    """The control's kind and raw input type.
+
+    A control the page marks `data-mystery` is one the extractor
+    must not guess: it stays `UNKNOWN` and is escalated to the user.
+    """
+    if tag.name == "textarea":
+        return FieldKind.TEXTAREA, None
+    if tag.name == "select":
+        if tag.has_attr("multiple"):
+            return FieldKind.MULTISELECT, None
+        return FieldKind.SELECT, None
+    input_type = (_attr(tag, "type") or "text").lower()
+    if _attr(tag, "data-mystery") == "true":
+        return FieldKind.UNKNOWN, input_type
+    return _INPUT_KINDS.get(input_type, FieldKind.UNKNOWN), input_type
+
+
+def _select_options(tag: Tag) -> tuple[str, ...]:
+    """A select's options. Placeholder options (empty value) are
+    presentation, not choices, and are excluded."""
+    if tag.name != "select":
+        return ()
+    return tuple(
+        option.get_text(strip=True)
+        for option in tag.find_all("option")
+        if option.get_text(strip=True) and _attr(option, "value") != ""
+    )
+
+
+def _group_options(tag: Tag, soup: Tag, input_type: str) -> tuple[str, ...]:
+    """The labels of every control in a radio or checkbox group.
+
+    A group is the set of controls sharing the control's name; a
+    lone checkbox has no group and therefore no options.
+    """
+    if tag.name != "input" or (_attr(tag, "type") or "").lower() != input_type:
+        return ()
+    name = _attr(tag, "name")
+    if not name:
+        return ()
+    group = soup.find_all("input", attrs={"type": input_type, "name": name})
+    if len(group) < 2:
+        return ()
+    return tuple(label for label in (_label_for(member, soup)[0] for member in group) if label)
+
+
+def _options_for(tag: Tag, soup: Tag) -> tuple[str, ...]:
+    """The field's options: the select's, or the group's."""
+    if tag.name == "select":
+        return _select_options(tag)
+    if tag.name == "input":
+        input_type = (_attr(tag, "type") or "").lower()
+        if input_type in ("radio", "checkbox"):
+            return _group_options(tag, soup, input_type)
+    return ()
+
+
+def _current_value(tag: Tag) -> str | None:
+    """The value the control currently holds, if any."""
+    if tag.name == "select":
+        for option in tag.find_all("option"):
+            if option.has_attr("selected"):
+                return option.get_text(strip=True) or None
+        return None
+    if tag.name == "input" and (_attr(tag, "type") or "").lower() in ("checkbox", "radio"):
+        if tag.has_attr("checked"):
+            return _attr(tag, "value") or "on"
+        return None
+    return _attr(tag, "value")
+
+
+def _validation_rules(tag: Tag) -> tuple[ValidationRule, ...]:
+    """The declarative constraints the control carries."""
+    rules: list[ValidationRule] = []
+    for attribute, kind in (
+        ("minlength", ValidationRuleKind.MIN_LENGTH),
+        ("maxlength", ValidationRuleKind.MAX_LENGTH),
+        ("min", ValidationRuleKind.MIN),
+        ("max", ValidationRuleKind.MAX),
+        ("pattern", ValidationRuleKind.PATTERN),
+    ):
+        value = _attr(tag, attribute)
+        if value is not None:
+            rules.append(ValidationRule(kind=kind, value=value))
+    return tuple(rules)
+
+
+def _section_for(tag: Tag) -> str | None:
+    """The fieldset legend the control belongs to, if any."""
+    fieldset = tag.find_parent("fieldset")
+    if fieldset is None:
+        return None
+    legend = fieldset.find("legend")
+    if legend is None:
+        return None
+    return legend.get_text(strip=True)
+
+
+def _metadata_for(tag: Tag) -> dict[str, Any]:
+    """The attributes an answerer may need, preserved verbatim."""
+    metadata: dict[str, Any] = {}
+    for attribute in ("autocomplete", "inputmode", "accept", "aria-describedby"):
+        value = _attr(tag, attribute)
+        if value is not None:
+            metadata[attribute] = value
+    # Workday's stable identifier: the automation-id
+    # strategy resolves through it.
+    automation_id = _attr(tag, "data-automation-id")
+    if automation_id is not None:
+        metadata["automation_id"] = automation_id
+    if tag.name == "select":
+        metadata["option_values"] = tuple(
+            _attr(option, "value") or "" for option in tag.find_all("option")
+        )
+    return metadata
+
+
+def _button_labels(scope: Tag) -> tuple[str | None, str | None]:
+    """The `(next, submit)` button labels, in reading order."""
+    next_label: str | None = None
+    submit_label: str | None = None
+    for button in _buttons(scope):
+        text = button.get_text(" ", strip=True)
+        if next_label is None and _NEXT_RE.search(text):
+            next_label = text
+        if submit_label is None and _SUBMIT_RE.search(text):
+            submit_label = text
+    return next_label, submit_label
+
+
+def _buttons(scope: Tag) -> list[Tag]:
+    """Every button in the scope, in document order."""
+    buttons: list[Tag] = []
+    for tag in scope.find_all(["button", "input"]):
+        if tag.name == "button":
+            if (_attr(tag, "type") or "submit") in ("submit", "button"):
+                buttons.append(tag)
+        elif (_attr(tag, "type") or "text").lower() in ("submit", "button"):
+            buttons.append(tag)
+    return buttons
+
+
+def _is_application_page(html: str) -> bool:
+    soup = BeautifulSoup(html, "html.parser")
+    scope = soup.find("form") or soup.body or soup
+    return bool(_controls(scope))
+
+
+def _is_confirmation_page(html: str) -> bool:
+    """A confirmation page says so in a heading, or in body text on
+    a page that no longer has any form controls."""
+    soup = BeautifulSoup(html, "html.parser")
+    headings = [heading.get_text(" ", strip=True) for heading in soup.find_all(["h1", "h2", "h3"])]
+    if any(_CONFIRMATION_RE.search(heading) for heading in headings):
+        return True
+    body = soup.body.get_text(" ", strip=True) if soup.body is not None else ""
+    scope = soup.find("form") or soup.body or soup
+    return bool(_CONFIRMATION_RE.search(body)) and not _controls(scope)
+
+
+class BaseATSAdapter:
+    """Shared adapter behaviour. Subclasses declare vendor specifics.
+
+    A subclass centralises its vendor knowledge in three class
+    attributes (spec §94): `SELECTOR_CHAIN` (which attributes its
+    pages maintain, in priority order), `FIELD_SELECTORS` (known
+    CSS selectors for semantic field names) and `ids_are_stable`
+    (whether the vendor's ids are human-chosen). Everything else -
+    extraction, filling, detection - is inherited unchanged.
+    """
+
+    name = "ats"
+    host_patterns: tuple[str, ...] = ()
+    capabilities = frozenset({"fill", "navigate"})
+
+    #: Selector priority. Subclasses reorder to prefer the attribute
+    #: their vendor actually maintains.
+    SELECTOR_CHAIN: ClassVar[tuple[ResolutionStrategy, ...]] = (
+        ResolutionStrategy.LABEL,
+        ResolutionStrategy.ARIA_ROLE,
+        ResolutionStrategy.LABEL_PARTIAL,
+        ResolutionStrategy.PLACEHOLDER,
+        ResolutionStrategy.NAME,
+        ResolutionStrategy.ID,
+        ResolutionStrategy.TEST_ID,
+    )
+
+    #: Vendor-specific CSS selectors, centralised here (spec §94).
+    #: Keys are semantic field names; every selector passes the guard.
+    FIELD_SELECTORS: ClassVar[Mapping[str, str]] = {}
+
+    #: False when the vendor renders ids at request time (Workday):
+    #: the ID strategy is then skipped entirely.
+    ids_are_stable: ClassVar[bool] = True
+
+    # -- URL handling ------------------------------------------------------
+
+    def can_handle(self, url: str) -> bool:
+        """True when the URL's host is one of the adapter's hosts."""
+        host = urlparse(url).hostname or ""
+        return any(
+            host == pattern or host.endswith(f".{pattern}") for pattern in self.host_patterns
+        )
+
+    # -- detection ---------------------------------------------------------
+
+    async def detect_application(self, page: Any) -> bool:
+        """True when the page holds a form with fillable controls."""
+        return _is_application_page(await page.content())
+
+    async def detect_auth_requirement(self, page: Any) -> InterruptReason | None:
+        """The interrupt this page forces, or None to proceed.
+
+        A password input means the flow is at a login; a one-time-code
+        input - with or without the autocomplete hint - means an OTP.
+        """
+        soup = BeautifulSoup(await page.content(), "html.parser")
+        if soup.find("input", attrs={"type": "password"}) is not None:
+            return InterruptReason.LOGIN_REQUIRED
+        if soup.find("input", attrs={"autocomplete": "one-time-code"}) is not None:
+            return InterruptReason.OTP_REQUIRED
+        for tag in soup.find_all("input", attrs={"inputmode": "numeric"}):
+            label, _ = _label_for(tag, soup)
+            if _CODE_RE.search(label):
+                return InterruptReason.OTP_REQUIRED
+        return None
+
+    async def detect_captcha(self, page: Any) -> bool:
+        """True when the page embeds a CAPTCHA widget."""
+        soup = BeautifulSoup(await page.content(), "html.parser")
+        for iframe in soup.find_all("iframe"):
+            source = _attr(iframe, "src") or ""
+            if "recaptcha" in source or "hcaptcha" in source:
+                return True
+        if soup.find_all(class_=re.compile(r"captcha", re.I)):
+            return True
+        return soup.find(id=re.compile(r"captcha", re.I)) is not None
+
+    async def detect_submission(self, page: Any) -> bool:
+        """True when the page confirms the application was received."""
+        return _is_confirmation_page(await page.content())
+
+    # -- extraction --------------------------------------------------------
+
+    async def extract_form(self, page: Any, *, step_index: int) -> ApplicationForm:
+        """Map the page's DOM to typed fields (spec §25)."""
+        return extract_form_from_html(await page.content(), step_index=step_index)
+
+    # -- the selector strategy (spec §94) --------------------------------
+
+    def resolve_field(self, page: Any, field: ApplicationField) -> FieldResolution:
+        """Resolve one field to a page control, recording every step."""
+        resolution, _ = self._resolve(page, field)
+        return resolution
+
+    def _resolve(self, page: Any, field: ApplicationField) -> tuple[FieldResolution, Any]:
+        """The selector strategy: the chain, then the guarded fallbacks."""
+        attempts: list[ResolutionStrategy] = []
+        for strategy in self.SELECTOR_CHAIN:
+            probe = self._probe(page, strategy, field)
+            if probe is None:
+                continue
+            attempts.append(strategy)
+            locator, description = probe
+            if locator.count() > 0:
+                return self._resolved(field, strategy, description, attempts), locator
+            _log.info(
+                "ats.selector.fallback",
+                field_id=field.field_id,
+                strategy=strategy.value,
+                selector=description,
+            )
+        for key in (field.name, field.field_id):
+            if not key or key not in self.FIELD_SELECTORS:
+                continue
+            attempts.append(ResolutionStrategy.PLATFORM)
+            selector = guard_selector(self.FIELD_SELECTORS[key])
+            locator = page.locator(selector)
+            if locator.count() > 0:
+                return (
+                    self._resolved(field, ResolutionStrategy.PLATFORM, selector, attempts),
+                    locator,
+                )
+            _log.info(
+                "ats.selector.fallback",
+                field_id=field.field_id,
+                strategy=ResolutionStrategy.PLATFORM.value,
+                selector=selector,
+            )
+            break
+        if field.selector and not field.selector.startswith("#"):
+            strategy = (
+                ResolutionStrategy.XPATH
+                if _is_absolute_xpath(field.selector) or field.selector.startswith(".//")
+                else ResolutionStrategy.CSS
+            )
+            attempts.append(strategy)
+            selector = guard_selector(field.selector)
+            locator = page.locator(selector)
+            if locator.count() > 0:
+                return self._resolved(field, strategy, selector, attempts), locator
+            _log.info(
+                "ats.selector.fallback",
+                field_id=field.field_id,
+                strategy=strategy.value,
+                selector=selector,
+            )
+        _log.info(
+            "ats.selector.unresolved",
+            field_id=field.field_id,
+            attempts=[attempt.value for attempt in attempts],
+        )
+        return (
+            FieldResolution(field_id=field.field_id, resolved=False, attempts=tuple(attempts)),
+            None,
+        )
+
+    def _probe(
+        self, page: Any, strategy: ResolutionStrategy, field: ApplicationField
+    ) -> tuple[Any, str] | None:
+        """One chain step: `(locator, description)`, or None when the
+        strategy does not apply to this field."""
+        probe: tuple[Any, str] | None = None
+        if strategy is ResolutionStrategy.LABEL:
+            probe = (page.get_by_label(field.label), f"get_by_label({field.label!r})")
+        elif strategy is ResolutionStrategy.ARIA_ROLE:
+            role = _ROLES.get(field.kind)
+            if role is not None:
+                probe = (page.get_by_role(role), f"get_by_role({role!r})")
+        elif strategy is ResolutionStrategy.LABEL_PARTIAL:
+            probe = (
+                page.get_by_label(field.label, exact=False),
+                f"get_by_label({field.label!r}, exact=False)",
+            )
+        elif strategy is ResolutionStrategy.PLACEHOLDER and field.placeholder:
+            probe = (
+                page.get_by_placeholder(field.placeholder),
+                f"get_by_placeholder({field.placeholder!r})",
+            )
+        elif strategy is ResolutionStrategy.NAME and field.name:
+            probe = (page.get_by_name(field.name), f"get_by_name({field.name!r})")
+        elif (
+            strategy is ResolutionStrategy.ID
+            and self.ids_are_stable
+            and _is_stable_id(field.field_id)
+        ):
+            probe = (page.locator(f"#{field.field_id}"), f"#{field.field_id}")
+        elif strategy is ResolutionStrategy.TEST_ID:
+            probe = (
+                page.get_by_test_id(field.field_id),
+                f"get_by_test_id({field.field_id!r})",
+            )
+        elif strategy is ResolutionStrategy.AUTOMATION_ID:
+            automation_id = field.metadata.get("automation_id")
+            if not isinstance(automation_id, str) or not automation_id:
+                return None
+            selector = f"[data-automation-id='{automation_id}']"
+            probe = (page.locator(selector), selector)
+        return probe
+
+    def _resolved(
+        self,
+        field: ApplicationField,
+        strategy: ResolutionStrategy,
+        selector: str,
+        attempts: list[ResolutionStrategy],
+    ) -> FieldResolution:
+        resolution = FieldResolution(
+            field_id=field.field_id,
+            resolved=True,
+            strategy=strategy,
+            selector=selector,
+            confidence=_CONFIDENCE.get(strategy, 0.5),
+            attempts=tuple(attempts),
+        )
+        _log.info(
+            "ats.selector.resolved",
+            field_id=field.field_id,
+            strategy=strategy.value,
+            selector=selector,
+        )
+        return resolution
+
+    # -- filling -----------------------------------------------------------
+
+    async def fill_field(self, page: Any, field: ApplicationField, answer: str) -> None:
+        """Fill one field with a prevalidated answer.
+
+        The dispatch is on the field's kind: textual controls are
+        filled, selects are chosen, checkboxes and radios are toggled.
+        An `UNKNOWN` field is never guessed, and a `FILE` field is
+        never filled here - the engine attaches a stored resume
+        through the `BrowserSession` port, because the caller never
+        supplies a filesystem path.
+        """
+        if field.kind is FieldKind.FILE:
+            raise PermanentError(
+                "file fields are filled through the BrowserSession resume upload",
+                details={"field_id": field.field_id},
+            )
+        if field.kind is FieldKind.RADIO and field.radio_options:
+            await _fill_radio(page, field, answer)
+            return
+        resolution, locator = self._resolve(page, field)
+        if locator is None:
+            raise PermanentError(
+                f"no selector resolved for field {field.field_id!r}",
+                details={
+                    "field_id": field.field_id,
+                    "attempts": [attempt.value for attempt in resolution.attempts],
+                },
+            )
+        await _fill_locator(locator, field, answer)
+
+    async def navigate_next(self, page: Any) -> bool:
+        """Click the form's next button. False when there is none."""
+        soup = BeautifulSoup(await page.content(), "html.parser")
+        scope = soup.find("form") or soup.body or soup
+        for button in _buttons(scope):
+            text = button.get_text(" ", strip=True)
+            if not _NEXT_RE.search(text):
+                continue
+            locator = page.get_by_role("button", name=text)
+            if locator.count() > 0:
+                await locator.click()
+                return True
+        return False
+
+
+async def _fill_locator(locator: Any, field: ApplicationField, answer: str) -> None:
+    """Fill one resolved locator, dispatching on the field's kind."""
+    kind = field.kind
+    if kind in _TEXTUAL_KINDS:
+        await locator.fill(answer)
+    elif kind in (FieldKind.SELECT, FieldKind.MULTISELECT):
+        await locator.select_option(answer)
+    elif kind in (FieldKind.CHECKBOX, FieldKind.RADIO):
+        if _is_truthy(answer):
+            await locator.check()
+        else:
+            await locator.uncheck()
+    else:
+        raise PermanentError(
+            f"cannot fill a {kind.value} field with a text answer",
+            details={"field_id": field.field_id, "kind": kind.value},
+        )
+
+
+async def _fill_radio(page: Any, field: ApplicationField, answer: str) -> None:
+    """Fill a radio group: the answer names an option, and
+    the option's own label resolves its control.
+
+    An answer that is not one of the group's options is an
+    error, never a guess: checking the wrong radio sends the
+    wrong answer to an employer.
+    """
+    locator = page.get_by_label(answer)
+    if locator.count() == 0:
+        raise PermanentError(
+            f"{answer!r} is not an option of field {field.field_id!r}",
+            details={
+                "field_id": field.field_id,
+                "options": list(field.radio_options),
+            },
+        )
+    await locator.check()
+
+
+def _is_truthy(answer: str) -> bool:
+    return answer.strip().lower() in ("yes", "true", "1", "on", "y", "t")
+
+
+__all__ = ["MAX_SELECTOR_DEPTH", "BaseATSAdapter", "extract_form_from_html", "guard_selector"]

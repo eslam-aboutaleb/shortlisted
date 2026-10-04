@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply - Workday</title></head>
+<body>
+<main>
+  <h1>Senior Backend Engineer</h1>
+  <p class="company">Example Industries</p>
+  <form id="wd-form" method="post" action="/workday/submit">
+    <fieldset>
+      <legend>Candidate information</legend>
+      <!-- Workday renders ids at request time: they are never
+           stable selectors. The stable identifier is the
+           data-automation-id attribute. -->
+      <label for="w0a1b2c3d4">First name</label>
+      <input id="w0a1b2c3d4" data-automation-id="firstName" name="firstName" type="text" required>
+      <label for="w5f6e7d8c9">Last name</label>
+      <input id="w5f6e7d8c9" data-automation-id="lastName" name="lastName" type="text" required>
+      <label for="w8a9b0c1d2">Email</label>
+      <input id="w8a9b0c1d2" data-automation-id="email" name="email" type="email" required>
+      <label for="w3e4f5a6b7">Resume</label>
+      <input id="w3e4f5a6b7" data-automation-id="resume" name="resume" type="file" accept=".pdf" required>
+    </fieldset>
+    <button type="submit">Submit</button>
+  </form>
+</main>
+</body>
+</html>

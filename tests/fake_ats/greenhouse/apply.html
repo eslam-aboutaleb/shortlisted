@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply - Greenhouse</title></head>
+<body>
+<main>
+  <h1>Senior Backend Engineer</h1>
+  <p class="company">Example Industries</p>
+  <form id="application" method="post" action="/greenhouse/submit">
+    <fieldset>
+      <legend>Your details</legend>
+      <label for="application_first_name">First name</label>
+      <input id="application_first_name" name="first_name" type="text" required autocomplete="given-name">
+      <label for="application_last_name">Last name</label>
+      <input id="application_last_name" name="last_name" type="text" required autocomplete="family-name">
+      <label for="application_email">Email</label>
+      <input id="application_email" name="email" type="email" required autocomplete="email">
+      <label for="application_phone">Phone</label>
+      <input id="application_phone" name="phone" type="tel">
+      <fieldset>
+        <legend>Preferred contact method</legend>
+        <input id="contact_email" name="contact_method" type="radio" value="email" checked>
+        <label for="contact_email">Email</label>
+        <input id="contact_phone" name="contact_method" type="radio" value="phone">
+        <label for="contact_phone">Phone</label>
+      </fieldset>
+    </fieldset>
+    <button type="submit" id="next">Continue</button>
+  </form>
+</main>
+</body>
+</html>
