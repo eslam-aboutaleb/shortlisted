@@ -1,0 +1,785 @@
+"""The discovery pipeline (spec §14).
+
+Fake sources feed the pipeline end to end: a thousand
+postings collapse onto the shortlist cap, every stage
+emits its event, and a re-run with the same `run_key`
+replays the recorded outcome instead of searching
+again. `max_applications` bounds the applications a
+later cycle may prepare — never the jobs discovered
+(spec §69).
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import pytest
+
+from app.application.job.discovery import (
+    DiscoverJobsUseCase,
+    DiscoverySummary,
+    normalize_raw_job,
+)
+from app.domain.common.clock import FrozenClock, SequentialGenerator
+from app.domain.common.errors import BlockedError, PermanentError
+from app.domain.common.ids import CandidateId, JobId
+from app.domain.common.money import SalaryPeriod
+from app.domain.common.text_norm import Seniority
+from app.domain.job.company import company_key
+from app.domain.job.events import (
+    DUPLICATE_FINGERPRINT,
+    JOB_DISCOVERED,
+    JOB_FILTERED,
+    JOB_SCORED,
+    STAGE_DEDUP,
+    STAGE_HARD_FILTERS,
+    STAGE_SALARY,
+    ScoreOutcome,
+)
+from app.domain.job.fingerprint import JobFingerprint
+from app.domain.job.job import (
+    EmploymentType as JobEmploymentType,
+)
+from app.domain.job.job import (
+    Job,
+    RemoteType,
+)
+from app.domain.job.salary import SalaryState
+from app.domain.job_search.preferences import (
+    SearchLimits,
+    SearchPreferences,
+)
+from app.domain.ports import (
+    ComplianceDecision,
+    ComplianceVerdict,
+    DomainEvent,
+    FXRate,
+    JobQuery,
+    RawJob,
+)
+
+pytestmark = pytest.mark.unit
+
+NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+CANDIDATE = CandidateId("candidate-1")
+RUN_KEY = "run-2026-01-15"
+
+
+# ---------------------------------------------------------------------------
+# Fakes
+# ---------------------------------------------------------------------------
+
+
+class FakeSource:
+    """A job source returning a fixed payload."""
+
+    name = "fake"
+
+    def __init__(
+        self,
+        jobs: list[RawJob] | None = None,
+        *,
+        configured: bool = True,
+    ) -> None:
+        self._jobs = jobs or []
+        self._configured = configured
+        self.search_calls: list[JobQuery] = []
+
+    @property
+    def requires_credentials(self) -> bool:
+        return False
+
+    async def is_configured(self) -> bool:
+        return self._configured
+
+    async def search(self, query: JobQuery) -> list[RawJob]:
+        self.search_calls.append(query)
+        return list(self._jobs)
+
+    async def get_job(self, job_url: str) -> RawJob:
+        raise AssertionError("get_job is not part of the discovery path")
+
+    async def supports_application(self) -> bool:
+        return False
+
+    async def close(self) -> None:
+        return None
+
+
+class BlockedSource(FakeSource):
+    """A source that refuses every search (a compliance refusal)."""
+
+    async def search(self, query: JobQuery) -> list[RawJob]:
+        raise BlockedError(
+            "source refused the search", rule="source_allow_list"
+        )
+
+
+class FakeEventBus:
+    """An event bus recording every published event."""
+
+    def __init__(self) -> None:
+        self.events: list[DomainEvent] = []
+
+    async def publish(self, event: DomainEvent) -> None:
+        self.events.append(event)
+
+    def subscribe(
+        self,
+        *,
+        candidate_id: CandidateId,
+        event_names: Sequence[str] | None = None,
+    ) -> AsyncIterator[DomainEvent]:
+        raise AssertionError("subscribe is not part of the discovery path")
+        yield  # pragma: no cover - makes this an async generator
+
+    def by_name(self, name: str) -> list[DomainEvent]:
+        return [event for event in self.events if event.name == name]
+
+
+class FakeSearchRunStore:
+    """`search_runs` persistence with the real uniqueness rule."""
+
+    def __init__(self) -> None:
+        self.runs: dict[tuple[str, str], dict[str, Any]] = {}
+        self.inserted: list[dict[str, Any]] = []
+
+    async def find_run(
+        self, *, candidate_id: CandidateId, run_key: str
+    ) -> Mapping[str, Any] | None:
+        return self.runs.get((str(candidate_id), run_key))
+
+    async def insert_run(self, *, run: Mapping[str, Any]) -> None:
+        key = (str(run["candidate_id"]), str(run["run_key"]))
+        if key in self.runs:
+            raise PermanentError("a search_runs row already exists for this run_key")
+        self.runs[key] = dict(run)
+        self.inserted.append(dict(run))
+
+
+class FakeSearchMatrixStore:
+    """`search_matrix_entries` persistence, replaced per run."""
+
+    def __init__(self) -> None:
+        self.replacements: list[tuple[str, str, list[dict[str, Any]]]] = []
+
+    async def replace_matrix(
+        self,
+        *,
+        candidate_id: CandidateId,
+        run_key: str,
+        entries: Sequence[Mapping[str, Any]],
+    ) -> None:
+        self.replacements.append(
+            (str(candidate_id), run_key, [dict(entry) for entry in entries])
+        )
+
+
+class FakeJobStore:
+    """Discovered-postings persistence."""
+
+    def __init__(self) -> None:
+        self.saved: list[tuple[str, list[Job], datetime]] = []
+
+    async def save_discovered(
+        self,
+        *,
+        candidate_id: CandidateId,
+        jobs: Sequence[Job],
+        discovered_at: datetime,
+    ) -> None:
+        self.saved.append((str(candidate_id), list(jobs), discovered_at))
+
+
+class FakeScorer:
+    """The Plan 05 scoring hook, returning one fixed score."""
+
+    def __init__(self, score: int = 80) -> None:
+        self.fixed_score = score
+        self.calls: list[Job] = []
+
+    async def score(self, job: Job, *, preferences: SearchPreferences) -> ScoreOutcome:
+        self.calls.append(job)
+        return ScoreOutcome(score=self.fixed_score)
+
+
+class FakeFXRateProvider:
+    """An FX provider returning one fixed rate of a given age."""
+
+    name = "fake-fx"
+
+    def __init__(self, *, rate: Decimal = Decimal("48"), age_days: float = 0) -> None:
+        self._rate = rate
+        self._rate_timestamp = NOW - timedelta(days=age_days)
+
+    @property
+    def requires_credentials(self) -> bool:
+        return False
+
+    async def is_configured(self) -> bool:
+        return True
+
+    async def get_rate(self, base: str, quote: str) -> FXRate | None:
+        return FXRate(
+            base=base,
+            quote=quote,
+            rate=self._rate,
+            rate_timestamp=self._rate_timestamp,
+            source=self.name,
+            fetched_at=NOW,
+        )
+
+    async def supports(self, base: str, quote: str) -> bool:
+        return True
+
+
+class FakeCompliancePolicy:
+    """A compliance policy with one fixed verdict."""
+
+    def __init__(self, verdict: ComplianceVerdict = ComplianceVerdict.ALLOWED) -> None:
+        self._verdict = verdict
+        self.checked: list[str] = []
+
+    async def check(self, host: str, *, purpose: str) -> ComplianceDecision:
+        self.checked.append(host)
+        return ComplianceDecision(host=host, verdict=self._verdict, reason="test")
+
+    async def record_override(self, host: str, *, reason: str, actor: str) -> str:
+        return "override-1"
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+
+def _raw_job(
+    *,
+    index: int = 0,
+    title: str = "Senior AI Engineer",
+    company: str = "Acme",
+    url: str | None = None,
+    external_id: str | None = None,
+    location_raw: str | None = "Cairo, Egypt",
+    remote: bool | None = None,
+    salary_raw: str | None = None,
+    currency_raw: str | None = None,
+    posted_at: datetime | None = None,
+    employment_type: str | None = "FULL_TIME",
+    seniority_raw: str | None = None,
+    tags: tuple[str, ...] = (),
+    description_html: str = "<p>Build the AI platform.</p>",
+) -> RawJob:
+    return RawJob(
+        source="fake",
+        external_id=external_id or f"ext-{index}",
+        url=url or f"https://example.com/jobs/{index}",
+        title=title,
+        description_html=description_html,
+        company_raw=company,
+        location_raw=location_raw,
+        remote=remote,
+        salary_raw=salary_raw,
+        currency_raw=currency_raw,
+        posted_at=posted_at if posted_at is not None else NOW - timedelta(days=1),
+        employment_type=employment_type,
+        seniority_raw=seniority_raw,
+        tags=tags,
+        raw={"index": index},
+    )
+
+
+def _prefs(**overrides: object) -> SearchPreferences:
+    fields: dict[str, object] = {
+        "included_roles": ("AI Engineer",),
+        "limits": SearchLimits(discover=50, shortlist=25, prepare=10, submit=5),
+    }
+    fields.update(overrides)
+    return SearchPreferences(**fields)  # type: ignore[arg-type]
+
+
+class Harness:
+    """The use case wired to fakes, with every fake reachable."""
+
+    def __init__(self, *sources: Any, **overrides: Any) -> None:
+        self.bus = FakeEventBus()
+        self.run_store = FakeSearchRunStore()
+        self.matrix_store = FakeSearchMatrixStore()
+        self.job_store = FakeJobStore()
+        fields: dict[str, Any] = {
+            "sources": tuple(sources),
+            "fx_provider": FakeFXRateProvider(),
+            "event_bus": self.bus,
+            "search_run_store": self.run_store,
+            "search_matrix_store": self.matrix_store,
+            "job_store": self.job_store,
+            "clock": FrozenClock(start=NOW),
+            "id_generator": SequentialGenerator(prefix="job"),
+        }
+        fields.update(overrides)
+        self.use_case = DiscoverJobsUseCase(**fields)
+
+    async def run(self, **preferences: Any) -> DiscoverySummary:
+        return await self.use_case.execute(
+            candidate_id=CANDIDATE,
+            preferences=_prefs(**preferences),
+            run_key=RUN_KEY,
+        )
+
+
+# ---------------------------------------------------------------------------
+# The funnel
+# ---------------------------------------------------------------------------
+
+
+async def test_a_thousand_postings_collapse_onto_the_shortlist_cap() -> None:
+    source = FakeSource(
+        jobs=[_raw_job(index=i, company=f"c{i}") for i in range(1000)]
+    )
+    harness = Harness(source, scorer=FakeScorer())
+
+    summary = await harness.run()
+
+    assert summary.raw == 1000
+    assert summary.discovered == 1000
+    assert summary.duplicates == 0
+    assert summary.salary_rejected == 0
+    assert summary.filtered == 0
+    assert summary.shortlisted == 25
+    assert len(summary.shortlist) == 25
+    assert summary.scored == 25
+    assert len(harness.bus.by_name(JOB_DISCOVERED)) == 1000
+    assert len(harness.bus.by_name(JOB_SCORED)) == 25
+
+
+async def test_max_applications_bounds_applications_not_discovery() -> None:
+    source = FakeSource(
+        jobs=[_raw_job(index=i, company=f"c{i}") for i in range(1000)]
+    )
+    harness = Harness(source)
+
+    summary = await harness.run(
+        limits=SearchLimits(discover=500, shortlist=25, prepare=3, submit=2)
+    )
+
+    # `max_applications` (limits.prepare) bounds applications prepared
+    # per cycle; discovery is bounded only by the shortlist cap.
+    assert summary.discovered == 1000
+    assert summary.shortlisted == 25
+    assert len(summary.shortlist) == 25
+    matrix = summary.matrix
+    assert matrix is not None
+    assert all(entry.max_applications == 3 for entry in matrix.entries)
+    persisted = harness.matrix_store.replacements[0][2]
+    assert all(entry["max_applications"] == 3 for entry in persisted)
+
+
+async def test_every_stage_emits_its_event() -> None:
+    survivor = _raw_job(index=1, salary_raw="EGP 30,000/month", currency_raw="EGP")
+    duplicate = _raw_job(
+        index=2,
+        url="https://example.com/jobs/1",
+        salary_raw="EGP 30,000/month",
+        currency_raw="EGP",
+    )
+    stale = _raw_job(index=3, posted_at=NOW - timedelta(days=30))
+    low_paid = _raw_job(index=4, salary_raw="EGP 1000/month", currency_raw="EGP")
+    harness = Harness(
+        FakeSource(jobs=[survivor, duplicate, stale, low_paid]),
+        scorer=FakeScorer(),
+    )
+
+    summary = await harness.run(salary_floors={("EGP", "YEAR"): 300000})
+
+    assert summary.raw == 4
+    assert summary.discovered == 4
+    assert summary.duplicates == 1
+    assert summary.salary_rejected == 1
+    assert summary.filtered == 1
+    assert summary.shortlisted == 1
+
+    discovered = harness.bus.by_name(JOB_DISCOVERED)
+    assert len(discovered) == 4
+    first = discovered[0]
+    assert first.candidate_id == CANDIDATE
+    assert first.occurred_at == NOW
+    assert first.job_id == JobId("job-000001")
+    assert first.payload["source"] == "fake"
+    assert first.payload["title"] == "Senior AI Engineer"
+    assert first.payload["company"] == "Acme"
+    assert first.payload["fingerprint"]
+
+    filtered = harness.bus.by_name(JOB_FILTERED)
+    by_stage = {event.payload["stage"]: event for event in filtered}
+    assert set(by_stage) == {STAGE_DEDUP, STAGE_SALARY, STAGE_HARD_FILTERS}
+    assert by_stage[STAGE_DEDUP].payload["job_id"] == "job-000002"
+    assert by_stage[STAGE_DEDUP].payload["reasons"] == (DUPLICATE_FINGERPRINT,)
+    assert by_stage[STAGE_SALARY].payload["job_id"] == "job-000004"
+    assert by_stage[STAGE_SALARY].payload["reasons"] == ("below_minimum",)
+    assert by_stage[STAGE_HARD_FILTERS].payload["job_id"] == "job-000003"
+    assert by_stage[STAGE_HARD_FILTERS].payload["reasons"] == ("stale_posting",)
+
+    scored = harness.bus.by_name(JOB_SCORED)
+    assert len(scored) == 1
+    assert scored[0].payload["job_id"] == "job-000001"
+    assert scored[0].payload["score"] == 80
+
+
+async def test_the_trace_id_threads_through_every_event() -> None:
+    source = FakeSource(jobs=[_raw_job(index=1)])
+    harness = Harness(source, scorer=FakeScorer())
+
+    await harness.use_case.execute(
+        candidate_id=CANDIDATE,
+        preferences=_prefs(),
+        run_key=RUN_KEY,
+        trace_id="trace-1",
+    )
+
+    assert harness.bus.events
+    assert all(event.trace_id == "trace-1" for event in harness.bus.events)
+
+
+async def test_a_re_run_with_the_same_run_key_replays_the_recorded_outcome() -> None:
+    source = FakeSource(jobs=[_raw_job(index=1)])
+    harness = Harness(source, scorer=FakeScorer())
+
+    first = await harness.run()
+    assert first.replayed is False
+    assert len(source.search_calls) == 1
+    assert len(harness.run_store.inserted) == 1
+    events_after_first = len(harness.bus.events)
+
+    second = await harness.run()
+
+    assert second.replayed is True
+    assert second.discovered == first.discovered
+    assert second.shortlisted == first.shortlisted
+    assert second.shortlist == ()
+    assert second.matrix is None
+    # No new searches, no duplicate row, no re-emitted events.
+    assert len(source.search_calls) == 1
+    assert len(harness.run_store.inserted) == 1
+    assert len(harness.matrix_store.replacements) == 1
+    assert len(harness.bus.events) == events_after_first
+
+
+async def test_an_empty_run_key_is_rejected() -> None:
+    harness = Harness(FakeSource(jobs=[_raw_job(index=1)]))
+
+    with pytest.raises(PermanentError):
+        await harness.use_case.execute(
+            candidate_id=CANDIDATE,
+            preferences=_prefs(),
+            run_key="   ",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Stages
+# ---------------------------------------------------------------------------
+
+
+async def test_exact_duplicates_are_dropped_with_their_fingerprint() -> None:
+    first = _raw_job(index=1)
+    again = _raw_job(index=2, url="https://example.com/jobs/1")
+    harness = Harness(FakeSource(jobs=[first, again]))
+
+    summary = await harness.run()
+
+    assert summary.duplicates == 1
+    assert summary.discovered == 2
+    assert summary.shortlisted == 1
+    events = harness.bus.by_name(JOB_FILTERED)
+    assert len(events) == 1
+    assert events[0].payload["stage"] == STAGE_DEDUP
+    assert events[0].payload["reasons"] == (DUPLICATE_FINGERPRINT,)
+    assert events[0].payload["fingerprint"] == JobFingerprint.compute(
+        company="Acme",
+        title="Senior AI Engineer",
+        url="https://example.com/jobs/1",
+        location="Cairo, Egypt",
+        external_id="ext-1",
+        posted_at=NOW - timedelta(days=1),
+    )
+
+
+async def test_fuzzy_duplicates_are_flagged_and_kept() -> None:
+    first = _raw_job(index=1, title="Senior AI Engineer")
+    near = _raw_job(index=2, title="Senior AI Software Engineer")
+    harness = Harness(FakeSource(jobs=[first, near]))
+
+    summary = await harness.run()
+
+    assert summary.duplicates == 0
+    assert summary.fuzzy_candidates == 1
+    assert summary.discovered == 2
+    assert summary.shortlisted == 2
+    assert harness.bus.by_name(JOB_FILTERED) == []
+
+
+async def test_a_below_floor_salary_is_rejected_at_the_salary_stage() -> None:
+    low = _raw_job(index=1, salary_raw="EGP 1000/month", currency_raw="EGP")
+    high = _raw_job(index=2, salary_raw="EGP 30,000/month", currency_raw="EGP")
+    harness = Harness(FakeSource(jobs=[low, high]))
+
+    summary = await harness.run(salary_floors={("EGP", "YEAR"): 300000})
+
+    assert summary.salary_rejected == 1
+    assert summary.shortlisted == 1
+    events = harness.bus.by_name(JOB_FILTERED)
+    assert len(events) == 1
+    assert events[0].payload["stage"] == STAGE_SALARY
+    assert events[0].payload["reasons"] == ("below_minimum",)
+
+
+async def test_an_undisclosed_salary_is_rejected_when_disclosure_is_required() -> None:
+    secret = _raw_job(index=1)
+    harness = Harness(FakeSource(jobs=[secret]))
+
+    summary = await harness.run(require_disclosed_salary=True)
+
+    assert summary.salary_rejected == 1
+    assert summary.shortlisted == 0
+    events = harness.bus.by_name(JOB_FILTERED)
+    assert events[0].payload["stage"] == STAGE_SALARY
+    assert events[0].payload["reasons"] == ("salary_not_disclosed",)
+
+
+async def test_a_stale_fx_rate_is_flagged_never_silently_converted() -> None:
+    # USD 100/month annualizes to 1,200 USD; at a fresh 48 EGP/USD that
+    # is 57,600 EGP, below the 300,000 EGP floor. A fresh rate therefore
+    # rejects the posting, while a stale rate must flag the verdict STALE
+    # and let the posting through rather than guess a conversion.
+    fresh = Harness(
+        FakeSource(jobs=[_raw_job(index=1, salary_raw="USD 100/month", currency_raw="USD")]),
+        fx_provider=FakeFXRateProvider(age_days=0),
+    )
+    stale = Harness(
+        FakeSource(jobs=[_raw_job(index=1, salary_raw="USD 100/month", currency_raw="USD")]),
+        fx_provider=FakeFXRateProvider(age_days=30),
+    )
+
+    fresh_summary = await fresh.run(salary_floors={("EGP", "YEAR"): 300000})
+    stale_summary = await stale.run(salary_floors={("EGP", "YEAR"): 300000})
+
+    assert fresh_summary.salary_rejected == 1
+    assert stale_summary.salary_rejected == 0
+    assert stale_summary.shortlisted == 1
+
+
+async def test_a_stale_posting_is_rejected_by_the_hard_filters() -> None:
+    stale = _raw_job(index=1, posted_at=NOW - timedelta(days=30))
+    fresh = _raw_job(index=2)
+    harness = Harness(FakeSource(jobs=[stale, fresh]))
+
+    summary = await harness.run()
+
+    assert summary.filtered == 1
+    assert summary.shortlisted == 1
+    events = harness.bus.by_name(JOB_FILTERED)
+    assert len(events) == 1
+    assert events[0].payload["stage"] == STAGE_HARD_FILTERS
+    assert events[0].payload["reasons"] == ("stale_posting",)
+
+
+async def test_the_scoring_hook_scores_the_shortlist() -> None:
+    source = FakeSource(jobs=[_raw_job(index=i) for i in range(3)])
+    scorer = FakeScorer(score=42)
+    harness = Harness(source, scorer=scorer)
+
+    summary = await harness.run()
+
+    assert summary.scored == 3
+    assert scorer.calls == list(summary.shortlist)
+    events = harness.bus.by_name(JOB_SCORED)
+    assert len(events) == 3
+    assert all(event.payload["score"] == 42 for event in events)
+
+
+async def test_without_a_scorer_no_scoring_happens() -> None:
+    source = FakeSource(jobs=[_raw_job(index=1)])
+    harness = Harness(source)
+
+    summary = await harness.run()
+
+    assert summary.scored == 0
+    assert harness.bus.by_name(JOB_SCORED) == []
+
+
+# ---------------------------------------------------------------------------
+# Source gating
+# ---------------------------------------------------------------------------
+
+
+async def test_an_unconfigured_source_is_skipped() -> None:
+    source = FakeSource(jobs=[_raw_job(index=1)], configured=False)
+    harness = Harness(source)
+
+    summary = await harness.run()
+
+    assert summary.raw == 0
+    assert summary.discovered == 0
+    assert source.search_calls == []
+
+
+async def test_a_disallowed_source_is_skipped() -> None:
+    source = FakeSource(jobs=[_raw_job(index=1)])
+    compliance = FakeCompliancePolicy(ComplianceVerdict.DISALLOWED)
+    harness = Harness(source, compliance=compliance)
+
+    summary = await harness.run()
+
+    assert summary.raw == 0
+    assert source.search_calls == []
+    assert compliance.checked == ["fake"]
+
+
+async def test_a_blocked_source_does_not_fail_the_run() -> None:
+    blocked = BlockedSource()
+    working = FakeSource(jobs=[_raw_job(index=1)])
+    harness = Harness(blocked, working)
+
+    summary = await harness.run()
+
+    assert summary.raw == 1
+    assert summary.discovered == 1
+    assert summary.shortlisted == 1
+
+
+# ---------------------------------------------------------------------------
+# Normalization
+# ---------------------------------------------------------------------------
+
+
+def test_normalization_maps_a_raw_posting_onto_the_job_entity() -> None:
+    raw = _raw_job(
+        index=7,
+        title="Senior AI Engineer",
+        company="Acme Inc.",
+        location_raw="Cairo, Egypt",
+        remote=True,
+        salary_raw="EGP 20,000/month",
+        currency_raw="EGP",
+        description_html="<p>Build the <strong>AI</strong> platform.</p>",
+        tags=("Python", "AI"),
+    )
+
+    job = normalize_raw_job(raw, id_generator=SequentialGenerator(prefix="job"))
+
+    assert job.id == JobId("job-000001")
+    assert job.source == "fake"
+    assert job.source_job_id == "ext-7"
+    assert job.title == "Senior AI Engineer"
+    assert job.company == "Acme Inc."
+    assert job.company_normalized == company_key("Acme Inc.")
+    assert job.location == ("Cairo", "Egypt")
+    assert job.remote_type is RemoteType.REMOTE
+    assert job.employment_type is JobEmploymentType.FULL_TIME
+    assert job.seniority is Seniority.SENIOR
+    assert job.description == "Build the AI platform."
+    assert job.skills == ("Python", "AI")
+    assert job.salary is not None
+    assert job.salary.state is SalaryState.SALARY_KNOWN
+    assert job.salary.original.currency == "EGP"
+    assert job.salary.original.period is SalaryPeriod.MONTH
+    assert job.posted_at == NOW - timedelta(days=1)
+    assert job.job_url == "https://example.com/jobs/7"
+    assert job.apply_url == "https://example.com/jobs/7"
+    assert job.raw_source_data == {"index": 7}
+    assert job.fingerprint == JobFingerprint.compute(
+        company="Acme Inc.",
+        title="Senior AI Engineer",
+        url="https://example.com/jobs/7",
+        location="Cairo, Egypt",
+        external_id="ext-7",
+        posted_at=NOW - timedelta(days=1),
+    )
+
+
+def test_normalization_survives_a_posting_that_states_nothing() -> None:
+    raw = _raw_job(
+        index=1,
+        title="Engineer",
+        location_raw=None,
+        remote=None,
+        employment_type=None,
+        seniority_raw=None,
+        description_html="",
+    )
+
+    job = normalize_raw_job(raw, id_generator=SequentialGenerator(prefix="job"))
+
+    assert job.location == ()
+    assert job.remote_type is RemoteType.UNKNOWN
+    assert job.employment_type is JobEmploymentType.UNKNOWN
+    assert job.seniority is Seniority.UNKNOWN
+    assert job.description == ""
+    assert job.salary is None
+
+
+def test_normalization_prefers_the_source_seniority_label() -> None:
+    raw = _raw_job(index=1, title="Engineer", seniority_raw="STAFF")
+
+    job = normalize_raw_job(raw, id_generator=SequentialGenerator(prefix="job"))
+
+    assert job.seniority is Seniority.STAFF
+
+
+# ---------------------------------------------------------------------------
+# Persistence
+# ---------------------------------------------------------------------------
+
+
+async def test_the_matrix_is_persisted_for_inspection() -> None:
+    harness = Harness(FakeSource(jobs=[]))
+
+    summary = await harness.run()
+
+    assert len(harness.matrix_store.replacements) == 1
+    candidate_id, run_key, entries = harness.matrix_store.replacements[0]
+    assert candidate_id == str(CANDIDATE)
+    assert run_key == RUN_KEY
+    assert entries
+    assert entries[0]["role"] == "AI Engineer"
+    assert entries[0]["keywords"] == ["AI Engineer"]
+    assert summary.matrix is not None
+    assert summary.matrix.entries[0].max_applications == 10
+
+
+async def test_the_run_row_records_the_funnel() -> None:
+    survivor = _raw_job(index=1, salary_raw="EGP 30,000/month", currency_raw="EGP")
+    duplicate = _raw_job(index=2, url="https://example.com/jobs/1")
+    stale = _raw_job(index=3, posted_at=NOW - timedelta(days=30))
+    low_paid = _raw_job(index=4, salary_raw="EGP 1000/month", currency_raw="EGP")
+    harness = Harness(FakeSource(jobs=[survivor, duplicate, stale, low_paid]))
+
+    await harness.run(salary_floors={("EGP", "YEAR"): 300000})
+
+    assert len(harness.run_store.inserted) == 1
+    row = harness.run_store.inserted[0]
+    assert row["candidate_id"] == str(CANDIDATE)
+    assert row["run_key"] == RUN_KEY
+    assert row["status"] == "COMPLETED"
+    assert row["jobs_discovered"] == 4
+    assert row["jobs_deduplicated"] == 1
+    assert row["jobs_filtered_out"] == 2
+    assert row["preferences_hash"]
+    assert row["window_start"] == NOW - timedelta(days=7)
+    assert row["window_end"] == NOW
+
+
+async def test_shortlisted_postings_are_persisted_as_discovered() -> None:
+    source = FakeSource(jobs=[_raw_job(index=1)])
+    harness = Harness(source)
+
+    summary = await harness.run()
+
+    assert len(harness.job_store.saved) == 1
+    candidate_id, jobs, discovered_at = harness.job_store.saved[0]
+    assert candidate_id == str(CANDIDATE)
+    assert jobs == list(summary.shortlist)
+    assert discovered_at == NOW
