@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field
 from app.application.answers.generate import AnswerGenerationService
 from app.application.answers.validate import TruthfulnessValidator
 from app.application.application.execute import (
+    APPLICATION_STATUS_CHANGED,
     BROWSER_MODES,
     ATSResolver,
     BrowserSessionFactory,
@@ -71,7 +72,12 @@ from app.application.application.submit import (
     SubmissionRequest,
     SubmitApplicationUseCase,
 )
-from app.domain.application.state_machine import assert_mode_allows_submission
+from app.domain.application.state_machine import (
+    TRANSITIONS,
+    ApplicationEvent,
+    assert_mode_allows_submission,
+    next_status,
+)
 from app.domain.candidate.career import CareerKnowledgeBase
 from app.domain.common.clock import (
     Clock,
@@ -93,6 +99,8 @@ from app.domain.ports import (
     ApplicationRecord,
     ApplicationStatus,
     BrowserSession,
+    DomainEvent,
+    Event,
     EventBus,
     InterruptReason,
     OperationMode,
@@ -105,7 +113,6 @@ from app.infrastructure.application.state_machine import (
     ApplicationStateMachineAdapter,
 )
 from app.infrastructure.ats.generic import GenericATSAdapter
-from app.infrastructure.ats.registry import ATSAdapterRegistry
 from app.infrastructure.browser.manager import BrowserManagerFactory
 from app.infrastructure.browser.session import (
     PlaywrightBrowserSession,
@@ -123,6 +130,7 @@ from app.infrastructure.db.mappers.job import record_to_job
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.storage.local import LocalStorage
 from app.interfaces.api.middleware.errors import (
+    HTTP_422,
     PROBLEM_TYPE,
     problem,
     trace_id_of,
@@ -193,10 +201,17 @@ def get_run_registry(request: Request) -> RunRegistry:
 def get_ats() -> ATSResolver:
     """FastAPI dependency: the adapter registry.
 
-    The generic adapter is the fallback, so every URL
-    resolves to something that can read a form.
+    Every vendor adapter in the tree is registered, most
+    specific host first, behind the generic fallback - so a
+    Greenhouse or Workday URL reads its form with that
+    vendor's selectors and every other URL still resolves to
+    something that can read a form. The vendor list lives in
+    `infrastructure/composition.build_ats_registry`, which is
+    the one place that could hold a duplicate host claim.
     """
-    return ATSAdapterRegistry(generic=GenericATSAdapter())
+    from app.infrastructure.composition import build_ats_registry
+
+    return build_ats_registry()
 
 
 def get_storage(request: Request) -> Storage:
@@ -358,6 +373,38 @@ class ApproveResponse(BaseModel):
     application_id: str
     approved: bool
     eeo_legal: str
+
+
+class TransitionRequest(BaseModel):
+    """A status change the candidate asks for, and why.
+
+    `reason` is the candidate's own words, so it is bounded and it is never
+    required: `skip` is a decision that needs no justification, while `fail`
+    and `retry` say what happened. It travels on the `application.status_changed`
+    event rather than into a column, because the schema has nowhere to put a
+    reason for a status other than `BLOCKED` - and a failure reason stored in
+    `blocked_reason` would be a lie the dashboard would render.
+    """
+
+    reason: str = Field(default="", max_length=500)
+
+
+class TransitionResponse(BaseModel):
+    """The status after the request, and whether this call changed it.
+
+    `changed: false` is the idempotent answer: the application was already in
+    the status this request asks for, so the state machine was not consulted
+    and nothing was written. It is a real answer rather than an error, because a
+    double-clicked "Mark as failed" is a client asking the same question twice.
+    """
+
+    application_id: str
+    status: str
+    previous_status: str
+    event: str
+    attempt: int
+    changed: bool
+    reason: str = ""
 
 
 class SubmitRequest(BaseModel):
@@ -1727,6 +1774,328 @@ async def approve_application(
             approved=decision.approved,
             eeo_legal=decision.eeo_legal,
         )
+
+
+# ---------------------------------------------------------------------------
+# Skip, fail and retry
+# ---------------------------------------------------------------------------
+#
+# Three status changes the candidate asks for from the review screen, all of them
+# through `domain/application/state_machine.py`, which is the only writer of
+# `applications.status`. What makes them one implementation is that none of them
+# decides anything: `next_status` says whether the move is legal and what it
+# becomes, this module reports the answer and writes nothing else.
+#
+# None of the three can lead to a submission. `skip` and `fail` end the run;
+# `retry` returns it to a status the submit endpoint still has to gate on mode,
+# on the checklist and on an approval the submit call carries itself. The mode
+# ladder is enforced here too (`assert_mode_allows_submission`), so a
+# `PREPARE_ONLY` or `FILL_ONLY` application cannot even be failed or retried -
+# the same rule the submit gate applies, for the same reason.
+
+
+def _targets_of(event: ApplicationEvent) -> frozenset[ApplicationStatus]:
+    """Every status `event` can produce, read off the transition table.
+
+    Derived rather than written down, so "already there" is answered in the
+    table's own vocabulary: if a future event is added with a new target, this
+    follows it instead of disagreeing with it.
+    """
+    return frozenset(
+        target for events in TRANSITIONS.values() if (target := events.get(event)) is not None
+    )
+
+
+async def _transition(
+    *,
+    uow: SqlAlchemyUnitOfWork,
+    record: ApplicationRecord,
+    candidate_id: CandidateId,
+    event: ApplicationEvent,
+    reason: str,
+    request: Request,
+    registry: RunRegistry,
+    event_bus: EventBus,
+    clock: Clock,
+    close_run: bool,
+) -> TransitionResponse:
+    """Apply one candidate-requested transition, or refuse it.
+
+    The order is the whole design. The idempotent answer comes first, because a
+    caller repeating a request whose effect is already in place deserves that
+    answer and not a refusal. Then the table decides: `next_status` raises for an
+    illegal move, and its message names the status the application is actually
+    in - a refusal in the vocabulary the rest of the system speaks, not a second
+    one invented here. Only then is the write made, through the same adapter the
+    engine uses, and the table's answer is compared with the machine's so a
+    machine built on a different table fails loudly.
+
+    Nothing else about the record is touched. The attempt count is carried
+    through unchanged (a retry that reset it would erase the history of how many
+    tries this application has had) and the persisted answers are never read,
+    let alone written.
+    """
+    previous = record.status
+    if previous in _targets_of(event):
+        return TransitionResponse(
+            application_id=str(record.id),
+            status=previous.value,
+            previous_status=previous.value,
+            event=event.value,
+            attempt=record.attempt,
+            changed=False,
+            reason=reason,
+        )
+
+    expected = next_status(previous, event)
+    machine = ApplicationStateMachineAdapter(_repositories(uow).applications)
+    applied = await machine.transition(record.id, Event(event.value))
+    if applied != expected:
+        raise PermanentError(
+            "the state machine disagrees with the transition table",
+            details={
+                "application_id": str(record.id),
+                "event": event.value,
+                "from": previous.value,
+                "table_says": expected.value,
+                "machine_said": applied.value,
+            },
+        )
+    await event_bus.publish(
+        DomainEvent(
+            name=APPLICATION_STATUS_CHANGED,
+            occurred_at=clock.now(),
+            candidate_id=candidate_id,
+            payload={
+                "event": event.value,
+                "previous": previous.value,
+                "current": applied.value,
+                "mode": record.mode.value,
+                "reason": reason,
+            },
+            trace_id=trace_id_of(request),
+            application_id=record.id,
+            job_id=record.job_id,
+        )
+    )
+    if close_run:
+        # A skipped or failed application is over: the browser it was driving is
+        # released here rather than at shutdown, and the run is dropped from the
+        # registry so nothing can resume a run whose status says it is finished.
+        entry = registry.get(record.id)
+        if entry is not None:
+            registry.remove(record.id)
+            with contextlib.suppress(Exception):
+                await entry.run.session.close()
+    return TransitionResponse(
+        application_id=str(record.id),
+        status=applied.value,
+        previous_status=previous.value,
+        event=event.value,
+        attempt=record.attempt,
+        changed=True,
+        reason=reason,
+    )
+
+
+@router.post(
+    "/{application_id}/skip",
+    response_model=TransitionResponse,
+    summary="Skip an application the candidate does not want",
+    responses={
+        status.HTTP_404_NOT_FOUND: {"description": "No such application"},
+        HTTP_422: {"description": "Skipping is not legal from this status"},
+    },
+)
+async def skip_application(
+    application_id: str,
+    body: TransitionRequest | None = None,
+    *,
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+    registry: RunRegistry = Depends_run_registry,
+    event_bus: EventBus = Depends_event_bus,
+    clock: Clock = Depends_clock,
+) -> TransitionResponse | JSONResponse:
+    """Skip: the candidate declines this application and nothing is sent.
+
+    `SKIP` is the table's own verb for it, and it has an edge out of every status
+    before the submission starts: `DISCOVERED`, `PLANNING`, `GENERATING_ANSWERS`,
+    `GATHERING_CONTEXT`, `VALIDATING`, `PREPARING` and `READY_FOR_REVIEW`. A status
+    with no skip edge - `SUBMITTING` and everything after it, `SUBMITTED`,
+    `REJECTED`, `DUPLICATE` and `EXPIRED` included - is refused with the status it
+    is actually in. Nothing is deleted and nothing is sent; a skipped application
+    can be retried, which returns it to `DISCOVERED`.
+
+    `USER_DECLINED` is the table's other "no" and is deliberately not used here:
+    it has edges out of `PREPARING` and `READY_FOR_REVIEW` only, so a candidate
+    skipping a shortlist they never started planning would be refused. Skip is
+    the wider of the two and is the one the button means.
+    """
+    candidate_id = _candidate(principal)
+    reason = _reason_of(body)
+    async with uow:
+        record = await _record(uow, candidate_id, application_id)
+        if record is None:
+            return _no_application(request, application_id)
+        applied = await _transition(
+            uow=uow,
+            record=record,
+            candidate_id=candidate_id,
+            event=ApplicationEvent.SKIP,
+            reason=reason,
+            request=request,
+            registry=registry,
+            event_bus=event_bus,
+            clock=clock,
+            close_run=True,
+        )
+        await uow.commit()
+        return applied
+
+
+@router.post(
+    "/{application_id}/fail",
+    response_model=TransitionResponse,
+    summary="Record an application the candidate is calling failed",
+    responses={
+        status.HTTP_404_NOT_FOUND: {"description": "No such application"},
+        HTTP_422: {"description": "Failing is not legal from this status or mode"},
+    },
+)
+async def fail_application(
+    application_id: str,
+    body: TransitionRequest | None = None,
+    *,
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+    registry: RunRegistry = Depends_run_registry,
+    event_bus: EventBus = Depends_event_bus,
+    clock: Clock = Depends_clock,
+) -> TransitionResponse | JSONResponse:
+    """Record `FAILED` with the candidate's reason.
+
+    The table has an edge into `FAILED` from every status the candidate can watch
+    the run from - `GENERATING_ANSWERS` and `READY_FOR_REVIEW` most obviously, and
+    `SUBMITTING` for a submission that visibly went wrong - and none from a status
+    that has already come to rest (`SUBMITTED`, `REJECTED`, `DUPLICATE`, `EXPIRED`)
+    or from one already stopped (`SKIPPED`, `BLOCKED`, `USER_DECLINED`).
+
+    `FAILED` is also the status the dashboard counts as "the agent's to retry", so
+    only `REVIEW_AND_SUBMIT` may reach it: a `PREPARE_ONLY` or `FILL_ONLY` run has
+    no submission to have failed, and letting it claim one would put a status in
+    the funnel that no run could have produced.
+
+    The reason travels on the `application.status_changed` event. It is the
+    candidate's own words, so it is bounded, it is never logged as a log line and
+    it is never stored in `blocked_reason` - that column describes a *blocked*
+    application, and a failure reason filed there would be read back as a policy
+    block.
+
+    Failing an application that is already `FAILED` is answered, not refused:
+    `changed: false`, same status, same attempt count. A double-clicked button is
+    a client asking the same question twice.
+    """
+    candidate_id = _candidate(principal)
+    reason = _reason_of(body)
+    async with uow:
+        record = await _record(uow, candidate_id, application_id)
+        if record is None:
+            return _no_application(request, application_id)
+        assert_mode_allows_submission(record.mode)
+        applied = await _transition(
+            uow=uow,
+            record=record,
+            candidate_id=candidate_id,
+            event=ApplicationEvent.FAIL,
+            reason=reason,
+            request=request,
+            registry=registry,
+            event_bus=event_bus,
+            clock=clock,
+            close_run=True,
+        )
+        await uow.commit()
+        return applied
+
+
+@router.post(
+    "/{application_id}/retry",
+    response_model=TransitionResponse,
+    summary="Put a failed or blocked application back in the queue",
+    responses={
+        status.HTTP_404_NOT_FOUND: {"description": "No such application"},
+        HTTP_422: {"description": "Retrying is not legal from this status or mode"},
+    },
+)
+async def retry_application(
+    application_id: str,
+    body: TransitionRequest | None = None,
+    *,
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+    registry: RunRegistry = Depends_run_registry,
+    event_bus: EventBus = Depends_event_bus,
+    clock: Clock = Depends_clock,
+) -> TransitionResponse | JSONResponse:
+    """Return the application to a status a run can continue from.
+
+    The table's `RETRY` edges decide where: `FAILED`, `BLOCKED`, `SKIPPED` and
+    `USER_DECLINED` go back to `DISCOVERED`, and a `SUBMITTING` application whose
+    submit crashed goes back to `READY_FOR_REVIEW` - never straight to
+    `SUBMITTING`, because a retry must not be able to re-enter the one status
+    that leads to submission without passing review again. Every other status,
+    `SUBMITTED` and `EXPIRED` included, is refused with the status it is in.
+
+    **A retry preserves everything that is already known.** The attempt count
+    travels through the transition untouched, and the persisted answers are never
+    read or written: a candidate who typed their phone number does not type it
+    again because a run failed. `retry` moves a status and nothing else.
+
+    Only `REVIEW_AND_SUBMIT` may retry, for the same reason only it may fail: the
+    retry's destination is a status the submit gate applies to, and a mode that
+    can never submit must not be able to enter its queue.
+
+    The run is *not* closed on a retry. A `SUBMITTING` application being retried
+    may still hold the browser it crashed in, and closing it would turn a retry
+    into a restart.
+    """
+    candidate_id = _candidate(principal)
+    reason = _reason_of(body)
+    async with uow:
+        record = await _record(uow, candidate_id, application_id)
+        if record is None:
+            return _no_application(request, application_id)
+        assert_mode_allows_submission(record.mode)
+        applied = await _transition(
+            uow=uow,
+            record=record,
+            candidate_id=candidate_id,
+            event=ApplicationEvent.RETRY,
+            reason=reason,
+            request=request,
+            registry=registry,
+            event_bus=event_bus,
+            clock=clock,
+            close_run=False,
+        )
+        await uow.commit()
+        return applied
+
+
+def _reason_of(body: TransitionRequest | None) -> str:
+    """The reason a transition carries, trimmed, or an empty one.
+
+    A `None` body is a legal call: all three transitions are one click, and
+    making a body mandatory would make the button in the review screen carry a
+    field it has no reason to ask for.
+    """
+    if body is None:
+        return ""
+    return body.reason.strip()
 
 
 @router.post(

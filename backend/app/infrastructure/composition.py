@@ -1,0 +1,419 @@
+"""The composition root's provider factories (spec §14, §15, §56, §58).
+
+Three ports the discovery pipeline needs had no adapter on
+`app.state`, so a real `POST /api/search` registered no sources,
+scored nothing and could not compare a foreign salary floor.
+The parts existed; nothing composed them. This module is where
+they are put together, for two composition roots (the API and
+the worker) to call.
+
+Three properties the factories keep:
+
+* **Explicit, never implicit.** Nothing here runs at import time
+  and no factory reaches for a global. Every provider arrives as
+  an argument, so a test substitutes a double instead of
+  patching a module attribute.
+* **Opt-in by construction.** A factory returns `None` for a
+  capability that is not configured, and the caller leaves the
+  corresponding `app.state` slot unset. Unset is a supported
+  state, not a fault: the discovery pipeline then records an
+  empty cycle and reports `SALARY_UNKNOWN` rather than
+  inventing a source or a rate.
+* **Nothing is registered that policy forbids.** Job sources go
+  through the compliance allow-list (spec §11) and a source the
+  policy refuses is left unregistered, with the reason logged.
+  An unregistered source fails closed; a registered one that
+  scraped a site it must not is a legal problem.
+
+**Which sources can be registered today.** Only sources a
+deployment supplies. `GreenhouseSource` needs a board token,
+`GenericSource` has no search path at all (a pasted URL is one
+posting, not a corpus - registering it would make every cycle
+raise), and the `adzuna`/`usajobs`/`remotive` credentials in
+settings have no adapter in the tree. So a bare
+`build_source_registry()` is empty, honestly, and a deployment
+either passes its adapters in or has nothing to discover. The
+board-token setting that would make Greenhouse reachable from
+configuration alone does not exist yet.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any, cast
+
+import httpx
+
+from app.application.matching.cascade import FitScoringCascade
+from app.application.matching.fit_analysis import FitAnalysisAgent
+from app.config.settings import Settings
+from app.domain.candidate.career import CareerFact
+from app.domain.common.clock import Clock, SystemClock
+from app.domain.common.errors import BlockedError, PermanentError
+from app.domain.common.ids import CandidateId
+from app.domain.common.text_norm import stable_hash
+from app.domain.job.events import JobScorer, ScoreOutcome
+from app.domain.job.job import Job
+from app.domain.job_search.preferences import SearchPreferences
+from app.domain.ports import (
+    ATSAdapter,
+    EmbeddingProvider,
+    FXRateProvider,
+    JobSource,
+    LLMProvider,
+)
+from app.infrastructure.ats.ashby import AshbyAdapter
+from app.infrastructure.ats.greenhouse import GreenhouseAdapter
+from app.infrastructure.ats.lever import LeverAdapter
+from app.infrastructure.ats.registry import ATSAdapterRegistry
+from app.infrastructure.ats.workday import WorkdayAdapter
+from app.infrastructure.fx.frankfurter import (
+    FrankfurterRateProvider,
+    build_frankfurter_provider,
+)
+from app.infrastructure.retrieval.hybrid import HybridRetriever
+from app.infrastructure.sources.compliance import CompliancePolicy, SourceMode
+from app.infrastructure.sources.registry import SourceRegistry
+
+logger = logging.getLogger(__name__)
+
+#: How the vendor ATS adapters are registered, most specific host first.
+#:
+#: `ATSAdapterRegistry` refuses a host pattern two adapters claim, so this
+#: tuple is the single place that could ever hold a duplicate. The generic
+#: adapter is not in it: it is the registry's own fallback, not a platform.
+ATS_ADAPTERS: tuple[type[ATSAdapter], ...] = cast(
+    "tuple[type[ATSAdapter], ...]",
+    (GreenhouseAdapter, LeverAdapter, AshbyAdapter, WorkdayAdapter),
+)
+
+
+# ---------------------------------------------------------------------------
+# Job sources
+# ---------------------------------------------------------------------------
+
+
+def build_source_registry(
+    settings: Settings,
+    *,
+    job_sources: Sequence[JobSource] = (),
+    compliance: CompliancePolicy | None = None,
+    modes: dict[str, SourceMode] | None = None,
+) -> SourceRegistry:
+    """A registry holding the sources a deployment supplies.
+
+    Registration is gated by the spec §11 allow-list, and a source
+    the policy refuses is *skipped*, not raised on: one unlisted
+    source must not stop the rest of the process from starting. The
+    refusal is logged with the source's own name and nothing else -
+    no credential, no URL.
+
+    `modes` says how each source will be used, because the policy
+    is mode-sensitive (LinkedIn may never search). A source with no
+    stated mode is registered for `SEARCH`, which is the mode the
+    discovery pipeline uses and the one policy is strictest about.
+    """
+    registry = SourceRegistry(
+        compliance=compliance if compliance is not None else CompliancePolicy(settings.compliance)
+    )
+    for source in job_sources:
+        mode = (modes or {}).get(source.name, SourceMode.SEARCH)
+        try:
+            registry.register_job_source(source, mode=mode)
+        except BlockedError:
+            logger.warning(
+                "job source left unregistered: the compliance policy refuses it",
+                extra={"source": source.name, "mode": mode.value},
+            )
+    return registry
+
+
+def build_greenhouse_sources(
+    settings: Settings,  # noqa: ARG001 - one signature for every source builder
+    *,
+    boards: Sequence[str],
+    client: httpx.AsyncClient | None = None,
+) -> tuple[JobSource, ...]:
+    """One `GreenhouseSource` per configured public board.
+
+    A board token is a public board identifier, not a credential -
+    Greenhouse's boards API needs no key - but it is still the
+    deployment's choice which boards to watch, so the list is an
+    argument and never a default. A blank token is dropped: it
+    would register a source that refuses every query.
+    """
+    from app.infrastructure.sources.greenhouse import GreenhouseSource
+
+    tokens = [board.strip() for board in boards if board and board.strip()]
+    if not tokens:
+        return ()
+    return tuple(
+        GreenhouseSource(board, client=client, company=board) for board in dict.fromkeys(tokens)
+    )
+
+
+# ---------------------------------------------------------------------------
+# Exchange rates
+# ---------------------------------------------------------------------------
+
+
+def build_fx_provider(
+    settings: Settings,
+    *,
+    client: httpx.AsyncClient | None = None,
+    clock: Clock | None = None,
+) -> FXRateProvider | None:
+    """The provider `FXSettings.default_provider` names, or `None`.
+
+    `None` means "this tree cannot build that provider yet" and
+    leaves `app.state.fx_provider` unset, which is the state the
+    discovery router already handles: every cross-currency
+    comparison answers `SALARY_UNKNOWN`. The credentialed
+    providers named by `FXProviderName` are not implemented, so
+    they are not faked - a provider that returned a plausible
+    number would be a hard-coded exchange rate wearing a
+    credential's name.
+    """
+    name = settings.fx.default_provider
+    if name == "frankfurter":
+        return cast("FXRateProvider", build_frankfurter_provider(client=client, clock=clock))
+    logger.warning(
+        "no FX provider is implemented for the configured provider; "
+        "cross-currency salary floors stay unknown",
+        extra={"provider": name},
+    )
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Fit scoring
+# ---------------------------------------------------------------------------
+
+
+class DatabaseFitScorer:
+    """The pipeline's `JobScorer`, over the candidate's own facts.
+
+    `FitScoringCascade` is candidate-scoped: it holds the career
+    facts it checks requirements against and retrieves evidence
+    from. Those facts live in the database and change while the
+    process runs, so the cascade cannot be built once at startup
+    and kept: it would score every posting of a week against a
+    snapshot of the CV from that morning.
+
+    So the facts are read per `score` call, on their own short
+    transaction, and the cascade is memoised against a digest of
+    them. Unchanged facts reuse the cascade *and its caches* -
+    which is what makes a second run of the same posting free -
+    and a changed fact set rebuilds it. Nothing is cached across a
+    change to the thing it depends on.
+    """
+
+    def __init__(
+        self,
+        *,
+        llm: LLMProvider,
+        embeddings: EmbeddingProvider,
+        uow_factory: Callable[[], Any],
+        candidate_id: CandidateId,
+        clock: Clock,
+        similarity_threshold: float | None = None,
+    ) -> None:
+        self._llm = llm
+        self._embeddings = embeddings
+        self._uow_factory = uow_factory
+        self._candidate_id = candidate_id
+        self._clock = clock
+        self._similarity_threshold = similarity_threshold
+        self._digest: str | None = None
+        self._cascade: FitScoringCascade | None = None
+
+    async def score(self, job: Job, *, preferences: SearchPreferences) -> ScoreOutcome:
+        cascade = await self._cascade_for_current_facts()
+        return await cascade.score(job, preferences=preferences)
+
+    async def _cascade_for_current_facts(self) -> FitScoringCascade:
+        facts = await self._facts()
+        digest = _facts_digest(facts)
+        if self._cascade is None or digest != self._digest:
+            self._cascade = _build_cascade(
+                llm=self._llm,
+                embeddings=self._embeddings,
+                candidate_id=self._candidate_id,
+                facts=facts,
+                clock=self._clock,
+                similarity_threshold=self._similarity_threshold,
+            )
+            self._digest = digest
+        return self._cascade
+
+    async def _facts(self) -> tuple[CareerFact, ...]:
+        factory = self._uow_factory
+        async with factory() as uow:
+            repositories = uow.repositories
+            if repositories is None:
+                raise PermanentError(
+                    "the Unit ofWork is not active",
+                    details={"uow_type": type(uow).__name__},
+                )
+            facts = await repositories.career_facts.list_for_candidate(
+                candidate_id=self._candidate_id
+            )
+            await uow.commit()
+        return tuple(facts)
+
+
+def _build_cascade(
+    *,
+    llm: LLMProvider,
+    embeddings: EmbeddingProvider,
+    candidate_id: CandidateId,
+    facts: Sequence[CareerFact],
+    clock: Clock,
+    similarity_threshold: float | None,
+) -> FitScoringCascade:
+    analyzer = FitAnalysisAgent(
+        llm,
+        HybridRetriever(facts, embeddings),
+        candidate_id=candidate_id,
+    )
+    cascade_kwargs: dict[str, Any] = {}
+    if similarity_threshold is not None:
+        cascade_kwargs["similarity_threshold"] = similarity_threshold
+    return FitScoringCascade(
+        analyzer=analyzer,
+        embeddings=embeddings,
+        candidate_id=candidate_id,
+        facts=facts,
+        clock=clock,
+        **cascade_kwargs,
+    )
+
+
+def _facts_digest(facts: Sequence[CareerFact]) -> str:
+    """A digest of the facts a cascade's answer depends on.
+
+    Over the fields the cascade reads - category, title,
+    organization, description and the dates - so a fact that
+    cannot change an answer does not invalidate the caches, and one
+    that can does.
+    """
+    return stable_hash(
+        *(
+            "|".join(
+                (
+                    str(fact.id),
+                    fact.category.value,
+                    fact.title,
+                    fact.organization or "",
+                    fact.description or "",
+                    str(fact.started_on or ""),
+                    str(fact.ended_on or ""),
+                    str(fact.months_duration or ""),
+                )
+            )
+            for fact in facts
+        )
+    )
+
+
+def build_job_scorer(
+    settings: Settings,  # noqa: ARG001 - one signature for every factory here
+    *,
+    llm: LLMProvider | None,
+    embeddings: EmbeddingProvider | None,
+    uow_factory: Callable[[], Any],
+    candidate_id: CandidateId,
+    clock: Clock | None = None,
+) -> JobScorer | None:
+    """The fit-scoring cascade, when both model ports are available.
+
+    `None` when either is missing. A cascade without embeddings
+    would prune every posting at the pre-screen, and one without an
+    LLM would fail at stage three: both are worse than scoring
+    nothing, which is the state an unwired pipeline is honestly in.
+    """
+    if llm is None or embeddings is None:
+        logger.warning(
+            "no fit scorer was built: the pipeline will not score postings",
+            extra={"has_llm": llm is not None, "has_embeddings": embeddings is not None},
+        )
+        return None
+    return DatabaseFitScorer(
+        llm=llm,
+        embeddings=embeddings,
+        uow_factory=uow_factory,
+        candidate_id=candidate_id,
+        clock=clock or SystemClock(),
+    )
+
+
+def build_embeddings(settings: Settings) -> EmbeddingProvider | None:
+    """The LiteLLM embedding provider, when one can be constructed."""
+    from app.infrastructure.embeddings.litellm_embeddings import LiteLLMEmbeddingProvider
+
+    try:
+        provider = LiteLLMEmbeddingProvider(settings)
+    except Exception:
+        logger.warning("embedding provider unavailable; fit scoring stays off", exc_info=True)
+        return None
+    # `EmbeddingProvider` declares `model` and `dimensions` as attributes and
+    # the LiteLLM provider exposes both as read-only properties, so mypy will
+    # not match them structurally. The port is what the cascade depends on and
+    # the provider satisfies it at runtime; the cast says exactly that and no
+    # more.
+    return cast("EmbeddingProvider", provider)
+
+
+# ---------------------------------------------------------------------------
+# ATS adapters
+# ---------------------------------------------------------------------------
+
+
+def build_ats_registry() -> ATSAdapterRegistry:
+    """Every vendor adapter in the tree, behind the generic fallback.
+
+    Credential-free and host-disjoint, so this is safe to build in
+    any process: an adapter is consulted only for a URL whose host
+    it claims, and every other URL still resolves to the generic
+    adapter. Registration order is the resolution order, which is
+    why the tuple is ordered rather than a set.
+    """
+    registry = ATSAdapterRegistry()
+    for adapter in ATS_ADAPTERS:
+        registry.register_ats(adapter())
+    return registry
+
+
+# ---------------------------------------------------------------------------
+# The bundle
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeProviders:
+    """What `create_app` puts on `app.state`.
+
+    Every field is optional and `None` is a supported value: the
+    app builds and runs with none of them, which is what lets the
+    test suite run with no network and no model.
+    """
+
+    sources: SourceRegistry | None = None
+    scorer: JobScorer | None = None
+    fx_provider: FXRateProvider | None = None
+
+
+__all__ = [
+    "ATS_ADAPTERS",
+    "DatabaseFitScorer",
+    "FrankfurterRateProvider",
+    "RuntimeProviders",
+    "build_ats_registry",
+    "build_embeddings",
+    "build_fx_provider",
+    "build_greenhouse_sources",
+    "build_job_scorer",
+    "build_source_registry",
+]

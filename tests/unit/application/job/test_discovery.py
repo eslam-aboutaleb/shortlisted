@@ -528,6 +528,37 @@ async def test_a_below_floor_salary_is_rejected_at_the_salary_stage() -> None:
     assert events[0].payload["reasons"] == ("below_minimum",)
 
 
+async def test_a_floor_that_could_not_be_checked_is_counted_not_silently_passed() -> None:
+    """An unenforceable cross-currency floor must be visible, not invisible.
+
+    The posting is KEPT: dropping it because a rate was unavailable would be
+    worse than keeping it. But the candidate set a floor they care about and
+    this posting was never compared against it, so the run has to say so. An
+    earlier version kept the posting and reported nothing, which made an
+    unwired process silently fail to enforce the floor.
+    """
+    usd = _raw_job(index=1, salary_raw="USD 2000/month", currency_raw="USD")
+
+    # The provider refuses to quote, so the EGP floor cannot be evaluated.
+    class UnavailableFXRateProvider:
+        name = "unavailable"
+        requires_credentials = False
+
+        async def get_rate(self, base: str, quote: str) -> None:
+            del base, quote
+            return None
+
+    harness = Harness(FakeSource(jobs=[usd]), fx_provider=UnavailableFXRateProvider())
+    summary = await harness.run(salary_floors={("EGP", "YEAR"): 300000})
+
+    assert summary.shortlisted == 1, "the posting must be kept, not dropped"
+    assert summary.salary_rejected == 0, "keeping it is not a rejection"
+    assert summary.salary_unverified == 1, "but the floor was never checked"
+    # A same-currency floor needs no rate, so it must NOT be counted.
+    same_currency = Harness(FakeSource(jobs=[usd]))
+    assert (await same_currency.run(salary_floors={("USD", "YEAR"): 1})).salary_unverified == 0
+
+
 async def test_an_undisclosed_salary_is_rejected_when_disclosure_is_required() -> None:
     secret = _raw_job(index=1)
     harness = Harness(FakeSource(jobs=[secret]))

@@ -40,6 +40,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -47,25 +48,36 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.application.application.interrupts import HmacTokenSigner, PauseKind
 from app.config.settings import Settings
+from app.domain.application.state_machine import TRANSITIONS, ApplicationEvent
 from app.domain.common.clock import FrozenClock
 from app.domain.common.ids import ApplicationId, CandidateId, JobId, ResumeId, SessionId
 from app.domain.ports import (
     ApplicationField,
     ApplicationForm,
+    ApplicationRecord,
+    ApplicationStatus,
     ApplicationStep,
+    Event,
     FieldKind,
     InterruptReason,
     JobRecord,
     OperationMode,
     Storage,
 )
+from app.infrastructure.application.state_machine import ApplicationStateMachineAdapter
 from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
 from app.infrastructure.crypto.cipher import AesGcmCipher, EnvMasterKeyProvider
 from app.infrastructure.db.engine import build_engine
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.infrastructure.events.bus import InProcessEventBus
 from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
 from app.infrastructure.storage.local import LocalStorage
 from app.interfaces.api.app import create_app
+from app.interfaces.api.middleware.idempotency import (
+    PREPARE_PATH,
+    SEARCH_PATH,
+    SUBMIT_PATTERN,
+)
 from app.interfaces.api.routers import applications
 
 pytestmark = [pytest.mark.integration, pytest.mark.api]
@@ -861,6 +873,572 @@ def test_a_foreign_application_never_resolves(harness: Harness, method: str, suf
     response = getattr(harness.client, method)(
         f"/api/applications/{prepared['application_id']}{suffix}"
     )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "application_not_found"
+
+
+# ---------------------------------------------------------------------------
+# Skip, fail and retry
+# ---------------------------------------------------------------------------
+#
+# Three status changes the candidate asks for from the review screen. What is
+# pinned here is that the state machine decides what is legal, that a refusal
+# names the status the application is actually in, that the approval gate
+# survives all three, and that a retry keeps the attempt count and the answers.
+
+
+def _transition(harness: Harness, application_id: str, action: str, **body: Any) -> httpx.Response:
+    return harness.client.post(f"/api/applications/{application_id}/{action}", json=body)
+
+
+class _RecordingBus(InProcessEventBus):
+    """The process bus, whose `published` list already keeps what it published."""
+
+    def names(self) -> list[str]:
+        return [event.name for event in self.published]
+
+
+def _recording_bus(app: FastAPI) -> _RecordingBus:
+    """Swap the app's bus for one that keeps what it publishes.
+
+    The application is seeded before a test calls this, so everything recorded is
+    the transition's own event.
+    """
+    bus = _RecordingBus()
+    app.state.event_bus = bus
+    return bus
+
+
+def _walk_to(settings: Settings, application_id: str, target: ApplicationStatus) -> None:
+    """Drive a real application to `target` along the table's own edges.
+
+    Nothing here writes a status directly: every step goes through
+    `ApplicationStateMachineAdapter`, so the position a transition test asserts
+    from is one the machine would have produced itself - and a status the table
+    cannot reach is a failure here rather than a silent lie in the fixture.
+
+    It runs in its own engine and its own loop, as `_seed_job` does, because the
+    app's pool belongs to the loop `TestClient` owns.
+    """
+
+    async def _run() -> None:
+        engine = build_engine(settings)
+        try:
+            async with SqlAlchemyUnitOfWork(engine=engine) as uow:
+                applications_repo = uow.repositories.applications
+                machine = ApplicationStateMachineAdapter(applications_repo)
+                record = await applications_repo.get_by_id(application_id)
+                assert record is not None
+                for event in _path_to(record.status, target):
+                    await machine.transition(record.id, Event(event.value))
+                await uow.commit()
+                walked = await applications_repo.get_by_id(application_id)
+                assert walked is not None
+                assert walked.status is target, (
+                    f"the walk stopped at {walked.status.value}, not {target.value}"
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run())
+
+
+def _path_to(current: ApplicationStatus, target: ApplicationStatus) -> list[ApplicationEvent]:
+    """The shortest list of events that gets from one status to another.
+
+    Breadth-first over `TRANSITIONS`, iterating the table's own insertion order,
+    so the walk a test takes is the same one every run.
+    """
+    if current is target:
+        return []
+    queue: list[tuple[ApplicationStatus, list[ApplicationEvent]]] = [(current, [])]
+    seen = {current}
+    while queue:
+        status, events = queue.pop(0)
+        for event, following in TRANSITIONS[status].items():
+            if following in seen:
+                continue
+            walked = [*events, event]
+            if following is target:
+                return walked
+            seen.add(following)
+            queue.append((following, walked))
+    raise AssertionError(f"no path from {current.value} to {target.value} in the transition table")
+
+
+def _at(
+    harness: Harness,
+    status: str,
+    *,
+    mode: OperationMode = OperationMode.REVIEW_AND_SUBMIT,
+    key: str | None = None,
+) -> str:
+    """A real application, prepared and walked to `status`.
+
+    A real row and a real run: the browser the run opened is the one the
+    skip/fail lifecycle assertions look at, and the answers the candidate typed
+    are the ones a retry must not lose.
+    """
+    prepared = harness.prepare(
+        mode=mode,
+        idempotency_key=key or f"seed-{status.lower()}-{uuid.uuid4().hex[:8]}",
+    )
+    application_id = str(prepared["application_id"])
+    stored = harness.client.put(
+        f"/api/applications/{application_id}/answers",
+        json={"answers": CANDIDATE_ANSWERS},
+    )
+    assert stored.status_code == 200, stored.text
+    _walk_to(harness.settings, application_id, ApplicationStatus(status))
+    return application_id
+
+
+def _discovered(harness: Harness, *, mode: OperationMode) -> str:
+    """An application row at `DISCOVERED`, as the discovery automation creates it.
+
+    `prepare` always creates at `PLANNING`, and no edge leads back to
+    `DISCOVERED`, so the one status a candidate can skip before planning anything
+    is seeded as the row it is: a `DISCOVERED` application with its own
+    idempotency key and submission token.
+    """
+
+    async def _run() -> str:
+        engine = build_engine(harness.settings)
+        try:
+            async with SqlAlchemyUnitOfWork(engine=engine) as uow:
+                now = datetime(2026, 1, 1, tzinfo=UTC)
+                record = ApplicationRecord(
+                    id=ApplicationId(str(uuid.uuid4())),
+                    candidate_id=harness.candidate,
+                    job_id=harness.job.id,
+                    status=ApplicationStatus.DISCOVERED,
+                    mode=mode,
+                    idempotency_key=f"discovered-{uuid.uuid4().hex[:8]}",
+                    attempt=1,
+                    submission_token=f"tok-{uuid.uuid4().hex}",
+                    created_at=now,
+                    updated_at=now,
+                )
+                created = await uow.repositories.applications.create(record)
+                await uow.commit()
+                return str(created.id)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(_run())
+
+
+class TestSkip:
+    """`SKIP` is the candidate declining an application; nothing is sent."""
+
+    def test_skipping_from_the_review_page_skips_it(self, harness: Harness) -> None:
+        application_id = _at(harness, "READY_FOR_REVIEW")
+
+        response = _transition(harness, application_id, "skip")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "SKIPPED"
+        assert body["previous_status"] == "READY_FOR_REVIEW"
+        assert body["event"] == "skip"
+        assert body["changed"] is True
+        assert body["application_id"] == application_id
+
+    def test_skipping_an_application_never_planned_opens_no_browser(self, harness: Harness) -> None:
+        """A candidate who never planned it can still decline it."""
+        application_id = _discovered(harness, mode=OperationMode.PREPARE_ONLY)
+
+        response = _transition(harness, application_id, "skip")
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "SKIPPED"
+        assert harness.opened == []
+
+    @pytest.mark.parametrize(
+        "status",
+        [
+            "PLANNING",
+            "GENERATING_ANSWERS",
+            "GATHERING_CONTEXT",
+            "VALIDATING",
+            "PREPARING",
+            "READY_FOR_REVIEW",
+        ],
+    )
+    def test_every_status_before_review_is_skippable(self, harness: Harness, status: str) -> None:
+        application_id = _at(harness, status)
+
+        assert _transition(harness, application_id, "skip").status_code == 200
+
+    @pytest.mark.parametrize(
+        "status",
+        ["SUBMITTING", "SUBMITTED", "REJECTED", "DUPLICATE", "EXPIRED"],
+    )
+    def test_a_status_with_no_skip_edge_is_refused_with_its_own_name(
+        self, harness: Harness, status: str
+    ) -> None:
+        application_id = _at(harness, status)
+
+        response = _transition(harness, application_id, "skip")
+
+        assert response.status_code == 422
+        assert status in response.json()["detail"], (
+            "the refusal does not name the status the application is actually in"
+        )
+        assert _summary(harness, application_id)["status"] == status
+
+    def test_skipping_twice_is_answered_rather_than_refused(self, harness: Harness) -> None:
+        application_id = _at(harness, "READY_FOR_REVIEW")
+
+        first = _transition(harness, application_id, "skip")
+        second = _transition(harness, application_id, "skip")
+
+        assert first.json()["changed"] is True
+        assert second.status_code == 200
+        assert second.json()["changed"] is False
+        assert second.json()["status"] == "SKIPPED"
+        assert second.json()["previous_status"] == "SKIPPED"
+        assert second.json()["attempt"] == first.json()["attempt"]
+
+
+class TestFail:
+    """`FAILED` with the candidate's reason, and the mode gate in front of it."""
+
+    def test_failing_records_the_status_and_the_reason(self, harness: Harness) -> None:
+        application_id = _at(harness, "READY_FOR_REVIEW")
+        bus = _recording_bus(harness.app)
+
+        response = _transition(
+            harness, application_id, "fail", reason="the site rejected the upload"
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "FAILED"
+        assert body["previous_status"] == "READY_FOR_REVIEW"
+        assert body["event"] == "fail"
+        assert body["reason"] == "the site rejected the upload"
+        # The reason is recorded on the audit trail and only there: the row's
+        # `blocked_reason` describes a *blocked* application, and a failure filed
+        # there would be read back as a policy block.
+        assert len(bus.published) == 1
+        event = bus.published[0]
+        assert event.name == "application.status_changed"
+        assert event.payload["reason"] == "the site rejected the upload"
+        assert event.payload["previous"] == "READY_FOR_REVIEW"
+        assert event.payload["current"] == "FAILED"
+        assert event.candidate_id == harness.candidate
+        assert str(event.application_id) == application_id
+        row = _row(harness, application_id)
+        assert row["status"] == "FAILED"
+        assert row["blocked_reason"] is None
+
+    @pytest.mark.parametrize("status", ["GENERATING_ANSWERS", "READY_FOR_REVIEW"])
+    def test_failing_is_legal_from_the_two_statuses_that_can_fail(
+        self, harness: Harness, status: str
+    ) -> None:
+        application_id = _at(harness, status)
+
+        assert _transition(harness, application_id, "fail", reason="it failed").status_code == 200
+
+    @pytest.mark.parametrize(
+        "status",
+        ["SUBMITTED", "REJECTED", "DUPLICATE", "EXPIRED", "SKIPPED", "USER_DECLINED"],
+    )
+    def test_a_status_with_no_fail_edge_is_refused_with_its_own_name(
+        self, harness: Harness, status: str
+    ) -> None:
+        application_id = _at(harness, status)
+
+        response = _transition(harness, application_id, "fail", reason="too late")
+
+        assert response.status_code == 422
+        assert status in response.json()["detail"]
+        assert _summary(harness, application_id)["status"] == status, (
+            "a refused fail wrote a status anyway"
+        )
+
+    @pytest.mark.parametrize(
+        "mode",
+        [OperationMode.PREPARE_ONLY, OperationMode.FILL_ONLY],
+    )
+    def test_only_review_and_submit_may_fail(self, harness: Harness, mode: OperationMode) -> None:
+        """A mode that can never submit cannot claim a submission failed.
+
+        `SEARCH_ONLY` is absent because it creates no application to fail, which
+        is the same rule one rung further up the ladder.
+        """
+        application_id = _at(harness, "READY_FOR_REVIEW", mode=mode, key=f"fail-mode-{mode.value}")
+
+        response = _transition(harness, application_id, "fail", reason="nope")
+
+        assert response.status_code == 422
+        assert "REVIEW_AND_SUBMIT" in response.json()["detail"]
+        assert _summary(harness, application_id)["status"] == "READY_FOR_REVIEW"
+
+    def test_failing_twice_answers_again_and_writes_once(self, harness: Harness) -> None:
+        application_id = _at(harness, "READY_FOR_REVIEW")
+        bus = _recording_bus(harness.app)
+
+        first = _transition(harness, application_id, "fail", reason="first")
+        second = _transition(harness, application_id, "fail", reason="second")
+
+        assert first.json()["changed"] is True
+        assert second.status_code == 200
+        assert second.json()["changed"] is False
+        assert second.json()["status"] == "FAILED"
+        assert second.json()["attempt"] == first.json()["attempt"]
+        # The second call is answered from the row it read, not by a second
+        # write: the first reason stands, and nothing was published twice.
+        assert len(bus.published) == 1
+        assert bus.published[0].payload["reason"] == "first"
+
+
+class TestRetry:
+    """`RETRY` returns an application to a status a run can continue from."""
+
+    @pytest.mark.parametrize("failed_from", ["READY_FOR_REVIEW", "GENERATING_ANSWERS"])
+    def test_retry_returns_a_failed_application_to_discovered(
+        self, harness: Harness, failed_from: str
+    ) -> None:
+        application_id = _at(harness, failed_from)
+        _transition(harness, application_id, "fail", reason="site rejected it")
+
+        response = _transition(harness, application_id, "retry", reason="trying again")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "DISCOVERED"
+        assert body["previous_status"] == "FAILED"
+        assert body["event"] == "retry"
+        assert body["reason"] == "trying again"
+
+    @pytest.mark.parametrize("paused_in", ["SKIPPED", "BLOCKED", "USER_DECLINED"])
+    def test_retry_reopens_the_statuses_a_candidate_stopped(
+        self, harness: Harness, paused_in: str
+    ) -> None:
+        application_id = _at(harness, paused_in)
+
+        response = _transition(harness, application_id, "retry", reason="second look")
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "DISCOVERED"
+
+    def test_a_retry_keeps_the_attempt_count_and_the_answers(self, harness: Harness) -> None:
+        """A retry must not cost the candidate what they already typed."""
+        application_id = _at(harness, "READY_FOR_REVIEW")
+        attempt_before = _row(harness, application_id)["attempt"]
+        assert attempt_before > 0
+
+        _transition(harness, application_id, "fail", reason="site rejected it")
+        response = _transition(harness, application_id, "retry", reason="retry")
+
+        assert response.json()["attempt"] == attempt_before
+        assert _row(harness, application_id)["attempt"] == attempt_before, (
+            "the retry reset the attempt count"
+        )
+        answers = harness.client.get(f"/api/applications/{application_id}/answers")
+        assert answers.status_code == 200
+        stored = {answer["field_id"]: answer["value"] for answer in answers.json()["answers"]}
+        assert stored == CANDIDATE_ANSWERS, "the retry wiped the candidate's answers"
+
+    def test_retry_from_a_crashed_submit_returns_it_to_review(self, harness: Harness) -> None:
+        """A retry may not re-enter `SUBMITTING`: review comes first, always."""
+        application_id = _at(harness, "SUBMITTING")
+
+        response = _transition(harness, application_id, "retry")
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "READY_FOR_REVIEW"
+
+    @pytest.mark.parametrize(
+        "status",
+        [
+            "SUBMITTED",
+            "REJECTED",
+            "DUPLICATE",
+            "EXPIRED",
+            "PLANNING",
+            "GATHERING_CONTEXT",
+            "GENERATING_ANSWERS",
+            "VALIDATING",
+            "PREPARING",
+        ],
+    )
+    def test_a_status_with_no_retry_edge_is_refused_with_its_own_name(
+        self, harness: Harness, status: str
+    ) -> None:
+        application_id = _at(harness, status)
+
+        response = _transition(harness, application_id, "retry")
+
+        assert response.status_code == 422
+        assert status in response.json()["detail"]
+        assert _summary(harness, application_id)["status"] == status, (
+            "a refused retry wrote a status anyway"
+        )
+
+    @pytest.mark.parametrize(
+        "mode",
+        [OperationMode.PREPARE_ONLY, OperationMode.FILL_ONLY],
+    )
+    def test_only_review_and_submit_may_retry(self, harness: Harness, mode: OperationMode) -> None:
+        application_id = _at(harness, "READY_FOR_REVIEW", mode=mode, key=f"retry-mode-{mode.value}")
+
+        response = _transition(harness, application_id, "retry")
+
+        assert response.status_code == 422
+        assert "REVIEW_AND_SUBMIT" in response.json()["detail"]
+
+    def test_retrying_an_application_already_at_a_retry_target_answers_again(
+        self, harness: Harness
+    ) -> None:
+        """`DISCOVERED` and `READY_FOR_REVIEW` are what a retry produces.
+
+        A repeat, or a retry aimed at an application that never left those
+        statuses, is answered with the status that is actually there rather than
+        refused - the effect the caller asked for is already in place.
+        """
+        application_id = _at(harness, "READY_FOR_REVIEW")
+
+        response = _transition(harness, application_id, "retry")
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "READY_FOR_REVIEW"
+        assert response.json()["changed"] is False
+
+
+class TestTheGateSurvivesEveryTransition:
+    """None of the three can weaken the approval gate or lead to a submission."""
+
+    @pytest.mark.parametrize("action", ["skip", "fail", "retry"])
+    def test_no_transition_submits(self, harness: Harness, action: str) -> None:
+        application_id = _at(harness, "READY_FOR_REVIEW")
+
+        assert _transition(harness, application_id, action).status_code == 200
+
+        stored = _summary(harness, application_id)
+        assert stored["status"] != "SUBMITTED"
+        assert stored.get("confirmation") is None
+
+    def test_a_retried_application_is_not_submittable_without_an_approval(
+        self, harness: Harness
+    ) -> None:
+        """The strongest form of the claim: the submit gate still refuses after a retry."""
+        application_id = _at(harness, "READY_FOR_REVIEW")
+        _transition(harness, application_id, "fail", reason="site rejected it")
+        _transition(harness, application_id, "retry", reason="retry")
+
+        response = harness.client.post(
+            f"/api/applications/{application_id}/submit",
+            json={"idempotency_key": "submit-after-retry", "eeo_legal": "no"},
+        )
+
+        assert response.status_code == 422
+        assert _summary(harness, application_id)["status"] == "DISCOVERED"
+
+    def test_skipping_and_failing_release_the_browser_a_retry_does_not(
+        self, harness: Harness
+    ) -> None:
+        """A finished run's browser is closed; a retried run's must survive."""
+        opened: dict[str, Any] = {}
+        for _ in range(3):
+            before = len(harness.opened)
+            application_id = _at(harness, "READY_FOR_REVIEW")
+            opened[application_id] = harness.opened[before]
+        registry = harness.registry
+        assert len(harness.opened) == 3
+
+        skipped, failed, retried = list(opened)
+        _transition(harness, skipped, "skip")
+        _transition(harness, failed, "fail")
+        _transition(harness, retried, "retry")
+
+        assert opened[skipped].closed is True, "a skipped run kept its browser"
+        assert opened[failed].closed is True, "a failed run kept its browser"
+        assert opened[retried].closed is False, "a retry closed the run it continues"
+        assert registry.get(ApplicationId(skipped)) is None
+        assert registry.get(ApplicationId(failed)) is None
+        assert registry.get(ApplicationId(retried)) is not None, (
+            "a retry dropped the run it continues"
+        )
+
+
+class TestTransitionsAreOutsideTheIdempotencyGuard:
+    """Plan 12 guards submit only, and these three are not that endpoint.
+
+    A repeated `Idempotency-Key` header on a transition is therefore harmless:
+    the request is answered, not replayed and not refused with 409. The key
+    protects against a *duplicated submission*, which is the irreversible act; a
+    status change is idempotent by construction, so guarding it would buy a
+    second bookkeeping table and refuse a legitimate second click.
+    """
+
+    def test_a_repeated_idempotency_key_does_not_block_a_transition(self, harness: Harness) -> None:
+        application_id = _at(harness, "READY_FOR_REVIEW")
+        headers = {"Idempotency-Key": "the-same-key"}
+
+        first = harness.client.post(
+            f"/api/applications/{application_id}/skip", json={}, headers=headers
+        )
+        second = harness.client.post(
+            f"/api/applications/{application_id}/skip", json={}, headers=headers
+        )
+
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert (first.json()["changed"], second.json()["changed"]) == (True, False)
+
+    def test_a_transition_needs_no_body_at_all(self, harness: Harness) -> None:
+        """All three are one click, so none of them may demand a field."""
+        application_id = _at(harness, "READY_FOR_REVIEW")
+
+        response = harness.client.post(f"/api/applications/{application_id}/skip")
+
+        assert response.status_code == 200
+        assert response.json()["reason"] == ""
+
+    def test_the_guard_still_names_only_the_submit_path(self) -> None:
+        """The decision Plan 12 made, read from the middleware that makes it.
+
+        `search`, `prepare` and `submit` are the three replay-guarded operations,
+        because each of them can create or send something irreversible. A status
+        change does none of those, so none of the three endpoints in this file
+        appears in the guarded set - which is the decision, stated where it is
+        made, rather than inferred from a 200.
+        """
+        guarded = {SEARCH_PATH, PREPARE_PATH, SUBMIT_PATTERN}
+
+        assert SUBMIT_PATTERN.endswith("/submit$")
+        assert not [path for path in guarded if "skip" in path or "fail" in path or "retry" in path]
+
+
+def _summary(harness: Harness, application_id: str) -> dict[str, Any]:
+    """The application as its own GET reports it, which is where the status is."""
+    response = harness.client.get(f"/api/applications/{application_id}")
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def _row(harness: Harness, application_id: str) -> dict[str, Any]:
+    """The persisted row, as the applications list reports it.
+
+    The list response is the only one carrying `attempt` and `blocked_reason`, so
+    it is where the attempt count and the untouched blocker column are read.
+    """
+    response = harness.client.get("/api/applications")
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    return next(item for item in items if item["id"] == application_id)
+
+
+@pytest.mark.parametrize("action", ["skip", "fail", "retry"])
+def test_a_foreign_application_never_resolves_a_transition(harness: Harness, action: str) -> None:
+    application_id = _at(harness, "READY_FOR_REVIEW")
+    harness.act_as(CandidateId(f"app-api-{uuid.uuid4().hex[:12]}"))
+
+    response = _transition(harness, application_id, action, reason="not yours")
 
     assert response.status_code == 404
     assert response.json()["code"] == "application_not_found"
