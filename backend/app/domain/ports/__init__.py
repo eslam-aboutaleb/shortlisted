@@ -18,7 +18,7 @@ from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from types import TracebackType
-from typing import Any, Literal, Protocol, Self, runtime_checkable
+from typing import Any, Final, Literal, Protocol, Self, runtime_checkable
 
 from app.domain.common.clock import Clock, IdGenerator, RandomSource
 from app.domain.common.ids import (
@@ -323,13 +323,45 @@ class FieldKind(StrEnum):
     UNKNOWN = "UNKNOWN"
 
 
+class ValidationRuleKind(StrEnum):
+    """The constraint kinds an HTML control declares (spec §25)."""
+
+    MIN_LENGTH = "min_length"
+    MAX_LENGTH = "max_length"
+    MIN = "min"
+    MAX = "max"
+    PATTERN = "pattern"
+
+
+@dataclass(frozen=True, slots=True)
+class ValidationRule:
+    """One declarative constraint a control carries (spec §25).
+
+    `value` is the raw attribute value exactly as the page declared it;
+    interpreting it - a length, a bound, a regex - is the answerer's
+    job, not the extractor's.
+    """
+
+    kind: ValidationRuleKind
+    value: str
+    message: str | None = None
+
+
+#: Confidence below this routes a field to the user (spec §25). Guessing a
+#: low-confidence field is a correctness bug: the wrong answer reaches an
+#: employer.
+UNKNOWN_THRESHOLD: Final = 0.5
+
+
 @dataclass(frozen=True, slots=True)
 class ApplicationField:
-    """One extracted form control.
+    """One extracted form control (spec §25).
 
-    `confidence` below `UNKNOWN_THRESHOLD` is what routes a field to
-    `NEEDS_USER_INPUT`. Guessing a low-confidence field is a correctness bug:
-    the wrong answer reaches an employer.
+    Every attribute the spec requires is carried: name, label,
+    placeholder, aria-label, input type, the options of each control
+    kind, required status, validation rules, current value, section and
+    step number. `confidence` below `UNKNOWN_THRESHOLD` is what routes a
+    field to `NEEDS_USER_INPUT`.
     """
 
     field_id: str
@@ -342,19 +374,38 @@ class ApplicationField:
     page_step: int = 0
     selector: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    name: str | None = None
+    placeholder: str | None = None
+    aria_label: str | None = None
+    input_type: str | None = None
+    select_options: tuple[str, ...] = ()
+    radio_options: tuple[str, ...] = ()
+    checkbox_options: tuple[str, ...] = ()
+    validation_rules: tuple[ValidationRule, ...] = ()
+    section: str | None = None
 
     @property
     def is_resolved(self) -> bool:
         return self.kind is not FieldKind.UNKNOWN
 
+    @property
+    def needs_user_review(self) -> bool:
+        """True when the field must be escalated, never guessed."""
+        return not self.is_resolved or self.confidence < UNKNOWN_THRESHOLD
+
 
 @dataclass(frozen=True, slots=True)
 class ApplicationForm:
-    """The extracted form for one application step."""
+    """The extracted form for one application step.
 
-    application_id: ApplicationId
-    step_index: int
-    fields: tuple[ApplicationField, ...]
+    `application_id` is None until the engine binds the form to a run
+    (`dataclasses.replace`): adapters are stateless vendor knowledge and
+    must not hold per-run state.
+    """
+
+    application_id: ApplicationId | None = None
+    step_index: int = 0
+    fields: tuple[ApplicationField, ...] = ()
     submit_label: str | None = None
     next_label: str | None = None
     has_file_input: bool = False
@@ -400,19 +451,31 @@ class ApplicationStep:
 
 @runtime_checkable
 class ATSAdapter(Protocol):
-    """Vendor-specific form knowledge.
+    """Vendor-specific form knowledge (spec §24).
 
-    `capabilities` is declared, not probed: the orchestrator uses it to decide
-    flow shape before navigating, and a capability that silently does not work
-    is worse than one that is reported missing.
+    `capabilities` is declared, not probed: the orchestrator uses it to
+    decide flow shape before navigating, and a capability that silently
+    does not work is worse than one that is reported missing.
+
+    An adapter never decides *whether* to apply - it only executes a
+    prevalidated plan (spec §1). `can_handle` supersedes the retired
+    `matches`; `fill_field`, `navigate_next` and `detect_submission`
+    supersede the retired `submit_step`: filling is per-field so the
+    engine can validate each answer before it reaches the page, and
+    submission is detected from the confirmation page rather than
+    assumed from a click.
     """
 
     name: str
     host_patterns: tuple[str, ...]
     capabilities: frozenset[str]
 
-    def matches(self, url: str) -> bool:
+    def can_handle(self, url: str) -> bool:
         """True when this adapter handles the given URL."""
+        ...
+
+    async def detect_application(self, page: Any) -> bool:
+        """True when the page is an application form, not a job posting."""
         ...
 
     async def detect_auth_requirement(self, page: Any) -> InterruptReason | None:
@@ -425,7 +488,22 @@ class ATSAdapter(Protocol):
         """Map the DOM to typed fields. Low confidence yields `UNKNOWN`."""
         ...
 
-    async def submit_step(self, page: Any, form: ApplicationForm) -> None: ...
+    async def fill_field(self, page: Any, field: ApplicationField, answer: str) -> None:
+        """Fill one field with a prevalidated answer.
+
+        FILE fields are never filled here: the engine attaches a stored
+        resume through `BrowserSession.upload_resume`, because the
+        caller never supplies a filesystem path.
+        """
+        ...
+
+    async def navigate_next(self, page: Any) -> bool:
+        """Advance to the next step. False when the flow has no next step."""
+        ...
+
+    async def detect_submission(self, page: Any) -> bool:
+        """True when the page confirms the application was received."""
+        ...
 
 
 @runtime_checkable
@@ -1011,6 +1089,7 @@ class ResumeSelectionStrategy(Protocol):
 
 
 __all__ = [
+    "UNKNOWN_THRESHOLD",
     "ATSAdapter",
     "ApplicationField",
     "ApplicationForm",
@@ -1066,6 +1145,8 @@ __all__ = [
     "SourceResult",
     "StoredObject",
     "UnitOfWork",
+    "ValidationRule",
+    "ValidationRuleKind",
     "WebSearchProvider",
     "WorkflowRunStore",
     "WorkflowStep",
