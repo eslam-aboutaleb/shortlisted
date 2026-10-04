@@ -1,0 +1,78 @@
+# Pre-commit gate. The same checks CI runs, on the files a commit actually
+# touches, so a broken gate is caught before the push rather than in the PR.
+#
+#   bash scripts/bootstrap.sh          installs everything, including this
+#   backend/.venv/bin/pre-commit install
+#   backend/.venv/bin/pre-commit run --all-files
+#
+# Scope: fast, deterministic, and local. The slow whole-project gates stay in
+# CI because they are the ones that need a full picture: mypy (backend types),
+# lint-imports is here only because it is fast, eslint + tsc + vitest
+# (frontend), and the integration/browser suites.
+#
+# Revs are pinned to the tool versions the repo actually uses: ruff 0.16.10 and
+# prettier 3.5.0. Bump a rev in the same commit that bumps the tool.
+
+repos:
+  # Repository hygiene and the secret baseline.
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-yaml
+        # pnpm's lockfile is a multi-document YAML stream, which is what the
+        # checker rejects, and it is generated: hand-editing it is never right.
+        exclude: ^(frontend/pnpm-lock\.yaml|\.github/labeler\.yml)$
+      - id: check-toml
+      - id: check-json
+      # `.editorconfig` asks for both of these on every file, so the hooks
+      # enforce it rather than leaving it to editor settings.
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      # A committed private key is the one secret this repo can never
+      # un-push. `.env` is gitignored; this catches the rest.
+      - id: detect-private-key
+      # Candidate CVs and answers are user data, not fixtures: a real CV
+      # pasted into a test fails the commit instead of reaching the remote,
+      # and `--enforce-all` means even a small one is refused.
+      - id: check-added-large-files
+        args: [--maxkb=512, --enforce-all]
+
+  # The backend gate. `tests/` lives at the repository root, outside `backend/`,
+  # so the config is passed explicitly and both trees are linted with the same
+  # rules and the same per-file ignores.
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.10
+    hooks:
+      - id: ruff
+        args: [--config, backend/pyproject.toml, --fix]
+        files: ^(backend/|tests/)
+      - id: ruff-format
+        args: [--config, backend/pyproject.toml]
+        files: ^(backend/|tests/)
+
+  # The frontend formatter. It runs the project's own prettier out of
+  # `frontend/node_modules` rather than a vendored mirror, so the hook and
+  # `pnpm format` cannot disagree about the pinned version. Node 22 is
+  # keg-only under Homebrew and is often absent from PATH, so the script
+  # resolves it the same way `scripts/bootstrap.sh` does.
+  - repo: local
+    hooks:
+      - id: prettier
+        name: prettier (frontend)
+        entry: scripts/precommit-prettier.sh
+        language: system
+        files: ^frontend/.*\.(ts|tsx|js|jsx|mjs|cjs|json|css|md|ya?ml)$
+
+  # The architecture contract: the domain layer must stay framework-free
+  # (spec §"domain layer is framework-free"). It reads the import graph rather
+  # than the staged files, so it ignores filenames and runs once per commit.
+  - repo: local
+    hooks:
+      - id: architecture-contracts
+        name: import-linter (domain must stay framework-free)
+        entry: scripts/precommit-import-linter.sh
+        language: system
+        pass_filenames: false
+        files: ^(backend/app/|tests/)

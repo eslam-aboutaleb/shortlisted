@@ -52,8 +52,19 @@ jobs:
       - name: Verify toolchain
         run: bash ../scripts/bootstrap.sh --check
 
+      # Lint the application package and the sibling `tests/` package with one
+      # config. The test suite is code: it ships with the app and is where the
+      # contracts live, so it is held to the same gate.
+      #
+      # Run from the repository ROOT, which is what makes `tests/**` in
+      # per-file-ignores actually match: ruff resolves those patterns relative
+      # to the config's directory, so from `backend/` the sibling package is
+      # reported as `../tests/...` and every fixture argument gets flagged.
+      # This is the same invocation the pre-commit hook uses, so the two gates
+      # cannot disagree.
       - name: Lint
-        run: .venv/bin/ruff check . && .venv/bin/ruff format --check .
+        working-directory: .
+        run: backend/.venv/bin/ruff check --config backend/pyproject.toml backend tests && backend/.venv/bin/ruff format --check --config backend/pyproject.toml backend tests
 
       - name: Typecheck
         run: .venv/bin/mypy
@@ -61,6 +72,11 @@ jobs:
       # A broken contract means the domain layer reached for a framework.
       - name: Architecture contracts
         run: .venv/bin/lint-imports
+
+      # The same gate a local commit runs, so a hook that passes locally and
+      # fails here (or the reverse) is a bug in the hook, not a surprise.
+      - name: Pre-commit gate
+        run: .venv/bin/pre-commit run --all-files
 
       - name: Services
         run: |
