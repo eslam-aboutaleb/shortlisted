@@ -26,8 +26,17 @@ if TYPE_CHECKING:
     from app.infrastructure.db.repositories.in_memory.job import (
         InMemoryJobRepository,
     )
+    from app.infrastructure.db.repositories.in_memory.job_store import (
+        InMemoryJobStore,
+    )
     from app.infrastructure.db.repositories.in_memory.resume import (
         InMemoryResumeRepository,
+    )
+    from app.infrastructure.db.repositories.in_memory.search_matrix import (
+        InMemorySearchMatrixStore,
+    )
+    from app.infrastructure.db.repositories.in_memory.search_run import (
+        InMemorySearchRunStore,
     )
     from app.infrastructure.db.repositories.in_memory.settings import (
         InMemorySettingsRepository,
@@ -39,8 +48,15 @@ if TYPE_CHECKING:
         SqlCareerFactRepository,
     )
     from app.infrastructure.db.repositories.sql.job import SqlJobRepository
+    from app.infrastructure.db.repositories.sql.job_store import SqlJobStore
     from app.infrastructure.db.repositories.sql.resume import (
         SqlResumeRepository,
+    )
+    from app.infrastructure.db.repositories.sql.search_matrix import (
+        SqlSearchMatrixStore,
+    )
+    from app.infrastructure.db.repositories.sql.search_run import (
+        SqlSearchRunStore,
     )
     from app.infrastructure.db.repositories.sql.settings import (
         SqlSettingsRepository,
@@ -61,6 +77,9 @@ class _RepositoryBag:
     career_facts: SqlCareerFactRepository | InMemoryCareerFactRepository
     settings: SqlSettingsRepository | InMemorySettingsRepository
     jobs: SqlJobRepository | InMemoryJobRepository
+    search_runs: SqlSearchRunStore | InMemorySearchRunStore
+    search_matrix: SqlSearchMatrixStore | InMemorySearchMatrixStore
+    job_store: SqlJobStore | InMemoryJobStore
 
     def __init__(self, session: Any) -> None:
         from app.infrastructure.db.repositories.sql.candidate_profile import (
@@ -70,8 +89,15 @@ class _RepositoryBag:
             SqlCareerFactRepository,
         )
         from app.infrastructure.db.repositories.sql.job import SqlJobRepository
+        from app.infrastructure.db.repositories.sql.job_store import SqlJobStore
         from app.infrastructure.db.repositories.sql.resume import (
             SqlResumeRepository,
+        )
+        from app.infrastructure.db.repositories.sql.search_matrix import (
+            SqlSearchMatrixStore,
+        )
+        from app.infrastructure.db.repositories.sql.search_run import (
+            SqlSearchRunStore,
         )
         from app.infrastructure.db.repositories.sql.settings import (
             SqlSettingsRepository,
@@ -83,6 +109,9 @@ class _RepositoryBag:
         self.career_facts = SqlCareerFactRepository(session)
         self.settings = SqlSettingsRepository(session)
         self.jobs = SqlJobRepository(session)
+        self.search_runs = SqlSearchRunStore(session)
+        self.search_matrix = SqlSearchMatrixStore(session)
+        self.job_store = SqlJobStore(session)
 
     async def flush(self) -> None:
         await self.session.flush()
@@ -101,8 +130,17 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         from app.infrastructure.db.repositories.in_memory.job import (
             InMemoryJobRepository,
         )
+        from app.infrastructure.db.repositories.in_memory.job_store import (
+            InMemoryJobStore,
+        )
         from app.infrastructure.db.repositories.in_memory.resume import (
             InMemoryResumeRepository,
+        )
+        from app.infrastructure.db.repositories.in_memory.search_matrix import (
+            InMemorySearchMatrixStore,
+        )
+        from app.infrastructure.db.repositories.in_memory.search_run import (
+            InMemorySearchRunStore,
         )
         from app.infrastructure.db.repositories.in_memory.settings import (
             InMemorySettingsRepository,
@@ -114,6 +152,9 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         self.career_facts = InMemoryCareerFactRepository(session)
         self.settings = InMemorySettingsRepository(session)
         self.jobs = InMemoryJobRepository(session)
+        self.search_runs = InMemorySearchRunStore(session)
+        self.search_matrix = InMemorySearchMatrixStore(session)
+        self.job_store = InMemoryJobStore(session)
 
 
 class SqlAlchemyUnitOfWork(UnitOfWork):
