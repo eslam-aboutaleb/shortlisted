@@ -17,6 +17,12 @@ from app.domain.common.errors import PermanentError
 from app.domain.ports import UnitOfWork
 
 if TYPE_CHECKING:
+    from app.infrastructure.db.repositories.in_memory.answer import (
+        InMemoryAnswerRepository,
+    )
+    from app.infrastructure.db.repositories.in_memory.application import (
+        InMemoryApplicationRepository,
+    )
     from app.infrastructure.db.repositories.in_memory.candidate_profile import (
         InMemoryCandidateProfileRepository,
     )
@@ -43,6 +49,12 @@ if TYPE_CHECKING:
     )
     from app.infrastructure.db.repositories.in_memory.settings import (
         InMemorySettingsRepository,
+    )
+    from app.infrastructure.db.repositories.sql.answer import (
+        SqlAnswerRepository,
+    )
+    from app.infrastructure.db.repositories.sql.application import (
+        SqlApplicationRepository,
     )
     from app.infrastructure.db.repositories.sql.candidate_profile import (
         SqlCandidateProfileRepository,
@@ -80,6 +92,8 @@ class _RepositoryBag:
 
     candidate_profiles: SqlCandidateProfileRepository | InMemoryCandidateProfileRepository
     resumes: SqlResumeRepository | InMemoryResumeRepository
+    applications: SqlApplicationRepository | InMemoryApplicationRepository
+    answers: SqlAnswerRepository | InMemoryAnswerRepository
     career_facts: SqlCareerFactRepository | InMemoryCareerFactRepository
     settings: SqlSettingsRepository | InMemorySettingsRepository
     jobs: SqlJobRepository | InMemoryJobRepository
@@ -89,6 +103,12 @@ class _RepositoryBag:
     job_store: SqlJobStore | InMemoryJobStore
 
     def __init__(self, session: Any) -> None:
+        from app.infrastructure.db.repositories.sql.answer import (
+            SqlAnswerRepository,
+        )
+        from app.infrastructure.db.repositories.sql.application import (
+            SqlApplicationRepository,
+        )
         from app.infrastructure.db.repositories.sql.candidate_profile import (
             SqlCandidateProfileRepository,
         )
@@ -116,6 +136,8 @@ class _RepositoryBag:
         self.session = session
         self.candidate_profiles = SqlCandidateProfileRepository(session)
         self.resumes = SqlResumeRepository(session)
+        self.applications = SqlApplicationRepository(session)
+        self.answers = SqlAnswerRepository(session)
         self.career_facts = SqlCareerFactRepository(session)
         self.settings = SqlSettingsRepository(session)
         self.jobs = SqlJobRepository(session)
@@ -132,6 +154,12 @@ class _InMemoryRepositoryBag(_RepositoryBag):
     """In-memory repositories, for `InMemoryUnitOfWork`."""
 
     def __init__(self, session: Any) -> None:
+        from app.infrastructure.db.repositories.in_memory.answer import (
+            InMemoryAnswerRepository,
+        )
+        from app.infrastructure.db.repositories.in_memory.application import (
+            InMemoryApplicationRepository,
+        )
         from app.infrastructure.db.repositories.in_memory.candidate_profile import (
             InMemoryCandidateProfileRepository,
         )
@@ -163,6 +191,8 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         self.session = session
         self.candidate_profiles = InMemoryCandidateProfileRepository(session)
         self.resumes = InMemoryResumeRepository(session)
+        self.applications = InMemoryApplicationRepository(session)
+        self.answers = InMemoryAnswerRepository(session)
         self.career_facts = InMemoryCareerFactRepository(session)
         self.settings = InMemorySettingsRepository(session)
         self.jobs = InMemoryJobRepository(session)

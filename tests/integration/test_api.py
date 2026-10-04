@@ -188,7 +188,9 @@ def test_error_bodies_include_the_trace_id(failing_app: TestClient) -> None:
 
 
 def test_scaffold_routes_exist_and_return_501(api: TestClient) -> None:
-    for path in ("/api/jobs", "/api/applications", "/api/answer-bank", "/api/dashboard/summary"):
+    # `/api/applications` is deliberately absent: Plan 09 replaced its scaffold
+    # with a real router, and it is covered by test_applications_api.py.
+    for path in ("/api/jobs", "/api/answer-bank", "/api/dashboard/summary"):
         response = api.get(path)
         assert response.status_code == 501, path
         body = response.json()

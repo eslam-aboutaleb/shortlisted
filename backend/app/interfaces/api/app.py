@@ -18,6 +18,7 @@ from typing import Any
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.application.application.runs import RunRegistry
 from app.config.settings import Settings, get_settings
 from app.domain.ports import AuthProvider, EventBus, LLMProvider
 from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
@@ -25,7 +26,12 @@ from app.infrastructure.events.bus import InProcessEventBus
 from app.infrastructure.observability.logging_setup import Redactor, configure_logging
 from app.interfaces.api.middleware.errors import register_exception_handlers
 from app.interfaces.api.middleware.trace import TraceIdMiddleware
-from app.interfaces.api.routers import health, profile, resumes
+from app.interfaces.api.routers import (
+    applications,
+    health,
+    profile,
+    resumes,
+)
 from app.interfaces.api.routers import settings as settings_router
 from app.interfaces.api.routers.deps import get_principal
 from app.interfaces.api.sse import stream as sse
@@ -67,6 +73,12 @@ def create_app(
             logger.warning("llm gateway unavailable; the app will start degraded", exc_info=True)
             app.state.llm = llm_provider
         yield
+        registry = getattr(app.state, "run_registry", None)
+        if registry is not None:
+            # Open browser sessions do not outlive the process.
+            # `close_all` reports its own failures and does not raise,
+            # so a stuck session cannot abort the rest of the teardown.
+            await registry.close_all()
         await app.state.shutdown()
 
     @contextlib.asynccontextmanager
@@ -94,6 +106,7 @@ def create_app(
     app.state.settings = resolved
     app.state.redactor = redactor
     app.state.event_bus = event_bus or InProcessEventBus()
+    app.state.run_registry = RunRegistry()
     app.state.auth = auth_provider or LocalSingleUserAuth(
         api_token=resolved.auth.api_token,
         require_token=resolved.auth.require_token,
@@ -121,6 +134,7 @@ def create_app(
     app.include_router(profile.router, prefix=API_PREFIX)
     app.include_router(resumes.router, prefix=API_PREFIX)
     app.include_router(settings_router.router, prefix=API_PREFIX)
+    app.include_router(applications.router, prefix=API_PREFIX)
     app.include_router(sse.router, prefix=API_PREFIX)
     app.include_router(_build_scaffold_router(), prefix=API_PREFIX)
 
@@ -162,11 +176,6 @@ def _build_scaffold_router() -> APIRouter:
         ("/jobs/{job_id}/shortlist", ("POST", "DELETE"), "Shortlist a job"),
         ("/discovery/run", ("POST",), "Start a discovery run"),
         ("/discovery/runs", ("GET",), "Discovery run history"),
-        ("/applications", ("GET", "POST"), "Applications"),
-        ("/applications/{application_id}", ("GET", "PATCH"), "One application"),
-        ("/applications/{application_id}/answers", ("GET", "PUT"), "Application answers"),
-        ("/applications/{application_id}/submit", ("POST",), "Submit after review"),
-        ("/applications/{application_id}/screenshot", ("GET",), "Latest screenshot"),
         ("/answer-bank", ("GET", "POST"), "Reusable answers"),
         ("/answer-bank/{answer_id}", ("PATCH", "DELETE"), "One reusable answer"),
         ("/dashboard/summary", ("GET",), "Funnel summary"),

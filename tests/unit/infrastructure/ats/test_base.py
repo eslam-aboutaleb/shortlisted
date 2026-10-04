@@ -55,7 +55,7 @@ async def test_a_label_hit_resolves_without_any_fallback() -> None:
     page.will_find("get_by_label", "First name")
     adapter = BaseATSAdapter()
 
-    resolution = adapter.resolve_field(page, _field())
+    resolution = await adapter.resolve_field(page, _field())
 
     assert resolution.resolved is True
     assert resolution.strategy is ResolutionStrategy.LABEL
@@ -69,7 +69,7 @@ async def test_a_partial_label_hit_is_the_third_step_not_the_first() -> None:
     page.will_find("get_by_label", "~First name")
     adapter = BaseATSAdapter()
 
-    resolution = adapter.resolve_field(page, _field())
+    resolution = await adapter.resolve_field(page, _field())
 
     assert resolution.strategy is ResolutionStrategy.LABEL_PARTIAL
     assert [a[0] for a in page.attempts] == [
@@ -89,7 +89,7 @@ async def test_the_fallback_chain_runs_in_spec_94_order() -> None:
     page.will_find("get_by_name", "first_name")
     adapter = BaseATSAdapter()
 
-    resolution = adapter.resolve_field(page, _field())
+    resolution = await adapter.resolve_field(page, _field())
 
     assert resolution.resolved is True
     assert resolution.strategy is ResolutionStrategy.NAME
@@ -107,7 +107,7 @@ async def test_a_stable_id_is_used_when_every_attribute_misses() -> None:
     page.will_find("locator", "#first_name")
     adapter = BaseATSAdapter()
 
-    resolution = adapter.resolve_field(page, _field())
+    resolution = await adapter.resolve_field(page, _field())
 
     assert resolution.strategy is ResolutionStrategy.ID
     assert resolution.selector == "#first_name"
@@ -118,7 +118,7 @@ async def test_a_data_test_id_is_used_when_the_id_misses() -> None:
     page.will_find("get_by_test_id", "first_name")
     adapter = BaseATSAdapter()
 
-    resolution = adapter.resolve_field(page, _field())
+    resolution = await adapter.resolve_field(page, _field())
 
     assert resolution.strategy is ResolutionStrategy.TEST_ID
 
@@ -130,7 +130,7 @@ async def test_generated_ids_are_never_used_as_selectors() -> None:
     adapter = BaseATSAdapter()
     field = _field(field_id="wdf0a1b2c3", name="firstName", label="First name")
 
-    resolution = adapter.resolve_field(page, field)
+    resolution = await adapter.resolve_field(page, field)
 
     assert ResolutionStrategy.ID not in resolution.attempts
     assert resolution.strategy is ResolutionStrategy.TEST_ID
@@ -144,7 +144,7 @@ async def test_a_platform_selector_is_the_guarded_last_resort() -> None:
     page = FakePage(FORM_HTML)
     page.will_find("locator", "#application_first_name")
 
-    resolution = _PlatformAdapter().resolve_field(page, _field())
+    resolution = await _PlatformAdapter().resolve_field(page, _field())
 
     assert resolution.resolved is True
     assert resolution.strategy is ResolutionStrategy.PLATFORM
@@ -156,7 +156,7 @@ async def test_the_extraction_selector_hint_is_tried_after_the_platform_map() ->
     page.will_find("locator", ".custom-widget input")
     adapter = BaseATSAdapter()
 
-    resolution = adapter.resolve_field(page, _field(selector=".custom-widget input"))
+    resolution = await adapter.resolve_field(page, _field(selector=".custom-widget input"))
 
     assert resolution.strategy is ResolutionStrategy.CSS
 
@@ -165,7 +165,7 @@ async def test_an_unresolved_field_reports_every_attempt() -> None:
     page = FakePage(FORM_HTML)
     adapter = BaseATSAdapter()
 
-    resolution = adapter.resolve_field(page, _field())
+    resolution = await adapter.resolve_field(page, _field())
 
     assert resolution.resolved is False
     assert resolution.strategy is None
@@ -184,7 +184,7 @@ async def test_every_fallback_step_is_logged() -> None:
     adapter = BaseATSAdapter()
 
     with structlog.testing.capture_logs() as logs:
-        adapter.resolve_field(page, _field())
+        await adapter.resolve_field(page, _field())
 
     fallbacks = [entry for entry in logs if entry.get("event") == "ats.selector.fallback"]
     assert [entry["strategy"] for entry in fallbacks] == [
@@ -204,7 +204,7 @@ async def test_an_unresolved_field_is_logged_with_its_attempts() -> None:
     adapter = BaseATSAdapter()
 
     with structlog.testing.capture_logs() as logs:
-        adapter.resolve_field(page, _field())
+        await adapter.resolve_field(page, _field())
 
     unresolved = [entry for entry in logs if entry.get("event") == "ats.selector.unresolved"]
     assert len(unresolved) == 1
@@ -258,7 +258,7 @@ async def test_a_deep_platform_selector_is_rejected_before_it_reaches_the_page()
 
     page = FakePage(FORM_HTML)
     with pytest.raises(PermanentError):
-        _BadAdapter().resolve_field(page, _field())
+        await _BadAdapter().resolve_field(page, _field())
     assert page.actions == []
 
 
