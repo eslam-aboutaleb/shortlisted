@@ -187,7 +187,6 @@ def upgrade() -> None:
         _fk(
             "fk_candidate_profiles_user_id_users",
             "user_id",
-            table="candidate_profiles",
             referred="users",
         ),
     )
@@ -240,7 +239,6 @@ def upgrade() -> None:
         _fk(
             "fk_resume_versions_resume_id_resumes",
             "resume_id",
-            table="resume_versions",
             referred="resumes",
         ),
     )
@@ -266,7 +264,6 @@ def upgrade() -> None:
         _fk(
             "fk_career_facts_resume_id_resumes",
             "resume_id",
-            table="career_facts",
             referred="resumes",
             ondelete="SET NULL",
         ),
@@ -584,7 +581,6 @@ def upgrade() -> None:
         _fk(
             "fk_applications_job_id_jobs",
             "job_id",
-            table="applications",
             referred="jobs",
             ondelete="RESTRICT",
         ),
@@ -624,7 +620,6 @@ def upgrade() -> None:
         _fk(
             "fk_application_plans_application_id_applications",
             "application_id",
-            table="application_plans",
             referred="applications",
         ),
     )
@@ -661,7 +656,6 @@ def upgrade() -> None:
         _fk(
             "fk_application_answers_application_id_applications",
             "application_id",
-            table="application_answers",
             referred="applications",
         ),
     )
@@ -707,7 +701,6 @@ def upgrade() -> None:
         _fk(
             "fk_application_claims_application_id_applications",
             "application_id",
-            table="application_claims",
             referred="applications",
         ),
     )
@@ -745,7 +738,6 @@ def upgrade() -> None:
         _fk(
             "fk_application_screenshots_application_id_applications",
             "application_id",
-            table="application_screenshots",
             referred="applications",
         ),
     )
@@ -808,7 +800,6 @@ def upgrade() -> None:
         _fk(
             "fk_browser_sessions_application_id_applications",
             "application_id",
-            table="browser_sessions",
             referred="applications",
         ),
     )
@@ -864,7 +855,6 @@ def upgrade() -> None:
         _fk(
             "fk_workflow_runs_application_id_applications",
             "application_id",
-            table="workflow_runs",
             referred="applications",
         ),
     )
@@ -894,7 +884,6 @@ def upgrade() -> None:
         _fk(
             "fk_workflow_events_workflow_id_workflow_runs",
             "workflow_id",
-            table="workflow_events",
             referred="workflow_runs",
         ),
     )
@@ -918,7 +907,6 @@ def upgrade() -> None:
         _fk(
             "fk_notifications_application_id_applications",
             "application_id",
-            table="notifications",
             referred="applications",
         ),
     )

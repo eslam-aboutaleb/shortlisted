@@ -15,7 +15,6 @@ the page. A test that scripts nothing gets an empty page.
 
 from __future__ import annotations
 
-import socket
 from typing import Any
 
 
@@ -27,10 +26,11 @@ class FakeLocator:
         self._description = description
         self._hits = hits
 
-    def count(self) -> int:
+    async def count(self) -> int:
+        """Async because Playwright's `Locator.count()` is a coroutine."""
         return self._hits
 
-    def is_visible(self) -> bool:
+    async def is_visible(self) -> bool:
         return self._hits > 0
 
     async def fill(self, value: str) -> None:
@@ -126,13 +126,8 @@ FORM_HTML = """<!doctype html>
 """
 
 
-def free_port() -> int:
-    """A loopback port the OS is not using.
-
-    The fake ATS binds a fixed port in the browser suite; unit
-    tests that serve it ask the OS for a free port instead, so
-    concurrent test runs cannot collide on the bind.
-    """
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+# There is deliberately no `free_port()` helper here. It probes `:0`, reads
+# the port back, then closes the socket before the port is used, so another
+# process can take it in between — the caller then loses the race at bind.
+# `serve_fake_ats()` binds `:0` itself and returns the port it really bound,
+# which makes the bind the only claim point.

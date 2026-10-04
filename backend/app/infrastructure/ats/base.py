@@ -642,12 +642,18 @@ class BaseATSAdapter:
 
     # -- the selector strategy (spec §94) --------------------------------
 
-    def resolve_field(self, page: Any, field: ApplicationField) -> FieldResolution:
-        """Resolve one field to a page control, recording every step."""
-        resolution, _ = self._resolve(page, field)
+    async def resolve_field(self, page: Any, field: ApplicationField) -> FieldResolution:
+        """Resolve one field to a page control, recording every step.
+
+        Asynchronous because the count that decides whether a strategy hit is
+        a Playwright coroutine: a resolver that asked a real page
+        synchronously would fall through every strategy and report a field as
+        unresolved.
+        """
+        resolution, _ = await self._resolve(page, field)
         return resolution
 
-    def _resolve(self, page: Any, field: ApplicationField) -> tuple[FieldResolution, Any]:
+    async def _resolve(self, page: Any, field: ApplicationField) -> tuple[FieldResolution, Any]:
         """The selector strategy: the chain, then the guarded fallbacks."""
         attempts: list[ResolutionStrategy] = []
         for strategy in self.SELECTOR_CHAIN:
@@ -656,7 +662,7 @@ class BaseATSAdapter:
                 continue
             attempts.append(strategy)
             locator, description = probe
-            if locator.count() > 0:
+            if await locator.count() > 0:
                 return self._resolved(field, strategy, description, attempts), locator
             _log.info(
                 "ats.selector.fallback",
@@ -670,7 +676,7 @@ class BaseATSAdapter:
             attempts.append(ResolutionStrategy.PLATFORM)
             selector = guard_selector(self.FIELD_SELECTORS[key])
             locator = page.locator(selector)
-            if locator.count() > 0:
+            if await locator.count() > 0:
                 return (
                     self._resolved(field, ResolutionStrategy.PLATFORM, selector, attempts),
                     locator,
@@ -691,7 +697,7 @@ class BaseATSAdapter:
             attempts.append(strategy)
             selector = guard_selector(field.selector)
             locator = page.locator(selector)
-            if locator.count() > 0:
+            if await locator.count() > 0:
                 return self._resolved(field, strategy, selector, attempts), locator
             _log.info(
                 "ats.selector.fallback",
@@ -795,7 +801,7 @@ class BaseATSAdapter:
         if field.kind is FieldKind.RADIO and field.radio_options:
             await _fill_radio(page, field, answer)
             return
-        resolution, locator = self._resolve(page, field)
+        resolution, locator = await self._resolve(page, field)
         if locator is None:
             raise PermanentError(
                 f"no selector resolved for field {field.field_id!r}",
@@ -815,10 +821,35 @@ class BaseATSAdapter:
             if not _NEXT_RE.search(text):
                 continue
             locator = page.get_by_role("button", name=text)
-            if locator.count() > 0:
+            if await locator.count() > 0:
                 await locator.click()
                 return True
         return False
+
+    async def submit(self, page: Any) -> bool:
+        """Click the form's submit control. False when there is none."""
+        soup = BeautifulSoup(await page.content(), "html.parser")
+        scope = soup.find("form") or soup.body or soup
+        for button in _buttons(scope):
+            text = button.get_text(" ", strip=True)
+            if not _SUBMIT_RE.search(text):
+                continue
+            locator = page.get_by_role("button", name=text)
+            if await locator.count() > 0:
+                await locator.click()
+                return True
+        return False
+
+    async def confirmation_text(self, page: Any) -> str:
+        """The confirmation message the page shows, or ''."""
+        soup = BeautifulSoup(await page.content(), "html.parser")
+        for heading in soup.find_all(["h1", "h2", "h3"]):
+            text = heading.get_text(" ", strip=True)
+            if _CONFIRMATION_RE.search(text):
+                return text
+        body = soup.body.get_text(" ", strip=True) if soup.body is not None else ""
+        match = _CONFIRMATION_RE.search(body)
+        return body[match.start() : match.end() + 80].strip() if match else ""
 
 
 async def _fill_locator(locator: Any, field: ApplicationField, answer: str) -> None:
@@ -849,7 +880,7 @@ async def _fill_radio(page: Any, field: ApplicationField, answer: str) -> None:
     wrong answer to an employer.
     """
     locator = page.get_by_label(answer)
-    if locator.count() == 0:
+    if await locator.count() == 0:
         raise PermanentError(
             f"{answer!r} is not an option of field {field.field_id!r}",
             details={

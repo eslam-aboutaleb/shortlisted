@@ -21,17 +21,14 @@ from app.infrastructure.browser.routes import DenialReason, EgressPolicy
 
 pytestmark = [pytest.mark.browser, pytest.mark.slow]
 
-#: The fake ATS runs here, and this port is on the allow-list for the tests.
-FAKE_ATS_PORT = 8931
 
-
-def _browser_settings(tmp_path: Path) -> BrowserSettings:
+def _browser_settings(tmp_path: Path, *, port: int) -> BrowserSettings:
     return BrowserSettings(
         headless=True,
         user_data_dir=tmp_path / "browser",
         profile_dir=tmp_path / "browser" / "profile",
         always_allowed_hosts=["localhost", "127.0.0.1"],
-        allowed_local_ports=[str(FAKE_ATS_PORT)],
+        allowed_local_ports=[str(port)],
         navigation_timeout_ms=15_000,
         default_action_timeout_ms=5_000,
     )
@@ -39,19 +36,40 @@ def _browser_settings(tmp_path: Path) -> BrowserSettings:
 
 @pytest.fixture
 async def fake_ats() -> AsyncIterator[str]:
-    """The local fake ATS, on a port the egress policy allows."""
+    """The local fake ATS, on a port the OS picks and this test then holds."""
     from tests.fake_ats.server import serve_fake_ats
 
-    with serve_fake_ats(FAKE_ATS_PORT) as base_url:
+    with serve_fake_ats() as base_url:
         yield base_url
 
 
 @pytest.fixture
-async def manager(settings, tmp_path: Path) -> AsyncIterator[BrowserManager]:
-    browser_settings = _browser_settings(tmp_path)
+def fake_ats_port(fake_ats: str) -> int:
+    """The port the fake ATS actually bound, for the allow-list."""
+    from tests.fake_ats.server import port_of
+
+    return port_of(fake_ats)
+
+
+@pytest.fixture
+def target_host(fake_ats_port: int) -> str:
+    """The launch target every browser test below asks for.
+
+    Naming the fake ATS by the port it really bound is what keeps the egress
+    policy exact: the allow-list and the target cannot drift apart, because
+    both are read off the same live server.
+    """
+    return f"127.0.0.1:{fake_ats_port}"
+
+
+@pytest.fixture
+async def manager(
+    settings, tmp_path: Path, fake_ats_port: int
+) -> AsyncIterator[BrowserManager]:
+    browser_settings = _browser_settings(tmp_path, port=fake_ats_port)
     factory = BrowserManagerFactory(settings=browser_settings)
     instance = factory.build(
-        target_host=f"127.0.0.1:{FAKE_ATS_PORT}", session_id=SessionId("test-session")
+        target_host=f"127.0.0.1:{fake_ats_port}", session_id=SessionId("test-session")
     )
     try:
         yield instance
@@ -166,32 +184,40 @@ class TestEgressPolicy:
 
 
 class TestBrowserManager:
-    async def test_launch_and_close(self, manager: BrowserManager) -> None:
-        await manager.launch(target_host=f"127.0.0.1:{FAKE_ATS_PORT}")
+    async def test_launch_and_close(
+        self, manager: BrowserManager, target_host: str
+    ) -> None:
+        await manager.launch(target_host=target_host)
         assert manager.is_open
         assert manager.info.is_headless is True
         assert manager.info.profile_dir.exists()
         await manager.close()
         assert not manager.is_open
 
-    async def test_close_is_tolerant_and_repeatable(self, manager: BrowserManager) -> None:
-        await manager.launch(target_host=f"127.0.0.1:{FAKE_ATS_PORT}")
+    async def test_close_is_tolerant_and_repeatable(
+        self, manager: BrowserManager, target_host: str
+    ) -> None:
+        await manager.launch(target_host=target_host)
         await manager.close()
         await manager.close()  # must not raise
         assert not manager.is_open
 
-    async def test_double_launch_is_refused(self, manager: BrowserManager) -> None:
-        await manager.launch(target_host=f"127.0.0.1:{FAKE_ATS_PORT}")
+    async def test_double_launch_is_refused(
+        self, manager: BrowserManager, target_host: str
+    ) -> None:
+        await manager.launch(target_host=target_host)
         with pytest.raises(TransientError):
-            await manager.launch(target_host=f"127.0.0.1:{FAKE_ATS_PORT}")
+            await manager.launch(target_host=target_host)
         await manager.close()
 
     async def test_page_before_launch_raises(self, manager: BrowserManager) -> None:
         with pytest.raises(TransientError):
             _ = manager.page
 
-    async def test_navigates_to_an_allowed_page(self, manager: BrowserManager, fake_ats: str) -> None:
-        await manager.launch(target_host=f"127.0.0.1:{FAKE_ATS_PORT}")
+    async def test_navigates_to_an_allowed_page(
+        self, manager: BrowserManager, fake_ats: str, target_host: str
+    ) -> None:
+        await manager.launch(target_host=target_host)
         try:
             await manager.navigate(fake_ats)
             assert "Senior Backend Engineer" in await manager.page.inner_text("h1")
@@ -199,10 +225,10 @@ class TestBrowserManager:
             await manager.close()
 
     async def test_navigate_refuses_a_blocked_url_before_the_browser_asks(
-        self, manager: BrowserManager
+        self, manager: BrowserManager, target_host: str
     ) -> None:
         """A policy refusal must be a clear error, not a navigation timeout."""
-        await manager.launch(target_host=f"127.0.0.1:{FAKE_ATS_PORT}")
+        await manager.launch(target_host=target_host)
         try:
             with pytest.raises(BlockedError) as exc:
                 await manager.navigate("http://169.254.169.254/latest/meta-data/")
@@ -217,10 +243,10 @@ class TestBrowserManager:
             await manager.close()
 
     async def test_a_page_script_cannot_reach_a_blocked_address(
-        self, manager: BrowserManager, fake_ats: str
+        self, manager: BrowserManager, fake_ats: str, target_host: str
     ) -> None:
         """The guard is installed at context level, so `fetch` is filtered too."""
-        await manager.launch(target_host=f"127.0.0.1:{FAKE_ATS_PORT}")
+        await manager.launch(target_host=target_host)
         try:
             await manager.navigate(fake_ats)
             result = await manager.page.evaluate(
@@ -241,10 +267,10 @@ class TestBrowserManager:
             await manager.close()
 
     async def test_subresource_to_a_blocked_host_is_aborted(
-        self, manager: BrowserManager
+        self, manager: BrowserManager, target_host: str
     ) -> None:
         """An <img> pointing at metadata must not resolve."""
-        await manager.launch(target_host=f"127.0.0.1:{FAKE_ATS_PORT}")
+        await manager.launch(target_host=target_host)
         try:
             await manager.page.set_content(
                 '<img id="probe" src="http://169.254.169.254/latest/meta-data/">'
@@ -259,9 +285,9 @@ class TestBrowserManager:
             await manager.close()
 
     async def test_profile_directory_is_dedicated_not_a_personal_profile(
-        self, manager: BrowserManager
+        self, manager: BrowserManager, target_host: str
     ) -> None:
-        await manager.launch(target_host=f"127.0.0.1:{FAKE_ATS_PORT}")
+        await manager.launch(target_host=target_host)
         try:
             info = manager.info
             assert info.profile_dir.exists()
@@ -269,8 +295,10 @@ class TestBrowserManager:
         finally:
             await manager.close()
 
-    async def test_interrupt_promotes_to_a_visible_window(self, manager: BrowserManager) -> None:
-        await manager.launch(target_host=f"127.0.0.1:{FAKE_ATS_PORT}")
+    async def test_interrupt_promotes_to_a_visible_window(
+        self, manager: BrowserManager, target_host: str
+    ) -> None:
+        await manager.launch(target_host=target_host)
         try:
             with pytest.raises(NeedsUserActionError) as exc:
                 await manager.require_user_action(
@@ -285,9 +313,9 @@ class TestBrowserManager:
             await manager.close()
 
     async def test_promotion_keeps_the_allow_list(
-        self, manager: BrowserManager, fake_ats: str
+        self, manager: BrowserManager, fake_ats: str, target_host: str
     ) -> None:
-        await manager.launch(target_host=f"127.0.0.1:{FAKE_ATS_PORT}")
+        await manager.launch(target_host=target_host)
         try:
             before = manager.info.allowed_hosts
             await manager.promote_to_headed()

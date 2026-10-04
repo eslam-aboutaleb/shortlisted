@@ -1,0 +1,195 @@
+"""The production `BrowserSession` over real Chromium.
+
+The engine drives forms through this session and never
+touches a page object: the session owns the browser, the
+adapter owns the vendor's markup, and the two meet only
+here. Everything the engine hands the session is an
+identifier - a URL, a field id, a resume id - because
+an identifier is what a review screen can show and a
+checkpoint can replay; a filesystem path is none of
+those, and never crosses this boundary.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from app.config.settings import BrowserSettings
+from app.domain.common.errors import PermanentError
+from app.domain.common.ids import CandidateId, ResumeId, SessionId
+from app.domain.ports import (
+    ApplicationForm,
+    ApplicationStep,
+    ATSAdapter,
+    InterruptReason,
+    Storage,
+)
+from app.infrastructure.browser.manager import (
+    BrowserManager,
+    BrowserManagerFactory,
+)
+
+#: Resolves a stored resume to its storage object id.
+ResumeLocator = Callable[[ResumeId], Awaitable[str]]
+
+
+class PlaywrightBrowserSession:
+    """`BrowserSession` over real Chromium, driven by an ATS adapter.
+
+    The adapter does the reading and the filling, because
+    it knows what a select or a radio group looks like;
+    this class owns the page, the launch, and the storage
+    round-trips for the two things that are not form
+    controls: the attached resume and the screenshot.
+    """
+
+    def __init__(
+        self,
+        *,
+        manager_factory: BrowserManagerFactory,
+        settings: BrowserSettings,
+        adapter: ATSAdapter,
+        storage: Storage,
+        resume_locator: ResumeLocator,
+        owner: CandidateId,
+        target_host: str,
+        session_id: SessionId,
+    ) -> None:
+        self._manager: BrowserManager = manager_factory.build(
+            target_host=target_host,
+            session_id=session_id,
+            extra_hosts=set(),
+        )
+        self._settings = settings
+        self._adapter = adapter
+        self._storage = storage
+        self._resume_locator = resume_locator
+        self._owner = owner
+        self._session_id = session_id
+        self._last_form: ApplicationForm | None = None
+
+    @property
+    def session_id(self) -> SessionId:
+        return self._session_id
+
+    @property
+    def is_attached(self) -> bool:
+        return self._manager.is_open
+
+    @property
+    def page(self) -> Any:
+        """The live page. Raises until a navigation launched the browser."""
+        return self._manager.page
+
+    async def navigate(self, url: str) -> None:
+        if not self._manager.is_open:
+            await self._manager.launch(target_host=_host(url))
+        await self._manager.navigate(url)
+
+    async def extract_form(self, *, step_index: int) -> ApplicationForm:
+        form = await self._adapter.extract_form(self.page, step_index=step_index)
+        self._last_form = form
+        return form
+
+    async def upload_resume(self, *, resume_id: ResumeId) -> None:
+        """Attach a stored resume to the page's file control.
+
+        The stored object is resolved by id and streamed
+        through a scratch file: no filesystem path ever
+        reaches the engine, the plan, or the vendor's form.
+        """
+        object_id = await self._resume_locator(resume_id)
+        data = await self._storage.get(object_id, owner=self._owner)
+        scratch = self._scratch(f"{resume_id}.bin")
+        scratch.write_bytes(data)
+        await self.page.locator('input[type="file"]').first.set_input_files(str(scratch))
+
+    async def fill_field(self, field_id: str, value: str) -> None:
+        control = await self._control(field_id)
+        await self._adapter.fill_field(self.page, control, value)
+
+    async def select_option(self, field_id: str, value: str) -> None:
+        control = await self._control(field_id)
+        await self._adapter.fill_field(self.page, control, value)
+
+    async def check_checkbox(self, field_id: str, checked: bool) -> None:
+        control = await self._control(field_id)
+        await self._adapter.fill_field(self.page, control, "yes" if checked else "no")
+
+    async def navigate_next(self) -> ApplicationStep | None:
+        step_index = (self._last_form.step_index if self._last_form is not None else 0) + 1
+        if not await self._adapter.navigate_next(self.page):
+            return None
+        form = await self.extract_form(step_index=step_index)
+        return ApplicationStep(
+            index=step_index,
+            url=str(self.page.url),
+            fields=form.fields,
+        )
+
+    async def capture_state(self, *, label: str) -> str:
+        """Screenshot the page and store it; return the object reference."""
+        scratch = self._scratch(f"{label}.png")
+        await self.page.screenshot(path=str(scratch), full_page=True)
+        stored = await self._storage.put(
+            scratch.read_bytes(),
+            content_type="image/png",
+            owner=self._owner,
+            prefix="screenshots",
+        )
+        return stored.object_id
+
+    async def promote_to_headed(self) -> None:
+        await self._manager.promote_to_headed()
+
+    async def wait_for_user(self, *, reason: InterruptReason, prompt: str) -> None:
+        """Pause for the candidate on this session, naming why.
+
+        Every interrupt in this system is discovered from the page - the
+        ATS adapter reports the reason it saw, `interrupts` turns that into
+        a pause with its own token and its own prompt. This verb is not
+        that path: nothing in the engine calls it, so it cannot infer a
+        reason from the page and must be told one. It used to hard-code
+        `CAPTCHA`, which would have labelled every future
+        `USER_INTERVENTIONS` sample `CAPTCHA` and served a
+        CAPTCHA-specific prompt to a login wall.
+
+        The reason is required by the port for the same reason: a caller
+        that cannot name the interrupt would have to invent one, and an
+        invented reason is worse than no sample at all.
+        """
+        await self._manager.require_user_action(reason, prompt=prompt)
+
+    async def close(self) -> None:
+        await self._manager.close()
+
+    # -- helpers --------------------------------------------------------
+
+    async def _control(self, field_id: str) -> Any:
+        """The extracted control, re-reading the page when it is not known."""
+        form = self._last_form
+        if form is None or all(control.field_id != field_id for control in form.fields):
+            form = await self.extract_form(step_index=form.step_index if form is not None else 0)
+        for control in form.fields:
+            if control.field_id == field_id:
+                return control
+        raise PermanentError(
+            "the page has no such control",
+            details={"field_id": field_id},
+        )
+
+    def _scratch(self, name: str) -> Path:
+        path = self._settings.profile_dir / "scratch" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+
+def _host(url: str) -> str:
+    from urllib.parse import urlparse
+
+    return urlparse(url).hostname or ""
+
+
+__all__ = ["PlaywrightBrowserSession", "ResumeLocator"]

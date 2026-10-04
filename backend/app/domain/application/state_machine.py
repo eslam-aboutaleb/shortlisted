@@ -218,15 +218,27 @@ class TransitionRequest:
         return f"{base} ({self.reason})" if self.reason else base
 
 
+#: The only mode that may ever reach `SUBMITTED`.
+#:
+#: Expressed as an allow-list rather than a deny-list on purpose.
+#: A deny-list ("block PREPARE_ONLY") silently starts permitting
+#: every mode added later, so a newly added mode would be able to
+#: submit until someone noticed. Adding a mode must be a
+#: deliberate act of widening this set.
+SUBMITTING_MODES: Final[frozenset[OperationMode]] = frozenset({OperationMode.REVIEW_AND_SUBMIT})
+
+
 def assert_mode_allows_submission(mode: OperationMode) -> None:
     """Guard the submission gate.
 
-    `PREPARE_ONLY` can never reach `SUBMITTING`, whatever the UI or a Celery
-    task asks for. Autonomous submission does not exist in this system.
+    Every mode except `REVIEW_AND_SUBMIT` is refused. `PREPARE_ONLY`
+    can never reach `SUBMITTING`, whatever the UI or a Celery task
+    asks for, and neither can `FILL_ONLY` or `SEARCH_ONLY`.
+    Autonomous submission does not exist in this system.
     """
-    if mode is OperationMode.PREPARE_ONLY:
+    if mode not in SUBMITTING_MODES:
         raise PermanentError(
-            "submission is not permitted in PREPARE_ONLY mode; "
+            f"submission is not permitted in {mode.value} mode; "
             "the run must be explicitly started in REVIEW_AND_SUBMIT mode",
             details={"mode": mode.value},
         )
@@ -234,6 +246,7 @@ def assert_mode_allows_submission(mode: OperationMode) -> None:
 
 __all__ = [
     "SUBMITTABLE_STATES",
+    "SUBMITTING_MODES",
     "TERMINAL_STATES",
     "TRANSITIONS",
     "ApplicationEvent",
