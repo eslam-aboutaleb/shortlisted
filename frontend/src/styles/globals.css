@@ -58,7 +58,14 @@
   --shadow-md: var(--shadow-md);
   --shadow-lg: var(--shadow-lg);
 
-  --spacing: var(--space-4);
+  /* Tailwind's spacing utilities multiply `--spacing`
+     (p-6 = calc(var(--spacing) * 6)), so it must be
+     the 4px base unit - `--space-1` - not an
+     absolute token. Pointing it at `--space-4`
+     (1rem) made every spacing utility 4x too large
+     and collapsed page content to zero width below
+     the tablet breakpoint. */
+  --spacing: var(--space-1);
 }
 
 @layer base {

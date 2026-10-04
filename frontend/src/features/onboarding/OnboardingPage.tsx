@@ -57,11 +57,15 @@ export function OnboardingPage() {
 
   // An out-of-range or non-numeric step redirects to the
   // first step rather than rendering an empty wizard.
+  // The guard on the pathname matters: during navigation
+  // away from the wizard, the pathname transiently stops
+  // matching a step, and redirecting then would cancel
+  // the pending navigation and replace it with step 1.
   useEffect(() => {
-    if (step === null) {
+    if (step === null && pathname.startsWith("/onboarding")) {
       void navigate({ to: "/onboarding/1", replace: true });
     }
-  }, [step, navigate]);
+  }, [step, pathname, navigate]);
 
   const complete = useCallback(async () => {
     const current = await onboardingApi.getSettings();

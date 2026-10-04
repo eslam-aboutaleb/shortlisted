@@ -1,12 +1,20 @@
 /**
- * Route tree and the seven placeholder pages.
+ * Route tree.
  *
- * Every route renders real loading, empty and error states from the start, so
- * the shell is never a blank screen. The pages call the API and translate an
- * `ApiProblem` into a message that names the reason - a blocked action says
- * which rule refused it, not "something went wrong".
+ * Every route renders real loading, empty and error states from
+ * the start, so the shell is never a blank screen. The pages
+ * call the API and translate an `ApiProblem` into a message that
+ * names the reason - a blocked action says which rule refused
+ * it, not "something went wrong".
+ *
+ * Page components are route-level code-split: each one is a
+ * separate chunk loaded through `React.lazy`, so the initial
+ * bundle carries only the shell and the router. The shared page
+ * states live in `components/layout/PageStates.tsx` and are
+ * re-exported here for existing importers.
  */
 
+import { Suspense, lazy, type ComponentType } from "react";
 import {
   createRootRoute,
   createRoute,
@@ -15,224 +23,91 @@ import {
   redirect,
 } from "@tanstack/react-router";
 
-import { AppShell, PageHeader } from "@/components/layout/AppShell";
-import { OnboardingPage } from "@/features/onboarding/OnboardingPage";
-import { api, ApiProblem, type ReadinessResponse } from "@/lib/api";
-import { useReadiness } from "@/lib/queries";
+import { AppShell } from "@/components/layout/AppShell";
+import {
+  ErrorState,
+  LoadingState,
+} from "@/components/layout/PageStates";
+import { api } from "@/lib/api";
+
+// Re-exported: `ErrorState` is part of this module's public
+// surface (tests and the router's error component use it).
+export {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+} from "@/components/layout/PageStates";
 
 /* -------------------------------------------------------------------------- */
-/* shared states                                                             */
+/* lazy pages                                                                 */
 /* -------------------------------------------------------------------------- */
 
-export function LoadingState({ label = "Loading" }: { label?: string }) {
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="rounded-lg border border-border-subtle p-6"
-    >
-      <span className="text-sm text-secondary">{label}&hellip;</span>
-    </div>
-  );
-}
-
-export function EmptyState({
-  title,
-  description,
-  action,
-}: {
-  title: string;
-  description: string;
-  action?: React.ReactNode;
-}) {
-  return (
-    <div className="rounded-lg border border-dashed border-border p-8 text-center">
-      <h2 className="text-lg font-semibold">{title}</h2>
-      <p className="mx-auto mt-2 max-w-prose text-sm text-secondary">{description}</p>
-      {action ? <div className="mt-4 flex justify-center">{action}</div> : null}
-    </div>
-  );
-}
-
-export function ErrorState({ error }: { error: unknown }) {
-  // Every failure the API produces is an ApiProblem with a `code`, so the UI
-  // can be specific instead of guessing.
-  if (error instanceof ApiProblem) {
-    const heading = error.isBlocked
-      ? "Blocked by policy"
-      : error.needsUserAction
-        ? "Waiting for you"
-        : error.isNotImplemented
-          ? "Not available yet"
-          : "Something went wrong";
+/**
+ * Wraps a lazily imported page in a `Suspense` boundary so the
+ * chunk load shows the shared loading state instead of nothing.
+ */
+function lazyPage(load: () => Promise<{ default: ComponentType }>) {
+  const Page = lazy(load);
+  return function LazyPage() {
     return (
-      <div
-        role="alert"
-        className="rounded-lg border border-status-danger bg-status-danger-surface p-6"
-      >
-        <h2 className="text-base font-semibold">{heading}</h2>
-        <p className="mt-1 text-sm text-secondary">{error.message}</p>
-        {error.rule ? (
-          <p className="mt-2 text-xs text-muted-safe">
-            Rule: <code>{error.rule}</code>
-          </p>
-        ) : null}
-        {error.prompt ? <p className="mt-2 text-sm">{error.prompt}</p> : null}
-        {error.traceId ? (
-          <p className="mt-2 text-xs text-muted-safe">
-            Trace: <code>{error.traceId}</code>
-          </p>
-        ) : null}
-      </div>
+      <Suspense fallback={<LoadingState />}>
+        <Page />
+      </Suspense>
     );
-  }
-  return (
-    <div role="alert" className="rounded-lg border border-status-danger p-6">
-      <h2 className="text-base font-semibold">Something went wrong</h2>
-      <p className="mt-1 text-sm text-secondary">
-        {error instanceof Error ? error.message : "An unexpected error occurred."}
-      </p>
-    </div>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* pages                                                                     */
-/* -------------------------------------------------------------------------- */
-
-interface PageProps {
-  title: string;
-  description: string;
-  emptyTitle: string;
-  emptyDescription: string;
-  useQuery: () => {
-    data: ReadinessResponse | undefined;
-    isPending: boolean;
-    error: unknown;
   };
 }
 
-function PlaceholderPage({
-  title,
-  description,
-  emptyTitle,
-  emptyDescription,
-  useQuery,
-}: PageProps) {
-  const { data, isPending, error } = useQuery();
-  const anyUnhealthy = data?.dependencies.some((d) => !d.healthy) ?? false;
-
-  return (
-    <>
-      <PageHeader title={title} description={description} />
-      {isPending ? <LoadingState label={`Loading ${title.toLowerCase()}`} /> : null}
-      {error ? <ErrorState error={error} /> : null}
-      {!isPending && !error && anyUnhealthy ? (
-        <div
-          role="status"
-          className="mb-4 rounded-lg border border-status-action bg-status-action-surface p-4 text-sm"
-        >
-          A service is unavailable:{" "}
-          {data?.dependencies
-            .filter((d) => !d.healthy)
-            .map((d) => d.name)
-            .join(", ")}
-          . Start it with <code>make up</code>.
-        </div>
-      ) : null}
-      {!isPending && !error ? (
-        <EmptyState title={emptyTitle} description={emptyDescription} />
-      ) : null}
-    </>
-  );
-}
-
-function DashboardPage() {
-  return (
-    <PlaceholderPage
-      title="Dashboard"
-      description="Discovery funnel, applications in flight, and anything waiting on you."
-      emptyTitle="No runs yet"
-      emptyDescription="Start a discovery run and the funnel, your shortlist, and every paused application will appear here."
-      useQuery={useReadiness}
-    />
-  );
-}
-
-function JobsPage() {
-  return (
-    <PlaceholderPage
-      title="Jobs"
-      description="Discovered jobs, their fit analysis, and your shortlist."
-      emptyTitle="No jobs discovered"
-      emptyDescription="Configure your search matrix on the Settings page, then run discovery. Salary-unknown postings are kept and labelled, never hidden."
-      useQuery={useReadiness}
-    />
-  );
-}
-
-function ApplicationsPage() {
-  return (
-    <PlaceholderPage
-      title="Applications"
-      description="Every application, its status, and the answers awaiting your review."
-      emptyTitle="No applications"
-      emptyDescription="Applications are prepared to READY_FOR_REVIEW first. Nothing is ever submitted without you clicking Submit."
-      useQuery={useReadiness}
-    />
-  );
-}
-
-function ProfilePage() {
-  return (
-    <PlaceholderPage
-      title="Profile"
-      description="The extracted profile and the career facts behind it."
-      emptyTitle="No profile yet"
-      emptyDescription="Upload your CV to extract a profile. Every extracted fact keeps a link to the passage it came from."
-      useQuery={useReadiness}
-    />
-  );
-}
-
-function ResumesPage() {
-  return (
-    <PlaceholderPage
-      title="Resumes"
-      description="Your original CV and the tailored versions generated per application."
-      emptyTitle="No resumes"
-      emptyDescription="Your original upload is immutable. Tailored versions reorder and emphasise existing facts; they never introduce new claims."
-      useQuery={useReadiness}
-    />
-  );
-}
-
-function AnswerBankPage() {
-  return (
-    <PlaceholderPage
-      title="Answer Bank"
-      description="Reusable answers to the questions ATS forms keep asking."
-      emptyTitle="No saved answers"
-      emptyDescription="Answers you confirm once can be reused. EEO answers default to “prefer not to answer” and are never inferred."
-      useQuery={useReadiness}
-    />
-  );
-}
-
-function SettingsPage() {
-  return (
-    <PlaceholderPage
-      title="Settings"
-      description="Search preferences, salary floors, exclusions, and per-source compliance decisions."
-      emptyTitle="Nothing configured"
-      emptyDescription="Set your role families, locations, excluded companies, and EGP/USD salary floors. The default mode is PREPARE_ONLY."
-      useQuery={useReadiness}
-    />
-  );
-}
+const DashboardPage = lazyPage(() =>
+  import("@/pages/DashboardPage").then((m) => ({ default: m.DashboardPage })),
+);
+const JobsPage = lazyPage(() =>
+  import("@/pages/JobsPage").then((m) => ({ default: m.JobsPage })),
+);
+const JobDetailsPage = lazyPage(() =>
+  import("@/pages/JobDetailsPage").then((m) => ({
+    default: m.JobDetailsPage,
+  })),
+);
+const ApplicationsPage = lazyPage(() =>
+  import("@/pages/ApplicationsPage").then((m) => ({
+    default: m.ApplicationsPage,
+  })),
+);
+const ApplicationReviewPage = lazyPage(() =>
+  import("@/pages/ApplicationReviewPage").then((m) => ({
+    default: m.ApplicationReviewPage,
+  })),
+);
+const ApplicationBrowserPage = lazyPage(() =>
+  import("@/pages/ApplicationBrowserPage").then((m) => ({
+    default: m.ApplicationBrowserPage,
+  })),
+);
+const ProfilePage = lazyPage(() =>
+  import("@/pages/ProfilePage").then((m) => ({ default: m.ProfilePage })),
+);
+const ResumesPage = lazyPage(() =>
+  import("@/pages/ResumesPage").then((m) => ({ default: m.ResumesPage })),
+);
+const AnswerBankPage = lazyPage(() =>
+  import("@/pages/AnswerBankPage").then((m) => ({
+    default: m.AnswerBankPage,
+  })),
+);
+const SettingsPage = lazyPage(() =>
+  import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+);
+const AnalyticsPage = lazyPage(() =>
+  import("@/pages/AnalyticsPage").then((m) => ({ default: m.AnalyticsPage })),
+);
+const OnboardingPage = lazyPage(() =>
+  import("@/features/onboarding/OnboardingPage").then((m) => ({
+    default: m.OnboardingPage,
+  })),
+);
 
 /* -------------------------------------------------------------------------- */
-/* router                                                                    */
+/* router                                                                     */
 /* -------------------------------------------------------------------------- */
 
 const rootRoute = createRootRoute({
@@ -282,11 +157,15 @@ export const routeTree = rootRoute.addChildren([
     indexRoute,
     onboardingIndexRoute,
     child("jobs", JobsPage),
+    child("jobs/$id", JobDetailsPage),
     child("applications", ApplicationsPage),
+    child("applications/$id/review", ApplicationReviewPage),
+    child("applications/$id/browser", ApplicationBrowserPage),
     child("profile", ProfilePage),
     child("resumes", ResumesPage),
     child("answer-bank", AnswerBankPage),
     child("settings", SettingsPage),
+    child("analytics", AnalyticsPage),
     child("onboarding/$step", OnboardingPage),
   ]),
 ]);
@@ -295,11 +174,15 @@ export const routeTree = rootRoute.addChildren([
 export const APP_ROUTE_PATHS = [
   "/",
   "/jobs",
+  "/jobs/$id",
   "/applications",
+  "/applications/$id/review",
+  "/applications/$id/browser",
   "/profile",
   "/resumes",
   "/answer-bank",
   "/settings",
+  "/analytics",
   "/onboarding",
 ] as const;
 

@@ -11,8 +11,9 @@ export default tseslint.config(
   js.configs.recommended,
   {
     // JavaScript config files (vite.config.js, playwright.config.js)
-    // run in Node and legitimately read process.env.
-    files: ["*.config.js"],
+    // and build scripts run in Node and legitimately
+    // read process.env and write to the console.
+    files: ["*.config.js", "scripts/**/*.mjs"],
     languageOptions: {
       globals: { ...globals.node },
     },
