@@ -1,0 +1,840 @@
+"""Discovery trigger endpoints (spec §14, §59, §66, §73).
+
+`POST /api/search` starts one discovery cycle and answers with the run's id;
+`GET /api/discovery/runs` reports the candidate's runs with their stage
+progress. Nothing here decides anything a discovery run decides: the cycle
+itself is `DiscoverJobsUseCase`, reached through its own ports, and this
+module only owns the HTTP shape, the idempotency gate and the progress the
+run list shows.
+
+**The request does not block, and that is temporary.** Discovery is expensive
+- it searches every source with every query of the expanded matrix - so the
+endpoint hands the cycle to an `asyncio` task and answers immediately, and
+progress travels over the existing SSE stream instead. A queue (plan 12) is
+where this belongs: when the worker exists it takes the task, the run survives
+an API restart, and nothing in this module has to change to say so, because
+the run's identity is `search_runs.run_key` and its progress is read from the
+database.
+
+Three properties the shape has to keep while that is true:
+
+* **A held task.** `asyncio` keeps only a weak reference to a running task, so
+  the task is held in `_RunRegistry` for its whole life - that reference is
+  what stops it being collected mid-flight, and it is what the shutdown sweep
+  cancels. Discovery runs hold a database session, so a run outliving the
+  process would leak one.
+* **Idempotency that is real.** `search_runs.run_key` is unique, and the
+  pipeline replays a recorded run rather than searching again. Two posts with
+  one key therefore produce one run: the second finds the row, or finds the
+  key claimed by a run already in flight, and answers with that run. The
+  constraint is the last line of defence for a second process, not the
+  mechanism - a `UniqueViolationError` must never surface as a 500.
+* **Candidate scoping.** A run list is scoped to the principal. Another
+  candidate's run is not merely filtered out of the response; it is never
+  selected.
+
+Two ports have no production adapter in the tree yet, and both are optional
+by design rather than stubbed with a guess: `get_scorer` reads the plan 05
+cascade off `app.state` and is `None` until the composition root builds one
+(the pipeline stops at the shortlist without it, and `job.scored` is then
+simply not published), and `get_fx_provider` answers "no rate" for every pair
+until a real provider is wired, which the salary policy turns into
+`SALARY_UNKNOWN` rather than a fabricated conversion.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import AsyncIterator, Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, cast
+
+from fastapi import APIRouter, Depends, FastAPI, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from app.application.job.discovery import DiscoverJobsUseCase, DiscoverySummary
+from app.domain.common.clock import Clock, IdGenerator, SystemClock, UuidGenerator
+from app.domain.common.errors import PermanentError
+from app.domain.common.ids import CandidateId
+from app.domain.common.pagination import DEFAULT_PAGE_SIZE
+from app.domain.job.events import (
+    JOB_DISCOVERED,
+    JOB_FILTERED,
+    JOB_SCORED,
+    JobScorer,
+)
+from app.domain.job_search.preferences import SearchPreferences
+from app.domain.ports import DomainEvent, EventBus, FXRate, FXRateProvider, JobSource
+from app.infrastructure.db.models import SearchRun as SearchRunModel
+from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.infrastructure.sources.registry import SourceRegistry
+from app.interfaces.api.routers.deps import Depends_principal
+
+if TYPE_CHECKING:
+    from app.infrastructure.db.uow import _RepositoryBag
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["discovery"])
+
+#: `search_runs.status` vocabulary; a live run reports the same words the
+#: database column's check constraint accepts, so one run is never spelled two
+#: ways.
+STATUS_RUNNING = "RUNNING"
+STATUS_COMPLETED = "COMPLETED"
+STATUS_FAILED = "FAILED"
+
+#: How many finished runs the process keeps for their stage progress.
+#:
+#: The row is the source of truth for a finished run, but `search_runs` has no
+#: column for what the run scored, so the counters the run observed on the bus
+#: are kept for a bounded window rather than dropped. Bounded, because this is
+#: memory and a long-lived process must not grow it without limit.
+MAX_TRACKED_RUNS = 64
+
+#: Marks `app.state.shutdown` as already wrapped for this process's registry.
+_SHUTDOWN_INSTALLED = "discovery_shutdown_installed"
+
+
+# ---------------------------------------------------------------------------
+# Dependencies
+# ---------------------------------------------------------------------------
+
+
+def get_uow() -> SqlAlchemyUnitOfWork:
+    """FastAPI dependency: this request's transaction."""
+    return SqlAlchemyUnitOfWork()
+
+
+def get_task_uow() -> Callable[[], SqlAlchemyUnitOfWork]:
+    """FastAPI dependency: the factory the background run opens its own with.
+
+    A separate dependency from `get_uow` because the run outlives this
+    request: it cannot borrow a transaction the request closes on the way out.
+    A factory rather than a session, because the task opens and commits its own
+    - and because a test can then bind both to one engine in one loop.
+    """
+    return SqlAlchemyUnitOfWork
+
+
+def get_event_bus(request: Request) -> EventBus:
+    """FastAPI dependency: the process-wide event bus the SSE stream reads."""
+    return cast(EventBus, request.app.state.event_bus)
+
+
+def get_clock() -> Clock:
+    """FastAPI dependency: the wall clock."""
+    return SystemClock()
+
+
+def get_ids() -> IdGenerator:
+    """FastAPI dependency: the id generator."""
+    return UuidGenerator()
+
+
+def get_run_registry(request: Request) -> _RunRegistry:
+    """FastAPI dependency: the runs this process is executing.
+
+    Created on first use and closed by the shutdown sweep, following the
+    browser runs' pattern in `app.py`: the registry lives on `app.state` and
+    the lifespan tears it down.
+    """
+    app = request.app
+    registry = getattr(app.state, "discovery_runs", None)
+    if registry is None:
+        fresh = _RunRegistry()
+        app.state.discovery_runs = fresh
+        _install_shutdown(app, fresh)
+        return fresh
+    return cast(_RunRegistry, registry)
+
+
+def get_sources(request: Request) -> tuple[JobSource, ...]:
+    """FastAPI dependency: the registered job sources.
+
+    Composition owns registration, so an empty registry is a normal state, not
+    a wiring fault: the run then discovers nothing and records an empty cycle
+    rather than reaching for a site on its own.
+    """
+    registry = getattr(request.app.state, "sources", None)
+    if isinstance(registry, SourceRegistry):
+        return tuple(registry.job_sources())
+    return ()
+
+
+def get_scorer(request: Request) -> JobScorer | None:
+    """FastAPI dependency: the pipeline's scoring hook, when one is wired."""
+    return cast("JobScorer | None", getattr(request.app.state, "scorer", None))
+
+
+def get_fx_provider(request: Request) -> FXRateProvider:
+    """FastAPI dependency: the exchange-rate provider, when one is wired."""
+    provider = getattr(request.app.state, "fx_provider", None)
+    if provider is None:
+        return _UnavailableFXRateProvider()
+    return cast(FXRateProvider, provider)
+
+
+class _UnavailableFXRateProvider:
+    """Quotes nothing, so a cross-currency floor stays unknown.
+
+    `None` is the port's honest answer for a pair this process cannot quote, and
+    the salary policy turns it into `SALARY_UNKNOWN`. A rate written here would
+    be a hard-coded exchange rate, which spec §56 forbids and no test could
+    disprove; the real providers are plan 12's to wire.
+    """
+
+    name = "unavailable"
+
+    @property
+    def requires_credentials(self) -> bool:
+        return False
+
+    async def is_configured(self) -> bool:
+        return False
+
+    async def get_rate(self, base: str, quote: str) -> FXRate | None:  # noqa: ARG002
+        return None
+
+    async def supports(self, base: str, quote: str) -> bool:  # noqa: ARG002
+        return False
+
+
+Depends_uow = Depends(get_uow)
+Depends_task_uow = Depends(get_task_uow)
+Depends_event_bus = Depends(get_event_bus)
+Depends_clock = Depends(get_clock)
+Depends_ids = Depends(get_ids)
+Depends_run_registry = Depends(get_run_registry)
+Depends_sources = Depends(get_sources)
+Depends_scorer = Depends(get_scorer)
+Depends_fx_provider = Depends(get_fx_provider)
+
+
+# ---------------------------------------------------------------------------
+# Request and response models
+# ---------------------------------------------------------------------------
+
+
+class SearchRequest(BaseModel):
+    """Ask for a discovery cycle.
+
+    `idempotency_key` is the run's identity: it is stored as `run_key`, which
+    is unique, and a repeat with the same key joins the run that key already
+    names rather than starting a second one.
+    """
+
+    idempotency_key: str = Field(
+        min_length=1,
+        max_length=200,
+        description="Stable id for this run; a repeat returns the same run.",
+    )
+
+
+class SearchRunResponse(BaseModel):
+    """The run the request named, and whether this call started it."""
+
+    run_id: str
+    run_key: str
+    status: str
+    replayed: bool
+
+
+class DiscoveryRunPayload(BaseModel):
+    """One run, with the progress a run list is for.
+
+    The counters are the run's funnel. `jobs_scored` is the one the
+    `search_runs` row cannot hold - the schema has no column for it - so it is
+    zero for a run this process did not execute.
+    """
+
+    run_id: str
+    run_key: str
+    status: str
+    in_progress: bool
+    jobs_discovered: int
+    jobs_deduplicated: int
+    jobs_filtered_out: int
+    jobs_scored: int
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    error: str | None = None
+
+
+class DiscoveryRunListResponse(BaseModel):
+    """The candidate's runs, newest first."""
+
+    items: list[DiscoveryRunPayload] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# The runs this process is executing
+# ---------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class _LiveRun:
+    """One run's progress while this process holds it.
+
+    The counters move as the pipeline publishes, which is what makes a run in
+    flight report progress rather than only that it exists. `task` is the
+    strong reference that keeps the run from being collected mid-flight.
+    """
+
+    candidate_id: CandidateId
+    run_key: str
+    status: str
+    started_at: datetime
+    updated_at: datetime
+    jobs_discovered: int = 0
+    jobs_deduplicated: int = 0
+    jobs_filtered_out: int = 0
+    jobs_scored: int = 0
+    error: str | None = None
+    #: False only once the run completed or failed, so a claimed run counts as
+    #: in flight from the moment it is claimed - a second post with the same key
+    #: must not get past the gap between the claim and the task.
+    finished: bool = False
+    task: asyncio.Task[DiscoverySummary | None] | None = None
+
+    @property
+    def in_progress(self) -> bool:
+        return not self.finished
+
+    def count(self, event_name: str, *, now: datetime) -> None:
+        """Record one published event as progress."""
+        if event_name == JOB_DISCOVERED:
+            self.jobs_discovered += 1
+        elif event_name == JOB_FILTERED:
+            self.jobs_filtered_out += 1
+        elif event_name == JOB_SCORED:
+            self.jobs_scored += 1
+        self.updated_at = now
+
+    def completed(self, summary: DiscoverySummary, *, now: datetime) -> None:
+        """Take the pipeline's own counters; they are what the row records."""
+        self.status = STATUS_COMPLETED
+        self.finished = True
+        self.jobs_discovered = summary.discovered
+        self.jobs_deduplicated = summary.duplicates
+        self.jobs_filtered_out = summary.filtered_out
+        self.jobs_scored = summary.scored
+        self.updated_at = now
+
+    def failed(self, detail: str, *, now: datetime) -> None:
+        self.status = STATUS_FAILED
+        self.finished = True
+        self.error = detail
+        self.updated_at = now
+
+
+class _RunRegistry:
+    """The runs this process is executing, keyed by candidate and run key."""
+
+    def __init__(self) -> None:
+        self._runs: dict[tuple[str, str], _LiveRun] = {}
+
+    @staticmethod
+    def _key(candidate_id: CandidateId, run_key: str) -> tuple[str, str]:
+        return (str(candidate_id), run_key)
+
+    def claim(self, candidate_id: CandidateId, run_key: str, *, now: datetime) -> _LiveRun | None:
+        """Reserve a run key for this process, or `None` when it is taken.
+
+        The second of two concurrent posts with one key gets `None` and answers
+        with the run already in flight, so the key decides the run rather than
+        the database rejecting the second writer.
+        """
+        key = self._key(candidate_id, run_key)
+        held = self._runs.get(key)
+        if held is not None and held.in_progress:
+            return None
+        run = _LiveRun(
+            candidate_id=candidate_id,
+            run_key=run_key,
+            status=STATUS_RUNNING,
+            started_at=now,
+            updated_at=now,
+        )
+        self._runs[key] = run
+        self._evict()
+        return run
+
+    def get(self, candidate_id: CandidateId, run_key: str) -> _LiveRun | None:
+        return self._runs.get(self._key(candidate_id, run_key))
+
+    def count(self, run: _LiveRun, event_name: str, *, now: datetime) -> None:
+        run.count(event_name, now=now)
+
+    def live(self, candidate_id: CandidateId) -> tuple[_LiveRun, ...]:
+        """Every run this process holds for the candidate, newest first."""
+        held = [run for run in self._runs.values() if str(run.candidate_id) == str(candidate_id)]
+        return tuple(sorted(held, key=lambda run: run.started_at, reverse=True))
+
+    def _evict(self) -> None:
+        """Drop the oldest finished runs past the cap; never a live one."""
+        if len(self._runs) <= MAX_TRACKED_RUNS:
+            return
+        finished = sorted(
+            (run for run in self._runs.values() if not run.in_progress),
+            key=lambda run: run.updated_at,
+        )
+        for run in finished[: len(self._runs) - MAX_TRACKED_RUNS]:
+            self._runs.pop(self._key(run.candidate_id, run.run_key), None)
+
+    async def close_all(self) -> None:
+        """Cancel every run still executing, on shutdown.
+
+        A discovery run holds a database session, so one that outlived the
+        process would hold a connection with it. Cancelling rolls the run's
+        transaction back, which is the correct end for a cycle that never
+        finished: it leaves no half-written run, exactly as the pipeline's own
+        replay rule expects.
+        """
+        tasks = [
+            task
+            for run in self._runs.values()
+            if run.in_progress and (task := run.task) is not None
+        ]
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with contextlib.suppress(BaseException):
+                await task
+        self._runs.clear()
+
+
+def _install_shutdown(app: FastAPI, registry: _RunRegistry) -> None:
+    """Close the registry when the process does, alongside the browser runs.
+
+    `app.py` closes `run_registry` from its lifespan and then awaits
+    `app.state.shutdown`. That hook is the seam: it is already called on the
+    teardown path, so wrapping it closes discovery runs in the same place
+    rather than in a parallel teardown of this module's own.
+    """
+    if getattr(app.state, _SHUTDOWN_INSTALLED, False):
+        return
+    original = app.state.shutdown
+
+    async def _shutdown() -> None:
+        try:
+            await registry.close_all()
+        finally:
+            await original()
+
+    app.state.shutdown = _shutdown
+    setattr(app.state, _SHUTDOWN_INSTALLED, True)
+
+
+class _RunEventBus:
+    """The process bus, plus a count of what this run published.
+
+    Forwards first and counts second: a subscriber must see an event even if
+    counting it fails, and the counters are progress reporting, never a gate on
+    delivery.
+    """
+
+    def __init__(
+        self,
+        inner: EventBus,
+        run: _LiveRun,
+        registry: _RunRegistry,
+        clock: Clock,
+    ) -> None:
+        self._inner = inner
+        self._run = run
+        self._registry = registry
+        self._clock = clock
+
+    async def publish(self, event: DomainEvent) -> None:
+        await self._inner.publish(event)
+        self._registry.count(self._run, event.name, now=self._clock.now())
+
+    async def subscribe(
+        self,
+        *,
+        candidate_id: CandidateId,
+        event_names: Sequence[str] | None = None,
+    ) -> AsyncIterator[DomainEvent]:
+        async for event in self._inner.subscribe(
+            candidate_id=candidate_id, event_names=event_names
+        ):
+            yield event
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _candidate(principal: Any) -> CandidateId:
+    """The authenticated candidate, as the domain's id."""
+    return CandidateId(str(principal.candidate_id))
+
+
+def _repositories(uow: SqlAlchemyUnitOfWork) -> _RepositoryBag:
+    """The active transaction's repositories, or a refusal naming the fault."""
+    repositories = uow.repositories
+    if repositories is None:
+        raise PermanentError(
+            "the Unit ofWork is not active",
+            details={"uow_type": type(uow).__name__},
+        )
+    return repositories
+
+
+async def _persisted_runs(
+    uow: SqlAlchemyUnitOfWork,
+    candidate_id: CandidateId,
+    *,
+    limit: int,
+) -> tuple[SearchRunModel, ...]:
+    """The candidate's recorded runs, newest first.
+
+    Read through the request's own session because `SearchRunStore` exposes
+    `find_run` and `insert_run` only - the write side of the port, with no
+    listing on it. Widening the port with `list_runs` is the right home for
+    this query; until then the read is scoped by the same `candidate_id` the
+    repository uses, so no run can cross candidates on the way to a response.
+    """
+    result = await uow.session.execute(
+        select(SearchRunModel)
+        .where(SearchRunModel.candidate_id == str(candidate_id))
+        .order_by(SearchRunModel.created_at.desc(), SearchRunModel.run_key)
+        .limit(limit)
+    )
+    return tuple(result.scalars().all())
+
+
+def _payload(
+    *,
+    run_key: str,
+    status: str,
+    in_progress: bool,
+    discovered: int,
+    deduplicated: int,
+    filtered_out: int,
+    scored: int,
+    created_at: datetime | None,
+    updated_at: datetime | None,
+    error: str | None,
+) -> DiscoveryRunPayload:
+    return DiscoveryRunPayload(
+        run_id=run_key,
+        run_key=run_key,
+        status=status,
+        in_progress=in_progress,
+        jobs_discovered=discovered,
+        jobs_deduplicated=deduplicated,
+        jobs_filtered_out=filtered_out,
+        jobs_scored=scored,
+        created_at=created_at,
+        updated_at=updated_at,
+        error=error,
+    )
+
+
+def _from_row(row: SearchRunModel, live: _LiveRun | None) -> DiscoveryRunPayload:
+    """A recorded run. The row is the source of truth for what it recorded."""
+    return _payload(
+        run_key=row.run_key,
+        status=row.status,
+        in_progress=False,
+        discovered=int(row.jobs_discovered),
+        deduplicated=int(row.jobs_deduplicated),
+        filtered_out=int(row.jobs_filtered_out),
+        # The row has no scored column; the count is what this process saw.
+        scored=(live.jobs_scored if live is not None else 0),
+        created_at=cast(datetime, row.created_at),
+        updated_at=cast(datetime, row.updated_at),
+        error=row.error,
+    )
+
+
+def _from_live(run: _LiveRun) -> DiscoveryRunPayload:
+    """A run this process is executing, which has no row to read yet."""
+    return _payload(
+        run_key=run.run_key,
+        status=run.status,
+        in_progress=run.in_progress,
+        discovered=run.jobs_discovered,
+        deduplicated=run.jobs_deduplicated,
+        filtered_out=run.jobs_filtered_out,
+        scored=run.jobs_scored,
+        created_at=run.started_at,
+        updated_at=run.updated_at,
+        error=run.error,
+    )
+
+
+def _newest_first(items: list[DiscoveryRunPayload]) -> list[DiscoveryRunPayload]:
+    """Newest first, with an undated run last rather than first."""
+
+    def _key(item: DiscoveryRunPayload) -> datetime:
+        return item.updated_at or item.created_at or datetime.min.replace(tzinfo=UTC)
+
+    return sorted(items, key=_key, reverse=True)
+
+
+# ---------------------------------------------------------------------------
+# The background run
+# ---------------------------------------------------------------------------
+
+
+async def _recorded_row(
+    uow_factory: Callable[[], SqlAlchemyUnitOfWork], run: _LiveRun
+) -> dict[str, Any] | None:
+    """The row for this run key, or `None` when this candidate has none."""
+    async with uow_factory() as uow:
+        found = await _repositories(uow).search_runs.find_run(
+            candidate_id=run.candidate_id, run_key=run.run_key
+        )
+        await uow.commit()
+    return dict(found) if found is not None else None
+
+
+async def _execute_run(
+    *,
+    run: _LiveRun,
+    uow_factory: Callable[[], SqlAlchemyUnitOfWork],
+    sources: tuple[JobSource, ...],
+    fx_provider: FXRateProvider,
+    event_bus: EventBus,
+    registry: _RunRegistry,
+    scorer: JobScorer | None,
+    clock: Clock,
+    ids: IdGenerator,
+    trace_id: str | None,
+) -> DiscoverySummary | None:
+    """One discovery cycle, on its own transaction, for the duration of the run.
+
+    The pipeline never commits: its stores stage and flush, so the commit and
+    the rollback that guards it belong to whoever owns the transaction - here,
+    the task. Exiting without committing leaves no half-written run, which is
+    what makes retrying the same run key safe.
+    """
+    try:
+        async with uow_factory() as uow:
+            repositories = _repositories(uow)
+            stored = await repositories.settings.get(run.candidate_id)
+            preferences = stored[0] if stored is not None else SearchPreferences.defaults()
+            summary = await DiscoverJobsUseCase(
+                sources=sources,
+                fx_provider=fx_provider,
+                event_bus=_RunEventBus(event_bus, run, registry, clock),
+                search_run_store=repositories.search_runs,
+                search_matrix_store=repositories.search_matrix,
+                job_store=repositories.job_store,
+                clock=clock,
+                id_generator=ids,
+                scorer=scorer,
+            ).execute(
+                candidate_id=run.candidate_id,
+                preferences=preferences,
+                run_key=run.run_key,
+                trace_id=trace_id,
+            )
+            await uow.commit()
+    except PermanentError:
+        # `run_key` is unique, so a writer in another process can win the race
+        # this one started. The row decides whether the run happened; the
+        # exception is only how this process learns it lost.
+        recorded = await _recorded_row(uow_factory, run)
+        if recorded is not None:
+            run.completed(
+                DiscoverySummary.from_run_row(recorded, candidate_id=run.candidate_id),
+                now=clock.now(),
+            )
+            return None
+        _mark_failed(run, "the run could not be recorded", clock=clock)
+        return None
+    except Exception as exc:
+        _mark_failed(run, "the run failed", clock=clock, failure=type(exc).__name__)
+        return None
+    run.completed(summary, now=clock.now())
+    return summary
+
+
+def _mark_failed(run: _LiveRun, detail: str, *, clock: Clock, failure: str = "") -> None:
+    """Record the failure and report it by type only.
+
+    A run fails because a source or a store refused; an exception message can
+    carry a posting's text or a payload, and this process writes neither to a
+    response nor to a log line (spec §8). The run key and the exception's type
+    are what correlate a failure to a log line.
+    """
+    run.failed(detail, now=clock.now())
+    logger.warning(
+        "discovery run did not complete: %s",
+        failure or detail,
+        extra={"run_key": run.run_key, "candidate_id": str(run.candidate_id)},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/search",
+    response_model=SearchRunResponse,
+    status_code=202,
+    summary="Start a discovery run",
+)
+# The spec §73 path for the same act, and the one the OpenAPI contract test
+# requires. `/search` is what the frontend calls, so it is the primary
+# declaration; this is the alias, over the same handler, so the two paths can
+# never disagree about the run they name.
+@router.post(
+    "/discovery/run",
+    response_model=SearchRunResponse,
+    status_code=202,
+    summary="Start a discovery run (spec §73 path)",
+)
+async def start_search(
+    body: SearchRequest,
+    *,
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+    task_uow: Callable[[], SqlAlchemyUnitOfWork] = Depends_task_uow,
+    events: EventBus = Depends_event_bus,
+    sources: tuple[JobSource, ...] = Depends_sources,
+    fx_provider: FXRateProvider = Depends_fx_provider,
+    scorer: JobScorer | None = Depends_scorer,
+    registry: _RunRegistry = Depends_run_registry,
+    clock: Clock = Depends_clock,
+    ids: IdGenerator = Depends_ids,
+) -> SearchRunResponse:
+    """Start one discovery cycle and answer with its run id.
+
+    202 for every outcome, because every outcome is "accepted; the result
+    arrives over SSE". Three answers, one run:
+
+    * a key with no row and no run in flight starts a cycle on a background
+      task and this call returns `replayed: false`;
+    * a key with a row replays the recorded outcome, searches nothing and
+      returns `replayed: true`;
+    * a key a run in this process already holds joins that run, also
+      `replayed: true`, and never starts a second cycle.
+
+    The candidate's saved preferences are the run's configuration; a cycle is
+    never parameterised per request, so a retry cannot search for something
+    other than what the first call searched for.
+    """
+    candidate_id = _candidate(principal)
+    run_key = body.idempotency_key.strip()
+    if not run_key:
+        raise PermanentError(
+            "an idempotency_key is required",
+            details={"idempotency_key": body.idempotency_key},
+        )
+    async with uow:
+        recorded = await _repositories(uow).search_runs.find_run(
+            candidate_id=candidate_id, run_key=run_key
+        )
+        await uow.commit()
+    if recorded is not None:
+        return SearchRunResponse(
+            run_id=run_key,
+            run_key=run_key,
+            status=str(recorded["status"]),
+            replayed=True,
+        )
+    run = registry.claim(candidate_id, run_key, now=clock.now())
+    if run is None:
+        held = registry.get(candidate_id, run_key)
+        return SearchRunResponse(
+            run_id=run_key,
+            run_key=run_key,
+            status=(held.status if held is not None else STATUS_RUNNING),
+            replayed=True,
+        )
+    # No await between creating the task and holding it: the reference is what
+    # keeps the run alive, and it must be in place before the task can run.
+    run.task = asyncio.create_task(
+        _execute_run(
+            run=run,
+            uow_factory=task_uow,
+            sources=sources,
+            fx_provider=fx_provider,
+            event_bus=events,
+            registry=registry,
+            scorer=scorer,
+            clock=clock,
+            ids=ids,
+            trace_id=getattr(request.state, "trace_id", None),
+        ),
+        name=f"discovery:{run_key}",
+    )
+    return SearchRunResponse(
+        run_id=run_key,
+        run_key=run_key,
+        status=STATUS_RUNNING,
+        replayed=False,
+    )
+
+
+@router.get(
+    "/discovery/runs",
+    response_model=DiscoveryRunListResponse,
+    summary="The candidate's discovery runs",
+)
+async def list_runs(
+    *,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+    registry: _RunRegistry = Depends_run_registry,
+    limit: int = DEFAULT_PAGE_SIZE,
+) -> DiscoveryRunListResponse:
+    """Every run this candidate has started, newest first.
+
+    Recorded runs and runs this process is still executing are one list: a
+    cycle writes its row when it finishes, so without the live half a run in
+    flight would be invisible for exactly as long as it is interesting.
+    """
+    candidate_id = _candidate(principal)
+    async with uow:
+        rows = await _persisted_runs(uow, candidate_id, limit=limit)
+        await uow.commit()
+    items: list[DiscoveryRunPayload] = []
+    recorded: set[str] = set()
+    for row in rows:
+        recorded.add(row.run_key)
+        items.append(_from_row(row, registry.get(candidate_id, row.run_key)))
+    for run in registry.live(candidate_id):
+        if run.run_key not in recorded:
+            items.append(_from_live(run))
+    return DiscoveryRunListResponse(items=_newest_first(items)[:limit])
+
+
+__all__ = [
+    "Depends_clock",
+    "Depends_event_bus",
+    "Depends_fx_provider",
+    "Depends_ids",
+    "Depends_run_registry",
+    "Depends_scorer",
+    "Depends_sources",
+    "Depends_task_uow",
+    "Depends_uow",
+    "DiscoveryRunListResponse",
+    "DiscoveryRunPayload",
+    "SearchRequest",
+    "SearchRunResponse",
+    "get_clock",
+    "get_event_bus",
+    "get_fx_provider",
+    "get_ids",
+    "get_run_registry",
+    "get_scorer",
+    "get_sources",
+    "get_task_uow",
+    "get_uow",
+    "router",
+]
