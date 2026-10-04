@@ -21,7 +21,7 @@ from app.domain.ports import ApplicationField, FieldKind
 from app.infrastructure.ats.workday import WorkdayAdapter
 
 from tests.fake_ats.server import serve_fake_ats
-from tests.unit.infrastructure.ats.conftest import FakePage, free_port
+from tests.unit.infrastructure.ats.conftest import FakePage
 
 pytestmark = pytest.mark.unit
 
@@ -29,7 +29,7 @@ pytestmark = pytest.mark.unit
 @pytest.fixture
 async def fake_ats() -> AsyncIterator[str]:
     """The local fake ATS, on a port no other run can hold."""
-    with serve_fake_ats(free_port()) as base_url:
+    with serve_fake_ats() as base_url:
         yield base_url
 
 
@@ -128,7 +128,7 @@ class TestWorkdaySelectorStrategy:
         page = FakePage("<html></html>")
         page.will_find("locator", "#w0a1b2c3d4")
 
-        resolution = adapter.resolve_field(page, _field("firstName", "firstName"))
+        resolution = await adapter.resolve_field(page, _field("firstName", "firstName"))
 
         # ...but skipped, because the ids are not stable.
         assert ResolutionStrategy.ID not in resolution.attempts
@@ -138,7 +138,7 @@ class TestWorkdaySelectorStrategy:
         page.will_find("locator", "[data-automation-id='firstName']")
         adapter = WorkdayAdapter()
 
-        resolution = adapter.resolve_field(page, _field("firstName", "firstName"))
+        resolution = await adapter.resolve_field(page, _field("firstName", "firstName"))
 
         assert resolution.resolved is True
         assert resolution.strategy is ResolutionStrategy.AUTOMATION_ID

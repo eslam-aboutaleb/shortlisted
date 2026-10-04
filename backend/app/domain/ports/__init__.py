@@ -12,7 +12,7 @@ an ATS must not require editing the orchestrator.
 from __future__ import annotations
 
 import typing
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -501,6 +501,19 @@ class ATSAdapter(Protocol):
         """Advance to the next step. False when the flow has no next step."""
         ...
 
+    async def submit(self, page: Any) -> bool:
+        """Click the form's submit control. False when there is none.
+
+        The click is the vendor's own control, so the vendor layer
+        decides which one it is; submission is *detected* from the
+        confirmation page afterwards, never assumed from this click.
+        """
+        ...
+
+    async def confirmation_text(self, page: Any) -> str:
+        """The confirmation message the page shows, or ''."""
+        ...
+
     async def detect_submission(self, page: Any) -> bool:
         """True when the page confirms the application was received."""
         ...
@@ -510,8 +523,15 @@ class ATSAdapter(Protocol):
 class BrowserSession(Protocol):
     """The browser the application engine drives."""
 
-    session_id: SessionId
-    is_attached: bool
+    @property
+    def session_id(self) -> SessionId:
+        """The run this browser belongs to."""
+        ...
+
+    @property
+    def is_attached(self) -> bool:
+        """Whether a browser is open and reachable."""
+        ...
 
     async def navigate(self, url: str) -> None:
         """Navigate, subject to the egress guard."""
@@ -539,8 +559,16 @@ class BrowserSession(Protocol):
         """Surface the real window so the user can solve an interrupt."""
         ...
 
-    async def wait_for_user(self, *, prompt: str) -> None:
-        """Block until the user signals the page is ready."""
+    async def wait_for_user(self, *, reason: InterruptReason, prompt: str) -> None:
+        """Block until the user signals the page is ready.
+
+        `reason` is required rather than optional on purpose. This verb
+        is a bare human-in-the-window handoff, not a detected interrupt,
+        so it cannot infer one from the page the way the ATS adapter
+        does. A caller that omits it would have to invent one, and an
+        invented reason mislabels the `USER_INTERVENTIONS` metric and
+        shows the candidate a prompt written for the wrong problem.
+        """
         ...
 
     async def close(self) -> None: ...
@@ -900,9 +928,24 @@ class ApplicationStateMachine(Protocol):
 
 
 class OperationMode(StrEnum):
-    """How far a run may go. Autonomous submission does not exist."""
+    """How far a run may go. Autonomous submission does not exist.
 
+    The four modes of spec §43, ordered by how much they are
+    allowed to do. They are a *ladder*, not a set of independent
+    switches: each one is strictly more capable than the one
+    before it, and only the last may submit.
+
+    * ``SEARCH_ONLY`` discovers and scores postings. It opens no
+      browser and creates no application.
+    * ``PREPARE_ONLY`` builds a reviewable plan. Still no browser.
+    * ``FILL_ONLY`` drives the form to the review page and stops.
+    * ``REVIEW_AND_SUBMIT`` is the only mode that may submit, and
+      even then only after an explicit approval event.
+    """
+
+    SEARCH_ONLY = "SEARCH_ONLY"
     PREPARE_ONLY = "PREPARE_ONLY"
+    FILL_ONLY = "FILL_ONLY"
     REVIEW_AND_SUBMIT = "REVIEW_AND_SUBMIT"
 
 
@@ -946,7 +989,33 @@ class ApplicationRepository(Protocol):
         self, application_id: ApplicationId, *, candidate_id: CandidateId
     ) -> ApplicationRecord | None: ...
 
+    async def get_by_id(self, application_id: ApplicationId) -> ApplicationRecord | None:
+        """The application by id alone, with no candidate scope.
+
+        The state machine is the only caller: it is the writer of
+        `applications.status` and is handed an id, not a principal.
+        """
+        ...
+
+    async def get_by_idempotency_key(
+        self, *, candidate_id: CandidateId, idempotency_key: str
+    ) -> ApplicationRecord | None:
+        """The application a repeated request would collide with (spec §45).
+
+        `(candidate_id, idempotency_key)` is the dedup key `create`
+        rejects a duplicate on, so this is the lookup that lets a
+        replayed POST return the application the first one made
+        instead of failing. Candidate-scoped by construction: the key
+        is only unique per candidate, so an unscoped lookup would let
+        one candidate's key find another's row.
+        """
+        ...
+
     async def create(self, record: ApplicationRecord) -> ApplicationRecord: ...
+
+    async def update(self, record: ApplicationRecord) -> ApplicationRecord:
+        """Persist a record's mutable fields, status included."""
+        ...
 
     async def compare_and_set_submitted(
         self,
@@ -954,11 +1023,36 @@ class ApplicationRepository(Protocol):
         *,
         expected_status: ApplicationStatus,
         submission_token: str,
+        confirmation: Mapping[str, Any] | None = None,
     ) -> bool:
-        """The double-submit guard. False means another actor already won."""
+        """The double-submit guard. False means another actor already won.
+
+        `confirmation` is the evidence the confirmed submission is
+        remembered by: the URL, the timestamp, the screenshot and the
+        confirmation text, persisted atomically with the status change
+        so a later reader cannot see `SUBMITTED` without its proof.
+        """
         ...
 
     async def append_attempt(self, application_id: ApplicationId, *, reason: str) -> int: ...
+
+    async def record_failure_evidence(
+        self,
+        application_id: ApplicationId,
+        *,
+        evidence: Mapping[str, Any],
+        error: str,
+    ) -> None:
+        """Persist what a failed submission left behind (spec §44).
+
+        `evidence` is candidate data - a screenshot reference, a DOM
+        snapshot, the error - and belongs in storage, never in a log
+        line. `error` is the same message as plain text so an operator
+        can find the failure without reading JSON. This writes no
+        status: the state machine owns that, and the caller transitions
+        first and records second.
+        """
+        ...
 
     async def list_by_status(
         self,

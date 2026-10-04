@@ -25,7 +25,7 @@ from app.domain.ports import FieldKind
 from app.infrastructure.ats.generic import GenericATSAdapter
 
 from tests.fake_ats.server import serve_fake_ats
-from tests.unit.infrastructure.ats.conftest import FakePage, free_port
+from tests.unit.infrastructure.ats.conftest import FakePage
 
 pytestmark = pytest.mark.unit
 
@@ -33,7 +33,7 @@ pytestmark = pytest.mark.unit
 @pytest.fixture
 async def fake_ats() -> AsyncIterator[str]:
     """The local fake ATS, on a port no other run can hold."""
-    with serve_fake_ats(free_port()) as base_url:
+    with serve_fake_ats() as base_url:
         yield base_url
 
 
@@ -189,7 +189,7 @@ class TestStepTwoExtraction:
         note = form.fields[5]
 
         assert note.kind is FieldKind.TEXTAREA
-        assert note.label == "Anything else we should know?"
+        assert note.label == "Describe your Python services experience"
         assert note.required is False
 
     async def test_the_mystery_question_is_unknown_and_escalated(self, fake_ats: str) -> None:

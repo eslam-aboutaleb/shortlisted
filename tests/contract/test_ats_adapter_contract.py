@@ -81,6 +81,12 @@ class _StubAdapter:
     async def navigate_next(self, page: Any) -> bool:
         return False
 
+    async def submit(self, page: Any) -> bool:
+        return False
+
+    async def confirmation_text(self, page: Any) -> str:
+        return ""
+
     async def detect_submission(self, page: Any) -> bool:
         return False
 

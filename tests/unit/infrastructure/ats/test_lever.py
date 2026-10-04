@@ -19,7 +19,7 @@ from app.infrastructure.ats.base import guard_selector
 from app.infrastructure.ats.lever import LeverAdapter
 
 from tests.fake_ats.server import serve_fake_ats
-from tests.unit.infrastructure.ats.conftest import FakePage, free_port
+from tests.unit.infrastructure.ats.conftest import FakePage
 
 pytestmark = pytest.mark.unit
 
@@ -27,7 +27,7 @@ pytestmark = pytest.mark.unit
 @pytest.fixture
 async def fake_ats() -> AsyncIterator[str]:
     """The local fake ATS, on a port no other run can hold."""
-    with serve_fake_ats(free_port()) as base_url:
+    with serve_fake_ats() as base_url:
         yield base_url
 
 
@@ -132,7 +132,7 @@ class TestLeverSelectorStrategy:
             required=True,
         )
 
-        resolution = adapter.resolve_field(page, field)
+        resolution = await adapter.resolve_field(page, field)
 
         assert resolution.resolved is True
         assert resolution.strategy is ResolutionStrategy.PLATFORM

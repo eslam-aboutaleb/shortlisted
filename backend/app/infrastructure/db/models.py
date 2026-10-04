@@ -421,7 +421,10 @@ class Application(_Stamped):
             "status IN (" + ",".join(f"'{s}'" for s in APPLICATION_STATUSES) + ")",
             name="status",
         ),
-        CheckConstraint("mode IN ('PREPARE_ONLY','REVIEW_AND_SUBMIT')", name="status"),
+        CheckConstraint(
+            "mode IN ('SEARCH_ONLY','PREPARE_ONLY','FILL_ONLY','REVIEW_AND_SUBMIT')",
+            name="mode",
+        ),
         CheckConstraint("attempt >= 1", name="attempt_positive"),
         UniqueConstraint(
             "candidate_id", "idempotency_key", name="uq_applications_candidate_id_idempotency_key"
@@ -447,6 +450,7 @@ class Application(_Stamped):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     confirmation_reference: Mapped[str | None] = mapped_column(Text)
     confirmation_evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    failure_evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     blocked_reason: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
     langgraph_thread_id: Mapped[str | None] = mapped_column(Text)
