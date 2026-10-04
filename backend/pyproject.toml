@@ -60,6 +60,7 @@ dev = [
     "testcontainers[postgres,redis]",
     "respx",
     "import-linter",
+    "pre-commit",
     "types-orjson",
     "reportlab>=5.0.1",
 ]
@@ -106,13 +107,23 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 # Long SQL/robots-pattern literals and test data are not worth wrapping.
-"tests/**" = ["S", "PLR", "ARG", "ANN", "N802", "N803", "T20"]
+# The `**/tests/**` form is deliberate: ruff matches these patterns against the
+# path it reports, and CI lints the sibling package as `../tests`, so a plain
+# `tests/**` would silently not apply and every fixture argument would be
+# flagged.
+"**/tests/**" = ["S", "PLR", "ARG", "ANN", "N802", "N803", "T20"]
 "app/domain/common/text_norm.py" = ["E501"]
 "app/infrastructure/observability/logging_setup.py" = ["E501"]
 "app/infrastructure/db/migrations/**" = ["E501"]
 "app/interfaces/api/app.py" = ["E501"]
 "**/migrations/**" = ["E501"]
 "scripts/**" = ["T20"]
+# Confusable characters are the *subject* of these two suites, not an accident:
+# the normalizer exists to fold fullwidth Latin, and the salary parser has to
+# survive an en dash between digits. RUF001 would flag the fixture that proves
+# the feature works.
+"**/tests/unit/domain/test_text_normalizer.py" = ["RUF001"]
+"**/tests/unit/domain/job/test_salary_parser.py" = ["RUF001"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["app"]
@@ -177,8 +188,29 @@ filterwarnings = [
 [tool.coverage.run]
 source = ["app"]
 branch = true
+# Two bodies of code cannot be measured by a coverage run started inside pytest,
+# and are left out rather than counted as uncovered forever:
+#
+# * `migrations/` runs inside the Alembic CLI's own process. `env.py` calls
+#   `asyncio.run()`, which cannot nest inside pytest-asyncio's loop, so the
+#   integration suite applies migrations through a subprocess and this process
+#   never executes a line of them. mypy excludes the same directory.
+# * `llm/gateway.py` is the single door to a real provider. It needs real
+#   credentials, so it is covered by the `llm`-marked suite that runs nightly
+#   with them, not by the default gate. `FakeLLMProvider` is what everything
+#   else uses, and it is measured.
+omit = [
+    "app/infrastructure/db/migrations/*",
+    "app/infrastructure/llm/gateway.py",
+]
 
 [tool.coverage.report]
+# The floor the project holds itself to, measured on application code with
+# branch coverage. It is a gate, not a report: `make coverage` and CI both fail
+# below it, so coverage cannot quietly erode one percentage point per plan.
+# The denominator is deliberately not trimmed — no extra `exclude_also`
+# patterns — so the number is the real one.
+fail_under = 90
 exclude_lines = [
     "pragma: no cover",
     "if TYPE_CHECKING:",
