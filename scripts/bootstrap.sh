@@ -171,6 +171,9 @@ run_checks() {
 
   if [[ -d "$FRONTEND/node_modules" ]]; then ok "frontend/node_modules"
   else fail "frontend/node_modules"; MISSING+=("frontend/node_modules - run: bash scripts/bootstrap.sh"); fi
+
+  if [[ -x "$VENV/bin/pre-commit" ]]; then ok "pre-commit ($("$VENV/bin/pre-commit" --version 2>/dev/null))"
+  else fail "pre-commit"; MISSING+=("pre-commit - run: bash scripts/bootstrap.sh"); fi
 }
 
 report() {
@@ -275,7 +278,17 @@ else
   warn "frontend/package.json not present yet; skipping"
 fi
 
-# 7. Local env file
+# 7. Pre-commit: install the git hook and build its hook environments once, so
+#    the first commit does not pay for it.
+if [[ -x "$VENV/bin/pre-commit" ]]; then
+  info "installing the pre-commit hook"
+  (cd "$REPO_ROOT" && "$VENV/bin/pre-commit" install --install-hooks) || \
+    warn "pre-commit hook install failed - run: backend/.venv/bin/pre-commit install"
+else
+  warn "pre-commit not installed; skipping hook install"
+fi
+
+# 8. Local env file
 if [[ ! -f "$REPO_ROOT/.env" ]]; then
   cp "$REPO_ROOT/.env.example" "$REPO_ROOT/.env"
   info "created .env from .env.example - review it and fill in your keys"

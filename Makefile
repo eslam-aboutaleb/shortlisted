@@ -70,14 +70,31 @@ seed: ## Load development seed data
 
 .PHONY: lint
 lint: ## ruff check + format check, frontend eslint/prettier
-	@cd $(BACKEND) && $(RUFF) check .
-	@cd $(BACKEND) && $(RUFF) format --check .
+	@cd $(BACKEND) && $(RUFF) check --config pyproject.toml ../backend ../tests
+	@cd $(BACKEND) && $(RUFF) format --check --config pyproject.toml ../backend ../tests
 	@cd $(FRONTEND) && pnpm lint
 
 .PHONY: format
 format: ## Apply formatters
-	@cd $(BACKEND) && $(RUFF) check --fix . && $(RUFF) format .
+	@cd $(BACKEND) && $(RUFF) check --fix --config pyproject.toml ../backend ../tests
+	@cd $(BACKEND) && $(RUFF) format --config pyproject.toml ../backend ../tests
 	@cd $(FRONTEND) && pnpm format
+
+.PHONY: precommit
+precommit: ## Run the pre-commit gate over every file
+	@$(BIN)/pre-commit run --all-files
+
+.PHONY: precommit-install
+precommit-install: ## Install the git hook (run once after cloning)
+	@$(BIN)/pre-commit install --install-hooks
+
+.PHONY: secrets
+secrets: ## Fail if anything secret-looking is tracked
+	@! git ls-files -z | xargs -0 grep -lEI \
+	  '(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[baprs]-[A-Za-z0-9-]{10,})' \
+	  --exclude-dir=node_modules --exclude-dir=.venv || \
+	  (echo "possible secret in a tracked file (see above); rotate it and gitignore the source" && false)
+	@echo "no secrets in tracked files"
 
 .PHONY: typecheck
 typecheck: ## mypy --strict, tsc --noEmit
