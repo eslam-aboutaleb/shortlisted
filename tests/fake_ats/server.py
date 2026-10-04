@@ -5,6 +5,11 @@ multi-step, a required file input, an accessible label per control, a select, a
 checkbox group, and one question the system must *not* guess - because a fake
 that is easier than reality proves nothing.
 
+Platform-like pages (spec §62) live in the `greenhouse/`, `lever/`,
+`workday/` and `ashby/` packages next to this module and are served
+under `/<platform>/apply` and `/<platform>/submitted`, so the adapter
+tests and the browser suite drive the same markup the unit tests parse.
+
 Run standalone with `make fake-ats`; Playwright starts it via the `webServer`
 block in `playwright.config.ts`.
 """
@@ -15,11 +20,15 @@ import argparse
 import contextlib
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 #: Field ids the browser suite and the field mapper agree on.
 STEP_ONE_FIELDS = ("first_name", "last_name", "email", "phone")
 STEP_TWO_FIELDS = ("resume", "years_python", "employment_type", "sponsorship")
+
+#: The platform fixtures served alongside the two-step form (spec §62).
+PLATFORMS = ("greenhouse", "lever", "workday", "ashby")
 
 _PAGE_ONE = """<!doctype html>
 <html lang="en">
@@ -122,6 +131,26 @@ _PAGES: dict[str, tuple[str, str]] = {
     "/otp": ("text/html; charset=utf-8", _PAGE_OTP),
     "/done": ("text/html; charset=utf-8", _PAGE_DONE),
 }
+
+
+def _fixture(platform: str, name: str) -> str:
+    """Load one platform fixture page (spec §62)."""
+    path = Path(__file__).parent / platform / f"{name}.html"
+    return path.read_text(encoding="utf-8")
+
+
+# The platform-like pages, served under `/<platform>/apply` and
+# `/<platform>/submitted`.
+for _platform in PLATFORMS:
+    _PAGES[f"/{_platform}/apply"] = (
+        "text/html; charset=utf-8",
+        _fixture(_platform, "apply"),
+    )
+    _PAGES[f"/{_platform}/submitted"] = (
+        "text/html; charset=utf-8",
+        _fixture(_platform, "submitted"),
+    )
+del _platform
 
 
 class _Handler(BaseHTTPRequestHandler):

@@ -81,7 +81,7 @@ class SourceRegistry:
 
     def ats_for(self, url: str) -> ATSAdapter | None:
         for adapter in self._ats_adapters.values():
-            if adapter.matches(url):
+            if adapter.can_handle(url):
                 return adapter
         return None
 
