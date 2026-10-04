@@ -122,11 +122,154 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+export interface JobSalary {
+  original: number;
+  min: number;
+  max: number;
+  currency: string;
+  period: string;
+  /** A salary the posting never stated stays null rather than becoming 0. */
+  raw: string | null;
+}
+
+export interface JobSummary {
+  id: string;
+  title: string;
+  company: string;
+  source: string;
+  url: string;
+  status: string;
+  remote_type: string | null;
+  employment_type: string | null;
+  seniority: string | null;
+  location: string[];
+  tags: string[];
+  posted_at: string | null;
+  discovered_at: string;
+  deadline: string | null;
+  apply_url: string | null;
+  easy_apply: boolean;
+  salary: JobSalary | null;
+  /** Null when nothing has scored this posting yet, not zero. */
+  fit_score: number | null;
+  fit_weighted_score: number | null;
+  strengths: string[];
+  gaps: string[];
+}
+
+export interface JobDetail extends JobSummary {
+  description_text?: string;
+  requirements: string[];
+  preferred_requirements: string[];
+  skills: string[];
+  fit_model_version: string | null;
+  fit_prompt_version: string | null;
+  explanations: string[];
+}
+
+export interface JobListResponse {
+  items: JobSummary[];
+  next_cursor: string | null;
+  has_more: boolean;
+}
+
+export interface ShortlistResponse {
+  job_id: string;
+  status: string;
+  shortlisted: boolean;
+}
+
+export interface RecommendedJob {
+  job_id: string;
+  title: string;
+  company: string;
+  company_normalized: string;
+  location: string;
+  remote_type: string | null;
+  source: string;
+  url: string;
+  score: number;
+  weighted_score: number;
+  strengths: string[];
+  gaps: string[];
+}
+
+export interface DashboardSummary {
+  new_matches: number;
+  shortlisted: number;
+  ready_to_apply: number;
+  applied: number;
+  needs_your_input: number;
+  /** The statuses behind each card, so a number can be read without the code. */
+  card_statuses: Record<string, string[]>;
+  recommendations: RecommendedJob[];
+}
+
+export interface FunnelStage {
+  stage: string;
+  entity: string;
+  statuses: string[];
+  /** Null when the stage is not measurable in this schema, not zero. */
+  count: number | null;
+  supported: boolean;
+  note?: string;
+}
+
+export interface FunnelGroup {
+  dimension: string;
+  value: string;
+  count: number;
+}
+
+export interface FunnelAnalytics {
+  stages: FunnelStage[];
+  applications_by: FunnelGroup[];
+  top: number;
+}
+
+export interface SearchRunResponse {
+  run_id: string;
+  run_key: string;
+  status: string;
+  /** True when this call joined or replayed an existing run. */
+  replayed: boolean;
+}
+
+export interface DiscoveryRunSummary {
+  run_id: string;
+  run_key: string;
+  status: string;
+  in_progress: boolean;
+  jobs_discovered: number | null;
+  jobs_deduplicated: number | null;
+  jobs_filtered_out: number | null;
+  jobs_scored: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+  error: string | null;
+}
+
+export interface DiscoveryRunListResponse {
+  items: DiscoveryRunSummary[];
+}
+
 export const api = {
   health: () => request<HealthResponse>("/health"),
   readiness: () => request<ReadinessResponse>("/health/ready"),
   listJobs: (params?: Record<string, string>) =>
-    request<unknown>(`/jobs${query(params)}`),
+    request<JobListResponse>(`/jobs${query(params)}`),
+  getJob: (jobId: string) => request<JobDetail>(`/jobs/${jobId}`),
+  shortlistJob: (jobId: string) =>
+    request<ShortlistResponse>(`/jobs/${jobId}/shortlist`, { method: "POST" }),
+  unshortlistJob: (jobId: string) =>
+    request<ShortlistResponse>(`/jobs/${jobId}/shortlist`, { method: "DELETE" }),
+  startSearch: (body: { idempotency_key: string }) =>
+    request<SearchRunResponse>("/search", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listDiscoveryRuns: () => request<DiscoveryRunListResponse>("/discovery/runs"),
+  analyticsFunnel: () => request<FunnelAnalytics>("/analytics/funnel"),
   listApplications: (params?: Record<string, string>) =>
     request<ApplicationListResponse>(`/applications${query(params)}`),
   getApplication: (applicationId: string) =>
@@ -168,7 +311,7 @@ export const api = {
     }),
   getScreenshot: (applicationId: string) =>
     request<ScreenshotResponse>(`/applications/${applicationId}/screenshot`),
-  dashboardSummary: () => request<unknown>("/dashboard/summary"),
+  dashboardSummary: () => request<DashboardSummary>("/dashboard/summary"),
   updateSettings: (body: unknown) =>
     request<unknown>("/settings", { method: "PUT", body: JSON.stringify(body) }),
   getProfile: () => request<CandidateProfile>("/profile"),
