@@ -27,8 +27,12 @@ from app.infrastructure.observability.logging_setup import Redactor, configure_l
 from app.interfaces.api.middleware.errors import register_exception_handlers
 from app.interfaces.api.middleware.trace import TraceIdMiddleware
 from app.interfaces.api.routers import (
+    analytics,
     applications,
+    dashboard,
+    discovery,
     health,
+    jobs,
     profile,
     resumes,
 )
@@ -135,6 +139,10 @@ def create_app(
     app.include_router(resumes.router, prefix=API_PREFIX)
     app.include_router(settings_router.router, prefix=API_PREFIX)
     app.include_router(applications.router, prefix=API_PREFIX)
+    app.include_router(jobs.router, prefix=API_PREFIX)
+    app.include_router(discovery.router, prefix=API_PREFIX)
+    app.include_router(dashboard.router, prefix=API_PREFIX)
+    app.include_router(analytics.router, prefix=API_PREFIX)
     app.include_router(sse.router, prefix=API_PREFIX)
     app.include_router(_build_scaffold_router(), prefix=API_PREFIX)
 
@@ -162,6 +170,12 @@ def _build_scaffold_router() -> APIRouter:
 
     Declared up front so the OpenAPI document is the real contract from day one
     and the frontend's generated client compiles against a stable surface.
+
+    A path leaves this tuple when its phase replaces it with a real router.
+    `/api/jobs`, `/api/discovery/*`, `/api/dashboard/summary` and
+    `/api/analytics/funnel` left it in Plan 06, and `/api/applications` in
+    Plan 09; each is served by the router its plan added, which is included
+    above and therefore matched first.
     """
     router = APIRouter(tags=["scaffold"])
     specs: tuple[tuple[str, tuple[str, ...], str], ...] = (
@@ -171,17 +185,10 @@ def _build_scaffold_router() -> APIRouter:
         ("/resumes", ("GET",), "Uploaded resumes"),
         ("/resumes/{resume_id}/versions", ("GET", "POST"), "Tailored resume versions"),
         ("/resumes/{resume_id}/pdf", ("POST",), "Render a tailored resume to PDF"),
-        ("/jobs", ("GET",), "Discovered and scored jobs"),
-        ("/jobs/{job_id}", ("GET",), "One job with its match analysis"),
-        ("/jobs/{job_id}/shortlist", ("POST", "DELETE"), "Shortlist a job"),
-        ("/discovery/run", ("POST",), "Start a discovery run"),
-        ("/discovery/runs", ("GET",), "Discovery run history"),
         ("/answer-bank", ("GET", "POST"), "Reusable answers"),
         ("/answer-bank/{answer_id}", ("PATCH", "DELETE"), "One reusable answer"),
-        ("/dashboard/summary", ("GET",), "Funnel summary"),
         ("/sources", ("GET", "POST"), "Job sources"),
         ("/sources/{source_name}/compliance", ("GET", "POST"), "Compliance decision and override"),
-        ("/analytics/funnel", ("GET",), "Funnel analytics"),
         ("/analytics/responses", ("GET",), "Response and interview rates"),
     )
 
