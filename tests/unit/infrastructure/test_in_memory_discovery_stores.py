@@ -34,9 +34,7 @@ OTHER = CandidateId("unit-other")
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
 
-def _run(
-    run_key: str = "run-1", candidate: CandidateId = CANDIDATE
-) -> dict[str, Any]:
+def _run(run_key: str = "run-1", candidate: CandidateId = CANDIDATE) -> dict[str, Any]:
     return {
         "candidate_id": str(candidate),
         "run_key": run_key,
@@ -179,9 +177,7 @@ async def test_a_duplicate_run_key_is_rejected_for_any_candidate() -> None:
 async def test_replace_matrix_stages_the_entries() -> None:
     session = MemorySession()
     store = InMemorySearchMatrixStore(session)
-    await store.replace_matrix(
-        candidate_id=CANDIDATE, run_key="run-1", entries=[_entry()]
-    )
+    await store.replace_matrix(candidate_id=CANDIDATE, run_key="run-1", entries=[_entry()])
     await session.commit()
     rows = session.committed_rows("search_matrix_entries")
     assert len(rows) == 1
@@ -198,9 +194,7 @@ async def test_replace_matrix_stages_the_entries() -> None:
 async def test_replace_matrix_swaps_the_active_entries() -> None:
     session = MemorySession()
     store = InMemorySearchMatrixStore(session)
-    await store.replace_matrix(
-        candidate_id=CANDIDATE, run_key="run-1", entries=[_entry("backend")]
-    )
+    await store.replace_matrix(candidate_id=CANDIDATE, run_key="run-1", entries=[_entry("backend")])
     await session.commit()
     await store.replace_matrix(
         candidate_id=CANDIDATE, run_key="run-2", entries=[_entry("frontend")]
@@ -216,9 +210,7 @@ async def test_replace_matrix_swaps_the_active_entries() -> None:
 async def test_replace_matrix_deactivates_staged_rows_too() -> None:
     session = MemorySession()
     store = InMemorySearchMatrixStore(session)
-    await store.replace_matrix(
-        candidate_id=CANDIDATE, run_key="run-1", entries=[_entry("backend")]
-    )
+    await store.replace_matrix(candidate_id=CANDIDATE, run_key="run-1", entries=[_entry("backend")])
     await store.replace_matrix(
         candidate_id=CANDIDATE, run_key="run-2", entries=[_entry("frontend")]
     )
@@ -232,13 +224,9 @@ async def test_replace_matrix_deactivates_staged_rows_too() -> None:
 async def test_replace_matrix_is_scoped_to_the_candidate() -> None:
     session = MemorySession()
     store = InMemorySearchMatrixStore(session)
-    await store.replace_matrix(
-        candidate_id=CANDIDATE, run_key="run-1", entries=[_entry("backend")]
-    )
+    await store.replace_matrix(candidate_id=CANDIDATE, run_key="run-1", entries=[_entry("backend")])
     await session.commit()
-    await store.replace_matrix(
-        candidate_id=OTHER, run_key="run-1", entries=[_entry("data")]
-    )
+    await store.replace_matrix(candidate_id=OTHER, run_key="run-1", entries=[_entry("data")])
     await session.commit()
     mine = [
         row
@@ -271,9 +259,7 @@ async def test_save_discovered_stages_every_job() -> None:
 async def test_save_discovered_upserts_by_fingerprint() -> None:
     session = MemorySession()
     store = InMemoryJobStore(session)
-    await store.save_discovered(
-        candidate_id=CANDIDATE, jobs=[_job("fp-1")], discovered_at=NOW
-    )
+    await store.save_discovered(candidate_id=CANDIDATE, jobs=[_job("fp-1")], discovered_at=NOW)
     await session.commit()
     await store.save_discovered(
         candidate_id=CANDIDATE,
@@ -289,13 +275,9 @@ async def test_save_discovered_upserts_by_fingerprint() -> None:
 async def test_save_discovered_allows_the_same_fingerprint_for_another_candidate() -> None:
     session = MemorySession()
     store = InMemoryJobStore(session)
-    await store.save_discovered(
-        candidate_id=CANDIDATE, jobs=[_job("fp-1")], discovered_at=NOW
-    )
+    await store.save_discovered(candidate_id=CANDIDATE, jobs=[_job("fp-1")], discovered_at=NOW)
     await session.commit()
-    await store.save_discovered(
-        candidate_id=OTHER, jobs=[_job("fp-1")], discovered_at=NOW
-    )
+    await store.save_discovered(candidate_id=OTHER, jobs=[_job("fp-1")], discovered_at=NOW)
     await session.commit()
     rows = session.committed_rows("jobs")
     assert len(rows) == 2

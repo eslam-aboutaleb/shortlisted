@@ -655,9 +655,7 @@ async def test_without_an_approval_the_vendor_is_never_clicked(
     bus = RecordingEventBus()
 
     with pytest.raises(NeedsUserActionError):
-        await _use_case(repository, bus).execute(
-            _request(run, job=_job(review_url), approval=None)
-        )
+        await _use_case(repository, bus).execute(_request(run, job=_job(review_url), approval=None))
 
     row = _row(store)
     assert row["status"] == "READY_FOR_REVIEW"
@@ -748,9 +746,7 @@ async def test_an_unresolved_plan_warning_refuses_before_the_vendor(
             _request(run, job=_job(review_url), approval=APPROVE)
         )
 
-    assert [failure["code"] for failure in exc.value.details["failures"]] == [
-        "unresolved_warning"
-    ]
+    assert [failure["code"] for failure in exc.value.details["failures"]] == ["unresolved_warning"]
     assert "needs the candidate" in _row(store)["error"]
     assert session.adapter.submit_calls == 0
     assert session.page.url == review_url
@@ -855,9 +851,7 @@ async def test_a_salary_or_demographic_answer_the_system_owns_is_refused(
         )
 
     failures = exc.value.details["failures"]
-    assert [failure["code"] for failure in failures] == [
-        "answer_not_user_provided"
-    ] * 3
+    assert [failure["code"] for failure in failures] == ["answer_not_user_provided"] * 3
     assert [failure["field_id"] for failure in failures] == [
         "expected_salary",
         "ethnicity",
@@ -885,9 +879,7 @@ async def test_a_form_on_another_domain_is_refused(
             _request(run, job=elsewhere, approval=APPROVE)
         )
 
-    assert [failure["code"] for failure in exc.value.details["failures"]] == [
-        "wrong_destination"
-    ]
+    assert [failure["code"] for failure in exc.value.details["failures"]] == ["wrong_destination"]
     assert session.adapter.submit_calls == 0
     assert session.page.url == review_url
 

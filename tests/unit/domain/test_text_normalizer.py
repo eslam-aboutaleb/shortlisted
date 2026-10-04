@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import pytest
-from hypothesis import given, settings as hyp_settings, strategies as st
+from hypothesis import given
+from hypothesis import settings as hyp_settings
+from hypothesis import strategies as st
 
 from app.domain.common.text_norm import (
     JobStatus,
@@ -36,11 +38,7 @@ def test_normalize_is_idempotent_on_repeats(text: str) -> None:
 
 
 @hyp_settings(max_examples=200, deadline=None)
-@given(
-    text=st.text(
-        alphabet=st.characters(blacklist_categories=("Cs",)), min_size=0, max_size=120
-    )
-)
+@given(text=st.text(alphabet=st.characters(blacklist_categories=("Cs",)), min_size=0, max_size=120))
 def test_normalize_is_idempotent_property(text: str) -> None:
     """normalize(normalize(x)) == normalize(x) for arbitrary unicode.
 

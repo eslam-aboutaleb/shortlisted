@@ -37,21 +37,11 @@ describe("Table", () => {
       </Table>,
     );
     expect(screen.getByRole("table")).toBeInTheDocument();
-    expect(
-      screen.getByRole("columnheader", { name: "Title" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("columnheader", { name: "Company" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("cell", { name: "Engineer" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("cell", { name: "Acme" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Recent jobs"),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Title" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Company" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Engineer" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Acme" })).toBeInTheDocument();
+    expect(screen.getByText("Recent jobs")).toBeInTheDocument();
   });
 
   it("renders every part as token classes", () => {
@@ -78,9 +68,7 @@ describe("Table", () => {
       screen.getByRole("cell", { name: "Engineer" }),
     ];
     for (const part of parts) {
-      expect(
-        renderedClassViolations(part.className),
-      ).toEqual([]);
+      expect(renderedClassViolations(part.className)).toEqual([]);
     }
   });
 });

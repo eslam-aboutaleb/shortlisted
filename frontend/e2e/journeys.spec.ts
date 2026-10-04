@@ -70,9 +70,7 @@ test.describe("critical journeys", () => {
 
     // 5. Salary expectations.
     await page.getByRole("button", { name: "Continue" }).click();
-    await expect(
-      page.getByRole("heading", { level: 2, name: /salary/i }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: /salary/i })).toBeVisible();
     await page.getByLabel("Minimum salary in EGP").fill("40000");
     await page.getByLabel("Minimum salary in USD").fill("20000");
 
@@ -90,9 +88,7 @@ test.describe("critical journeys", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: "Onboarding complete" }),
     ).toBeVisible();
-    await expect(
-      page.getByText(/your search preferences are saved/i),
-    ).toBeVisible();
+    await expect(page.getByText(/your search preferences are saved/i)).toBeVisible();
 
     // 8. The dashboard is the landing point. (Discovery
     //    itself - "start discovery, see jobs" - is the
@@ -120,9 +116,7 @@ test.describe("critical journeys", () => {
     // The restore notice is announced on the first
     // step, with a way to start over.
     await page.getByRole("link", { name: "CV upload" }).click();
-    await expect(
-      page.getByText(/resumed from where you left off/i),
-    ).toBeVisible();
+    await expect(page.getByText(/resumed from where you left off/i)).toBeVisible();
     await expect(page.getByRole("button", { name: "Start over" })).toBeVisible();
   });
 });

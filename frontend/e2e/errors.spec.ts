@@ -36,9 +36,7 @@ async function withScenario(page: Page, scenario: string) {
 }
 
 test.describe("error paths", () => {
-  test("an API 500 renders the error state with its trace id", async ({
-    page,
-  }) => {
+  test("an API 500 renders the error state with its trace id", async ({ page }) => {
     await enableMocking(page);
     await withScenario(page, "readiness-500");
     await page.goto("/");
@@ -53,9 +51,7 @@ test.describe("error paths", () => {
     await expect(alert).toContainText("e2e-trace-readiness-500");
   });
 
-  test("an unreachable API names the network problem", async ({
-    page,
-  }) => {
+  test("an unreachable API names the network problem", async ({ page }) => {
     await enableMocking(page);
     await withScenario(page, "readiness-network");
     await page.goto("/jobs");
@@ -65,9 +61,7 @@ test.describe("error paths", () => {
     await expect(alert).toContainText("The API is unreachable.");
   });
 
-  test("a malformed (non-JSON) error body is reported specifically", async ({
-    page,
-  }) => {
+  test("a malformed (non-JSON) error body is reported specifically", async ({ page }) => {
     await enableMocking(page);
     await withScenario(page, "readiness-malformed");
     await page.goto("/profile");
@@ -76,9 +70,7 @@ test.describe("error paths", () => {
     await expect(alert).toBeVisible();
     // A proxy answered with HTML: the client says
     // exactly that, rather than failing to parse.
-    await expect(alert).toContainText(
-      "The server returned 502 with a non-JSON body.",
-    );
+    await expect(alert).toContainText("The server returned 502 with a non-JSON body.");
   });
 
   test("a failed settings save surfaces the specific error in the wizard", async ({
@@ -108,14 +100,10 @@ test.describe("error paths", () => {
     await page.getByRole("button", { name: "Finish" }).click();
     const alert = page.getByRole("alert");
     await expect(alert).toBeVisible();
-    await expect(alert).toContainText(
-      "Your preferences could not be saved.",
-    );
+    await expect(alert).toContainText("Your preferences could not be saved.");
     // The candidate is still on the wizard: nothing
     // was lost, and they can retry.
-    await expect(
-      page.getByRole("button", { name: "Finish" }),
-    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Finish" })).toBeVisible();
   });
 
   test("a policy-refused CV upload names the rule", async ({ page }) => {

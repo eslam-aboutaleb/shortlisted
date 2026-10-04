@@ -14,14 +14,13 @@ from collections.abc import AsyncIterator
 
 import httpx
 import pytest
+from tests.fake_ats.server import serve_fake_ats
+from tests.unit.infrastructure.ats.conftest import FakePage
 
 from app.domain.ats.form import ResolutionStrategy
 from app.domain.ports import ApplicationField, FieldKind
 from app.infrastructure.ats.base import guard_selector
 from app.infrastructure.ats.greenhouse import GreenhouseAdapter
-
-from tests.fake_ats.server import serve_fake_ats
-from tests.unit.infrastructure.ats.conftest import FakePage
 
 pytestmark = pytest.mark.unit
 
@@ -67,9 +66,7 @@ class TestGreenhouseCanHandle:
 
 
 class TestGreenhouseExtraction:
-    async def test_extraction_produces_the_application_form_contract(
-        self, fake_ats: str
-    ) -> None:
+    async def test_extraction_produces_the_application_form_contract(self, fake_ats: str) -> None:
         form = await GreenhouseAdapter().extract_form(
             await _page(fake_ats, "/greenhouse/apply"), step_index=0
         )

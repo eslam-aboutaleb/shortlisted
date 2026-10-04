@@ -26,7 +26,9 @@ test.describe("shell", () => {
     await page.goto("/");
     await expect(page.getByRole("banner")).toBeVisible();
     await expect(page.getByRole("main")).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Primary", exact: true })).toBeAttached();
+    await expect(
+      page.getByRole("navigation", { name: "Primary", exact: true }),
+    ).toBeAttached();
 
     const skip = page.getByRole("link", { name: /skip to main content/i });
     await expect(skip).toHaveCount(1);
@@ -119,11 +121,20 @@ test.describe("api surface", () => {
   });
 
   test("a scaffold route returns 501 with a stable problem body", async ({ request }) => {
-    const response = await request.get(`${API_BASE}/api/jobs`);
+    // `/api/jobs` is deliberately not here: Plan 06 replaced that scaffold
+    // with a real router, and the test below asserts it is gone.
+    const response = await request.get(`${API_BASE}/api/answer-bank`);
     expect(response.status()).toBe(501);
     const body = (await response.json()) as { code: string; type: string };
     expect(body.code).toBe("not_implemented");
     expect(body.type).toContain("not_implemented");
+  });
+
+  test("a replaced scaffold is served, not shadowed by a 501", async ({ request }) => {
+    for (const path of ["/api/jobs", "/api/dashboard/summary"]) {
+      const response = await request.get(`${API_BASE}${path}`);
+      expect(response.status(), path).toBe(200);
+    }
   });
 
   test("responses carry a trace id", async ({ request }) => {

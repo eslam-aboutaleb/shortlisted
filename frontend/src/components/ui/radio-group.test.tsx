@@ -9,22 +9,14 @@
  * expects.
  */
 
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { renderedClassViolations } from "./token-classes";
 
 import { Label } from "./label";
-import {
-  RadioGroup,
-  RadioGroupItem,
-} from "./radio-group";
+import { RadioGroup, RadioGroupItem } from "./radio-group";
 
 /** The roving-focus group moves focus in a
  *  `setTimeout`, and `userEvent` with the
@@ -43,10 +35,7 @@ import {
  *  `userEvent.keyboard` dispatches both
  *  at once, which would clear the flag
  *  before the focus move runs. */
-async function pressArrowKey(
-  element: Element,
-  key: string,
-) {
+async function pressArrowKey(element: Element, key: string) {
   fireEvent.keyDown(element, { key });
   await flushFocusMove();
 }
@@ -77,11 +66,7 @@ function RadioGroupFixture({
         <Label htmlFor="hybrid">Hybrid</Label>
       </div>
       <div className="flex items-center space-x-2">
-        <RadioGroupItem
-          value="onsite"
-          id="onsite"
-          disabled
-        />
+        <RadioGroupItem value="onsite" id="onsite" disabled />
         <Label htmlFor="onsite">On-site</Label>
       </div>
     </RadioGroup>
@@ -91,39 +76,23 @@ function RadioGroupFixture({
 describe("RadioGroup", () => {
   it("renders as a radio group with options", () => {
     render(<RadioGroupFixture />);
-    expect(
-      screen.getByRole("radiogroup"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("radio", { name: "Remote" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("radio", { name: "Hybrid" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("radio", { name: "On-site" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Remote" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Hybrid" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "On-site" })).toBeInTheDocument();
   });
 
   it("selects an item when clicked", async () => {
     const onValueChange = vi.fn();
-    render(
-      <RadioGroupFixture onValueChange={onValueChange} />,
-    );
-    await userEvent.click(
-      screen.getByRole("radio", { name: "Hybrid" }),
-    );
+    render(<RadioGroupFixture onValueChange={onValueChange} />);
+    await userEvent.click(screen.getByRole("radio", { name: "Hybrid" }));
     expect(onValueChange).toHaveBeenCalledWith("hybrid");
-    expect(
-      screen.getByRole("radio", { name: "Hybrid" }),
-    ).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Hybrid" })).toBeChecked();
   });
 
   it("moves the selection with the arrow keys", async () => {
     const onValueChange = vi.fn();
-    render(
-      <RadioGroupFixture onValueChange={onValueChange} />,
-    );
+    render(<RadioGroupFixture onValueChange={onValueChange} />);
     const remote = screen.getByRole("radio", {
       name: "Remote",
     });
@@ -131,9 +100,7 @@ describe("RadioGroup", () => {
     // The down arrow selects the next item.
     await pressArrowKey(remote, "ArrowDown");
     expect(onValueChange).toHaveBeenCalledWith("hybrid");
-    expect(
-      screen.getByRole("radio", { name: "Hybrid" }),
-    ).toHaveFocus();
+    expect(screen.getByRole("radio", { name: "Hybrid" })).toHaveFocus();
     // The up arrow wraps back to the first.
     const hybrid = screen.getByRole("radio", {
       name: "Hybrid",
@@ -144,9 +111,7 @@ describe("RadioGroup", () => {
 
   it("skips a disabled item", async () => {
     const onValueChange = vi.fn();
-    render(
-      <RadioGroupFixture onValueChange={onValueChange} />,
-    );
+    render(<RadioGroupFixture onValueChange={onValueChange} />);
     const hybrid = screen.getByRole("radio", {
       name: "Hybrid",
     });
@@ -159,20 +124,14 @@ describe("RadioGroup", () => {
 
   it("renders a controlled value", () => {
     render(<RadioGroupFixture value="hybrid" />);
-    expect(
-      screen.getByRole("radio", { name: "Hybrid" }),
-    ).toBeChecked();
-    expect(
-      screen.getByRole("radio", { name: "Remote" }),
-    ).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: "Hybrid" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Remote" })).not.toBeChecked();
   });
 
   it("renders only token classes", () => {
     render(<RadioGroupFixture />);
     for (const radio of screen.getAllByRole("radio")) {
-      expect(
-        renderedClassViolations(radio.className),
-      ).toEqual([]);
+      expect(renderedClassViolations(radio.className)).toEqual([]);
     }
   });
 });

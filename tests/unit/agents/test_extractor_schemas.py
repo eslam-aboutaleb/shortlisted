@@ -41,9 +41,17 @@ class TestPersonalInfo:
 
     def test_rejects_demographic_fields(self) -> None:
         for field in (
-            "race", "ethnicity", "gender", "age", "date_of_birth",
-            "religion", "disability", "veteran_status",
-            "marital_status", "sexual_orientation", "nationality",
+            "race",
+            "ethnicity",
+            "gender",
+            "age",
+            "date_of_birth",
+            "religion",
+            "disability",
+            "veteran_status",
+            "marital_status",
+            "sexual_orientation",
+            "nationality",
         ):
             with pytest.raises(ValidationError) as exc:
                 PersonalInfo(
@@ -122,9 +130,7 @@ class TestOtherSchemas:
 class TestExtractionPayload:
     def test_minimal_payload(self) -> None:
         payload = ExtractionPayload(
-            candidate=PersonalInfo(
-                full_name="A. Candidate", email="a@example.com"
-            ),
+            candidate=PersonalInfo(full_name="A. Candidate", email="a@example.com"),
             facts=[],
         )
         assert payload.candidate.full_name == "A. Candidate"
@@ -164,23 +170,15 @@ class TestExtractionPayload:
 
     def test_round_trips_through_json(self) -> None:
         payload = ExtractionPayload(
-            candidate=PersonalInfo(
-                full_name="A. Candidate", email="a@example.com"
-            ),
+            candidate=PersonalInfo(full_name="A. Candidate", email="a@example.com"),
             facts=[
                 Fact(
                     category="experience",
                     title="Engineer",
                     organization="Acme",
-                    evidence=[
-                        EvidenceItem(
-                            excerpt="Engineer at Acme", start=0, end=17
-                        )
-                    ],
+                    evidence=[EvidenceItem(excerpt="Engineer at Acme", start=0, end=17)],
                 )
             ],
         )
-        restored = ExtractionPayload.model_validate_json(
-            payload.model_dump_json()
-        )
+        restored = ExtractionPayload.model_validate_json(payload.model_dump_json())
         assert restored.facts[0].title == "Engineer"

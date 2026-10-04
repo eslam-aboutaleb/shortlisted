@@ -41,8 +41,7 @@ class _StubAdapter:
     def can_handle(self, url: str) -> bool:
         host = urlparse(url).hostname or ""
         return any(
-            host == pattern or host.endswith(f".{pattern}")
-            for pattern in self.host_patterns
+            host == pattern or host.endswith(f".{pattern}") for pattern in self.host_patterns
         )
 
     async def detect_application(self, page: Any) -> bool:
@@ -57,9 +56,7 @@ class _StubAdapter:
     async def extract_form(self, page: Any, *, step_index: int) -> ApplicationForm:
         return ApplicationForm(step_index=step_index)
 
-    async def fill_field(
-        self, page: Any, field: ApplicationField, answer: str
-    ) -> None:
+    async def fill_field(self, page: Any, field: ApplicationField, answer: str) -> None:
         return None
 
     async def navigate_next(self, page: Any) -> bool:
@@ -77,10 +74,7 @@ class TestResolution:
         registry.register_ats(greenhouse)
         registry.register_ats(lever)
 
-        assert (
-            registry.ats_for("https://boards.greenhouse.io/example/jobs/1")
-            is greenhouse
-        )
+        assert registry.ats_for("https://boards.greenhouse.io/example/jobs/1") is greenhouse
         assert registry.ats_for("https://jobs.lever.co/example/1") is lever
 
     async def test_registration_order_decides_between_overlapping_adapters(
@@ -113,9 +107,7 @@ class TestResolution:
         ):
             registry.register_ats(adapter)
 
-        assert isinstance(
-            registry.ats_for("https://example.workday.com/jobs/1"), WorkdayAdapter
-        )
+        assert isinstance(registry.ats_for("https://example.workday.com/jobs/1"), WorkdayAdapter)
         assert isinstance(
             registry.ats_for("https://example.ashbyhq.com/jobs/1"),
             GenericATSAdapter,  # Ashby is not registered here

@@ -9,37 +9,21 @@
  * out the real hover delay.
  */
 
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { renderedClassViolations } from "./token-classes";
 
 import { Button } from "./button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "./tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./tooltip";
 
-function TooltipFixture({
-  label = "Saved",
-}: {
-  label?: string;
-}) {
+function TooltipFixture({ label = "Saved" }: { label?: string }) {
   return (
     <TooltipProvider delayDuration={0}>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button variant="outline">
-            Hover me
-          </Button>
+          <Button variant="outline">Hover me</Button>
         </TooltipTrigger>
         <TooltipContent>{label}</TooltipContent>
       </Tooltip>
@@ -64,9 +48,7 @@ describe("Tooltip", () => {
         name: "Hover me",
       }),
     );
-    const tooltip = await screen.findByRole(
-      "tooltip",
-    );
+    const tooltip = await screen.findByRole("tooltip");
     expect(tooltip).toHaveTextContent("Saved");
   });
 
@@ -76,9 +58,7 @@ describe("Tooltip", () => {
       name: "Hover me",
     });
     trigger.focus();
-    const tooltip = await screen.findByRole(
-      "tooltip",
-    );
+    const tooltip = await screen.findByRole("tooltip");
     expect(tooltip).toHaveTextContent("Saved");
   });
 
@@ -88,9 +68,7 @@ describe("Tooltip", () => {
       name: "Hover me",
     });
     await userEvent.hover(trigger);
-    expect(
-      await screen.findByRole("tooltip"),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("tooltip")).toBeInTheDocument();
     await userEvent.unhover(trigger);
     // The content is hoverable, so leaving
     // the trigger alone keeps the tooltip
@@ -103,9 +81,7 @@ describe("Tooltip", () => {
       clientY: 100,
     });
     await waitFor(() => {
-      expect(
-        screen.queryByRole("tooltip"),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     });
   });
 
@@ -114,15 +90,9 @@ describe("Tooltip", () => {
     const trigger = screen.getByRole("button", {
       name: "Hover me",
     });
-    expect(
-      renderedClassViolations(trigger.className),
-    ).toEqual([]);
+    expect(renderedClassViolations(trigger.className)).toEqual([]);
     await userEvent.hover(trigger);
-    const tooltip = await screen.findByRole(
-      "tooltip",
-    );
-    expect(
-      renderedClassViolations(tooltip.className),
-    ).toEqual([]);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(renderedClassViolations(tooltip.className)).toEqual([]);
   });
 });

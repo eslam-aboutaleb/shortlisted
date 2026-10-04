@@ -13,10 +13,7 @@
 
 import type { SVGProps } from "react";
 
-function Icon({
-  children,
-  ...props
-}: SVGProps<SVGSVGElement>) {
+function Icon({ children, ...props }: SVGProps<SVGSVGElement>) {
   return (
     <svg
       aria-hidden="true"
@@ -43,9 +40,7 @@ export function Check(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-export function ChevronDown(
-  props: SVGProps<SVGSVGElement>,
-) {
+export function ChevronDown(props: SVGProps<SVGSVGElement>) {
   return (
     <Icon {...props}>
       <path d="m6 9 6 6 6-6" />
@@ -53,9 +48,7 @@ export function ChevronDown(
   );
 }
 
-export function ChevronUp(
-  props: SVGProps<SVGSVGElement>,
-) {
+export function ChevronUp(props: SVGProps<SVGSVGElement>) {
   return (
     <Icon {...props}>
       <path d="m18 15-6-6-6 6" />
@@ -63,9 +56,7 @@ export function ChevronUp(
   );
 }
 
-export function Circle(
-  props: SVGProps<SVGSVGElement>,
-) {
+export function Circle(props: SVGProps<SVGSVGElement>) {
   return (
     <Icon {...props}>
       <circle cx={12} cy={12} r={10} />

@@ -49,9 +49,7 @@ const NAV_ORDER = [
 /** Every route renders its h1 once its lazy chunk has loaded. */
 async function waitForRouteContent(page: Page) {
   await expect(page.locator("h1")).toBeVisible();
-  await expect(
-    page.getByRole("status").filter({ hasText: /^Loading / }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: /^Loading / })).toHaveCount(0);
 }
 
 test.describe("accessibility", () => {
@@ -109,7 +107,8 @@ test.describe("accessibility", () => {
             const label =
               node.getAttribute("aria-label") ??
               (node.id
-                ? document.querySelector(`label[for="${CSS.escape(node.id)}"]`)?.textContent
+                ? document.querySelector(`label[for="${CSS.escape(node.id)}"]`)
+                    ?.textContent
                 : null) ??
               node.textContent ??
               "";
