@@ -41,6 +41,10 @@ export default defineConfig({
   reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : [["list"]],
   timeout: 30_000,
   expect: { timeout: 7_500 },
+  // Visual baselines live in `e2e/baselines/` and are committed;
+  // regenerate intentionally with `pnpm test:e2e -- --update-snapshots`
+  // and review the diff in the commit.
+  snapshotPathTemplate: "{testDir}/baselines/{arg}{ext}",
   use: {
     baseURL: `http://127.0.0.1:${UI_PORT}`,
     trace: "retain-on-failure",

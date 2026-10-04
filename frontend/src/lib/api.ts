@@ -58,8 +58,8 @@ export class ApiProblem extends Error {
 }
 
 export class NetworkError extends Error {
-  constructor(message = "The API is unreachable.") {
-    super(message);
+  constructor(message = "The API is unreachable.", options?: ErrorOptions) {
+    super(message, options);
     this.name = "NetworkError";
   }
 }
@@ -111,7 +111,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers: headers(init?.headers as Record<string, string> | undefined),
     });
   } catch (cause) {
-    throw new NetworkError(cause instanceof Error ? cause.message : undefined);
+    // The browser's own message ("Failed to fetch") is
+    // neither user-friendly nor stable across browsers,
+    // so the UI always names the network problem; the
+    // original error is kept as the cause for debugging.
+    throw new NetworkError(undefined, { cause });
   }
   if (!response.ok) throw await toProblem(response);
   if (response.status === 204) return undefined as T;
