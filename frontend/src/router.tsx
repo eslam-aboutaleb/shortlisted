@@ -10,7 +10,7 @@
  * Page components are route-level code-split: each one is a
  * separate chunk loaded through `React.lazy`, so the initial
  * bundle carries only the shell and the router. The shared page
- * states live in `components/layout/PageStates.tsx` and are
+ * states live in `components/ui/page-states.tsx` and are
  * re-exported here for existing importers.
  */
 
@@ -27,7 +27,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import {
   ErrorState,
   LoadingState,
-} from "@/components/layout/PageStates";
+} from "@/components/ui/page-states";
 import { api } from "@/lib/api";
 
 // Re-exported: `ErrorState` is part of this module's public
@@ -36,7 +36,7 @@ export {
   EmptyState,
   ErrorState,
   LoadingState,
-} from "@/components/layout/PageStates";
+} from "@/components/ui/page-states";
 
 /* -------------------------------------------------------------------------- */
 /* lazy pages                                                                 */
