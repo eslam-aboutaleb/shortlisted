@@ -22,9 +22,11 @@ from app.application.application.runs import RunRegistry
 from app.config.settings import Settings, get_settings
 from app.domain.ports import AuthProvider, EventBus, LLMProvider
 from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
+from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.events.bus import InProcessEventBus
 from app.infrastructure.observability.logging_setup import Redactor, configure_logging
 from app.interfaces.api.middleware.errors import register_exception_handlers
+from app.interfaces.api.middleware.idempotency import IdempotencyMiddleware
 from app.interfaces.api.middleware.trace import TraceIdMiddleware
 from app.interfaces.api.routers import (
     analytics,
@@ -130,6 +132,9 @@ def create_app(
         max_age=600,
     )
     app.add_middleware(TraceIdMiddleware)
+    # Added last so it runs innermost: it needs the trace id already assigned,
+    # and a replayed response must still carry one.
+    app.add_middleware(IdempotencyMiddleware, uow_factory=SqlAlchemyUnitOfWork)
 
     register_exception_handlers(app)
 

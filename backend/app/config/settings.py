@@ -321,6 +321,7 @@ class SSESettings(_Group):
 
 class DiscoverySettings(_Group):
     max_applications_per_run: int = Field(default=25, ge=1)
+    max_applications_per_day: int = Field(default=30, ge=0)
     rate_limit_per_host_rps: float = Field(default=0.5, gt=0)
     robots_cache_ttl_seconds: int = Field(default=3600, ge=60)
     web_search_enabled: bool = False

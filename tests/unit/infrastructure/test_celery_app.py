@@ -9,11 +9,8 @@ configuration rather than code. Task implementations live in
 from __future__ import annotations
 
 import importlib
-import sys
-import types
 
-import pytest
-from celery import Celery, signals
+from celery import Celery
 
 from app.config.settings import QueueConcurrency, Settings, load_settings
 
@@ -42,11 +39,19 @@ def test_the_module_app_is_built_from_the_process_settings() -> None:
     from app.config.settings import get_settings
     from app.infrastructure.queue import celery_app as celery_module
 
-    celery_module = importlib.reload(celery_module)
-    assert (
-        celery_module.celery_app.conf.broker_url
-        == get_settings().queue.redis_url
-    )
+    # `reload` rebinds `celery_module.celery_app` to a brand new Celery
+    # instance, and that binding is process-global for the rest of the run. Any
+    # worker module already imported bound its `@celery_app.task` to the
+    # *previous* instance, so a later test that compares those tasks against
+    # this module's app fails intermittently depending on which test imported a
+    # worker first. Restore the original object so this test cannot decide
+    # whether an unrelated one passes.
+    original = celery_module.celery_app
+    try:
+        celery_module = importlib.reload(celery_module)
+        assert celery_module.celery_app.conf.broker_url == get_settings().queue.redis_url
+    finally:
+        celery_module.celery_app = original
 
 
 def test_task_queues_match_queue_settings() -> None:
@@ -73,15 +78,22 @@ def test_the_default_queue_and_routes_come_from_settings() -> None:
     assert app.conf.task_routes["app.workers.scoring.*"] == {"queue": "scoring"}
 
 
-def test_tasks_are_discovered_from_the_workers_package(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from app.infrastructure.queue.celery_app import celery_app
+def test_every_task_module_is_imported_so_the_worker_can_run_anything() -> None:
+    """The invariant that matters is registered tasks, not discovery bookkeeping.
 
-    fake = types.ModuleType("app.workers.tasks")
-    monkeypatch.setitem(sys.modules, "app.workers.tasks", fake)
-    signals.import_modules.send(sender=celery_app)
-    assert "app.workers.tasks" in celery_app.loader.task_modules
+    This test used to assert that `app.workers.tasks` appeared in
+    `loader.task_modules`, which is only Celery's own record of what it was
+    asked to look for. It passed while a real worker printed an EMPTY
+    `[tasks]` list and could not execute anything, because the tasks live in
+    `app.workers.{discovery,enrichment,scoring,applications,retention}` and
+    there is no `app.workers.tasks` module to find.
+    """
+    from app.infrastructure.queue.celery_app import celery_app
+    from app.workers.names import ALL_TASK_NAMES
+
+    registered = set(celery_app.tasks)
+    missing = sorted(set(ALL_TASK_NAMES) - registered)
+    assert not missing, f"tasks declared but never registered: {missing}"
 
 
 def test_retry_and_backoff_defaults_are_set() -> None:
