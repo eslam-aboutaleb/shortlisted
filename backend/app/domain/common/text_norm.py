@@ -17,11 +17,14 @@ from enum import StrEnum
 # Format and zero-width characters that carry no textual meaning. They must be
 # removed *before* tokenisation: left in place they split a word in two, which
 # silently degrades keyword retrieval and lets an obfuscated posting evade
-# deduplication. Listed as explicit escapes so the set is reviewable.
+# deduplication. Written as explicit escapes, never literal characters: a literal
+# "؜-‏" is the RANGE U+061C-U+200F, which erases every Arabic,
+# Devanagari, Thai, Tibetan, Georgian and Cherokee character - all non-Latin
+# postings would collapse to the same empty fingerprint.
 #   U+00AD soft hyphen, U+061C Arabic letter mark, U+200B..U+200F zero-width
 #   and directional marks, U+202A..U+202E bidi overrides, U+2060..U+2064,
 #   U+FEFF BOM, U+FFA0 halfwidth hangul filler.
-_INVISIBLE_RE = re.compile("[­؜-‏‪-‮⁠-⁤﻿￮]")
+_INVISIBLE_RE = re.compile("[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\uffa0]")
 _PUNCT_RE = re.compile(r"[^\w\s]", flags=re.UNICODE)
 _WHITESPACE_RE = re.compile(r"\s+")
 # Split on a non-alphanumeric boundary; a hyphen is not a word boundary because

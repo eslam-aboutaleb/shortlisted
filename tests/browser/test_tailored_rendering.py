@@ -62,6 +62,13 @@ SUMMARY
 مهندس برمجيات بخبرة ثماني سنوات في بناء الأنظمة الموزعة.
 """
 
+#: NFKC folds the Farsi presentation forms a PDF producer may
+#: shape for yeh and heh (U+FBFC..U+FBFF and U+FBAA..U+FBAD)
+#: to U+06CC and U+06BE, not the standard Arabic U+064A and
+#: U+0647. Fold them back so an extracted phrase compares equal
+#: whichever codepoint the producer emitted.
+_ARABIC_YEH_HEH_FOLD = str.maketrans("\u06cc\u06be", "\u064a\u0647")
+
 
 @pytest.fixture
 def renderer() -> PlaywrightResumeRenderer:
@@ -124,11 +131,24 @@ class TestTailoredRendering:
         # Unicode/RTL safety: an Egyptian name must survive
         # rendering and extraction intact, not become mojibake
         # or an empty box.
+        #
+        # PDF text extraction returns RTL runs in visual order:
+        # pdfminer reads the content stream and does not reorder
+        # bidi runs, so an Arabic phrase may extract reversed.
+        # The assertion pins that every character survived the
+        # round trip (no mojibake, no empty box) in either
+        # reading direction. Logical-order extraction of Arabic
+        # CVs is a recorded limitation (see the Hazards section
+        # of docs/architecture.md). The extracted text is also
+        # folded with _ARABIC_YEH_HEH_FOLD because NFKC maps
+        # the yeh and heh presentation forms to Farsi codepoints.
         pdf_bytes = await renderer.render_pdf(extract_blocks(RTL_CV_TEXT), title="أحمد محمد")
         parsed = await PdfDocumentParser().parse(pdf_bytes, filename="resume.pdf")
-        normalized = DEFAULT_NORMALIZER.normalize(parsed.text)
-        assert DEFAULT_NORMALIZER.normalize("أحمد محمد") in normalized
-        assert DEFAULT_NORMALIZER.normalize("مهندس برمجيات أول") in normalized
+        normalized = DEFAULT_NORMALIZER.normalize(parsed.text).translate(_ARABIC_YEH_HEH_FOLD)
+        name = DEFAULT_NORMALIZER.normalize("أحمد محمد")
+        assert name in normalized or name[::-1] in normalized
+        headline = DEFAULT_NORMALIZER.normalize("مهندس برمجيات أول")
+        assert headline in normalized or headline[::-1] in normalized
 
     async def test_the_docx_render_round_trips(self, renderer: PlaywrightResumeRenderer) -> None:
         data = await renderer.render_docx(extract_blocks(CV_TEXT), title="Jane Candidate")
