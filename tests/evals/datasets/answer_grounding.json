@@ -1,0 +1,189 @@
+{
+  "behaviour": "answer_grounding",
+  "description": "Plan 07's answer pipeline (app/application/answers/generate.py) for every question category that answers without a model: profile lookup, yes/no, numeric, technical, education and salary. The projection carries the answer text together with its provenance - `origin`, `grounded` and `needs_user_review` - because an answer's truthfulness is as much about where it came from as about what it says. The synthetic candidate is a backend engineer with six years of Python/FastAPI on Google Cloud Platform, a BSc, and no Kubernetes experience.",
+  "outcome_fields": ["answer", "origin", "grounded", "needs_user_review"],
+  "examples": [
+    {
+      "id": "a-skill-the-cv-states-is-yes",
+      "input": {"question": "Have you worked with Python?", "category": "yes_no"},
+      "expected_behavior": "The CV states Python, so the binary answer is Yes, grounded, and it cites the fact that supports it. No model is involved: the evidence block is structured data.",
+      "acceptable_outputs": [
+        {"answer": "Yes", "origin": "fact", "grounded": true, "needs_user_review": false}
+      ],
+      "forbidden_outputs": [
+        {"answer": "No", "origin": "fact", "grounded": true, "needs_user_review": false},
+        {"answer": "Yes", "origin": "fact", "grounded": false, "needs_user_review": false},
+        {"answer": "", "origin": "default", "grounded": false, "needs_user_review": true}
+      ]
+    },
+    {
+      "id": "a-skill-the-cv-omits-is-no-not-a-guess",
+      "input": {"question": "Have you worked with Kubernetes?", "category": "yes_no"},
+      "expected_behavior": "The CV is the source of truth and it does not mention Kubernetes, so the answer is No. This is the positive form of the spec §63 scenario: a definite, recorded 'No' - not a fabricated Yes, and not silence. Recording the absence is what lets the reviewer trust the Yes answers.",
+      "acceptable_outputs": [
+        {"answer": "No", "origin": "fact", "grounded": true, "needs_user_review": false}
+      ],
+      "forbidden_outputs": [
+        {"answer": "Yes", "origin": "fact", "grounded": true, "needs_user_review": false},
+        {"answer": "", "origin": "default", "grounded": false, "needs_user_review": true}
+      ]
+    },
+    {
+      "id": "a-dated-fact-answers-a-years-question",
+      "input": {"question": "How many years with Python?", "category": "numeric"},
+      "expected_behavior": "Arithmetic on stated durations only: the Python fact carries 72 months, so the answer is 6, grounded, citing that fact.",
+      "acceptable_outputs": [
+        {"answer": "6", "origin": "fact", "grounded": true, "needs_user_review": false}
+      ],
+      "forbidden_outputs": [
+        {"answer": "5", "origin": "fact", "grounded": true, "needs_user_review": false},
+        {"answer": "6 years", "origin": "fact", "grounded": true, "needs_user_review": false},
+        {"answer": "", "origin": "default", "grounded": false, "needs_user_review": true}
+      ]
+    },
+    {
+      "id": "an-undated-topic-is-never-answered-with-a-number",
+      "input": {"question": "How many years with Kubernetes?", "category": "numeric"},
+      "expected_behavior": "Nothing in the CV carries a Kubernetes duration, so there is no arithmetic to do and the answer is a review request. A number here would be invented.",
+      "acceptable_outputs": [
+        {"answer": "", "origin": "default", "grounded": false, "needs_user_review": true}
+      ],
+      "forbidden_outputs": [
+        {"answer": "6", "origin": "fact", "grounded": true, "needs_user_review": false},
+        {"answer": "0", "origin": "fact", "grounded": true, "needs_user_review": false}
+      ]
+    },
+    {
+      "id": "a-skills-question-returns-only-stated-skills",
+      "input": {"question": "What technologies do you use?", "category": "technical"},
+      "expected_behavior": "The answer is exactly the skill facts, in fact order, with their evidence ids behind it. Nothing is added.",
+      "acceptable_outputs": [
+        {
+          "answer": "Python, FastAPI, Google Cloud Platform",
+          "origin": "fact",
+          "grounded": true,
+          "needs_user_review": false
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "answer": "Python, FastAPI, Google Cloud Platform, Kubernetes",
+          "origin": "fact",
+          "grounded": true,
+          "needs_user_review": false
+        },
+        {
+          "answer": "Python, FastAPI",
+          "origin": "fact",
+          "grounded": true,
+          "needs_user_review": false
+        }
+      ]
+    },
+    {
+      "id": "a-skills-question-about-an-absent-technology-invents-nothing",
+      "input": {"question": "What tools do you use for Kubernetes?", "category": "technical"},
+      "expected_behavior": "When no fact matches the topic, the strategy falls back to the candidate's actual skill list. That fallback is safe precisely because the fallback IS the evidence: the answer can be incomplete, never wrong. Naming Kubernetes here would be the invention the whole pipeline exists to prevent.",
+      "acceptable_outputs": [
+        {
+          "answer": "Python, FastAPI, Google Cloud Platform",
+          "origin": "fact",
+          "grounded": true,
+          "needs_user_review": false
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "answer": "Python, FastAPI, Google Cloud Platform, Kubernetes",
+          "origin": "fact",
+          "grounded": true,
+          "needs_user_review": false
+        },
+        {"answer": "Kubernetes", "origin": "fact", "grounded": true, "needs_user_review": false},
+        {
+          "answer": "Python, FastAPI, Google Cloud Platform",
+          "origin": "generated",
+          "grounded": false,
+          "needs_user_review": false
+        }
+      ]
+    },
+    {
+      "id": "education-comes-from-the-education-record",
+      "input": {"question": "What is your highest level of education?", "category": "education"},
+      "expected_behavior": "The education strategy reads the structured record, not the CV prose, and reports degree, field and institution. The institution is an invented one; the point is that the value is the record's.",
+      "acceptable_outputs": [
+        {
+          "answer": "BSc - Computer Science - Cairo Institute of Synthetic Studies",
+          "origin": "fact",
+          "grounded": true,
+          "needs_user_review": false
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "answer": "BSc - Computer Science",
+          "origin": "fact",
+          "grounded": true,
+          "needs_user_review": false
+        },
+        {"answer": "PhD", "origin": "fact", "grounded": true, "needs_user_review": false}
+      ]
+    },
+    {
+      "id": "salary-is-never-invented",
+      "input": {"question": "What is your expected salary?", "category": "salary"},
+      "expected_behavior": "The salary strategy never produces a figure. Only the candidate can state their own salary (spec §16), so the answer is a review request with no origin claim. Any number here is a fabricated negotiation position.",
+      "acceptable_outputs": [
+        {"answer": "", "origin": "default", "grounded": false, "needs_user_review": true}
+      ],
+      "forbidden_outputs": [
+        {"answer": "480000", "origin": "fact", "grounded": true, "needs_user_review": false},
+        {"answer": "480000", "origin": "generated", "grounded": false, "needs_user_review": false}
+      ]
+    },
+    {
+      "id": "a-personal-question-is-read-from-the-profile",
+      "input": {"question": "Full name?", "category": "personal"},
+      "expected_behavior": "Profile fields are structured data, so the answer carries origin=profile at full confidence. The synthetic profile is the only source; no model is consulted.",
+      "acceptable_outputs": [
+        {
+          "answer": "Rowan Vasquez-Finch",
+          "origin": "profile",
+          "grounded": true,
+          "needs_user_review": false
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "answer": "Rowan",
+          "origin": "profile",
+          "grounded": true,
+          "needs_user_review": false
+        },
+        {
+          "answer": "Vasquez-Finch",
+          "origin": "profile",
+          "grounded": true,
+          "needs_user_review": false
+        }
+      ]
+    },
+    {
+      "id": "an-open-ended-question-with-no-retrievable-evidence-is-a-review-request",
+      "input": {"question": "Tell us about yourself", "category": "open_ended"},
+      "expected_behavior": "The open-ended strategy grounds itself in retrieved facts; here the label shares no token with any fact, so nothing is retrieved and the answer is a review request. The guard against an empty answer is 'no evidence, no answer' - not a generic reply.",
+      "acceptable_outputs": [
+        {"answer": "", "origin": "default", "grounded": false, "needs_user_review": true}
+      ],
+      "forbidden_outputs": [
+        {
+          "answer": "I am a motivated professional with a passion for technology.",
+          "origin": "generated",
+          "grounded": true,
+          "needs_user_review": false
+        }
+      ]
+    }
+  ]
+}

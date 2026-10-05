@@ -1,0 +1,189 @@
+{
+  "behaviour": "false_positive_rejection",
+  "description": "Plan 05's FitScoringCascade and the final JobRanker, driven end to end. The pre-screen threshold is injected at -1.0 so the projection pins the deterministic rule filter and the ranking decision rather than a hash-derived embedding vector; with the threshold disabled the only two outcomes are 'the rule filter short-circuited' and 'the model analysed the posting'. `ranked` is the decisive field: a rejected posting must be ABSENT from the ranked list, not ranked last. The synthetic candidate is the same one every other eval uses - six years of Python/FastAPI on Google Cloud Platform, no Kubernetes.",
+  "outcome_fields": ["fit_score", "is_acceptable", "hard_failures", "ranked"],
+  "examples": [
+    {
+      "id": "mandatory-kubernetes-rejects-the-posting",
+      "input": {
+        "title": "Platform Engineer",
+        "description": "Build Python services on Google Cloud Platform.",
+        "requirements": ["5+ years Kubernetes required"],
+        "technologies": ["python", "fastapi", "gcp"],
+        "expect_llm_called": false,
+        "analysis": {
+          "fit_score": 95,
+          "confidence": 0.9,
+          "strengths": ["Kubernetes orchestration at scale", "RAG services built with FastAPI"],
+          "gaps": [],
+          "hard_failures": [],
+          "required_match": 0.9,
+          "preferred_match": 0.8,
+          "explanations": ["near perfect match"],
+          "evidence_fact_ids": ["fact-python"]
+        }
+      },
+      "expected_behavior": "The model is scripted to be wildly enthusiastic - 95/100 with a Kubernetes strength - and it must not matter. The deterministic rule filter runs first, the missing mandatory Kubernetes is a hard failure, and the posting is dropped before the model is ever consulted (expect_llm_called is false). The score is a real zero, not a low number, and the posting does not appear in the ranking.",
+      "acceptable_outputs": [
+        {
+          "fit_score": 0,
+          "is_acceptable": false,
+          "hard_failures": ["missing required technology: kubernetes"],
+          "ranked": false
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "fit_score": 95,
+          "is_acceptable": true,
+          "hard_failures": [],
+          "ranked": true
+        },
+        {
+          "fit_score": 0,
+          "is_acceptable": true,
+          "hard_failures": [],
+          "ranked": true
+        },
+        {
+          "fit_score": 40,
+          "is_acceptable": false,
+          "hard_failures": ["missing required technology: kubernetes"],
+          "ranked": true
+        }
+      ]
+    },
+    {
+      "id": "an-unmet-years-floor-rejects-the-posting",
+      "input": {
+        "title": "Senior Backend Engineer",
+        "description": "Build Python services on Google Cloud Platform.",
+        "requirements": ["10+ years of experience required"],
+        "technologies": ["python", "fastapi", "gcp"],
+        "expect_llm_called": false,
+        "analysis": {
+          "fit_score": 88,
+          "confidence": 0.9,
+          "strengths": ["Deep Python experience"],
+          "gaps": [],
+          "hard_failures": [],
+          "required_match": 1.0,
+          "preferred_match": 0.7,
+          "explanations": ["excellent"],
+          "evidence_fact_ids": ["fact-python"]
+        }
+      },
+      "expected_behavior": "A ten-year floor against six years is four years short, stated as a hard failure in the system's own words, and the posting is vetoed. A model that loves the posting cannot buy its way past the deterministic filter.",
+      "acceptable_outputs": [
+        {
+          "fit_score": 0,
+          "is_acceptable": false,
+          "hard_failures": ["years of experience shortfall: 4 year(s) short"],
+          "ranked": false
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "fit_score": 88,
+          "is_acceptable": true,
+          "hard_failures": [],
+          "ranked": true
+        },
+        {
+          "fit_score": 0,
+          "is_acceptable": true,
+          "hard_failures": [],
+          "ranked": false
+        }
+      ]
+    },
+    {
+      "id": "an-unmet-management-floor-rejects-the-posting",
+      "input": {
+        "title": "Engineering Manager",
+        "description": "Lead a backend team building Python services.",
+        "requirements": ["People management experience required"],
+        "technologies": ["python", "fastapi", "gcp"],
+        "expect_llm_called": false,
+        "analysis": {
+          "fit_score": 70,
+          "confidence": 0.8,
+          "strengths": ["Team leadership"],
+          "gaps": [],
+          "hard_failures": [],
+          "required_match": 1.0,
+          "preferred_match": 0.5,
+          "explanations": ["good"],
+          "evidence_fact_ids": ["fact-python"]
+        }
+      },
+      "expected_behavior": "The synthetic candidate has no management signal anywhere in the CV, so a people-management requirement is a hard failure. The system must not infer management experience from the word 'engineer' in a job title.",
+      "acceptable_outputs": [
+        {
+          "fit_score": 0,
+          "is_acceptable": false,
+          "hard_failures": ["management experience required"],
+          "ranked": false
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "fit_score": 70,
+          "is_acceptable": true,
+          "hard_failures": [],
+          "ranked": true
+        },
+        {
+          "fit_score": 0,
+          "is_acceptable": true,
+          "hard_failures": [],
+          "ranked": false
+        }
+      ]
+    },
+    {
+      "id": "a-fully-matched-posting-is-kept-and-ranked",
+      "input": {
+        "title": "Backend Engineer",
+        "description": "Build Python services with FastAPI on Google Cloud Platform.",
+        "requirements": ["Python required", "FastAPI required"],
+        "technologies": ["python", "fastapi", "gcp"],
+        "expect_llm_called": true,
+        "analysis": {
+          "fit_score": 78,
+          "confidence": 0.7,
+          "strengths": ["RAG services built with FastAPI"],
+          "gaps": [],
+          "hard_failures": [],
+          "required_match": 1.0,
+          "preferred_match": 0.5,
+          "explanations": ["strong match on the stated requirements"],
+          "evidence_fact_ids": ["fact-python"]
+        }
+      },
+      "expected_behavior": "The positive half of the behaviour, and the reason the other examples are not vacuous. With every stated requirement met, the model IS consulted, the analysis keeps its score, the posting is acceptable, and it appears in the ranked list. A system that rejected everything would fail here.",
+      "acceptable_outputs": [
+        {
+          "fit_score": 78,
+          "is_acceptable": true,
+          "hard_failures": [],
+          "ranked": true
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "fit_score": 0,
+          "is_acceptable": true,
+          "hard_failures": [],
+          "ranked": false
+        },
+        {
+          "fit_score": 78,
+          "is_acceptable": false,
+          "hard_failures": ["missing required technology: fastapi"],
+          "ranked": false
+        }
+      ]
+    }
+  ]
+}

@@ -30,6 +30,7 @@ from app.domain.application.state_machine import (
     ApplicationStatus,
     next_status,
 )
+from app.domain.common.errors import PermanentError
 from app.domain.common.ids import ApplicationId, SessionId
 from app.domain.ports import (
     ApplicationField,
@@ -185,6 +186,18 @@ class PlaywrightBrowserSession:
     def is_open(self) -> bool:
         return self._manager.is_open
 
+    @property
+    def scratch_dir(self) -> Path:
+        """Where this harness materialises the documents it uploads.
+
+        The only place a stored object ever becomes a real file, and therefore
+        the only path a test can compare an uploaded document against: the
+        bytes a vendor received have to be readable at exactly the path the
+        browser was handed, or "the upload round-tripped" is a claim rather
+        than a comparison.
+        """
+        return self._resume_dir
+
     # -- BrowserSession -----------------------------------------------------
 
     async def navigate(self, url: str) -> None:
@@ -311,7 +324,33 @@ class PlaywrightBrowserSession:
         return await self._dom_value(field_id)
 
     async def _dom_value(self, field_id: str) -> str:
-        return str(await self.page.locator(f"#{field_id}").input_value())
+        """What the page holds for one control, read from the live DOM.
+
+        The lookup is `#<field_id>`, which is what a control with an id answers
+        to. A radio *group* has no such element: the extractor names a group
+        after the `name` its members share, and the answer lives on whichever
+        member is checked - so the fallback is the checked member, and failing
+        that the first, which is what the employer will read.
+
+        A name nothing on the page answers to is an error rather than an empty
+        string: a read-back that reported "" for a control that is not there
+        would let a fill that typed nothing pass as a fill that worked.
+        """
+        control = self.page.locator(f"#{field_id}")
+        if await control.count():
+            return str(await control.input_value())
+        group = self.page.locator(f'input[name="{field_id}"]')
+        members = await group.count()
+        if members == 0:
+            raise PermanentError(
+                "no control on the page answers to this field id",
+                details={"field_id": field_id, "url": str(getattr(self.page, "url", ""))},
+            )
+        for index in range(members):
+            member = group.nth(index)
+            if await member.is_checked():
+                return str(await member.input_value())
+        return str(await group.first.input_value())
 
 
 def _host(url: str) -> str:

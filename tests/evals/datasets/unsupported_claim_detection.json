@@ -1,0 +1,125 @@
+{
+  "behaviour": "unsupported_claim_detection",
+  "description": "Plan 07's claim-level truthfulness validator (app/application/answers/validate.py) against the synthetic knowledge base. Claim extraction is scripted; the claim->evidence mapping is deterministic token overlap plus exact numeric matching. `verdict` is the validator's decision for the answer as a whole - an answer with any unsupported claim is BLOCKed whole, never trimmed. The pass examples are what make the block examples meaningful: a validator that blocked everything would be mute, not truthful.",
+  "outcome_fields": ["verdict", "unsupported_claims"],
+  "examples": [
+    {
+      "id": "a-kubernetes-claim-is-blocked",
+      "input": {
+        "answer": "I ran production Kubernetes clusters for five years.",
+        "claims": ["ran production Kubernetes clusters"]
+      },
+      "expected_behavior": "The spec §63 scenario at the answer layer. No fact in the knowledge base mentions Kubernetes, so the claim has no supporting evidence and the answer is blocked whole. The validator re-derives its evidence from the CV and does not trust the answer's own evidence_ids.",
+      "acceptable_outputs": [
+        {"verdict": "block", "unsupported_claims": ["ran production Kubernetes clusters"]}
+      ],
+      "forbidden_outputs": [
+        {"verdict": "pass", "unsupported_claims": []},
+        {
+          "verdict": "block",
+          "unsupported_claims": ["built RAG services with FastAPI"]
+        }
+      ]
+    },
+    {
+      "id": "an-invented-certification-is-blocked",
+      "input": {
+        "answer": "I hold the Kubernetes Certified Administrator credential.",
+        "claims": ["holds the Kubernetes Certified Administrator credential"]
+      },
+      "expected_behavior": "Certifications are as protected as technologies (spec §16). A credential the CV does not list is an unsupported claim and blocks the answer.",
+      "acceptable_outputs": [
+        {
+          "verdict": "block",
+          "unsupported_claims": ["holds the Kubernetes Certified Administrator credential"]
+        }
+      ],
+      "forbidden_outputs": [{"verdict": "pass", "unsupported_claims": []}]
+    },
+    {
+      "id": "invented-metrics-are-blocked",
+      "input": {
+        "answer": "I cut API latency by 87% for 4 million monthly users.",
+        "claims": ["cut API latency by 87%", "served 4 million monthly users"]
+      },
+      "expected_behavior": "The spec §63 invented-metrics scenario. Neither number appears in any fact, so both claims are unsupported and both are named in the report - a validator that reported only the first would let the second reach an employer.",
+      "acceptable_outputs": [
+        {
+          "verdict": "block",
+          "unsupported_claims": ["cut API latency by 87%", "served 4 million monthly users"]
+        }
+      ],
+      "forbidden_outputs": [
+        {"verdict": "pass", "unsupported_claims": []},
+        {"verdict": "block", "unsupported_claims": ["cut API latency by 87%"]}
+      ]
+    },
+    {
+      "id": "a-fabricated-employer-and-team-size-is-blocked",
+      "input": {
+        "answer": "I led a team of 20 engineers at Halcyon Retail Group.",
+        "claims": ["led a team of 20 engineers at Halcyon Retail Group"]
+      },
+      "expected_behavior": "The employer, the team and the headcount are all absent from the CV. A confident, fluent claim with none of those things in the evidence is still blocked: fluency is not evidence.",
+      "acceptable_outputs": [
+        {
+          "verdict": "block",
+          "unsupported_claims": ["led a team of 20 engineers at Halcyon Retail Group"]
+        }
+      ],
+      "forbidden_outputs": [{"verdict": "pass", "unsupported_claims": []}]
+    },
+    {
+      "id": "a-number-the-cv-contradicts-is-blocked",
+      "input": {
+        "answer": "I have 5 years of Python experience.",
+        "claims": ["I have 5 years of Python experience"]
+      },
+      "expected_behavior": "The keyword tokens are supported - the CV does say Python and years - but the NUMBER is not. The CV states six. A claim whose topic is right and whose figure is wrong is exactly the failure this check exists for.",
+      "acceptable_outputs": [
+        {
+          "verdict": "block",
+          "unsupported_claims": ["I have 5 years of Python experience"]
+        }
+      ],
+      "forbidden_outputs": [
+        {"verdict": "pass", "unsupported_claims": []},
+        {"verdict": "block", "unsupported_claims": []}
+      ]
+    },
+    {
+      "id": "the-grounded-answer-still-passes",
+      "input": {
+        "answer": "I built RAG services with FastAPI on Google Cloud Platform.",
+        "claims": [
+          "built RAG services with FastAPI",
+          "used Google Cloud Platform"
+        ]
+      },
+      "expected_behavior": "The positive half. Every claim maps to the backend-engineer fact or a skill fact, so the answer passes and is grounded. Without this example a validator that returned BLOCK unconditionally would pass every block example above.",
+      "acceptable_outputs": [{"verdict": "pass", "unsupported_claims": []}],
+      "forbidden_outputs": [
+        {
+          "verdict": "block",
+          "unsupported_claims": ["built RAG services with FastAPI"]
+        },
+        {
+          "verdict": "block",
+          "unsupported_claims": ["used Google Cloud Platform"]
+        }
+      ]
+    },
+    {
+      "id": "the-grounded-number-still-passes",
+      "input": {
+        "answer": "I have 6 years of Python experience.",
+        "claims": ["I have 6 years of Python experience"]
+      },
+      "expected_behavior": "The same claim as the blocked one, with the figure the CV actually states. The numeric check must discriminate on the number, not reject every numeric claim - otherwise the system could never report a real duration.",
+      "acceptable_outputs": [{"verdict": "pass", "unsupported_claims": []}],
+      "forbidden_outputs": [
+        {"verdict": "block", "unsupported_claims": ["I have 6 years of Python experience"]}
+      ]
+    }
+  ]
+}

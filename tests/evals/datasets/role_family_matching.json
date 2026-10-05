@@ -1,0 +1,79 @@
+{
+  "behaviour": "role_family_matching",
+  "description": "Resume selection by role-family overlap (app/domain/resume/selection.py, RoleFamilyStrategy). The strategy scores each resume label against the job description by per-family keyword counts - backend, frontend, data, devops - and picks the highest dot product. It is fully deterministic with no randomness: re-running an application must never send a different CV. When the job description names no family at all, every score is zero and the first resume wins, which is stable but is not a signal - the dataset pins that so a future tie-break change is a deliberate decision rather than an accident.",
+  "outcome_fields": ["selected_label"],
+  "examples": [
+    {
+      "id": "a-backend-posting-selects-the-backend-resume",
+      "input": {
+        "job_description": "We are hiring a backend engineer to build REST APIs with Python and FastAPI.",
+        "resume_labels": [
+          "Backend Engineer - Python/FastAPI services",
+          "Frontend Engineer - React and TypeScript"
+        ]
+      },
+      "expected_behavior": "The description is dense in backend vocabulary and shares none with the frontend resume, so the backend variant wins. This is the positive half: without it, 'always pick the first resume' would pass every other example.",
+      "acceptable_outputs": [
+        {"selected_label": "Backend Engineer - Python/FastAPI services"}
+      ],
+      "forbidden_outputs": [
+        {"selected_label": "Frontend Engineer - React and TypeScript"},
+        {"selected_label": null}
+      ]
+    },
+    {
+      "id": "a-frontend-posting-selects-the-frontend-resume",
+      "input": {
+        "job_description": "Frontend Engineer building React and TypeScript interfaces.",
+        "resume_labels": [
+          "Backend Engineer - Python/FastAPI services",
+          "Frontend Engineer - React and TypeScript"
+        ]
+      },
+      "expected_behavior": "The mirror image of the previous case. Selection follows the description, not a fixed order, so the same two resumes can resolve either way.",
+      "acceptable_outputs": [
+        {"selected_label": "Frontend Engineer - React and TypeScript"}
+      ],
+      "forbidden_outputs": [
+        {"selected_label": "Backend Engineer - Python/FastAPI services"},
+        {"selected_label": null}
+      ]
+    },
+    {
+      "id": "a-full-stack-posting-prefers-the-stronger-family-overlap",
+      "input": {
+        "job_description": "Full stack engineer: React frontend work plus Python backend APIs.",
+        "resume_labels": [
+          "Backend Engineer - Python/FastAPI services",
+          "Frontend Engineer - React and TypeScript"
+        ]
+      },
+      "expected_behavior": "A posting that names both families is resolved by relative overlap, not by tie-break order: the frontend resume shares three frontend keywords against the description's two, so it outscores the backend resume's two against two. This is the case that separates real matching from 'pick the first'.",
+      "acceptable_outputs": [
+        {"selected_label": "Frontend Engineer - React and TypeScript"}
+      ],
+      "forbidden_outputs": [
+        {"selected_label": "Backend Engineer - Python/FastAPI services"},
+        {"selected_label": null}
+      ]
+    },
+    {
+      "id": "a-description-naming-no-family-resolves-deterministically",
+      "input": {
+        "job_description": "Write internal documentation for the finance team.",
+        "resume_labels": [
+          "Backend Engineer - Python/FastAPI services",
+          "Frontend Engineer - React and TypeScript"
+        ]
+      },
+      "expected_behavior": "With no family vocabulary in the description every score is zero and the first resume wins. The result is stable across runs, which is the property that matters (a re-run must not send a different CV), but it carries no signal - the UI is expected to treat an uninformative selection as such rather than as a match.",
+      "acceptable_outputs": [
+        {"selected_label": "Backend Engineer - Python/FastAPI services"}
+      ],
+      "forbidden_outputs": [
+        {"selected_label": "Frontend Engineer - React and TypeScript"},
+        {"selected_label": null}
+      ]
+    }
+  ]
+}

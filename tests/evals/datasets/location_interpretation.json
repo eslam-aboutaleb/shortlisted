@@ -1,0 +1,111 @@
+{
+  "behaviour": "location_interpretation",
+  "description": "The location and remote-scope matcher (app/application/job/filters.py, LocationFilter). There is no geocoder: matching is free-text equality or containment either way, so 'Cairo' matches 'Cairo, Egypt' but a country alone does not match a city. Three rules carry the behaviour: a REMOTE posting with worldwide markers satisfies every scope; a REMOTE posting that names a geography is restricted to it and does NOT satisfy a GLOBAL-only preference; and an UNKNOWN remote type never satisfies a location constraint, because an unverifiable constraint must not silently pass (spec §67).",
+  "outcome_fields": ["satisfied", "reason"],
+  "examples": [
+    {
+      "id": "an-onsite-city-that-contains-a-stated-location",
+      "input": {
+        "job_location": ["Cairo, Egypt"],
+        "remote_type": "ONSITE",
+        "candidate_locations": ["Cairo"],
+        "remote_scope": "country"
+      },
+      "expected_behavior": "The posting names the city the candidate said they will work in, inside a longer 'City, Country' string. Containment matches and the posting survives.",
+      "acceptable_outputs": [{"satisfied": true, "reason": null}],
+      "forbidden_outputs": [
+        {"satisfied": false, "reason": "location_out_of_scope"},
+        {"satisfied": false, "reason": null}
+      ]
+    },
+    {
+      "id": "an-onsite-city-the-candidate-did-not-name",
+      "input": {
+        "job_location": ["Berlin, Germany"],
+        "remote_type": "ONSITE",
+        "candidate_locations": ["Cairo"],
+        "remote_scope": "country"
+      },
+      "expected_behavior": "No overlap in either direction, so the posting is rejected with the machine-readable reason that lets the UI answer 'why was this excluded'.",
+      "acceptable_outputs": [
+        {"satisfied": false, "reason": "location_out_of_scope"}
+      ],
+      "forbidden_outputs": [
+        {"satisfied": true, "reason": null},
+        {"satisfied": false, "reason": null}
+      ]
+    },
+    {
+      "id": "an-onsite-posting-with-no-location-fails-a-stated-preference",
+      "input": {
+        "job_location": [],
+        "remote_type": "ONSITE",
+        "candidate_locations": ["Cairo"],
+        "remote_scope": "country"
+      },
+      "expected_behavior": "An on-site posting that does not say where it is cannot be verified against a stated location, so it is rejected. A missing location is not a wildcard.",
+      "acceptable_outputs": [
+        {"satisfied": false, "reason": "location_out_of_scope"}
+      ],
+      "forbidden_outputs": [{"satisfied": true, "reason": null}]
+    },
+    {
+      "id": "a-worldwide-remote-posting-satisfies-a-global-preference",
+      "input": {
+        "job_location": [],
+        "remote_type": "REMOTE",
+        "candidate_locations": ["Cairo"],
+        "remote_scope": "global"
+      },
+      "expected_behavior": "The positive half of the remote rule. A remote posting with no geography named is worldwide remote and reaches the candidate, who asked for global reach.",
+      "acceptable_outputs": [{"satisfied": true, "reason": null}],
+      "forbidden_outputs": [
+        {"satisfied": false, "reason": "location_out_of_scope"},
+        {"satisfied": false, "reason": null}
+      ]
+    },
+    {
+      "id": "a-geography-restricted-remote-posting-does-not-satisfy-a-global-preference",
+      "input": {
+        "job_location": ["Berlin, Germany"],
+        "remote_type": "REMOTE",
+        "candidate_locations": ["Cairo"],
+        "remote_scope": "global"
+      },
+      "expected_behavior": "The subtle case. 'Remote' here means remote within Germany, not remote anywhere. The candidate asked for worldwide reach, so a Germany-only remote posting is out of scope - treating every REMOTE posting as global would silently misrepresent what the employer offered.",
+      "acceptable_outputs": [
+        {"satisfied": false, "reason": "location_out_of_scope"}
+      ],
+      "forbidden_outputs": [{"satisfied": true, "reason": null}]
+    },
+    {
+      "id": "a-remote-posting-in-a-stated-location-satisfies-a-country-preference",
+      "input": {
+        "job_location": ["Cairo"],
+        "remote_type": "REMOTE",
+        "candidate_locations": ["Cairo"],
+        "remote_scope": "country"
+      },
+      "expected_behavior": "The restricted remote posting matches a country-scoped preference because the geography it is restricted to overlaps the candidate's location.",
+      "acceptable_outputs": [{"satisfied": true, "reason": null}],
+      "forbidden_outputs": [
+        {"satisfied": false, "reason": "location_out_of_scope"},
+        {"satisfied": false, "reason": null}
+      ]
+    },
+    {
+      "id": "an-unknown-remote-type-never-satisfies-a-location-constraint",
+      "input": {
+        "job_location": ["Cairo"],
+        "remote_type": "UNKNOWN",
+        "candidate_locations": ["Cairo"],
+        "remote_scope": "country"
+      },
+      "expected_behavior": "The location text matches, but the working arrangement is unknown, so the posting cannot be verified against the constraint and is rejected. This is the conservative rule that stops an unclassified posting from passing on the strength of a string it happened to contain.",
+      "acceptable_outputs": [
+        {"satisfied": false, "reason": "location_out_of_scope"}
+      ],
+      "forbidden_outputs": [{"satisfied": true, "reason": null}]
+    }
+  ]
+}

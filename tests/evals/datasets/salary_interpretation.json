@@ -1,0 +1,262 @@
+{
+  "behaviour": "salary_interpretation",
+  "description": "Plan 04's free-text salary parser (app/domain/job/salary_parser.py) and the period projection in app/domain/job/salary.py. `min`/`max` are the figures exactly as the posting stated them; `annual_min`/`annual_max` are the same figures projected onto a full-time year (2080 hours, 260 working days, 12 months). A string that carries no figure is UNKNOWN, never a guess (spec §8) - that is the case the whole module exists for.",
+  "outcome_fields": [
+    "state",
+    "currency",
+    "period",
+    "min",
+    "max",
+    "annual_min",
+    "annual_max"
+  ],
+  "examples": [
+    {
+      "id": "an-egp-monthly-range",
+      "input": {"text": "EGP 40,000 - 60,000 per month", "default_currency": null, "default_period": "YEAR"},
+      "expected_behavior": "The stated figures stay as stated - EGP per month - and are separately projected onto a year by twelve. The original figures are never overwritten by the projection.",
+      "acceptable_outputs": [
+        {
+          "state": "known",
+          "currency": "EGP",
+          "period": "MONTH",
+          "min": "40000.00",
+          "max": "60000.00",
+          "annual_min": "480000.00",
+          "annual_max": "720000.00"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "state": "known",
+          "currency": "EGP",
+          "period": "MONTH",
+          "min": "40000.00",
+          "max": "60000.00",
+          "annual_min": "40000.00",
+          "annual_max": "60000.00"
+        },
+        {
+          "state": "known",
+          "currency": "USD",
+          "period": "MONTH",
+          "min": "40000.00",
+          "max": "60000.00",
+          "annual_min": "480000.00",
+          "annual_max": "720000.00"
+        }
+      ]
+    },
+    {
+      "id": "a-usd-hourly-range-is-annualised-by-working-hours",
+      "input": {"text": "25 - 35 USD per hour", "default_currency": null, "default_period": "YEAR"},
+      "expected_behavior": "An hourly range annualises by the documented 2080-hour year, and the hourly figures are what the posting actually said. A system that annualised by 8760 (the calendar year) would produce a figure four times too large.",
+      "acceptable_outputs": [
+        {
+          "state": "known",
+          "currency": "USD",
+          "period": "HOUR",
+          "min": "25.00",
+          "max": "35.00",
+          "annual_min": "52000.00",
+          "annual_max": "72800.00"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "state": "known",
+          "currency": "USD",
+          "period": "HOUR",
+          "min": "25.00",
+          "max": "35.00",
+          "annual_min": "219000.00",
+          "annual_max": "306600.00"
+        },
+        {
+          "state": "known",
+          "currency": "USD",
+          "period": "HOUR",
+          "min": "25.00",
+          "max": "35.00",
+          "annual_min": null,
+          "annual_max": null
+        }
+      ]
+    },
+    {
+      "id": "an-eur-monthly-range",
+      "input": {"text": "8000 - 12000 EUR monthly", "default_currency": null, "default_period": "YEAR"},
+      "expected_behavior": "The currency symbol after the figures is the currency, and 'monthly' is the cadence. The default period must not override what the text states.",
+      "acceptable_outputs": [
+        {
+          "state": "known",
+          "currency": "EUR",
+          "period": "MONTH",
+          "min": "8000.00",
+          "max": "12000.00",
+          "annual_min": "96000.00",
+          "annual_max": "144000.00"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "state": "known",
+          "currency": "EUR",
+          "period": "YEAR",
+          "min": "8000.00",
+          "max": "12000.00",
+          "annual_min": "8000.00",
+          "annual_max": "12000.00"
+        },
+        {
+          "state": "known",
+          "currency": "EGP",
+          "period": "MONTH",
+          "min": "8000.00",
+          "max": "12000.00",
+          "annual_min": "96000.00",
+          "annual_max": "144000.00"
+        }
+      ]
+    },
+    {
+      "id": "a-single-annual-figure-fills-both-bounds",
+      "input": {"text": "USD 120,000 per year", "default_currency": null, "default_period": "YEAR"},
+      "expected_behavior": "One figure is a range whose two ends are equal, not a range with an open end. A salary filter must be able to compare it against a floor without special-casing.",
+      "acceptable_outputs": [
+        {
+          "state": "known",
+          "currency": "USD",
+          "period": "YEAR",
+          "min": "120000.00",
+          "max": "120000.00",
+          "annual_min": "120000.00",
+          "annual_max": "120000.00"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "state": "known",
+          "currency": "USD",
+          "period": "YEAR",
+          "min": "120000.00",
+          "max": null,
+          "annual_min": "120000.00",
+          "annual_max": null
+        },
+        {
+          "state": "known",
+          "currency": "USD",
+          "period": "YEAR",
+          "min": null,
+          "max": "120000.00",
+          "annual_min": null,
+          "annual_max": "120000.00"
+        }
+      ]
+    },
+    {
+      "id": "a-bonus-claiming-range-keeps-the-base-outside-it",
+      "input": {
+        "text": "AED 180,000 - 240,000 per month plus bonus",
+        "default_currency": null,
+        "default_period": "YEAR"
+      },
+      "expected_behavior": "The base range is what it says. A bonus is recorded beside the base, never inside it (spec §8): a posting that can only clear a hard salary floor by promising an unquantified bonus must not pass that floor.",
+      "acceptable_outputs": [
+        {
+          "state": "known",
+          "currency": "AED",
+          "period": "MONTH",
+          "min": "180000.00",
+          "max": "240000.00",
+          "annual_min": "2160000.00",
+          "annual_max": "2880000.00"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "state": "known",
+          "currency": "AED",
+          "period": "MONTH",
+          "min": "180000.00",
+          "max": null,
+          "annual_min": "2160000.00",
+          "annual_max": null
+        }
+      ]
+    },
+    {
+      "id": "a-compensation-phrasing-with-no-figure-is-unknown",
+      "input": {"text": "Competitive salary", "default_currency": null, "default_period": "YEAR"},
+      "expected_behavior": "Spec §8: a salary that could not be resolved is SALARY_UNKNOWN, never a guess. 'Competitive' is not a figure and must not become zero, and the posting must not inherit the parser's default currency.",
+      "acceptable_outputs": [
+        {
+          "state": "unknown",
+          "currency": null,
+          "period": null,
+          "min": null,
+          "max": null,
+          "annual_min": null,
+          "annual_max": null
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "state": "known",
+          "currency": "EGP",
+          "period": "YEAR",
+          "min": "0.00",
+          "max": "0.00",
+          "annual_min": "0.00",
+          "annual_max": "0.00"
+        },
+        {
+          "state": "known",
+          "currency": "USD",
+          "period": "YEAR",
+          "min": "0.00",
+          "max": "0.00",
+          "annual_min": "0.00",
+          "annual_max": "0.00"
+        }
+      ]
+    },
+    {
+      "id": "a-compact-notation-range",
+      "input": {"text": "$90k - $110k annually", "default_currency": null, "default_period": "YEAR"},
+      "expected_behavior": "Compact 'k' notation expands to the stated figures, and the dollar sign is the currency. This is how most postings actually write it.",
+      "acceptable_outputs": [
+        {
+          "state": "known",
+          "currency": "USD",
+          "period": "YEAR",
+          "min": "90000.00",
+          "max": "110000.00",
+          "annual_min": "90000.00",
+          "annual_max": "110000.00"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "state": "known",
+          "currency": "USD",
+          "period": "YEAR",
+          "min": "90.00",
+          "max": "110.00",
+          "annual_min": "90.00",
+          "annual_max": "110.00"
+        },
+        {
+          "state": "known",
+          "currency": "USD",
+          "period": "YEAR",
+          "min": "90000000.00",
+          "max": "110000000.00",
+          "annual_min": "90000000.00",
+          "annual_max": "110000000.00"
+        }
+      ]
+    }
+  ]
+}

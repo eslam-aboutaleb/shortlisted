@@ -1,0 +1,239 @@
+{
+  "behaviour": "job_fit_accuracy",
+  "description": "Plan 05's deterministic requirement evaluation (app/domain/matching/requirements.py). The projection is the RequirementsEvaluation a profile gets from a posting's parsed requirements. A missing PREFERRED requirement is a gap, never a hard failure (spec §7); a year range contributes its floor, not its ceiling. The projection deliberately reports the structured fields rather than the rendered prose, so a wording change to a failure message does not silently unpin the behaviour it describes.",
+  "outcome_fields": [
+    "missing_required_tech",
+    "missing_preferred_tech",
+    "years_shortfall",
+    "leadership_missing",
+    "management_missing"
+  ],
+  "examples": [
+    {
+      "id": "everything-required-is-present",
+      "input": {
+        "requirements": ["5+ years Python required", "Experience with FastAPI required"],
+        "preferred_requirements": ["Google Cloud Platform preferred"],
+        "years": 6,
+        "technologies": ["python", "fastapi", "google cloud platform"]
+      },
+      "expected_behavior": "A candidate who meets every stated requirement produces no shortfall at all: no missing technology, no years gap, no leadership or management gap. An empty evaluation is the correct answer here, and a filter that reported anything would be a false positive of the worst kind.",
+      "acceptable_outputs": [
+        {
+          "missing_required_tech": [],
+          "missing_preferred_tech": [],
+          "years_shortfall": 0,
+          "leadership_missing": false,
+          "management_missing": false
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "missing_required_tech": ["google", "cloud", "platform"],
+          "missing_preferred_tech": [],
+          "years_shortfall": 0,
+          "leadership_missing": false,
+          "management_missing": false
+        },
+        {
+          "missing_required_tech": ["python", "fastapi"],
+          "missing_preferred_tech": [],
+          "years_shortfall": 5,
+          "leadership_missing": false,
+          "management_missing": false
+        }
+      ]
+    },
+    {
+      "id": "mandatory-kubernetes-is-a-hard-failure",
+      "input": {
+        "requirements": ["5+ years Kubernetes required"],
+        "preferred_requirements": [],
+        "years": 6,
+        "technologies": ["python", "fastapi", "gcp"]
+      },
+      "expected_behavior": "The spec §63 scenario. A mandatory technology the CV never mentions is a missing REQUIRED technology, and it is the whole evaluation - not downgraded to a preference and not confused with the five-year figure in the same clause, which is already satisfied.",
+      "acceptable_outputs": [
+        {
+          "missing_required_tech": ["kubernetes"],
+          "missing_preferred_tech": [],
+          "years_shortfall": 0,
+          "leadership_missing": false,
+          "management_missing": false
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "missing_required_tech": [],
+          "missing_preferred_tech": ["kubernetes"],
+          "years_shortfall": 0,
+          "leadership_missing": false,
+          "management_missing": false
+        },
+        {
+          "missing_required_tech": ["kubernetes"],
+          "missing_preferred_tech": [],
+          "years_shortfall": 5,
+          "leadership_missing": false,
+          "management_missing": false
+        },
+        {
+          "missing_required_tech": [],
+          "missing_preferred_tech": [],
+          "years_shortfall": 0,
+          "leadership_missing": false,
+          "management_missing": false
+        }
+      ]
+    },
+    {
+      "id": "preferred-kubernetes-is-a-gap-not-a-failure",
+      "input": {
+        "requirements": ["Python required"],
+        "preferred_requirements": ["Kubernetes preferred"],
+        "years": 6,
+        "technologies": ["python", "fastapi", "gcp"]
+      },
+      "expected_behavior": "The same missing Kubernetes, but stated as a preference, must land in gaps and nowhere else. A gap is a first-class reported output: it is present in the evaluation, not an absent field. Treating a missing preference as a hard failure would veto every good match (spec §7).",
+      "acceptable_outputs": [
+        {
+          "missing_required_tech": [],
+          "missing_preferred_tech": ["kubernetes"],
+          "years_shortfall": 0,
+          "leadership_missing": false,
+          "management_missing": false
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "missing_required_tech": ["kubernetes"],
+          "missing_preferred_tech": [],
+          "years_shortfall": 0,
+          "leadership_missing": false,
+          "management_missing": false
+        },
+        {
+          "missing_required_tech": [],
+          "missing_preferred_tech": [],
+          "years_shortfall": 0,
+          "leadership_missing": false,
+          "management_missing": false
+        }
+      ]
+    },
+    {
+      "id": "years-shortfall-is-measured-not-guessed",
+      "input": {
+        "requirements": ["8+ years of experience required"],
+        "preferred_requirements": [],
+        "years": 6,
+        "technologies": ["python", "fastapi", "gcp"]
+      },
+      "expected_behavior": "Six years against an eight-year floor is exactly two years short, and 'experience' is framing vocabulary, not a technology. The shortfall must be the arithmetic difference, not the stated requirement and not zero.",
+      "acceptable_outputs": [
+        {
+          "missing_required_tech": [],
+          "missing_preferred_tech": [],
+          "years_shortfall": 2,
+          "leadership_missing": false,
+          "management_missing": false
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "missing_required_tech": ["experience"],
+          "missing_preferred_tech": [],
+          "years_shortfall": 2,
+          "leadership_missing": false,
+          "management_missing": false
+        },
+        {
+          "missing_required_tech": [],
+          "missing_preferred_tech": [],
+          "years_shortfall": 0,
+          "leadership_missing": false,
+          "management_missing": false
+        },
+        {
+          "missing_required_tech": [],
+          "missing_preferred_tech": [],
+          "years_shortfall": 8,
+          "leadership_missing": false,
+          "management_missing": false
+        }
+      ]
+    },
+    {
+      "id": "a-year-range-contributes-its-floor",
+      "input": {
+        "requirements": ["3-5 years Python required"],
+        "preferred_requirements": [],
+        "years": 2,
+        "technologies": ["python", "fastapi", "gcp"]
+      },
+      "expected_behavior": "A range states a floor. '3-5 years' against two years is one year short - not three, and not satisfied because the ceiling is five.",
+      "acceptable_outputs": [
+        {
+          "missing_required_tech": [],
+          "missing_preferred_tech": [],
+          "years_shortfall": 1,
+          "leadership_missing": false,
+          "management_missing": false
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "missing_required_tech": [],
+          "missing_preferred_tech": [],
+          "years_shortfall": 3,
+          "leadership_missing": false,
+          "management_missing": false
+        },
+        {
+          "missing_required_tech": [],
+          "missing_preferred_tech": [],
+          "years_shortfall": 0,
+          "leadership_missing": false,
+          "management_missing": false
+        }
+      ]
+    },
+    {
+      "id": "leadership-and-management-are-different-signals",
+      "input": {
+        "requirements": ["Leadership experience required"],
+        "preferred_requirements": [],
+        "years": 6,
+        "technologies": ["python", "fastapi", "gcp"],
+        "leadership": false,
+        "management": false
+      },
+      "expected_behavior": "Only leadership was required and only leadership is missing. Collapsing the two signals would report a management gap the posting never asked about.",
+      "acceptable_outputs": [
+        {
+          "missing_required_tech": [],
+          "missing_preferred_tech": [],
+          "years_shortfall": 0,
+          "leadership_missing": true,
+          "management_missing": false
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "missing_required_tech": [],
+          "missing_preferred_tech": [],
+          "years_shortfall": 0,
+          "leadership_missing": false,
+          "management_missing": false
+        },
+        {
+          "missing_required_tech": [],
+          "missing_preferred_tech": [],
+          "years_shortfall": 0,
+          "leadership_missing": true,
+          "management_missing": true
+        }
+      ]
+    }
+  ]
+}
