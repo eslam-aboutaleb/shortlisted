@@ -28,6 +28,24 @@ async function enableMocking(page: Page) {
   });
 }
 
+/**
+ * The moment the dashboard greets the candidate for.
+ *
+ * The greeting is deliberately a function of an injectable hour
+ * (`greetingFor`) so no test has to assert a range, but `DashboardPage`
+ * defaults it to `new Date()`. A screenshot of that default is a baseline
+ * that expires: the run that captured it near midnight and the run that
+ * checks it after 05:00 render different words, and the suite fails for a
+ * reason that has nothing to do with the pixels anyone cares about. This is
+ * the same trap `docs/architecture.md` records about a golden file
+ * regenerated while the screen was broken - a baseline is only as good as
+ * what it pins.
+ *
+ * 09:00 local, because it is a plausible hour to be at the machine and it
+ * is fixed by construction rather than by when the suite happens to run.
+ */
+const GREETING_MOMENT = new Date(2026, 0, 15, 9, 0, 0);
+
 const PAGES = [
   { path: "/", name: "dashboard" },
   { path: "/jobs", name: "jobs" },
@@ -54,6 +72,9 @@ test.describe("visual baselines", () => {
         page: browserPage,
       }) => {
         await enableMocking(browserPage);
+        // Pin the clock before the app's first script runs, so the greeting
+        // the dashboard renders is the one the baseline was captured with.
+        await browserPage.clock.install({ time: GREETING_MOMENT });
         await browserPage.setViewportSize({
           width: viewport.width,
           height: viewport.height,
