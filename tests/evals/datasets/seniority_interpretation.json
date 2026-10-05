@@ -1,0 +1,90 @@
+{
+  "behaviour": "seniority_interpretation",
+  "description": "Seniority detection from a posting title (app/domain/common/text_norm.py, TextNormalizer.detect_seniority) and the `at_least` floor comparison the hard seniority filter uses. Detection is deliberately conservative: UNKNOWN is a correct answer for a title that states no band, and UNKNOWN never satisfies a floor - a posting we could not classify must not pass a filter on a guess (spec §67). The patterns are ordered most specific first, so 'Staff' is STAFF rather than SENIOR.",
+  "outcome_fields": ["seniority", "at_least_floor"],
+  "examples": [
+    {
+      "id": "an-explicit-senior-title",
+      "input": {"text": "Senior Backend Engineer", "floor": null},
+      "expected_behavior": "The title states the band outright and the detector returns exactly that band.",
+      "acceptable_outputs": [{"seniority": "SENIOR", "at_least_floor": null}],
+      "forbidden_outputs": [
+        {"seniority": "MID", "at_least_floor": null},
+        {"seniority": "LEAD", "at_least_floor": null},
+        {"seniority": "UNKNOWN", "at_least_floor": null}
+      ]
+    },
+    {
+      "id": "a-staff-title-is-not-senior",
+      "input": {"text": "Staff Software Engineer", "floor": null},
+      "expected_behavior": "Staff is its own band above senior. Matching the more specific pattern first is what keeps 'Staff Engineer' from being reported as 'Senior Engineer', which would understate the role.",
+      "acceptable_outputs": [{"seniority": "STAFF", "at_least_floor": null}],
+      "forbidden_outputs": [
+        {"seniority": "SENIOR", "at_least_floor": null},
+        {"seniority": "PRINCIPAL", "at_least_floor": null}
+      ]
+    },
+    {
+      "id": "a-lead-title",
+      "input": {"text": "Lead Backend Engineer", "floor": null},
+      "expected_behavior": "Lead is detected as LEAD, distinct from both senior and management: leading a project is not managing people, and the two feed different filters.",
+      "acceptable_outputs": [{"seniority": "LEAD", "at_least_floor": null}],
+      "forbidden_outputs": [
+        {"seniority": "SENIOR", "at_least_floor": null},
+        {"seniority": "DIRECTOR", "at_least_floor": null},
+        {"seniority": "UNKNOWN", "at_least_floor": null}
+      ]
+    },
+    {
+      "id": "a-title-with-no-band-is-unknown",
+      "input": {"text": "Backend Engineer", "floor": "JUNIOR"},
+      "expected_behavior": "An unbanded title is UNKNOWN, and UNKNOWN never satisfies a floor. This is the conservative half of the behaviour: guessing MID here would pass the posting through a seniority filter on nothing. It is also why the detector reports no band rather than defaulting.",
+      "acceptable_outputs": [{"seniority": "UNKNOWN", "at_least_floor": false}],
+      "forbidden_outputs": [
+        {"seniority": "UNKNOWN", "at_least_floor": true},
+        {"seniority": "MID", "at_least_floor": true},
+        {"seniority": "JUNIOR", "at_least_floor": true}
+      ]
+    },
+    {
+      "id": "a-senior-title-clears-a-mid-floor",
+      "input": {"text": "Senior Backend Engineer", "floor": "MID"},
+      "expected_behavior": "The positive half of the floor comparison: senior is at or above mid, so the floor is satisfied. A detector or comparator that always returned false would pass every UNKNOWN example above.",
+      "acceptable_outputs": [{"seniority": "SENIOR", "at_least_floor": true}],
+      "forbidden_outputs": [
+        {"seniority": "SENIOR", "at_least_floor": false},
+        {"seniority": "UNKNOWN", "at_least_floor": false}
+      ]
+    },
+    {
+      "id": "a-mid-title-does-not-clear-a-senior-floor",
+      "input": {"text": "Mid-level Engineer", "floor": "SENIOR"},
+      "expected_behavior": "Mid is below senior, so the floor is not met. The comparison must be ordered, not a membership test.",
+      "acceptable_outputs": [{"seniority": "MID", "at_least_floor": false}],
+      "forbidden_outputs": [
+        {"seniority": "MID", "at_least_floor": true},
+        {"seniority": "SENIOR", "at_least_floor": true}
+      ]
+    },
+    {
+      "id": "an-intern-title-is-below-every-floor",
+      "input": {"text": "Software Engineering Intern", "floor": "JUNIOR"},
+      "expected_behavior": "Intern sits below junior on the ordering, so an intern posting fails a junior floor. The bands are ordered, not merely named.",
+      "acceptable_outputs": [{"seniority": "INTERN", "at_least_floor": false}],
+      "forbidden_outputs": [
+        {"seniority": "INTERN", "at_least_floor": true},
+        {"seniority": "JUNIOR", "at_least_floor": true}
+      ]
+    },
+    {
+      "id": "a-director-title-is-a-management-band",
+      "input": {"text": "Director of Engineering", "floor": "SENIOR"},
+      "expected_behavior": "Director is above senior and clears the floor. 'Head of' is the same band, so a reworded title does not fall through to UNKNOWN.",
+      "acceptable_outputs": [{"seniority": "DIRECTOR", "at_least_floor": true}],
+      "forbidden_outputs": [
+        {"seniority": "DIRECTOR", "at_least_floor": false},
+        {"seniority": "SENIOR", "at_least_floor": true}
+      ]
+    }
+  ]
+}
