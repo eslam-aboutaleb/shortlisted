@@ -60,6 +60,27 @@ def _settings(**overrides: Any) -> Settings:
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_provider_escapes_this_file() -> Iterator[None]:
+    """Restore the global tracer provider around every test in this file.
+
+    `tests/unit/observability/test_otel.py` calls `configure_telemetry`, which
+    installs the process-global provider, and `TelemetryHandle.shutdown()` then
+    shuts it down without removing it from that global. One of the tests below
+    asserts that a deployment with tracing off acquires no provider at all,
+    and that premise is only true if nothing was installed before it. Restoring
+    the global here is what makes "off" mean off, whichever order the suite
+    runs in.
+    """
+    from opentelemetry import trace
+
+    previous = trace._TRACER_PROVIDER  # noqa: SLF001 - the only way to install one
+    try:
+        yield
+    finally:
+        trace._TRACER_PROVIDER = previous  # noqa: SLF001
+
+
 @pytest.fixture
 def telemetry() -> Iterator[Any]:
     """A real SDK provider with an in-memory exporter, installed and restored.

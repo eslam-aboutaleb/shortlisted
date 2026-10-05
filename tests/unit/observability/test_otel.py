@@ -20,6 +20,7 @@ anything that could be a prompt, an answer or a posting.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -41,6 +42,28 @@ from app.infrastructure.observability.otel import (
 )
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _no_provider_escapes_this_file() -> Iterator[None]:
+    """Stop this file from deciding whether another file's tests pass.
+
+    `configure_telemetry` installs the global tracer provider through
+    `trace.set_tracer_provider`, which installs at most once per process, and
+    `TelemetryHandle.shutdown()` shuts the provider down without removing it
+    from that global. So a file that enables tracing leaves behind a
+    *shut-down* provider, and a later test asserting that tracing is off then
+    opens a span against it. Restoring the global around every test here makes
+    this file's effect on the rest of the suite zero, and makes the "off" tests
+    mean what they say whichever order the suite runs in.
+    """
+    from opentelemetry import trace
+
+    previous = trace._TRACER_PROVIDER  # noqa: SLF001 - the only way to install one
+    try:
+        yield
+    finally:
+        trace._TRACER_PROVIDER = previous  # noqa: SLF001
 
 
 # ---------------------------------------------------------------------------

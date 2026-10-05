@@ -23,7 +23,7 @@ from app.domain.common.clock import FrozenClock, SeededRandomSource, SequentialG
 from app.domain.common.ids import DEFAULT_CANDIDATE_ID, CandidateId
 from app.infrastructure.fx.fake_fx import FakeFXRateProvider
 from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
-from app.infrastructure.notify.fake_notification import FakeNotificationProvider
+from app.infrastructure.notifications.fake_notification import FakeNotificationProvider
 
 if TYPE_CHECKING:
     from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
