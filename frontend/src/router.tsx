@@ -51,13 +51,15 @@ function lazyPage(load: () => Promise<{ default: ComponentType }>) {
 }
 
 const DashboardPage = lazyPage(() =>
-  import("@/pages/DashboardPage").then((m) => ({ default: m.DashboardPage })),
+  import("@/features/dashboard/DashboardPage").then((m) => ({
+    default: m.DashboardPage,
+  })),
 );
 const JobsPage = lazyPage(() =>
-  import("@/pages/JobsPage").then((m) => ({ default: m.JobsPage })),
+  import("@/features/jobs/JobsPage").then((m) => ({ default: m.JobsPage })),
 );
 const JobDetailsPage = lazyPage(() =>
-  import("@/pages/JobDetailsPage").then((m) => ({
+  import("@/features/jobs/JobDetailsPage").then((m) => ({
     default: m.JobDetailsPage,
   })),
 );
@@ -92,7 +94,7 @@ const AnswerBankPage = lazyPage(() =>
   })),
 );
 const SettingsPage = lazyPage(() =>
-  import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+  import("@/features/settings/SettingsPage").then((m) => ({ default: m.SettingsPage })),
 );
 const AnalyticsPage = lazyPage(() =>
   import("@/pages/AnalyticsPage").then((m) => ({ default: m.AnalyticsPage })),

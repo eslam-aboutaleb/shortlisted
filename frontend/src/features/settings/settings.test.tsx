@@ -1,0 +1,363 @@
+/**
+ * The settings page (spec §56).
+ *
+ * Every persisted search preference, editable after onboarding. The
+ * page's contract is narrower than it looks, and the tests are written
+ * against that narrower contract:
+ *
+ *  - **A save carries the version it was read at.** The backend
+ *    refuses a write based on a version that has moved on, so the page
+ *    sends `version` and a refused save must say so rather than
+ *    retrying silently forever.
+ *  - **A conflict is retried once, against fresh state.** One retry
+ *    with the version the API just reported is what optimistic
+ *    concurrency means here. A second conflict is a real conflict and
+ *    is surfaced.
+ *  - **A refusal is shown as the backend wrote it.** `detail` and
+ *    `rule`, never "something went wrong": the reason is the whole
+ *    value of the refusal.
+ *  - **A salary floor is keyed by currency and cadence.** `EGP/MONTH`
+ *    is not the same floor as `EGP/YEAR`, so the form keeps both the
+ *    amount and the cadence and sends the key the backend parses.
+ *
+ * **Handler order matters.** MSW resolves a request against the
+ * *first* matching handler in a `server.use(...)` list, so the specific
+ * override in each test comes first and the general feature handlers
+ * come last.
+ */
+
+import { describe, expect, it } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+
+import type { SettingsPayload } from "@/lib/api";
+import { server } from "@/test/server";
+import { createGate, loadingNodes, renderAt, waitForRoute } from "@/test/render";
+
+import { problem, settings, settingsHandlers } from "./msw";
+
+async function renderSettings() {
+  renderAt("/settings");
+  await waitForRoute("Settings");
+}
+
+describe("settings — loading", () => {
+  it("shows a loading state with no form, then the form when it arrives", async () => {
+    const gate = createGate();
+    server.use(
+      http.get("/api/settings", async () => {
+        await gate.wait();
+        return HttpResponse.json(settings());
+      }),
+      ...settingsHandlers(),
+    );
+    renderAt("/settings");
+
+    await waitFor(() => expect(loadingNodes()).not.toHaveLength(0));
+    expect(screen.getByText(/loading your preferences/i)).toBeInTheDocument();
+    // No editable control may be on screen before the values are read: a
+    // form rendered against nothing would invite a candidate to save
+    // their preferences back over their own.
+    expect(screen.queryByLabelText(/^target role$/i)).toBeNull();
+
+    gate.release();
+
+    expect(await screen.findByLabelText(/^target role$/i)).toBeInTheDocument();
+    expect(loadingNodes()).toHaveLength(0);
+  });
+
+  it("names the backend's reason when the preferences cannot be read", async () => {
+    server.use(
+      http.get("/api/settings", () =>
+        problem(500, "internal_error", "Your preferences could not be read.", {
+          trace_id: "trace-settings-read",
+        }),
+      ),
+      ...settingsHandlers(),
+    );
+    renderAt("/settings");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Your preferences could not be read.");
+    expect(alert).toHaveTextContent("trace-settings-read");
+  });
+});
+
+describe("settings — every preference is editable", () => {
+  it("shows roles, locations, remote scope, seniority and limits", async () => {
+    server.use(...settingsHandlers());
+    await renderSettings();
+
+    const form = await screen.findByRole("form", { name: /search preferences/i });
+
+    // Roles and locations are list controls: each has an entry field.
+    expect(within(form).getByLabelText(/^target role$/i)).toBeInTheDocument();
+    expect(within(form).getByDisplayValue("Backend Engineer")).toBeInTheDocument();
+    expect(within(form).getByDisplayValue("Cairo")).toBeInTheDocument();
+
+    // Remote scope and seniority are enumerations with closed vocabularies.
+    expect(within(form).getByLabelText(/remote scope/i)).toBeInTheDocument();
+    expect(within(form).getByLabelText(/^senior$/i)).toBeInTheDocument();
+    expect(within(form).getByLabelText(/^senior$/i)).toBeChecked();
+
+    // Limits are numbers with bounds the backend enforces.
+    expect(within(form).getByLabelText(/jobs to discover per cycle/i)).toHaveValue(50);
+    expect(within(form).getByLabelText(/applications to submit per cycle/i)).toHaveValue(5);
+  });
+
+  it("shows salary floors with their currency and cadence", async () => {
+    server.use(
+      ...settingsHandlers({
+        settings: settings({ salary_floors: { "EGP/MONTH": 40000, "USD/YEAR": 20000 } }),
+      }),
+    );
+    await renderSettings();
+
+    expect(await screen.findByLabelText(/minimum salary in egp/i)).toHaveValue(40000);
+    expect(screen.getByLabelText(/egp period/i)).toHaveTextContent("MONTH");
+    expect(screen.getByLabelText(/minimum salary in usd/i)).toHaveValue(20000);
+    expect(screen.getByLabelText(/usd period/i)).toHaveTextContent("YEAR");
+  });
+
+  it("shows the excluded and preferred company lists", async () => {
+    server.use(
+      ...settingsHandlers({
+        settings: settings({
+          excluded_companies: { names: ["Quiet Harbor"], mode: "substring" },
+          preferred_companies: { names: ["Example Labs"], mode: "substring" },
+        }),
+      }),
+    );
+    await renderSettings();
+
+    expect(await screen.findByDisplayValue("Quiet Harbor")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Example Labs")).toBeInTheDocument();
+  });
+
+  it("shows the advanced filters: freshness, complexity, disclosed salary, technologies", async () => {
+    server.use(...settingsHandlers());
+    await renderSettings();
+
+    expect(await screen.findByLabelText(/job freshness/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/complexity ceiling/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/only disclosed salary/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^required technology$/i)).toBeInTheDocument();
+  });
+
+  it("adds a role to the list it is added to, without persisting anything yet", async () => {
+    const patches: SettingsPayload[] = [];
+    server.use(...settingsHandlers({ patches }));
+    const user = userEvent.setup();
+    await renderSettings();
+
+    await user.type(await screen.findByLabelText(/^target role$/i), "Platform Engineer");
+    await user.click(screen.getByRole("button", { name: /add role/i }));
+
+    const roles = screen.getByRole("list", { name: /target roles/i });
+    expect(within(roles).getByDisplayValue("Platform Engineer")).toBeInTheDocument();
+    // Nothing is persisted until Save: the page edits a draft.
+    expect(patches).toHaveLength(0);
+    expect(screen.getByRole("button", { name: /save preferences/i })).toBeInTheDocument();
+  });
+});
+
+describe("settings — saving", () => {
+  it("sends the whole document with the version it was read at", async () => {
+    const patches: SettingsPayload[] = [];
+    server.use(...settingsHandlers({ patches, settings: settings({ version: 7 }) }));
+    const user = userEvent.setup();
+    await renderSettings();
+
+    const discover = await screen.findByLabelText(/jobs to discover per cycle/i);
+    await user.clear(discover);
+    await user.type(discover, "80");
+    await user.click(screen.getByRole("button", { name: /save preferences/i }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toMatchObject({
+      version: 7,
+      limits: { discover: 80, shortlist: 25, prepare: 10, submit: 5 },
+    });
+    expect(await screen.findByText(/preferences saved/i)).toBeInTheDocument();
+  });
+
+  it("keeps a salary floor's currency and cadence in the key it sends", async () => {
+    const patches: SettingsPayload[] = [];
+    server.use(...settingsHandlers({ patches }));
+    const user = userEvent.setup();
+    await renderSettings();
+
+    const egp = await screen.findByLabelText(/minimum salary in egp/i);
+    await user.clear(egp);
+    await user.type(egp, "55000");
+    await user.click(screen.getByLabelText(/egp period/i));
+    await user.click(await screen.findByRole("option", { name: "YEAR" }));
+    await user.click(screen.getByRole("button", { name: /save preferences/i }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect((patches[0]?.salary_floors as Record<string, number>)["EGP/YEAR"]).toBe(55000);
+    // The old key is gone rather than left behind as a second floor: two
+    // floors for one currency is a contradiction.
+    expect((patches[0]?.salary_floors as Record<string, number>)["EGP/MONTH"]).toBeUndefined();
+  });
+
+  it("adds an excluded company to the list and persists it", async () => {
+    const patches: SettingsPayload[] = [];
+    server.use(...settingsHandlers({ patches }));
+    const user = userEvent.setup();
+    await renderSettings();
+
+    await user.type(await screen.findByLabelText(/^excluded company$/i), "Crowded Corp");
+    await user.click(screen.getByRole("button", { name: /add excluded company/i }));
+    await user.click(screen.getByRole("button", { name: /save preferences/i }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toMatchObject({
+      excluded_companies: { names: ["Crowded Corp"], mode: "substring" },
+    });
+  });
+
+  it("refuses to save an invalid value before it reaches the API", async () => {
+    const patches: SettingsPayload[] = [];
+    server.use(...settingsHandlers({ patches }));
+    const user = userEvent.setup();
+    await renderSettings();
+
+    const discover = await screen.findByLabelText(/jobs to discover per cycle/i);
+    await user.clear(discover);
+    await user.type(discover, "900");
+    await user.click(screen.getByRole("button", { name: /save preferences/i }));
+
+    expect(await screen.findByText(/at most 500/i)).toBeInTheDocument();
+    expect(patches).toHaveLength(0);
+  });
+});
+
+describe("settings — optimistic concurrency", () => {
+  it("re-reads and retries once with the fresh version on a conflict", async () => {
+    const patches: SettingsPayload[] = [];
+    let reads = 0;
+    server.use(
+      http.get("/api/settings", () => {
+        reads += 1;
+        // A concurrent writer bumps the stored version after the
+        // page's first read.
+        return HttpResponse.json(settings({ version: reads === 1 ? 7 : 9 }));
+      }),
+      http.patch("/api/settings", async ({ request }) => {
+        const body = (await request.json()) as SettingsPayload;
+        patches.push(body);
+        if (patches.length === 1) {
+          return HttpResponse.json(
+            {
+              type: "https://job-agent.local/problems/version_conflict",
+              title: "Conflict",
+              status: 409,
+              code: "version_conflict",
+              detail: "The stored preferences moved on since you read them.",
+            },
+            { status: 409 },
+          );
+        }
+        return HttpResponse.json({ ...settings(), ...body, version: 10 });
+      }),
+      ...settingsHandlers(),
+    );
+    const user = userEvent.setup();
+    await renderSettings();
+
+    await user.click(await screen.findByRole("button", { name: /save preferences/i }));
+
+    await waitFor(() => expect(patches).toHaveLength(2));
+    expect(patches[0]?.version).toBe(7);
+    // The retry carries the version the API just reported, which is the
+    // only version that can succeed.
+    expect(patches[1]?.version).toBe(9);
+    expect(await screen.findByText(/preferences saved/i)).toBeInTheDocument();
+  });
+
+  it("surfaces a second conflict instead of retrying forever", async () => {
+    const patches: SettingsPayload[] = [];
+    server.use(
+      http.patch("/api/settings", async ({ request }) => {
+        patches.push((await request.json()) as SettingsPayload);
+        return HttpResponse.json(
+          {
+            type: "https://job-agent.local/problems/version_conflict",
+            title: "Conflict",
+            status: 409,
+            code: "version_conflict",
+            detail: "The stored preferences moved on since you read them.",
+          },
+          { status: 409 },
+        );
+      }),
+      ...settingsHandlers(),
+    );
+    const user = userEvent.setup();
+    await renderSettings();
+
+    await user.click(await screen.findByRole("button", { name: /save preferences/i }));
+
+    // Exactly two attempts: the original and the one retry.
+    await waitFor(() => expect(patches).toHaveLength(2));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The stored preferences moved on since you read them.");
+    expect(screen.queryByText(/preferences saved/i)).toBeNull();
+  });
+
+  it("names a policy refusal with the rule that refused it", async () => {
+    const patches: SettingsPayload[] = [];
+    server.use(
+      http.patch("/api/settings", () => {
+        // The body is irrelevant to this test; only the refusal and the
+        // attempt count are.
+        patches.push({} as SettingsPayload);
+        return problem(403, "blocked", "Settings are locked while a search is running.", {
+          rule: "settings.locked_during_run",
+          trace_id: "trace-settings-locked",
+        });
+      }),
+      ...settingsHandlers(),
+    );
+    const user = userEvent.setup();
+    await renderSettings();
+
+    await user.click(await screen.findByRole("button", { name: /save preferences/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Settings are locked while a search is running.");
+    expect(alert).toHaveTextContent("settings.locked_during_run");
+    expect(alert).toHaveTextContent("trace-settings-locked");
+    expect(patches).toHaveLength(1);
+  });
+});
+
+describe("settings — accessibility", () => {
+  it("labels every control in the form", async () => {
+    server.use(...settingsHandlers());
+    await renderSettings();
+
+    const form = await screen.findByRole("form", { name: /search preferences/i });
+    const controls = Array.from(
+      form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+        "input, select, textarea",
+      ),
+    ).filter((control) => control.type !== "hidden" && control.id !== "");
+    expect(controls.length).toBeGreaterThan(10);
+    for (const control of controls) {
+      const label = control.id ? form.querySelector(`label[for="${control.id}"]`) : null;
+      const named = label ?? (control.getAttribute("aria-label") ? control : null);
+      expect(named, `control #${control.id} has a label`).not.toBeNull();
+    }
+  });
+
+  it("groups every checkbox under a real fieldset with a legend", async () => {
+    server.use(...settingsHandlers());
+    await renderSettings();
+
+    const seniority = await screen.findByRole("group", { name: /seniority levels/i });
+    expect(within(seniority).getByLabelText(/^senior$/i)).toBeInTheDocument();
+  });
+});

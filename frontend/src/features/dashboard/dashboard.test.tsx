@@ -1,0 +1,384 @@
+/**
+ * The dashboard (spec §39, §55).
+ *
+ * The landing page, so it carries the most dangerous kind of number:
+ * five counts, each of which could mean something subtly wrong. The
+ * tests are written so that each one fails if its number starts
+ * meaning the wrong thing.
+ *
+ * **Handler order matters.** MSW resolves a request against the
+ * *first* matching handler in a `server.use(...)` list, so the specific
+ * override in each test comes first and the general feature handlers
+ * come last.
+ *
+ * The loading test is gated: it parks the response, asserts the
+ * loading state is on screen *and* that no count has been rendered,
+ * releases, and only then asserts the counts. A page that rendered no
+ * loading state would fail it; a test that only waited for the data
+ * would pass against such a page and prove nothing about it.
+ *
+ * The funnel test is the one about an absent value. Plan 06's funnel
+ * cannot measure the `filtered` stage — nothing persists a
+ * filtered-out posting — so it arrives with `count: null` and
+ * `supported: false`. Rendering a 0 there would claim a measurement
+ * nobody took.
+ */
+
+import { describe, expect, it } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+
+import { server } from "@/test/server";
+import { createGate, loadingNodes, renderAt, waitForRoute } from "@/test/render";
+
+import { greetingFor } from "./greeting";
+import { dashboardHandlers, funnelAnalytics, problem } from "./msw";
+
+/** The summary a dashboard test starts from, with one recommendation. */
+const SUMMARY = {
+  new_matches: 7,
+  shortlisted: 3,
+  ready_to_apply: 1,
+  applied: 4,
+  needs_your_input: 1,
+  card_statuses: {
+    new_matches: ["DISCOVERED", "NORMALIZED", "ENRICHED", "SCORED"],
+    shortlisted: ["SHORTLISTED"],
+    ready_to_apply: ["READY_FOR_REVIEW"],
+    applied: ["SUBMITTED"],
+    needs_your_input: ["BLOCKED", "SUBMISSION_UNCERTAIN"],
+  },
+  recommendations: [
+    {
+      job_id: "example-job",
+      title: "Senior Backend Engineer",
+      company: "Example Labs",
+      company_normalized: "example labs",
+      location: "Cairo, Egypt",
+      remote_type: "REMOTE",
+      source: "greenhouse",
+      url: "https://example.com/jobs/1",
+      score: 82,
+      weighted_score: 0.86,
+      strengths: ["Python", "PostgreSQL"],
+      gaps: ["Kubernetes"],
+    },
+  ],
+};
+
+const FUNNEL = funnelAnalytics({
+  stages: [
+    { stage: "discovered", entity: "jobs", statuses: ["DISCOVERED"], count: 12, supported: true },
+    { stage: "normalized", entity: "jobs", statuses: ["NORMALIZED"], count: 9, supported: true },
+    {
+      stage: "filtered",
+      entity: "jobs",
+      statuses: ["REJECTED"],
+      count: null,
+      supported: false,
+      note: "no row holds a filtered-out posting, so this is unmeasured, not zero.",
+    },
+    { stage: "scored", entity: "jobs", statuses: ["SCORED"], count: 7, supported: true },
+    { stage: "shortlisted", entity: "jobs", statuses: ["SHORTLISTED"], count: 3, supported: true },
+    { stage: "ready", entity: "applications", statuses: ["READY_FOR_REVIEW"], count: 1, supported: true },
+    { stage: "applied", entity: "applications", statuses: ["SUBMITTED"], count: 4, supported: true },
+  ],
+});
+
+describe("the greeting", () => {
+  it("follows the time of day", () => {
+    expect(greetingFor(9)).toBe("Good morning");
+    expect(greetingFor(12)).toBe("Good afternoon");
+    expect(greetingFor(18)).toBe("Good evening");
+    // The first five hours belong to the night just ending: "Good
+    // morning" at 02:00 is not a greeting, it is a mistake.
+    expect(greetingFor(0)).toBe("Good evening");
+    expect(greetingFor(23)).toBe("Good evening");
+  });
+
+  it("covers every hour of the day without a gap", () => {
+    const seen = new Set(Array.from({ length: 24 }, (_, hour) => greetingFor(hour)));
+    expect([...seen].sort()).toEqual(["Good afternoon", "Good evening", "Good morning"]);
+  });
+
+  it("appears on the dashboard", async () => {
+    server.use(...dashboardHandlers({ summary: SUMMARY }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+    expect(await screen.findByText(/Good (morning|afternoon|evening)/)).toBeInTheDocument();
+  });
+});
+
+describe("dashboard — the five cards", () => {
+  it("shows a loading state with no counts, then the counts when they arrive", async () => {
+    const gate = createGate();
+    server.use(
+      http.get("/api/dashboard/summary", async () => {
+        await gate.wait();
+        return HttpResponse.json(SUMMARY);
+      }),
+      ...dashboardHandlers(),
+    );
+    renderAt("/");
+
+    await waitFor(() => expect(loadingNodes()).not.toHaveLength(0));
+    expect(screen.getByText(/loading dashboard/i)).toBeInTheDocument();
+    // The numbers are the whole point of the page; none of them may be
+    // on screen while the request is in flight.
+    expect(screen.queryByText("New matches")).toBeNull();
+    expect(screen.queryByText("Needs your input")).toBeNull();
+
+    gate.release();
+
+    expect(await screen.findByText("New matches")).toBeInTheDocument();
+    // The funnel reads separately, so its loading state is still up:
+    // waiting for "no loading at all" rather than for the cards is what
+    // makes this assertion mean something.
+    await waitFor(() => expect(loadingNodes()).toHaveLength(0));
+  });
+
+  it("shows all five cards with their numbers", async () => {
+    server.use(...dashboardHandlers({ summary: SUMMARY }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const expected: Array<[string, string]> = [
+      ["New matches", "7"],
+      ["Shortlisted", "3"],
+      ["Ready to apply", "1"],
+      ["Applied", "4"],
+      ["Needs your input", "1"],
+    ];
+    for (const [label, value] of expected) {
+      const card = await screen.findByRole("group", { name: label });
+      expect(within(card).getByText(value)).toBeInTheDocument();
+    }
+  });
+
+  it("says which statuses each number counts, so a card can be read without the code", async () => {
+    server.use(...dashboardHandlers({ summary: SUMMARY }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const needsYou = await screen.findByRole("group", { name: "Needs your input" });
+    // "Needs your input" means *a person is waiting*, not *the run
+    // failed*. The statuses are published so the number is not a
+    // mystery.
+    expect(within(needsYou).getByText(/blocked, submission uncertain/i)).toBeInTheDocument();
+  });
+
+  it("says 'not stated' rather than implying a card counts nothing", async () => {
+    server.use(...dashboardHandlers({ summary: { ...SUMMARY, card_statuses: {} } }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const card = await screen.findByRole("group", { name: "New matches" });
+    expect(within(card).getByText(/counts not stated/i)).toBeInTheDocument();
+  });
+
+  it("renders a measured zero as a zero", async () => {
+    server.use(
+      ...dashboardHandlers({ summary: { ...SUMMARY, new_matches: 0, recommendations: [] } }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const card = await screen.findByRole("group", { name: "New matches" });
+    expect(within(card).getByText("0")).toBeInTheDocument();
+  });
+});
+
+describe("dashboard — recommended jobs", () => {
+  it("shows the recommendations the backend ranked, with their scores", async () => {
+    server.use(...dashboardHandlers({ summary: SUMMARY }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const section = await screen.findByRole("region", { name: /recommended jobs/i });
+    expect(within(section).getByRole("heading", { name: "Senior Backend Engineer" })).toBeInTheDocument();
+    expect(within(section).getByText("Example Labs")).toBeInTheDocument();
+    expect(within(section).getByText("82% fit")).toBeInTheDocument();
+    expect(within(section).getByText("✓ Strength: Python")).toBeInTheDocument();
+    expect(within(section).getByText("⚠ Gap: Kubernetes")).toBeInTheDocument();
+  });
+
+  it("links each recommendation at its own posting", async () => {
+    server.use(...dashboardHandlers({ summary: SUMMARY }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const section = await screen.findByRole("region", { name: /recommended jobs/i });
+    expect(within(section).getByRole("link", { name: "View example-job" })).toHaveAttribute(
+      "href",
+      "/jobs/example-job",
+    );
+  });
+
+  it("says there is nothing to recommend rather than rendering an empty list", async () => {
+    server.use(...dashboardHandlers({ summary: { ...SUMMARY, recommendations: [] } }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const section = await screen.findByRole("region", { name: /recommended jobs/i });
+    expect(within(section).getByText(/no recommendations yet/i)).toBeInTheDocument();
+  });
+});
+
+describe("dashboard — the funnel", () => {
+  it("shows a measured zero as zero and an unmeasurable stage as unmeasurable", async () => {
+    server.use(
+      ...dashboardHandlers({
+        funnel: {
+          ...FUNNEL,
+          stages: [
+            ...FUNNEL.stages,
+            { stage: "withdrawn", entity: "jobs", statuses: ["WITHDRAWN"], count: 0, supported: true },
+          ],
+        },
+      }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const funnel = await screen.findByRole("region", { name: /pipeline funnel/i });
+
+    // A stage that measured nothing says 0.
+    const withdrawn = within(funnel).getByRole("row", { name: /withdrawn/i });
+    expect(within(withdrawn).getByText("0")).toBeInTheDocument();
+
+    // A stage that could not be measured must never say 0.
+    const filtered = within(funnel).getByRole("row", { name: /filtered/i });
+    expect(within(filtered).getByText("Not measurable")).toBeInTheDocument();
+    expect(within(filtered).queryByText("0")).toBeNull();
+    // The backend's reason is carried through verbatim.
+    expect(within(filtered).getByText(/unmeasured, not zero/i)).toBeInTheDocument();
+  });
+
+  it("names the statuses each funnel stage counts", async () => {
+    server.use(...dashboardHandlers({ summary: SUMMARY }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const funnel = await screen.findByRole("region", { name: /pipeline funnel/i });
+    const applied = within(funnel).getByRole("row", { name: /applied/i });
+    expect(within(applied).getByText("SUBMITTED")).toBeInTheDocument();
+  });
+
+  it("does not lose the whole page when the funnel cannot be read", async () => {
+    server.use(
+      http.get("/api/analytics/funnel", () =>
+        problem(500, "internal_error", "The funnel could not be counted.", {
+          trace_id: "trace-funnel-500",
+        }),
+      ),
+      ...dashboardHandlers(),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    // The summary still renders; only the funnel section reports the
+    // failure.
+    expect(await screen.findByText("New matches")).toBeInTheDocument();
+    const funnel = screen.getByRole("region", { name: /pipeline funnel/i });
+    expect(within(funnel).getByText("The funnel could not be counted.")).toBeInTheDocument();
+    expect(within(funnel).getByText("trace-funnel-500")).toBeInTheDocument();
+  });
+});
+
+describe("dashboard — failures and health", () => {
+  it("names the backend's reason when the summary cannot be read", async () => {
+    server.use(
+      http.get("/api/dashboard/summary", () =>
+        problem(500, "internal_error", "The dashboard summary could not be read.", {
+          trace_id: "trace-dashboard-500",
+        }),
+      ),
+      ...dashboardHandlers(),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The dashboard summary could not be read.");
+    expect(alert).toHaveTextContent("trace-dashboard-500");
+    // No counts: five zeroes would be five claims nobody made.
+    expect(screen.queryByText("New matches")).toBeNull();
+  });
+
+  it("announces an unhealthy API while still rendering the page's own data", async () => {
+    server.use(
+      http.get("/api/health/ready", () =>
+        HttpResponse.json(
+          {
+            type: "https://job-agent.local/problems/internal_error",
+            title: "Error",
+            status: 503,
+            code: "internal_error",
+            detail: "The database is not reachable.",
+            trace_id: "trace-ready-503",
+          },
+          { status: 503 },
+        ),
+      ),
+      ...dashboardHandlers(),
+    );
+    renderAt("/");
+
+    expect(
+      await screen.findByText(/the api is not healthy/i, undefined, { timeout: 5_000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/the database is not reachable/i)).toBeInTheDocument();
+    // The page's own data is unaffected and still shown.
+    expect(screen.getByText("New matches")).toBeInTheDocument();
+  });
+
+  it("sends the candidate to a job search from an empty dashboard", async () => {
+    const calls: Array<{ idempotency_key: string }> = [];
+    server.use(
+      http.post("/api/search", async ({ request }) => {
+        const body = (await request.json()) as { idempotency_key: string };
+        calls.push(body);
+        return HttpResponse.json({
+          run_id: "run-1",
+          run_key: body.idempotency_key,
+          status: "QUEUED",
+          replayed: false,
+        });
+      }),
+      ...dashboardHandlers({ summary: { ...SUMMARY, recommendations: [] } }),
+    );
+    const user = userEvent.setup();
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    await user.click(await screen.findByRole("button", { name: /start job search/i }));
+
+    await waitFor(() => expect(calls).toHaveLength(1));
+    // The key is stable per page, so a retried click joins the same run
+    // instead of starting a second one.
+    expect(calls[0]?.idempotency_key).toMatch(/^search:/);
+    expect(await screen.findByText(/discovery run queued/i)).toBeInTheDocument();
+  });
+
+  it("names a refusal to start a search rather than reporting it as started", async () => {
+    server.use(
+      http.post("/api/search", () =>
+        problem(403, "blocked", "A discovery run is already in progress.", {
+          rule: "search.already_running",
+        }),
+      ),
+      ...dashboardHandlers({ summary: { ...SUMMARY, recommendations: [] } }),
+    );
+    const user = userEvent.setup();
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    await user.click(await screen.findByRole("button", { name: /start job search/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("A discovery run is already in progress.");
+    expect(alert).toHaveTextContent("search.already_running");
+    expect(screen.queryByText(/discovery run queued/i)).toBeNull();
+  });
+});

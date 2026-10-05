@@ -69,8 +69,16 @@ describe("application review screen", () => {
     renderAt("/applications/app-1/review");
     await waitForRoute(/Senior Backend Engineer/i);
 
+    // Scoped to the Job section: the status label also appears in
+    // prose elsewhere on the screen (the retry explanation names the
+    // status it would leave alone), and this test is about the badge
+    // the job summary carries.
     expect(screen.getByText("Example Inc")).toBeInTheDocument();
-    expect(screen.getByText(/ready for review/i)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: /^job$/i })).getByText(
+        /ready for review/i,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("offers a resume selector with a View action", async () => {
@@ -437,5 +445,367 @@ describe("application review screen", () => {
     expect(submit).toBeDisabled();
     const panel = screen.getByRole("region", { name: /application readiness/i });
     expect(within(panel).getByText(/no resume is selected/i)).toBeInTheDocument();
+  });
+});
+
+/**
+ * The two hand-asked transitions beside Submit.
+ *
+ * They are here to give a candidate a way out of an application the
+ * agent has already run with: skip it, or put it back in the queue.
+ * Neither may reach a submitted state, and neither is offered where
+ * the lifecycle or the mode would refuse it.
+ */
+describe("skip and retry on the review screen", () => {
+  /** The outcome of the last transition, as it is announced. */
+  function outcome() {
+    return screen.getByRole("status", { name: /transition result/i });
+  }
+
+  it("skips the application and shows the status the server returned", async () => {
+    const recorded: RecordedRequest[] = [];
+    server.use(...readyHandlers(recorded));
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    await user.click(
+      await screen.findByRole("button", { name: /skip this application/i }),
+    );
+
+    // One POST, to the path the API declares, carrying the empty body
+    // the optional reason makes legal: a skip needs no justification,
+    // so the button must not be made to invent one.
+    await waitFor(() => expect(recorded).toHaveLength(1));
+    expect(recorded[0]).toMatchObject({
+      method: "POST",
+      path: "/api/applications/app-1/skip",
+      body: {},
+    });
+    expect(outcome()).toHaveTextContent("Skipped");
+    expect(outcome()).toHaveTextContent("The application is now Skipped");
+    // Reflected on the screen's own badge, from the same answer.
+    expect(
+      within(screen.getByRole("region", { name: /^job$/i })).getByText("Skipped"),
+    ).toBeInTheDocument();
+  });
+
+  it("cannot submit after a skip, and says why", async () => {
+    const recorded: RecordedRequest[] = [];
+    server.use(...readyHandlers(recorded));
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    await confirmEeo(user);
+    expect(screen.getByRole("button", { name: /submit application/i })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: /skip this application/i }));
+    await waitFor(() => expect(outcome()).toHaveTextContent("Skipped"));
+
+    // The candidate is still on a screen where every readiness check
+    // passes and the EEO disposition is chosen, and the table has no
+    // edge from SKIPPED into SUBMITTING. Offering Submit here would
+    // promise a submission the backend cannot make, so the button is
+    // shut and the reason is named rather than left to be discovered.
+    const submit = screen.getByRole("button", { name: /submit application/i });
+    expect(submit).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /no step from here into a submission/i,
+    );
+
+    await user.click(submit);
+    await user.click(submit);
+    expect(recorded.some((call) => call.path.endsWith("/submit"))).toBe(false);
+    expect(recorded.some((call) => call.path.endsWith("/approve"))).toBe(false);
+    // And nothing anywhere on the screen claims it was sent.
+    expect(screen.queryByText(/the vendor confirmed/i)).not.toBeInTheDocument();
+  });
+
+  it("never carries an approval with a skip", async () => {
+    const recorded: RecordedRequest[] = [];
+    server.use(...readyHandlers(recorded));
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    await confirmEeo(user);
+    await user.click(screen.getByRole("button", { name: /skip this application/i }));
+
+    await waitFor(() => expect(recorded).toHaveLength(1));
+    // The decision the candidate made about submitting is not reused
+    // as permission to skip: skip is its own request with its own body.
+    expect(recorded[0]!.body).toEqual({});
+  });
+
+  it("puts a blocked application back in the queue and shows where it landed", async () => {
+    const recorded: RecordedRequest[] = [];
+    server.use(
+      ...reviewHandlers({
+        detail: applicationDetail({ status: "BLOCKED", plan: reviewPlan() }),
+        answers: CANDIDATE_ANSWERS,
+        recorded,
+      }),
+    );
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    await user.click(
+      await screen.findByRole("button", { name: /retry this application/i }),
+    );
+
+    await waitFor(() => expect(recorded).toHaveLength(1));
+    expect(recorded[0]).toMatchObject({
+      method: "POST",
+      path: "/api/applications/app-1/retry",
+      body: {},
+    });
+    expect(outcome()).toHaveTextContent("Retry recorded");
+    // The status is the server's: `RETRY` out of `BLOCKED` lands on
+    // `DISCOVERED`, and the screen says `Discovered` because that is
+    // what the response said, not what the button implied.
+    expect(outcome()).toHaveTextContent("The application is now Discovered");
+    expect(outcome()).toHaveTextContent(/the run was kept/i);
+    // The screen's own badge moves with that answer. A retry does not
+    // re-read the detail - the run it would describe is still held -
+    // so a badge that only moved on a refetch would be reporting the
+    // status the screen happened to be rendered with.
+    expect(
+      within(screen.getByRole("region", { name: /^job$/i })).getByText("Discovered"),
+    ).toBeInTheDocument();
+  });
+
+  it("presents a retry that changes nothing as an answer, never as a failure", async () => {
+    const recorded: RecordedRequest[] = [];
+    server.use(...readyHandlers(recorded));
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    // Ready for review is a status a retry produces, so pressing retry
+    // here is answered `changed: false` rather than refused. That is a
+    // real answer: the same question asked twice.
+    await user.click(
+      await screen.findByRole("button", { name: /retry this application/i }),
+    );
+
+    await waitFor(() => expect(recorded).toHaveLength(1));
+    expect(outcome()).toHaveTextContent("Nothing to retry");
+    expect(outcome()).toHaveTextContent(/idempotent answer/i);
+    expect(outcome()).toHaveTextContent(/nothing was written/i);
+    // Not dressed as a refusal: that banner is reserved for a request
+    // the backend actually turned down.
+    expect(screen.queryByText(/the server refused that request/i)).not.toBeInTheDocument();
+    expect(within(outcome()).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("offers a retry that can only be a no-op, and says so before it is pressed", async () => {
+    server.use(...readyHandlers());
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    expect(
+      await screen.findByRole("button", { name: /retry this application/i }),
+    ).toBeEnabled();
+    const nothingToDo = screen.getByText(/retrying now would change nothing/i);
+    expect(nothingToDo).toBeInTheDocument();
+    expect(nothingToDo).toHaveTextContent(/already ready for review/i);
+  });
+
+  it("hides retry outside Review and submit, and still offers skip", async () => {
+    server.use(
+      ...reviewHandlers({
+        detail: applicationDetail({
+          status: "BLOCKED",
+          mode: "PREPARE_ONLY",
+          plan: reviewPlan(),
+        }),
+        answers: CANDIDATE_ANSWERS,
+      }),
+    );
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    // `fail` and `retry` are gated on the mode and answered with a 422
+    // that names it, so neither is offered. `skip` carries no mode
+    // gate - declining an application is not a submission - but the
+    // table has no `SKIP` edge out of `BLOCKED` either, so it is
+    // refused for the lifecycle reason instead. Two refusals, each
+    // naming its own cause.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /submit application/i }),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByRole("button", { name: /retry this application/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /skip this application/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: /other actions/i })).getByText(
+        "Retry this application is not available: this application runs in Prepare only " +
+          "mode, and only Review and submit runs may fail or be retried.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: /other actions/i })).getByText(
+        "Skip this application is not available from Blocked: the lifecycle has no such " +
+          "step from here.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("hides both from a status the lifecycle cannot move, and names the status", async () => {
+    server.use(
+      ...reviewHandlers({
+        detail: applicationDetail({ status: "SUBMITTED", plan: reviewPlan() }),
+        answers: CANDIDATE_ANSWERS,
+      }),
+    );
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /submit application/i }),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByRole("button", { name: /skip this application/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /retry this application/i }),
+    ).not.toBeInTheDocument();
+    const other = within(screen.getByRole("region", { name: /other actions/i }));
+    expect(
+      other.getByText(
+        "Skip this application is not available from Submitted: the lifecycle has no such " +
+          "step from here.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      other.getByText(
+        "Retry this application is not available from Submitted: the lifecycle has no " +
+          "such step from here.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says exactly what the backend said when it refuses a skip", async () => {
+    const recorded: RecordedRequest[] = [];
+    server.use(
+      ...reviewHandlers({
+        detail: applicationDetail({ plan: reviewPlan() }),
+        answers: CANDIDATE_ANSWERS,
+        recorded,
+        transition: {
+          skip: {
+            refusal: {
+              status: 422,
+              code: "permanent",
+              detail:
+                "illegal transition for application: cannot apply skip while in SUBMITTING",
+            },
+          },
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    await user.click(
+      await screen.findByRole("button", { name: /skip this application/i }),
+    );
+
+    const alert = (
+      await screen.findByText(/the server refused that request/i)
+    ).closest("[role='alert']")!;
+    expect(alert).toHaveTextContent(
+      "illegal transition for application: cannot apply skip while in SUBMITTING",
+    );
+    // The refusal is the backend's sentence, not an apology.
+    expect(alert).not.toHaveTextContent(/something went wrong/i);
+    // And a refusal is not a status change: nothing moved.
+    expect(
+      screen.queryByRole("status", { name: /transition result/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: /^job$/i })).getByText(
+        "Ready for review",
+      ),
+    ).toBeInTheDocument();
+    expect(recorded).toHaveLength(1);
+  });
+
+  it("keeps Submit shut in a mode the server refuses to submit in", async () => {
+    // `SUBMITTING_MODES` on the backend is exactly `{REVIEW_AND_SUBMIT}`.
+    // This screen once also accepted `AUTO_SUBMIT`, which is not an
+    // OperationMode at all, so it offered a Submit button the server answers
+    // with a 422. The gate must name the server's set, not a superset of it.
+    //
+    // Readiness and the EEO disposition are BOTH satisfied in every case
+    // below, otherwise the button would be shut for an unrelated reason and
+    // the assertion would pass whatever the mode gate did.
+    for (const mode of ["FILL_ONLY", "PREPARE_ONLY", "SEARCH_ONLY", "AUTO_SUBMIT"]) {
+      server.use(
+        ...reviewHandlers({
+          detail: applicationDetail({
+            mode,
+            status: "READY_FOR_REVIEW",
+            plan: reviewPlan(),
+          }),
+          answers: CANDIDATE_ANSWERS,
+        }),
+      );
+      const user = userEvent.setup();
+      const { unmount } = renderAt("/applications/app-1/review");
+      await waitForRoute(/Senior Backend Engineer/i);
+      await confirmEeo(user);
+
+      const submit = screen.getByRole("button", { name: /submit application/i });
+      expect(submit, mode).toBeDisabled();
+      unmount();
+    }
+
+    // And the control case: the one mode the server allows, with the same
+    // readiness and the same disposition, is enabled. Without this the loop
+    // above would pass on a screen where Submit is never enabled at all.
+    server.use(
+      ...reviewHandlers({
+        detail: applicationDetail({
+          mode: "REVIEW_AND_SUBMIT",
+          status: "READY_FOR_REVIEW",
+          plan: reviewPlan(),
+        }),
+        answers: CANDIDATE_ANSWERS,
+      }),
+    );
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+    await confirmEeo(user);
+    expect(screen.getByRole("button", { name: /submit application/i })).toBeEnabled();
+  });
+
+  it("keeps Skip and Retry reachable from the keyboard", async () => {
+    const recorded: RecordedRequest[] = [];
+    server.use(...readyHandlers(recorded));
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    const skip = await screen.findByRole("button", { name: /skip this application/i });
+    skip.focus();
+    expect(skip).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(recorded).toHaveLength(1));
+    expect(recorded[0]).toMatchObject({
+      path: "/api/applications/app-1/skip",
+    });
   });
 });

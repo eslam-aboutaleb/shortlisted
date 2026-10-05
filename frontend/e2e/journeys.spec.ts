@@ -74,17 +74,50 @@ test.describe("critical journeys", () => {
     await page.getByLabel("Minimum salary in EGP").fill("40000");
     await page.getByLabel("Minimum salary in USD").fill("20000");
 
-    // 6. Limits (defaults are valid) and finish:
-    //    the wizard reads the stored settings, merges
-    //    its fields in, and writes them back.
+    // 6. Limits (defaults are valid).
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(
       page.getByRole("heading", { level: 2, name: /applications/i }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Finish" }).click();
+    await page.getByRole("button", { name: "Continue" }).click();
 
-    // 7. Completion: the preferences are saved and the
-    //    user is told what happens next.
+    // 7. Excluded companies (both lists optional, so
+    //    nothing is added here).
+    await expect(
+      page.getByRole("heading", { level: 2, name: /companies to exclude/i }),
+    ).toBeVisible();
+    await page.getByLabel("Excluded company").fill("Noisy Agency");
+    await page.getByRole("button", { name: "Add excluded company" }).click();
+    await expect(page.getByLabel("Excluded company 1")).toHaveValue("Noisy Agency");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // 8. Advanced filters: one technology and the
+    //    permissive default on everything else.
+    await expect(
+      page.getByRole("heading", { level: 2, name: /filters to add/i }),
+    ).toBeVisible();
+    await page.getByLabel("Required technology").fill("Python");
+    await page.getByRole("button", { name: "Add technology" }).click();
+    await expect(page.getByRole("list", { name: "Required technologies" })).toContainText(
+      "Python",
+    );
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // 9. Review, then start the search: the wizard
+    //    reads the stored settings, merges its fields
+    //    in, writes them back, and queues a run.
+    await expect(
+      page.getByRole("heading", { level: 2, name: /review your preferences/i }),
+    ).toBeVisible();
+    // The review reads the draft back, so every answer made above is
+    // on screen before anything is written.
+    await expect(page.getByText("Frontend Engineer")).toBeVisible();
+    await expect(page.getByText("Noisy Agency")).toBeVisible();
+    await expect(page.getByText("Python")).toBeVisible();
+    await page.getByRole("button", { name: "Start job search" }).click();
+
+    // 10. Completion: the preferences are saved, the run is
+    //     queued, and the user is told what happens next.
     await expect(
       page.getByRole("heading", { level: 1, name: "Onboarding complete" }),
     ).toBeVisible();

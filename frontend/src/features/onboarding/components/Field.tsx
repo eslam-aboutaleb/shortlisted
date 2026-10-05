@@ -175,7 +175,12 @@ export function ErrorSummary({ errors }: { errors: Record<string, string> }) {
       aria-label="Fix these before continuing"
       className="mb-4 rounded-md border border-status-danger bg-status-danger-surface p-4"
     >
-      <h3 className="text-sm font-semibold">Fix these before continuing</h3>
+      {/* An `h2`, not an `h3`: the summary renders above the step's own
+          heading, so a level-three heading here would be the first
+          heading on the page after the `h1` and skip a level. The alert
+          role and the label already announce it; the heading only has
+          to keep the outline well-formed. */}
+      <h2 className="text-sm font-semibold">Fix these before continuing</h2>
       <ul className="mt-1 list-disc pl-5 text-sm">
         {messages.map((message) => (
           <li key={message}>{message}</li>

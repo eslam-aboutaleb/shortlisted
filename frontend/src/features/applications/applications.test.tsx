@@ -14,13 +14,26 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { act, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { server } from "@/test/server";
+import { ApiProblem, api } from "@/lib/api";
+import type { StartResponse } from "@/lib/api";
 
-import { applicationHandlers, applicationList, applicationSummary, problem } from "./msw";
+import {
+  applicationDetail,
+  applicationHandlers,
+  applicationList,
+  applicationSummary,
+  problem,
+  reviewHandlers,
+  reviewPlan,
+  transitionResponse,
+} from "./msw";
+import { applicationKeys, useFailApplication, useRetryApplication, useSkipApplication } from "./queries";
 import { renderAt, waitForRoute } from "./test-render";
 
 const APPLICATIONS = applicationList([
@@ -217,5 +230,230 @@ describe("applications page", () => {
     const submitted = screen.getByRole("row", { name: /app-8|submitted/i });
     expect(within(submitted).getByText("Submitted")).toBeInTheDocument();
     expect(within(submitted).queryByText(/confirm with the company/i)).toBeNull();
+  });
+});
+
+/**
+ * Skip, fail and retry, as they are actually put on the wire.
+ *
+ * The two screens that offer them are tested where they are used; what
+ * is pinned here is the part underneath both: that each event reaches
+ * its own path, that a reason is optional rather than invented, that
+ * `changed: false` arrives as an answer and not as a rejection, that
+ * the mode gate refuses with a sentence worth rendering, and that the
+ * run survives a retry but not a failure.
+ *
+ * The first two run against the *shared* handler set rather than the
+ * feature fixtures, because that set is what the browser suite drives
+ * and a path missing from it is a path that 404s in e2e.
+ */
+describe("skip, fail and retry on the wire", () => {
+  it("reaches the three paths the API declares, and answers a repeat rather than refusing it", async () => {
+    // `app-1` is review-ready, so a skip is a real move out of the
+    // table; asking twice is the double-click case.
+    const first = await api.skipApplication("app-1");
+    expect(first).toEqual({
+      application_id: "app-1",
+      status: "SKIPPED",
+      previous_status: "READY_FOR_REVIEW",
+      event: "skip",
+      attempt: 1,
+      changed: true,
+      reason: "",
+    });
+
+    const second = await api.skipApplication("app-1");
+    // The idempotent answer, not a refusal and not an error: the
+    // application is already where the request would put it.
+    expect(second.changed).toBe(false);
+    expect(second.status).toBe("SKIPPED");
+    expect(second.previous_status).toBe("SKIPPED");
+    expect(second.event).toBe("skip");
+
+    // `app-3` is BLOCKED, so a retry really does requeue it, and the
+    // answer names where it landed.
+    const retry = await api.retryApplication("app-3");
+    expect(retry).toMatchObject({
+      application_id: "app-3",
+      event: "retry",
+      status: "DISCOVERED",
+      previous_status: "BLOCKED",
+      changed: true,
+    });
+  });
+
+  it("sends no body when there is no reason, and only the reason when there is", async () => {
+    const bodies: unknown[] = [];
+    const paths: string[] = [];
+    const record = (event: "skip" | "fail" | "retry") =>
+      http.post(`/api/applications/app-1/${event}`, async ({ request }) => {
+        bodies.push(await request.json());
+        paths.push(new URL(request.url).pathname);
+        return HttpResponse.json(transitionResponse({ event }));
+      });
+
+    server.use(record("skip"), record("fail"), record("retry"));
+
+    await api.skipApplication("app-1");
+    await api.failApplication("app-1", { reason: "  the vendor's form 500ed  " });
+    await api.retryApplication("app-1");
+
+    expect(paths).toEqual([
+      "/api/applications/app-1/skip",
+      "/api/applications/app-1/fail",
+      "/api/applications/app-1/retry",
+    ]);
+    // An omitted reason is an empty body, not a `reason: ""` the
+    // backend would have to strip back off, and a supplied one travels
+    // verbatim: trimming it is the server's decision, not the client's.
+    expect(bodies).toEqual([{}, { reason: "  the vendor's form 500ed  " }, {}]);
+  });
+
+  it("refuses to fail or retry outside Review and submit, with a sentence to render", async () => {
+    server.use(
+      ...reviewHandlers({
+        detail: applicationDetail({
+          status: "READY_FOR_REVIEW",
+          mode: "PREPARE_ONLY",
+          plan: reviewPlan(),
+        }),
+      }),
+    );
+
+    // Skip carries no mode gate - declining an application is not a
+    // submission - so it is still answered.
+    expect((await api.skipApplication("app-1")).status).toBe("SKIPPED");
+
+    for (const call of [api.failApplication, api.retryApplication]) {
+      const error = await call("app-1").then(
+        () => null,
+        (thrown: unknown) => thrown,
+      );
+      // The refusal reaches the caller as an `ApiProblem` carrying the
+      // backend's own detail, which is what lets a screen render that
+      // sentence instead of an apology.
+      expect(error).toBeInstanceOf(ApiProblem);
+      expect((error as ApiProblem).status).toBe(422);
+      expect((error as ApiProblem).message).toContain("PREPARE_ONLY mode");
+    }
+  });
+
+  it("releases the run on fail and keeps it on retry", async () => {
+    const held = () =>
+      applicationDetail({
+        status: "PREPARING",
+        steps_filled: [0, 1],
+        fields_filled: ["f-role"],
+        attachments: ["resume-1"],
+        screenshots: ["https://example.com/shot.png"],
+        plan: reviewPlan(),
+      });
+
+    server.use(...reviewHandlers({ detail: held() }));
+    const failed = await api.failApplication("app-1");
+    expect(failed).toMatchObject({ status: "FAILED", changed: true });
+    // A screenshot is minted from the run the browser is holding, and
+    // failing the run closed that browser and dropped the entry: the
+    // next read of the detail reports none, so the link is gone rather
+    // than quietly 404ing behind a link the screen still offers.
+    expect((await api.getApplication("app-1")).screenshots).toEqual([]);
+
+    // A retry keeps the run - a submission being retried may still
+    // hold the browser it crashed in - so the same evidence survives.
+    server.use(
+      ...reviewHandlers({
+        detail: applicationDetail({
+          status: "SUBMITTING",
+          steps_filled: [0, 1],
+          fields_filled: ["f-role"],
+          attachments: ["resume-1"],
+          screenshots: ["https://example.com/shot.png"],
+          plan: reviewPlan(),
+        }),
+      }),
+    );
+    const retried = await api.retryApplication("app-1");
+    expect(retried).toMatchObject({
+      status: "READY_FOR_REVIEW",
+      previous_status: "SUBMITTING",
+      changed: true,
+    });
+    const after = await api.getApplication("app-1");
+    expect(after.screenshots).toEqual(["https://example.com/shot.png"]);
+    expect(after.steps_filled).toEqual([0, 1]);
+  });
+
+  it("invalidates one key per action, chosen from what the transition does to the run", async () => {
+    /**
+     * Seed a cache, run one transition, and hand the cache back.
+     *
+     * `isInvalidated` is react-query's own record of which keys a
+     * mutation marked stale, so this reads the decision rather than
+     * inferring it from the order of network calls.
+     */
+    async function afterTransition(
+      useTransitionHook: (applicationId: string) => ReturnType<typeof useSkipApplication>,
+      status: string,
+    ) {
+      const client = new QueryClient({
+        // No `gcTime: 0` here: both keys are seeded with no observer
+        // attached, and a zero collection window would remove them
+        // before the assertion could read what the mutation decided.
+        defaultOptions: { queries: { retry: false } },
+      });
+      const detail = applicationDetail({ status, plan: reviewPlan() });
+      server.use(...reviewHandlers({ detail }));
+      // A copy, deliberately: the fixture rewrites the object it holds
+      // when it answers a transition, and handing that same object to
+      // the cache would let the cache change on its own - which is
+      // exactly the fabrication this assertion exists to rule out.
+      client.setQueryData(applicationKeys.detail("app-1"), { ...detail });
+      client.setQueryData(
+        ["applications"],
+        applicationList([applicationSummary({ id: "app-1", status })]),
+      );
+
+      const { result } = renderHook(() => useTransitionHook("app-1"), {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      });
+      await act(async () => {
+        await result.current.mutateAsync({});
+      });
+      return {
+        detailInvalidated: client.getQueryState(applicationKeys.detail("app-1"))
+          ?.isInvalidated,
+        listInvalidated: client.getQueryState(["applications"])?.isInvalidated,
+        cachedStatus: client.getQueryData<StartResponse>(
+          applicationKeys.detail("app-1"),
+        )?.status,
+      };
+    }
+
+    // Skip and fail end the run: the browser it was driving is closed
+    // and dropped, so the detail that reports the pause, the filled
+    // steps and the screenshots has to be read again - it is not a
+    // stale status that can be patched, it is a different document.
+    const skipped = await afterTransition(useSkipApplication, "READY_FOR_REVIEW");
+    expect(skipped.detailInvalidated).toBe(true);
+    expect(skipped.listInvalidated).toBe(false);
+    // And the status the screen may show is the server's own.
+    expect(skipped.cachedStatus).toBe("SKIPPED");
+
+    const failed = await afterTransition(useFailApplication, "READY_FOR_REVIEW");
+    expect(failed.detailInvalidated).toBe(true);
+    expect(failed.listInvalidated).toBe(false);
+    expect(failed.cachedStatus).toBe("FAILED");
+
+    // A retry keeps the run, so nothing the detail holds has gone
+    // stale; what moved is the application's status in the list and in
+    // the counts that read it. `RETRY` out of `SUBMITTING` lands on
+    // `READY_FOR_REVIEW` - never on `SUBMITTING` - and the cached
+    // status is that, because it is what the response said.
+    const retried = await afterTransition(useRetryApplication, "SUBMITTING");
+    expect(retried.listInvalidated).toBe(true);
+    expect(retried.detailInvalidated).toBe(false);
+    expect(retried.cachedStatus).toBe("READY_FOR_REVIEW");
   });
 });

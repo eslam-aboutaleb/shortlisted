@@ -28,6 +28,8 @@ import type {
   ResumeSummary,
   StartResponse,
   SubmitResponse,
+  TransitionEvent,
+  TransitionResponse,
 } from "@/lib/api";
 
 /** The fixture CV's profile. */
@@ -309,15 +311,150 @@ export interface RecordedRequest {
   body: unknown;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Skip, fail and retry                                                        */
+/* -------------------------------------------------------------------------- */
+//
+// The transition table, mirrored from
+// `backend/app/domain/application/state_machine.py`'s `TRANSITIONS` so a
+// fixture answers the way the API answers rather than always saying
+// "changed: true". The real table is the one that decides anything; this
+// copy exists so a test can reach the API's other two answers - the
+// idempotent one and the 422 - without hand-writing a status it invented.
+
+/** `TRANSITIONS[current][event]`, for the three events a candidate asks for. */
+const EDGE_TARGETS: Record<TransitionEvent, Record<string, string>> = {
+  skip: {
+    DISCOVERED: "SKIPPED",
+    PLANNING: "SKIPPED",
+    GATHERING_CONTEXT: "SKIPPED",
+    GENERATING_ANSWERS: "SKIPPED",
+    VALIDATING: "SKIPPED",
+    PREPARING: "SKIPPED",
+    READY_FOR_REVIEW: "SKIPPED",
+  },
+  fail: {
+    DISCOVERED: "FAILED",
+    PLANNING: "FAILED",
+    GATHERING_CONTEXT: "FAILED",
+    GENERATING_ANSWERS: "FAILED",
+    VALIDATING: "FAILED",
+    PREPARING: "FAILED",
+    READY_FOR_REVIEW: "FAILED",
+    SUBMITTING: "FAILED",
+  },
+  retry: {
+    SUBMITTING: "READY_FOR_REVIEW",
+    FAILED: "DISCOVERED",
+    BLOCKED: "DISCOVERED",
+    SKIPPED: "DISCOVERED",
+    USER_DECLINED: "DISCOVERED",
+  },
+};
+
+/** Every status each event can produce; sitting in one is `changed: false`. */
+const TARGET_STATUSES: Record<TransitionEvent, string[]> = {
+  skip: ["SKIPPED"],
+  fail: ["FAILED"],
+  retry: ["DISCOVERED", "READY_FOR_REVIEW"],
+};
+
+/** How one endpoint may be steered away from its own answer. */
+export interface TransitionSteering {
+  /** A refusal, e.g. the 422 that names the mode. */
+  refusal?: { status: number; code: string; detail: string; rule?: string };
+  /** Any part of the `TransitionResponse` a test needs to pin. */
+  response?: Partial<TransitionResponse>;
+}
+
+/** `true` when the transition ends the run and its browser with it. */
+const RELEASES_RUN: Record<TransitionEvent, boolean> = {
+  skip: true,
+  fail: true,
+  retry: false,
+};
+
+/** The parts of a detail that come from the run the browser is holding. */
+type RunEvidence = Pick<
+  StartResponse,
+  "pause" | "steps_filled" | "fields_filled" | "attachments" | "screenshots"
+>;
+
+/**
+ * What the detail reports of a run that is no longer held.
+ *
+ * The backend serves every one of these from the run registry entry,
+ * so an entry that has been dropped leaves all five empty - which is
+ * why a skipped or failed application's screenshot link stops
+ * resolving and a retried one still works.
+ */
+const NO_RUN_HELD: RunEvidence = {
+  pause: null,
+  steps_filled: [],
+  fields_filled: [],
+  attachments: [],
+  screenshots: [],
+};
+
+/** The transition table's refusal, in the state machine's own wording. */
+function illegalTransition(event: TransitionEvent, status: string): string {
+  return `illegal transition for application: cannot apply ${event} while in ${status}`;
+}
+
+/** The mode gate's refusal, in `assert_mode_allows_submission`'s wording. */
+function wrongMode(mode: string): string {
+  return `submission is not permitted in ${mode} mode; the run must be explicitly started in REVIEW_AND_SUBMIT mode`;
+}
+
+/**
+ * A `TransitionResponse`, for a test that steers the answer itself.
+ *
+ * Defaults describe a request that moved the status from
+ * `READY_FOR_REVIEW`; a test asserting the idempotent answer passes
+ * `changed: false` with `previous_status` matching `status`, which is
+ * what the backend sends in that case.
+ */
+export function transitionResponse(
+  overrides: Partial<TransitionResponse> & { event: TransitionEvent },
+): TransitionResponse {
+  return {
+    application_id: "app-1",
+    status: "SKIPPED",
+    previous_status: "READY_FOR_REVIEW",
+    attempt: 1,
+    changed: true,
+    reason: "",
+    ...overrides,
+  };
+}
+
 /** The fixture job the review screen describes. */
 export function job(overrides: Partial<JobDetail> = {}): JobDetail {
+  // `SalaryPayload`, nested as the API nests it: an amount is a
+  // decimal string inside a currency, because a salary sent as a
+  // float can drift, and a drifted salary is a wrong salary.
   const salary: JobSalary = {
-    original: 0,
-    min: 180000,
-    max: 240000,
-    currency: "EGP",
-    period: "year",
-    raw: "180k–240k EGP per year",
+    original: {
+      min: { amount: "180000", currency: "EGP" },
+      max: { amount: "240000", currency: "EGP" },
+      currency: "EGP",
+      period: "YEARLY",
+      raw_text: "180k–240k EGP per year",
+    },
+    normalized: {
+      annual: {
+        min: { amount: "180000", currency: "EGP" },
+        max: { amount: "240000", currency: "EGP" },
+      },
+      monthly: {
+        min: { amount: "15000", currency: "EGP" },
+        max: { amount: "20000", currency: "EGP" },
+      },
+    },
+    converted: { egp: null, usd: null },
+    bonus: null,
+    equity_raw: null,
+    state: "SALARY_KNOWN",
   };
   return {
     id: "job-1",
@@ -417,6 +554,8 @@ export function reviewHandlers(options: {
   submitResult?: Partial<SubmitResponse>;
   approveRefusal?: { status: number; code: string; detail: string };
   patchRefusal?: { status: number; code: string; detail: string };
+  /** How each of skip / fail / retry answers. Omitted is the table's own. */
+  transition?: Partial<Record<TransitionEvent, TransitionSteering>>;
 }) {
   const detail = options.detail ?? applicationDetail({ plan: reviewPlan() });
   const recorded = options.recorded ?? [];
@@ -431,6 +570,69 @@ export function reviewHandlers(options: {
 
   const rowForField = (fieldId: string) => stored.find((row) => row.field_id === fieldId);
   const answersBody = () => answersResponse("app-1", stored);
+
+  /**
+   * One transition endpoint.
+   *
+   * `skip` and `fail` release the run the way the backend does: the
+   * entry is dropped from the registry, so the next `GET` of the detail
+   * reports no live pause, no filled steps and no screenshots. A test
+   * that watched a screenshot link work and then skipped is therefore
+   * watching the same thing the real API does, not a fixture that kept
+   * a stale array alive.
+   */
+  const transitionHandler = (event: TransitionEvent) =>
+    async ({ params, request }: { params: { id?: string }; request: Request }) => {
+      const body = (await request.json().catch(() => null)) as {
+        reason?: string;
+      } | null;
+      recorded.push({
+        method: "POST",
+        path: `/api/applications/${String(params.id)}/${event}`,
+        body,
+      });
+
+      const steering = options.transition?.[event];
+      if (steering?.refusal) {
+        return problem(
+          steering.refusal.status,
+          steering.refusal.code,
+          steering.refusal.detail,
+          steering.refusal.rule ? { rule: steering.refusal.rule } : undefined,
+        );
+      }
+
+      const status = detail.status;
+      // `skip` carries no mode gate. `fail` and `retry` are checked
+      // before idempotency, exactly as `assert_mode_allows_submission`
+      // runs before `_transition` short-circuits.
+      if (event !== "skip" && detail.mode !== "REVIEW_AND_SUBMIT") {
+        return problem(422, "permanent", wrongMode(detail.mode));
+      }
+
+      const target = EDGE_TARGETS[event][status];
+      if (target === undefined && !TARGET_STATUSES[event].includes(status)) {
+        return problem(422, "permanent", illegalTransition(event, status));
+      }
+
+      const changed = target !== undefined;
+      const reason = (body?.reason ?? "").trim();
+      detail.status = changed ? target : status;
+      if (changed && RELEASES_RUN[event]) {
+        Object.assign(detail, NO_RUN_HELD);
+      }
+      const applied: TransitionResponse = {
+        application_id: String(params.id ?? detail.application_id),
+        status: detail.status,
+        previous_status: status,
+        event,
+        attempt: 1,
+        changed,
+        reason,
+        ...steering?.response,
+      };
+      return HttpResponse.json(applied);
+    };
 
   return [
     http.get("/api/jobs/:id", () => HttpResponse.json(job())),
@@ -585,5 +787,8 @@ export function reviewHandlers(options: {
       }),
     ),
     http.post("/api/resumes/:id/pdf", () => HttpResponse.json({ rendered: true })),
+    http.post("/api/applications/:id/skip", transitionHandler("skip")),
+    http.post("/api/applications/:id/fail", transitionHandler("fail")),
+    http.post("/api/applications/:id/retry", transitionHandler("retry")),
   ];
 }

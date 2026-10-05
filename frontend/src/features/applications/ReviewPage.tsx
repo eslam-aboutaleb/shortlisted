@@ -47,6 +47,7 @@ import type {
   FieldPayload,
   ResumeSummary,
   StartResponse,
+  TransitionEvent,
 } from "@/lib/api";
 
 import { AnswerEditor } from "./AnswerEditor";
@@ -62,8 +63,11 @@ import {
   usePatchAnswer,
   usePutAnswers,
   useResumeList,
+  useRetryApplication,
+  useSkipApplication,
   useSubmitApplication,
 } from "./queries";
+import { TransitionOutcome, TransitionRefusal } from "./TransitionNotice";
 import {
   candidateAction,
   formatMode,
@@ -71,6 +75,13 @@ import {
   isReady,
   readinessChecks,
   statusTone,
+  submitReachable,
+  submitRefusal,
+  transitionAvailability,
+  transitionNotice,
+  transitionRefusal,
+  type TransitionAvailability,
+  type TransitionNotice,
 } from "./types";
 
 /**
@@ -102,10 +113,18 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
   const [eeoLegal, setEeoLegal] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [viewError, setViewError] = useState<string | null>(null);
+  // The transition the candidate asked for by hand, and how the backend
+  // answered it. Kept apart from `outcome`, which is the *submit*
+  // outcome: a skipped application and a submitted one are different
+  // facts and must not overwrite one another.
+  const [transition, setTransition] = useState<TransitionNotice | null>(null);
+  const [transitionRefusalText, setTransitionRefusalText] = useState<string | null>(null);
 
   const patch = usePatchAnswer(applicationId);
   const put = usePutAnswers(applicationId);
   const submit = useSubmitApplication(applicationId);
+  const skip = useSkipApplication(applicationId);
+  const retry = useRetryApplication(applicationId);
 
   const plan = detail.data?.plan ?? null;
   const stored = useMemo(() => {
@@ -132,9 +151,26 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
   const eeoChosen = eeoLegal !== null;
   const ready = isReady(checks) && eeoChosen;
   const blocking = checks.filter((check) => !check.passed);
-  const modeAllowsSubmit =
-    plan !== null &&
-    (detail.data?.mode === "REVIEW_AND_SUBMIT" || detail.data?.mode === "AUTO_SUBMIT");
+  // Exactly the backend's `SUBMITTING_MODES`, which is
+  // `{REVIEW_AND_SUBMIT}` — one member. `AUTO_SUBMIT` used to be accepted
+  // here, which offered a Submit button in a mode the server refuses with a
+  // 422; and it is not an `OperationMode` at all, so no run can carry it.
+  const modeAllowsSubmit = detail.data?.mode === "REVIEW_AND_SUBMIT";
+  // An extra reason the button stays shut, never a weaker gate: a
+  // status with no edge into `SUBMITTING` cannot be submitted whatever
+  // the checklist says, so a ready application that was just skipped
+  // must not still offer "Submit application".
+  const statusAllowsSubmit = submitReachable(detail.data?.status ?? "");
+  const maySubmit = ready && modeAllowsSubmit && statusAllowsSubmit;
+
+  // Which of the two hand-asked transitions the state machine's table
+  // allows from here. `submit` is deliberately not in this set: its
+  // gate is the readiness checklist and the EEO disposition, not the
+  // table, and it is unchanged by anything below.
+  const affordances = useMemo(
+    () => transitionAvailability(detail.data?.status ?? "", detail.data?.mode ?? ""),
+    [detail.data?.status, detail.data?.mode],
+  );
 
   if (detail.isPending) {
     return (
@@ -161,8 +197,34 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
 
   const draftAnswers = draftAnswersFor(plan, stored);
 
+  const onTransition = async (event: TransitionEvent) => {
+    setTransitionRefusalText(null);
+    setTransition(null);
+    try {
+      // No reason is sent: a skip is a decision that needs no
+      // justification, and a retry says only that the candidate wants
+      // another go. Both endpoints accept `{}`.
+      const response =
+        event === "skip"
+          ? await skip.mutateAsync({})
+          : await retry.mutateAsync({});
+      setTransition(transitionNotice(response));
+    } catch (error) {
+      // The 422's own detail names the status or the mode it refused
+      // on. Swallowing that into a generic message would leave the
+      // candidate with nothing to act on.
+      setTransitionRefusalText(
+        error instanceof ApiProblem
+          ? error.message
+          : error instanceof Error
+            ? error.message
+            : "The request could not be sent.",
+      );
+    }
+  };
+
   const onSubmit = async () => {
-    if (!ready || !selectedResume || !eeoLegal || !modeAllowsSubmit) return;
+    if (!maySubmit || !selectedResume || !eeoLegal || !modeAllowsSubmit) return;
     setOutcome(null);
     try {
       const response = await submit.mutateAsync({
@@ -320,7 +382,7 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
             </p>
           ) : null}
 
-          {!ready ? (
+          {!maySubmit ? (
             <div
               role="alert"
               className="rounded-lg border border-status-action bg-status-action-surface p-4 text-sm"
@@ -331,6 +393,9 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
                   <li key={check.id}>{check.detail}</li>
                 ))}
                 {eeoChosen ? null : <li>Choose your EEO and legal disposition.</li>}
+                {submitRefusal(detail.data?.status ?? "") ? (
+                  <li>{submitRefusal(detail.data?.status ?? "")}</li>
+                ) : null}
               </ul>
             </div>
           ) : null}
@@ -364,15 +429,66 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
             >
               Cancel
             </Link>
+            {affordances.skip !== "refused" ? (
+              <button
+                type="button"
+                onClick={() => void onTransition("skip")}
+                disabled={skip.isPending}
+                className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-hover disabled:opacity-50"
+              >
+                {skip.isPending ? "Skipping…" : "Skip this application"}
+              </button>
+            ) : null}
+            {affordances.retry !== "refused" ? (
+              <button
+                type="button"
+                onClick={() => void onTransition("retry")}
+                disabled={retry.isPending}
+                className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-hover disabled:opacity-50"
+              >
+                {retry.isPending ? "Retrying…" : "Retry this application"}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => void onSubmit()}
-              disabled={!ready || !modeAllowsSubmit || submit.isPending}
+              disabled={!maySubmit || !selectedResume || submit.isPending}
               className="rounded-md border border-status-action bg-status-action px-3 py-2 text-sm font-semibold text-primary disabled:cursor-not-allowed disabled:opacity-50"
             >
               {submit.isPending ? "Submitting" : "Submit application"}
             </button>
           </div>
+
+          {hiddenReasons(affordances, detail.data?.status ?? "", detail.data?.mode ?? "")
+            .length > 0 ? (
+              <section
+                aria-label="Other actions"
+                className="rounded-lg border border-border-subtle p-4 text-sm text-secondary"
+              >
+                <h2 className="text-sm font-semibold">Other actions</h2>
+                {hiddenReasons(
+                  affordances,
+                  detail.data?.status ?? "",
+                  detail.data?.mode ?? "",
+                ).map((line) => (
+                  <p key={line} role="status" className="mt-1">
+                    {line}
+                  </p>
+                ))}
+              </section>
+            ) : null}
+          {affordances.retry === "unchanged" ? (
+            <p className="mt-1 text-xs text-secondary">
+              Retrying now would change nothing: the application is already{" "}
+              {formatStatus(detail.data?.status ?? "")}, which is where a retry would
+              leave it.
+            </p>
+          ) : null}
+
+          {transitionRefusalText !== null ? (
+            <TransitionRefusal detail={transitionRefusalText} />
+          ) : null}
+          <TransitionOutcome notice={transition} />
         </aside>
       </div>
     </>
@@ -380,6 +496,28 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
 }
 
 /* -------------------------------------------------------------------------- */
+
+/**
+ * Why a hand-asked transition is not offered here.
+ *
+ * A missing button with no sentence reads as a broken screen rather
+ * than as a state machine with an opinion, so each absent control
+ * states the status or the mode that made it impossible - one line
+ * each, because the two refusals have two different causes and
+ * joining them into a sentence would hide which was which. Only the
+ * transition's own explanation is used: nothing here touches the
+ * submit gate, which is a separate promise kept separately.
+ */
+function hiddenReasons(
+  affordances: TransitionAvailability,
+  status: string,
+  mode: string,
+): string[] {
+  return (["skip", "retry"] as const)
+    .filter((event) => affordances[event] === "refused")
+    .map((event) => transitionRefusal(status, event, mode))
+    .filter((line): line is string => line !== null);
+}
 
 /** Every answer the candidate currently stands behind, by field id. */
 function draftAnswersFor(

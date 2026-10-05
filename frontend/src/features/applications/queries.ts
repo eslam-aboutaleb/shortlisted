@@ -21,7 +21,15 @@ import {
   type JobDetail,
   type ResumeSummary,
   type StartResponse,
+  type TransitionEvent,
+  type TransitionResponse,
 } from "@/lib/api";
+
+/** The three transition calls, named so the hook can pick one by event. */
+type TransitionMethod =
+  | "skipApplication"
+  | "failApplication"
+  | "retryApplication";
 
 const RESOURCE_STALE_MS = 30_000;
 
@@ -181,4 +189,81 @@ export function useResumeApplication(applicationId: string) {
   });
 }
 
-export type { AnswersResponse, CareerFact, JobDetail, ResumeSummary, StartResponse };
+/**
+ * The three status changes the candidate asks for by hand.
+ *
+ * All three are the same act: ask the state machine, then report the
+ * answer. Two rules shape what follows the call:
+ *
+ *  - **The status is never predicted.** Every transition writes the
+ *    server's own `status` into the cached detail. A UI that moved the
+ *    badge to "Failed" before the backend agreed would be claiming a
+ *    transition that may have been refused, or may have been a no-op.
+ *  - **`changed: false` is a success.** It means the application was
+ *    already in the status asked for, so nothing was written. It comes
+ *    back through `onSuccess` like any other answer, because it is one.
+ *
+ * The one key each invalidates is chosen from what the transition does
+ * to the run, not from habit:
+ *
+ *  - `skip` and `fail` end the run. The backend closes the run's
+ *    browser and drops it from the registry, so the detail it serves
+ *    next has no live pause, no filled steps and no screenshots: the
+ *    detail is re-read rather than patched.
+ *  - `retry` keeps the run - a submission being retried may still hold
+ *    the browser it crashed in - so nothing the detail holds has gone
+ *    stale. What moved is the application's status in the list and in
+ *    the counts that read it, so the list is re-read.
+ */
+
+/** Which client call each event is. */
+const transitionMethod = {
+  skip: "skipApplication",
+  fail: "failApplication",
+  retry: "retryApplication",
+} as const satisfies Record<TransitionEvent, TransitionMethod>;
+
+function useTransition(
+  applicationId: string,
+  event: TransitionEvent,
+  invalidate: "detail" | "list",
+) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { reason?: string } = {}) =>
+      api[transitionMethod[event]](applicationId, input.reason ? { reason: input.reason } : {}),
+    onSuccess: (response) => {
+      client.setQueryData(applicationKeys.detail(applicationId), (previous) =>
+        previous ? { ...previous, status: response.status } : previous,
+      );
+      if (invalidate === "detail") {
+        void client.invalidateQueries({
+          queryKey: applicationKeys.detail(applicationId),
+        });
+        return;
+      }
+      void client.invalidateQueries({ queryKey: ["applications"] });
+    },
+  });
+}
+
+export function useSkipApplication(applicationId: string) {
+  return useTransition(applicationId, "skip", "detail");
+}
+
+export function useFailApplication(applicationId: string) {
+  return useTransition(applicationId, "fail", "detail");
+}
+
+export function useRetryApplication(applicationId: string) {
+  return useTransition(applicationId, "retry", "list");
+}
+
+export type {
+  AnswersResponse,
+  CareerFact,
+  JobDetail,
+  ResumeSummary,
+  StartResponse,
+  TransitionResponse,
+};

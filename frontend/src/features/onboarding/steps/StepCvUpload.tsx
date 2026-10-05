@@ -210,7 +210,7 @@ function DropZone({ onDrop, onBrowse, error }: DropZoneProps) {
         data-testid="cv-drop-zone"
         className={[
           "rounded-lg border-2 border-dashed p-8 text-center",
-          dragging ? "border-accent-default bg-accent-subtle" : "border-border",
+          dragging ? "border-accent bg-accent-subtle" : "border-border",
         ].join(" ")}
       >
         <p className="text-sm text-secondary">Drag your CV here, or</p>
@@ -428,7 +428,7 @@ function EditableProfileSection({
           <div className="mt-2 flex items-center gap-3">
             <button
               type="submit"
-              className="rounded-md bg-accent-default px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover"
+              className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover"
             >
               Save
             </button>
@@ -578,7 +578,7 @@ function CareerFactCard({ fact }: { readonly fact: CareerFact }) {
           <div className="mt-2 flex items-center gap-3">
             <button
               type="submit"
-              className="rounded-md bg-accent-default px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover"
+              className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover"
             >
               Save
             </button>

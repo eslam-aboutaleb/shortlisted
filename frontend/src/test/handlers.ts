@@ -101,6 +101,13 @@ function readiness() {
   });
 }
 
+/**
+ * A job with a stated salary and a fit analysis.
+ *
+ * `original: 0` is the backend's own convention, not a missing
+ * value: the amount as the posting wrote it, before normalisation.
+ * The value the UI shows is `min`/`max`.
+ */
 const JOB_SUMMARY = {
   title: "Senior Backend Engineer",
   company: "Example Labs",
@@ -118,17 +125,105 @@ const JOB_SUMMARY = {
   apply_url: "https://boards.example.test/jobs/example-job/apply",
   easy_apply: true,
   salary: {
-    original: 0,
-    min: 90000,
-    max: 110000,
-    currency: "USD",
-    period: "YEARLY",
-    raw: "$90k–$110k",
+    original: {
+      min: { amount: "90000", currency: "USD" },
+      max: { amount: "110000", currency: "USD" },
+      currency: "USD",
+      period: "YEARLY",
+      raw_text: "$90k–$110k",
+    },
+    normalized: {
+      annual: {
+        min: { amount: "90000", currency: "USD" },
+        max: { amount: "110000", currency: "USD" },
+      },
+      monthly: {
+        min: { amount: "7500", currency: "USD" },
+        max: { amount: "9166", currency: "USD" },
+      },
+    },
+    converted: { egp: null, usd: null },
+    bonus: null,
+    equity_raw: null,
+    state: "SALARY_KNOWN",
   },
   fit_score: 82,
   fit_weighted_score: 0.86,
   strengths: ["Python", "PostgreSQL"],
   gaps: ["Kubernetes"],
+};
+
+/**
+ * A posting that states no salary and has never been scored.
+ *
+ * Both nulls are the point of this fixture: `salary: null` is a
+ * posting that never said what it pays, and `fit_score: null` is a
+ * posting no analysis has run against. Either rendered as 0 would be
+ * a claim the fixture does not make, so the e2e baselines show the
+ * "not stated" / "not scored yet" rendering rather than a zero.
+ */
+const JOB_SUMMARY_UNSTATED = {
+  ...JOB_SUMMARY,
+  title: "Platform Engineer",
+  company: "Quiet Harbor",
+  url: "https://boards.example.test/jobs/quiet-harbor",
+  status: "DISCOVERED",
+  remote_type: "HYBRID",
+  seniority: "MID",
+  location: ["Berlin, Germany"],
+  tags: ["terraform"],
+  apply_url: null,
+  easy_apply: false,
+  salary: null,
+  fit_score: null,
+  fit_weighted_score: null,
+  strengths: [],
+  gaps: [],
+};
+
+const JOB_SUMMARIES = [
+  { id: "example-job", ...JOB_SUMMARY },
+  { id: "quiet-harbor", ...JOB_SUMMARY_UNSTATED },
+];
+
+/**
+ * The funnel skeleton (spec §55).
+ *
+ * `filtered` is the stage the schema cannot measure: the discovery
+ * pipeline persists no rejected posting, so `jobs.status = REJECTED`
+ * is empty by construction. It ships as `count: null` with
+ * `supported: false`, which is why the UI must never print a 0 for
+ * it — a zero there would be a measurement nobody took.
+ */
+const FUNNEL = {
+  stages: [
+    { stage: "discovered", entity: "jobs", statuses: ["DISCOVERED"], count: 12, supported: true },
+    { stage: "normalized", entity: "jobs", statuses: ["NORMALIZED"], count: 9, supported: true },
+    {
+      stage: "filtered",
+      entity: "jobs",
+      statuses: ["REJECTED"],
+      count: null,
+      supported: false,
+      note: "no row holds a filtered-out posting: the discovery pipeline publishes a job.filtered event and records search_runs.jobs_filtered_out, but it persists only the shortlist, so jobs.status = REJECTED is empty by construction. This is unmeasured, not zero.",
+    },
+    { stage: "scored", entity: "jobs", statuses: ["SCORED"], count: 7, supported: true },
+    { stage: "shortlisted", entity: "jobs", statuses: ["SHORTLISTED"], count: 3, supported: true },
+    { stage: "ready", entity: "applications", statuses: ["READY_FOR_REVIEW"], count: 1, supported: true },
+    { stage: "applied", entity: "applications", statuses: ["SUBMITTED"], count: 4, supported: true },
+  ],
+  applications_by: [
+    {
+      dimension: "source",
+      column: "jobs.source",
+      groups: [
+        { key: "greenhouse", count: 2 },
+        { key: "example", count: 1 },
+      ],
+      truncated: false,
+    },
+  ],
+  top: 10,
 };
 
 const APPLICATION_SUMMARIES = [
@@ -247,6 +342,93 @@ const PLAN = {
   ],
 };
 
+/**
+ * One candidate-requested transition, answered from the shared
+ * application's own status.
+ *
+ * This is the same rule the backend applies: an application already
+ * in a status the event produces is answered `changed: false` rather
+ * than refused, and anything else is a 422 that names the status it
+ * is actually in. The reason is optional and comes back as it was
+ * sent, which is what lets a test prove the button carries one.
+ */
+async function transition(
+  event: "skip" | "fail" | "retry",
+  applicationId: string,
+  request: Request,
+) {
+  const body = (await request.json().catch(() => null)) as { reason?: string } | null;
+  const summary =
+    APPLICATION_SUMMARIES.find((row) => row.id === applicationId) ??
+    APPLICATION_SUMMARIES[0]!;
+  const status = summary.status;
+
+  // `skip` carries no mode gate; `fail` and `retry` are refused outside
+  // `REVIEW_AND_SUBMIT`, which is what the shared fixtures all use.
+  if (event !== "skip" && summary.mode !== "REVIEW_AND_SUBMIT") {
+    return problem(422, "permanent", illegalTransition(event, status, summary.mode));
+  }
+  const target = EDGE_TARGETS[event]?.[status];
+  if (target === undefined && !(TARGET_STATUSES[event]?.includes(status) ?? false)) {
+    return problem(422, "permanent", illegalTransition(event, status, summary.mode));
+  }
+  const changed = target !== undefined;
+  summary.status = changed ? target : status;
+  return HttpResponse.json({
+    application_id: applicationId,
+    status: summary.status,
+    previous_status: status,
+    event,
+    attempt: summary.attempt,
+    changed,
+    reason: (body?.reason ?? "").trim(),
+  });
+}
+
+/** `TRANSITIONS[current][event]` for the three hand-asked events. */
+const EDGE_TARGETS: Record<string, Record<string, string>> = {
+  skip: {
+    DISCOVERED: "SKIPPED",
+    PLANNING: "SKIPPED",
+    GATHERING_CONTEXT: "SKIPPED",
+    GENERATING_ANSWERS: "SKIPPED",
+    VALIDATING: "SKIPPED",
+    PREPARING: "SKIPPED",
+    READY_FOR_REVIEW: "SKIPPED",
+  },
+  fail: {
+    DISCOVERED: "FAILED",
+    PLANNING: "FAILED",
+    GATHERING_CONTEXT: "FAILED",
+    GENERATING_ANSWERS: "FAILED",
+    VALIDATING: "FAILED",
+    PREPARING: "FAILED",
+    READY_FOR_REVIEW: "FAILED",
+    SUBMITTING: "FAILED",
+  },
+  retry: {
+    SUBMITTING: "READY_FOR_REVIEW",
+    FAILED: "DISCOVERED",
+    BLOCKED: "DISCOVERED",
+    SKIPPED: "DISCOVERED",
+    USER_DECLINED: "DISCOVERED",
+  },
+};
+
+/** Every status each event can produce; sitting in one is `changed: false`. */
+const TARGET_STATUSES: Record<string, string[]> = {
+  skip: ["SKIPPED"],
+  fail: ["FAILED"],
+  retry: ["DISCOVERED", "READY_FOR_REVIEW"],
+};
+
+/** The refusal, in the state machine's and the mode gate's wording. */
+function illegalTransition(event: string, status: string, mode: string) {
+  return event === "skip"
+    ? `illegal transition for application: cannot apply ${event} while in ${status}`
+    : `submission is not permitted in ${mode} mode: cannot apply ${event} while in ${status}`;
+}
+
 export const handlers = [
   http.get("/api/health", () =>
     HttpResponse.json({
@@ -304,6 +486,29 @@ export const handlers = [
 
   http.get("/api/settings", () => HttpResponse.json(SETTINGS)),
 
+  http.patch("/api/settings", async ({ request }) => {
+    const mode = scenario(request);
+    // Both refusal scenarios are answered by both write verbs: the
+    // settings page patches, the onboarding wizard puts, and a scenario
+    // that only failed on one of them would let the other write
+    // silently succeed in an e2e run that meant to test the refusal.
+    if (mode === "settings-500") {
+      return problem(500, "internal_error", "Your preferences could not be saved.", {
+        trace_id: "e2e-trace-settings-500",
+      });
+    }
+    if (mode === "settings-409") {
+      return problem(
+        409,
+        "version_conflict",
+        "The stored preferences moved on since you read them.",
+        { trace_id: "e2e-trace-settings-409" },
+      );
+    }
+    const body = (await request.json()) as Record<string, unknown>;
+    return HttpResponse.json({ ...SETTINGS, ...body, version: 2 });
+  }),
+
   http.put("/api/settings", async ({ request }) => {
     if (scenario(request) === "settings-500") {
       return problem(500, "internal_error", "Your preferences could not be saved.", {
@@ -314,30 +519,75 @@ export const handlers = [
     return HttpResponse.json({ ...body, version: 2 });
   }),
 
-  http.get("/api/jobs", () =>
-    HttpResponse.json({
-      items: [{ id: "example-job", ...JOB_SUMMARY }],
-      next_cursor: null,
-      has_more: false,
-    }),
-  ),
+  http.post("/api/search", async ({ request }) => {
+    if (scenario(request) === "search-blocked") {
+      return problem(403, "blocked", "A discovery run is already in progress.", {
+        rule: "search.already_running",
+      });
+    }
+    const body = (await request.json()) as { idempotency_key: string };
+    return HttpResponse.json({
+      run_id: "run-1",
+      run_key: body.idempotency_key,
+      status: "QUEUED",
+      replayed: false,
+    });
+  }),
 
-  http.get("/api/jobs/:jobId", ({ params }) =>
-    HttpResponse.json({
-      ...JOB_SUMMARY,
-      id: String(params.jobId),
-      description_text: "Build ingestion pipelines in Python and Go.",
+  http.get("/api/jobs", ({ request }) => {
+    const url = new URL(request.url);
+    const status = url.searchParams.get("status");
+    const source = url.searchParams.get("source");
+    const needle = url.searchParams.get("search")?.toLowerCase() ?? "";
+    const items = JOB_SUMMARIES.filter((job) => {
+      if (status && job.status !== status) return false;
+      if (source && job.source !== source) return false;
+      if (needle && !`${job.title} ${job.company}`.toLowerCase().includes(needle)) return false;
+      return true;
+    });
+    return HttpResponse.json({ items, next_cursor: null, has_more: false });
+  }),
+
+  http.get("/api/jobs/:jobId", ({ params }) => {
+    const id = String(params.jobId);
+    const base = JOB_SUMMARIES.find((job) => job.id === id);
+    if (!base) {
+      return problem(404, "not_found", `No job with id ${id} belongs to you.`);
+    }
+    return HttpResponse.json({
+      ...base,
+      description_text:
+        "Build ingestion pipelines in Python and Go, own them in production, and keep them boring.",
       requirements: ["Python", "PostgreSQL"],
       preferred_requirements: ["Kubernetes"],
       skills: ["Python", "Go", "PostgreSQL"],
       fit_model_version: "fit-1",
       fit_prompt_version: null,
       explanations: [
-        "Strong Python match: 6 years of production Python in the CV.",
-        "PostgreSQL appears in 3 career facts.",
+        { kind: "strength", text: "Strong Python match: 6 years of production Python in the CV." },
+        { kind: "reason", text: "PostgreSQL appears in 3 career facts." },
+        { kind: "gap", text: "Kubernetes is not in the CV." },
       ],
+    });
+  }),
+
+  http.post("/api/jobs/:jobId/shortlist", ({ params }) =>
+    HttpResponse.json({
+      job_id: String(params.jobId),
+      status: "SHORTLISTED",
+      shortlisted: true,
     }),
   ),
+
+  http.delete("/api/jobs/:jobId/shortlist", ({ params }) =>
+    HttpResponse.json({
+      job_id: String(params.jobId),
+      status: "SCORED",
+      shortlisted: false,
+    }),
+  ),
+
+  http.get("/api/analytics/funnel", () => HttpResponse.json(FUNNEL)),
 
   http.get("/api/applications", () =>
     HttpResponse.json({
@@ -364,6 +614,22 @@ export const handlers = [
 
   http.get("/api/applications/:applicationId/answers", ({ params }) =>
     HttpResponse.json({ application_id: String(params.applicationId), answers: ANSWERS }),
+  ),
+
+  // Skip, fail and retry. `app-1` is the review-ready fixture, so the
+  // table's answer from it is a real move for all three: skip and fail
+  // end the run, while a retry is answered `changed: false` because
+  // the application is already `READY_FOR_REVIEW` - the status a retry
+  // out of `SUBMITTING` would produce. `app-3` is BLOCKED, so retrying
+  // it really does put it back in the queue.
+  http.post("/api/applications/:applicationId/skip", ({ params, request }) =>
+    transition("skip", String(params.applicationId), request),
+  ),
+  http.post("/api/applications/:applicationId/fail", ({ params, request }) =>
+    transition("fail", String(params.applicationId), request),
+  ),
+  http.post("/api/applications/:applicationId/retry", ({ params, request }) =>
+    transition("retry", String(params.applicationId), request),
   ),
 
   http.get("/api/dashboard/summary", () =>

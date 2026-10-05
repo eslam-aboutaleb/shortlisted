@@ -122,14 +122,71 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export interface JobSalary {
-  original: number;
-  min: number;
-  max: number;
+/**
+ * An amount in one currency.
+ *
+ * `amount` is a decimal *string* on the wire, not a number: the
+ * backend refuses to send a currency as a binary float because a
+ * salary that has drifted is a wrong salary. It is formatted for
+ * display as text rather than parsed and re-rendered.
+ */
+export interface MoneyPayload {
+  amount: string;
   currency: string;
+}
+
+/** A possibly-open-ended range: either end may be absent. */
+export interface MoneyRangePayload {
+  min: MoneyPayload | null;
+  max: MoneyPayload | null;
+}
+
+/** One cadence's projection of a salary. */
+export interface NormalizedSalaryPayload {
+  annual: MoneyRangePayload | null;
+  monthly: MoneyRangePayload | null;
+}
+
+/**
+ * The reporting-currency views. `egp` and `usd` are absent when no
+ * rate was available — never zero, because no rate is not a rate of
+ * zero.
+ */
+export interface ConvertedSalaryPayload {
+  egp: NormalizedSalaryPayload | null;
+  usd: NormalizedSalaryPayload | null;
+}
+
+/** The figures exactly as the posting stated them. */
+export interface OriginalSalaryPayload {
+  min: MoneyPayload | null;
+  max: MoneyPayload | null;
+  currency: string | null;
   period: string;
-  /** A salary the posting never stated stays null rather than becoming 0. */
-  raw: string | null;
+  raw_text: string | null;
+}
+
+/**
+ * The complete salary picture of one posting.
+ *
+ * `null` — the whole object — is a posting that disclosed nothing at
+ * all. A present `SalaryPayload` whose `original` has neither end is
+ * also a disclosure of nothing, and `state` says which lifecycle the
+ * figure is in: `SALARY_UNKNOWN`, `SALARY_KNOWN` or `SALARY_STALE`.
+ */
+export interface JobSalary {
+  original: OriginalSalaryPayload;
+  normalized: NormalizedSalaryPayload;
+  converted: ConvertedSalaryPayload;
+  bonus: MoneyPayload | null;
+  equity_raw: string | null;
+  state: string;
+}
+
+/** One line of the stored fit analysis, tagged by what it is. */
+export interface FitExplanation {
+  kind: "strength" | "gap" | "reason";
+  text: string;
 }
 
 export interface JobSummary {
@@ -148,7 +205,7 @@ export interface JobSummary {
   discovered_at: string;
   deadline: string | null;
   apply_url: string | null;
-  easy_apply: boolean;
+  easy_apply: boolean | null;
   salary: JobSalary | null;
   /** Null when nothing has scored this posting yet, not zero. */
   fit_score: number | null;
@@ -158,13 +215,13 @@ export interface JobSummary {
 }
 
 export interface JobDetail extends JobSummary {
-  description_text?: string;
+  description_text: string;
   requirements: string[];
   preferred_requirements: string[];
   skills: string[];
   fit_model_version: string | null;
   fit_prompt_version: string | null;
-  explanations: string[];
+  explanations: FitExplanation[];
 }
 
 export interface JobListResponse {
@@ -212,18 +269,33 @@ export interface FunnelStage {
   /** Null when the stage is not measurable in this schema, not zero. */
   count: number | null;
   supported: boolean;
-  note?: string;
+  note?: string | null;
 }
 
-export interface FunnelGroup {
-  dimension: string;
-  value: string;
+export interface FunnelGroupCount {
+  key: string;
   count: number;
+}
+
+/**
+ * One grouping question and the column that answered it.
+ *
+ * `dimension` and `column` are separate because four different
+ * questions are asked here (`source`, `company`, `role`,
+ * `location`) and each is read from a different column; a reader who
+ * only had the dimension would have to guess how it was measured.
+ */
+export interface FunnelDimensionGroups {
+  dimension: string;
+  column: string;
+  groups: FunnelGroupCount[];
+  /** True when more distinct keys exist than `top` returned. */
+  truncated: boolean;
 }
 
 export interface FunnelAnalytics {
   stages: FunnelStage[];
-  applications_by: FunnelGroup[];
+  applications_by: FunnelDimensionGroups[];
   top: number;
 }
 
@@ -253,6 +325,63 @@ export interface DiscoveryRunListResponse {
   items: DiscoveryRunSummary[];
 }
 
+/* -------------------------------------------------------------------------- */
+/* Search settings (spec §56)                                                   */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * `GET /api/settings` / `PATCH /api/settings`.
+ *
+ * Declared here rather than in the settings feature because the
+ * onboarding wizard writes the same document through
+ * `features/onboarding/api.ts`, and two declarations of one payload
+ * would be two contracts that can drift apart.
+ *
+ * `version` is the version the client read the preferences at: a
+ * write carrying a stale version is refused with a 409, which is the
+ * optimistic-concurrency contract, not a validation error.
+ */
+export interface CompanyFilterPayload {
+  names: string[];
+  mode: string;
+}
+
+export interface SearchLimitsPayload {
+  discover: number;
+  shortlist: number;
+  prepare: number;
+  submit: number;
+}
+
+export interface SearchSettings {
+  included_roles: string[];
+  excluded_roles: string[];
+  role_aliases: Record<string, string>;
+  locations: string[];
+  remote_scope: string;
+  employment_types: string[];
+  seniority_levels: string[];
+  min_experience_years: number;
+  /** Keys are `CURRENCY/PERIOD`, e.g. `EGP/MONTH`. */
+  salary_floors: Record<string, number>;
+  require_disclosed_salary: boolean;
+  excluded_companies: CompanyFilterPayload;
+  preferred_companies: CompanyFilterPayload;
+  max_age_days: number;
+  complexity_ceiling: string;
+  technologies: string[];
+  languages: string[];
+  industries: string[];
+  limits: SearchLimitsPayload;
+}
+
+export interface SettingsResponse extends SearchSettings {
+  version: number;
+}
+
+/** A full replacement, carrying the version it was read at. */
+export type SettingsPayload = SearchSettings & { version: number };
+
 export const api = {
   health: () => request<HealthResponse>("/health"),
   readiness: () => request<ReadinessResponse>("/health/ready"),
@@ -272,6 +401,11 @@ export const api = {
   analyticsFunnel: () => request<FunnelAnalytics>("/analytics/funnel"),
   listApplications: (params?: Record<string, string>) =>
     request<ApplicationListResponse>(`/applications${query(params)}`),
+  prepareApplication: (body: PrepareRequest) =>
+    request<PrepareResponse>("/applications/prepare", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   getApplication: (applicationId: string) =>
     request<StartResponse>(`/applications/${applicationId}`),
   startApplication: (applicationId: string) =>
@@ -309,9 +443,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  skipApplication: (applicationId: string, body?: TransitionRequest) =>
+    request<TransitionResponse>(`/applications/${applicationId}/skip`, transitionInit(body)),
+  failApplication: (applicationId: string, body?: TransitionRequest) =>
+    request<TransitionResponse>(`/applications/${applicationId}/fail`, transitionInit(body)),
+  retryApplication: (applicationId: string, body?: TransitionRequest) =>
+    request<TransitionResponse>(`/applications/${applicationId}/retry`, transitionInit(body)),
   getScreenshot: (applicationId: string) =>
     request<ScreenshotResponse>(`/applications/${applicationId}/screenshot`),
   dashboardSummary: () => request<DashboardSummary>("/dashboard/summary"),
+  getSettings: () => request<SettingsResponse>("/settings"),
+  patchSettings: (payload: SettingsPayload) =>
+    request<SettingsResponse>("/settings", { method: "PATCH", body: JSON.stringify(payload) }),
   updateSettings: (body: unknown) =>
     request<unknown>("/settings", { method: "PUT", body: JSON.stringify(body) }),
   getProfile: () => request<CandidateProfile>("/profile"),
@@ -338,6 +481,20 @@ function query(params?: Record<string, string>): string {
   if (!params) return "";
   const search = new URLSearchParams(params).toString();
   return search ? `?${search}` : "";
+}
+
+/**
+ * The init for one of the three candidate-requested transitions.
+ *
+ * The body is optional on the wire, and this sends `{}` rather than
+ * nothing. `skip` is a decision that needs no justification, so a
+ * button that has no reason to ask for one must not be made to
+ * invent one: `{}` and an absent body are the same request, and an
+ * absent reason stays absent rather than becoming an empty string the
+ * backend would have to strip back off.
+ */
+function transitionInit(body?: TransitionRequest): RequestInit {
+  return { method: "POST", body: JSON.stringify(body ?? {}) };
 }
 
 export interface HealthResponse {
@@ -414,6 +571,29 @@ export interface ApplicationSummary {
   created_at: string;
   updated_at: string;
   blocked_reason: string | null;
+}
+
+/**
+ * Creating an application and its plan.
+ *
+ * `idempotency_key` travels with the request so a retried click
+ * cannot create two applications for one posting, and `mode`
+ * defaults to `PREPARE_ONLY`: this call never submits.
+ */
+export interface PrepareRequest {
+  job_id: string;
+  url: string;
+  mode: string;
+  idempotency_key: string;
+  user_answers?: Record<string, string>;
+}
+
+export interface PrepareResponse {
+  application_id: string;
+  status: string;
+  mode: string;
+  opened_browser: boolean;
+  plan: PlanPayload;
 }
 
 export interface ApplicationListResponse {
@@ -509,6 +689,47 @@ export interface ScreenshotResponse {
   application_id: string;
   screenshot: string | null;
   expires_at: string | null;
+}
+
+/** The three status changes a candidate asks for by hand. */
+export type TransitionEvent = "skip" | "fail" | "retry";
+
+/**
+ * The candidate's reason for asking for one of them.
+ *
+ * Never required and never longer than the API accepts. A reason
+ * travels on the `application.status_changed` event rather than into
+ * a column, and `skip` is a decision that needs no justification,
+ * which is why the whole body may be omitted.
+ */
+export interface TransitionRequest {
+  reason?: string;
+}
+
+/**
+ * The status after the request, and whether this call changed it.
+ *
+ * `changed: false` is the idempotent answer, not an error: the
+ * application was already in the status this request asks for, so
+ * nothing was written and no event was published. A double-clicked
+ * "Mark as failed" is a client asking the same question twice, and
+ * the honest answer to it is this one.
+ *
+ * `status` is the server's own answer and is the only status this
+ * client may show: a transition the UI predicted rather than asked
+ * about would be a transition that never happened.
+ */
+export interface TransitionResponse {
+  application_id: string;
+  /** The status AFTER the transition. */
+  status: string;
+  /** The status BEFORE it. */
+  previous_status: string;
+  event: TransitionEvent;
+  attempt: number;
+  changed: boolean;
+  /** The reason as recorded, or an empty string when none was given. */
+  reason: string;
 }
 
 /* -------------------------------------------------------------------------- */

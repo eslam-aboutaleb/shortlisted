@@ -1,0 +1,430 @@
+/**
+ * The job details screen (spec §40).
+ *
+ * One posting in full: what it is, what it pays, why it scored as it
+ * did, what it asks for, and what can be done about it. The tests are
+ * organised around the claims this screen makes rather than around its
+ * markup, because each claim has a way of being quietly false:
+ *
+ *  - an unscored posting shown as "0% fit";
+ *  - a posting with no stated salary shown as a number;
+ *  - an application complexity invented before any application exists;
+ *  - a backend refusal replaced with "something went wrong".
+ *
+ * **Handler order matters.** MSW resolves a request against the
+ * *first* matching handler in a `server.use(...)` list, so the specific
+ * override in each test comes first and the general feature handlers
+ * come last.
+ */
+
+import { describe, expect, it } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+
+import type { ApplicationListResponse } from "@/lib/api";
+import { server } from "@/test/server";
+import { createGate, loadingNodes, renderAt, waitForRoute } from "@/test/render";
+
+import { jobDetail, problem, salary, unknownSalary } from "./msw";
+
+const SETTINGS = {
+  version: 4,
+  included_roles: ["Backend Engineer"],
+  excluded_roles: [],
+  role_aliases: {},
+  locations: ["Cairo"],
+  remote_scope: "country",
+  employment_types: ["full_time"],
+  seniority_levels: ["SENIOR"],
+  min_experience_years: 3,
+  salary_floors: { "EGP/MONTH": 40000 },
+  require_disclosed_salary: false,
+  excluded_companies: { names: [], mode: "substring" },
+  preferred_companies: { names: [], mode: "substring" },
+  max_age_days: 14,
+  complexity_ceiling: "complex",
+  technologies: [],
+  languages: [],
+  industries: [],
+  limits: { discover: 50, shortlist: 25, prepare: 10, submit: 5 },
+};
+
+const NO_APPLICATION: ApplicationListResponse = {
+  items: [],
+  next_cursor: null,
+  has_more: false,
+};
+
+function detailHandlers(options: { applications?: ApplicationListResponse } = {}) {
+  return [
+    http.get("/api/jobs/example-job", () => HttpResponse.json(jobDetail())),
+    http.get("/api/applications", () =>
+      HttpResponse.json(options.applications ?? NO_APPLICATION),
+    ),
+    http.get("/api/settings", () => HttpResponse.json(SETTINGS)),
+  ];
+}
+
+async function renderDetails(id = "example-job") {
+  renderAt(`/jobs/${id}`);
+  await waitForRoute("Job details");
+}
+
+describe("job details — states", () => {
+  it("shows a loading state with no posting, then the posting when it arrives", async () => {
+    const gate = createGate();
+    server.use(
+      http.get("/api/jobs/example-job", async () => {
+        await gate.wait();
+        return HttpResponse.json(jobDetail());
+      }),
+      ...detailHandlers(),
+    );
+    renderAt("/jobs/example-job");
+
+    await waitFor(() => expect(loadingNodes()).not.toHaveLength(0));
+    expect(screen.getByText(/loading job details/i)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Senior Backend Engineer" })).toBeNull();
+
+    gate.release();
+
+    // The posting's own title is an h2 under the page's h1.
+    expect(await screen.findByRole("heading", { level: 2, name: "Senior Backend Engineer" })).toBeInTheDocument();
+    expect(loadingNodes()).toHaveLength(0);
+  });
+
+  it("says a posting that is not yours is not found, naming the backend's reason", async () => {
+    server.use(
+      http.get("/api/jobs/missing", () =>
+        problem(404, "not_found", "No job with id missing belongs to you.", {
+          trace_id: "trace-job-404",
+        }),
+      ),
+      ...detailHandlers(),
+    );
+    renderAt("/jobs/missing");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("No job with id missing belongs to you.");
+    expect(alert).toHaveTextContent("trace-job-404");
+    // Not an empty posting: nothing may render a blank detail page
+    // that reads like a posting with no fields.
+    expect(screen.queryByRole("region", { name: /^requirements$/i })).toBeNull();
+  });
+});
+
+describe("job details — the header", () => {
+  it("names the posting, the company, the location and the source", async () => {
+    server.use(...detailHandlers());
+    await renderDetails();
+
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Senior Backend Engineer" }),
+    ).toBeInTheDocument();
+    const header = screen.getByRole("region", { name: /senior backend engineer/i });
+    expect(within(header).getByText("Example Labs")).toBeInTheDocument();
+    expect(within(header).getByText("Cairo, Egypt")).toBeInTheDocument();
+    expect(within(header).getByText("greenhouse")).toBeInTheDocument();
+    expect(within(header).getByText("Posted")).toBeInTheDocument();
+    expect(within(header).getByText("Oct 1, 2026")).toBeInTheDocument();
+    expect(within(header).getByText("82% fit")).toBeInTheDocument();
+  });
+
+  it("says 'not stated' for a salary the posting never disclosed", async () => {
+    server.use(
+      http.get("/api/jobs/example-job", () =>
+        HttpResponse.json(jobDetail({ salary: unknownSalary(), fit_score: null })),
+      ),
+      ...detailHandlers(),
+    );
+    await renderDetails();
+
+    expect(await screen.findByText("Salary not stated")).toBeInTheDocument();
+    expect(screen.getByText("Not scored yet")).toBeInTheDocument();
+  });
+
+  it("quotes a stated salary as a range in the posting's own currency", async () => {
+    server.use(
+      http.get("/api/jobs/example-job", () => HttpResponse.json(jobDetail({ salary: salary() }))),
+      ...detailHandlers(),
+    );
+    await renderDetails();
+
+    expect(await screen.findByText("90,000 – 110,000 USD per year")).toBeInTheDocument();
+  });
+
+  it("does not invent an application complexity before an application exists", async () => {
+    server.use(...detailHandlers());
+    await renderDetails();
+
+    // Complexity is produced when a plan is built. With no application,
+    // the honest answer is that there is none — not a 0 and not a band
+    // guessed from the posting.
+    expect(await screen.findByText("Not assessed yet")).toBeInTheDocument();
+    expect(screen.getByText(/application complexity/i)).toBeInTheDocument();
+  });
+});
+
+describe("job details — the analysis sections", () => {
+  it("shows every section the spec names, each as its own region", async () => {
+    server.use(...detailHandlers());
+    await renderDetails();
+
+    for (const name of [
+      /why this matches/i,
+      /your strengths/i,
+      /potential gaps/i,
+      /^requirements$/i,
+      /preferred requirements/i,
+      /technologies/i,
+      /full job description/i,
+      /application status/i,
+    ]) {
+      expect(
+        await screen.findByRole("region", { name }),
+        `missing section ${String(name)}`,
+      ).toBeInTheDocument();
+    }
+  });
+
+  it("shows the stored explanation with the kind it was stored as", async () => {
+    server.use(...detailHandlers());
+    await renderDetails();
+
+    const why = await screen.findByRole("region", { name: /why this matches/i });
+    expect(within(why).getByText(/strong python match/i)).toBeInTheDocument();
+    // The kind is a word, not a colour: a screen reader announces it.
+    expect(within(why).getAllByText(/^Strength: /).length).toBeGreaterThan(0);
+    expect(within(why).getAllByText(/^Gap: /).length).toBeGreaterThan(0);
+  });
+
+  it("says when nothing was stored rather than rendering an empty section", async () => {
+    server.use(
+      http.get("/api/jobs/example-job", () =>
+        HttpResponse.json(
+          jobDetail({
+            strengths: [],
+            gaps: [],
+            explanations: [],
+            requirements: [],
+            preferred_requirements: [],
+            skills: [],
+            description_text: "",
+          }),
+        ),
+      ),
+      ...detailHandlers(),
+    );
+    await renderDetails();
+
+    const why = await screen.findByRole("region", { name: /why this matches/i });
+    expect(within(why).getByText(/no fit analysis stored/i)).toBeInTheDocument();
+    const description = screen.getByRole("region", { name: /full job description/i });
+    expect(within(description).getByText(/no description was captured/i)).toBeInTheDocument();
+  });
+
+  it("says no application exists yet instead of showing an empty status", async () => {
+    server.use(...detailHandlers());
+    await renderDetails();
+
+    const status = await screen.findByRole("region", { name: /application status/i });
+    expect(within(status).getByText(/no application for this posting yet/i)).toBeInTheDocument();
+  });
+});
+
+describe("job details — an existing application", () => {
+  it("reports the application's own status and the complexity its plan carries", async () => {
+    server.use(
+      http.get("/api/applications/app-1", () =>
+        HttpResponse.json({
+          application_id: "app-1",
+          status: "READY_FOR_REVIEW",
+          mode: "REVIEW_AND_SUBMIT",
+          plan: {
+            job_id: "example-job",
+            application_id: "app-1",
+            resume_id: "resume-1",
+            mode: "REVIEW_AND_SUBMIT",
+            complexity: 3,
+            warnings: [],
+            fields: [],
+          },
+          checkpoint: null,
+          pause: null,
+          steps_filled: [],
+          fields_filled: [],
+          attachments: [],
+          screenshots: [],
+        }),
+      ),
+      ...detailHandlers({
+        applications: {
+          ...NO_APPLICATION,
+          items: [
+            {
+              id: "app-1",
+              job_id: "example-job",
+              status: "READY_FOR_REVIEW",
+              mode: "REVIEW_AND_SUBMIT",
+              attempt: 1,
+              created_at: "2026-10-03T09:00:00Z",
+              updated_at: "2026-10-03T09:05:00Z",
+              blocked_reason: null,
+            },
+          ],
+        },
+      }),
+    );
+    await renderDetails();
+
+    const status = await screen.findByRole("region", { name: /application status/i });
+    expect(await within(status).findByText("Ready for review")).toBeInTheDocument();
+    // Complexity 3 is a real number from the plan, not an estimate.
+    expect(within(status).getByText("3")).toBeInTheDocument();
+    expect(within(status).getByRole("link", { name: /review app-1/i })).toHaveAttribute(
+      "href",
+      "/applications/app-1/review",
+    );
+  });
+
+  it("names a blocked application by the reason the backend recorded", async () => {
+    server.use(
+      ...detailHandlers({
+        applications: {
+          ...NO_APPLICATION,
+          items: [
+            {
+              id: "app-2",
+              job_id: "example-job",
+              status: "BLOCKED",
+              mode: "PREPARE_ONLY",
+              attempt: 2,
+              created_at: "2026-10-03T09:00:00Z",
+              updated_at: "2026-10-03T09:30:00Z",
+              blocked_reason: "A required question needs your answer.",
+            },
+          ],
+        },
+      }),
+    );
+    await renderDetails();
+
+    const status = await screen.findByRole("region", { name: /application status/i });
+    expect(await within(status).findByText("Needs your input")).toBeInTheDocument();
+    expect(within(status).getByText("A required question needs your answer.")).toBeInTheDocument();
+  });
+});
+
+describe("job details — actions", () => {
+  it("offers prepare, open, skip and exclude company", async () => {
+    server.use(...detailHandlers());
+    await renderDetails();
+
+    expect(await screen.findByRole("button", { name: /prepare application/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /open job/i })).toHaveAttribute(
+      "href",
+      "https://boards.example.test/jobs/example-job/apply",
+    );
+    expect(screen.getByRole("button", { name: /^skip$/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /exclude company/i })).toBeInTheDocument();
+  });
+
+  it("says a skip changed this view only, and can be undone", async () => {
+    server.use(...detailHandlers());
+    const user = userEvent.setup();
+    await renderDetails();
+
+    await user.click(await screen.findByRole("button", { name: /^skip$/i }));
+
+    expect(await screen.findByText(/the posting itself is unchanged/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /put back in this list/i }));
+    expect(await screen.findByText(/put .* back in this list/i)).toBeInTheDocument();
+  });
+
+  it("adds the company to the excluded list through PATCH /api/settings", async () => {
+    const patches: Array<Record<string, unknown>> = [];
+    server.use(
+      http.patch("/api/settings", async ({ request }) => {
+        patches.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ ...SETTINGS, version: 5 });
+      }),
+      ...detailHandlers(),
+    );
+    const user = userEvent.setup();
+    await renderDetails();
+
+    await user.click(await screen.findByRole("button", { name: /exclude company/i }));
+
+    // The dialog names the company and what excluding it does.
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/exclude example labs\?/i)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: /^exclude$/i }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toMatchObject({
+      version: 4,
+      excluded_companies: { names: ["Example Labs"], mode: "substring" },
+    });
+    expect(await screen.findByText(/example labs is now excluded/i)).toBeInTheDocument();
+  });
+
+  it("surfaces a refusal to exclude rather than claiming the company was excluded", async () => {
+    const patches: unknown[] = [];
+    server.use(
+      http.patch("/api/settings", () => {
+        patches.push(1);
+        return problem(403, "blocked", "Settings are locked while a search is running.", {
+          rule: "settings.locked_during_run",
+        });
+      }),
+      ...detailHandlers(),
+    );
+    const user = userEvent.setup();
+    await renderDetails();
+
+    await user.click(await screen.findByRole("button", { name: /exclude company/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: /^exclude$/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Settings are locked while a search is running.");
+    expect(alert).toHaveTextContent("settings.locked_during_run");
+    expect(patches).toHaveLength(1);
+    expect(screen.queryByText(/example labs is now excluded/i)).toBeNull();
+  });
+
+  it("prepares in PREPARE_ONLY and says so", async () => {
+    const modes: string[] = [];
+    server.use(
+      http.post("/api/applications/prepare", async ({ request }) => {
+        const body = (await request.json()) as { mode: string; job_id: string };
+        modes.push(body.mode);
+        return HttpResponse.json({
+          application_id: "app-9",
+          status: "PREPARING",
+          mode: body.mode,
+          opened_browser: false,
+          plan: {
+            job_id: body.job_id,
+            application_id: "app-9",
+            resume_id: "resume-1",
+            mode: body.mode,
+            complexity: 2,
+            warnings: [],
+            fields: [],
+          },
+        });
+      }),
+      ...detailHandlers(),
+    );
+    const user = userEvent.setup();
+    await renderDetails();
+
+    await user.click(await screen.findByRole("button", { name: /prepare application/i }));
+
+    expect(await screen.findByText(/prepare-only mode/i)).toBeInTheDocument();
+    expect(screen.getByText(/nothing is submitted until you approve it/i)).toBeInTheDocument();
+    expect(modes).toEqual(["PREPARE_ONLY"]);
+  });
+});

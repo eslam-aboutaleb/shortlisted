@@ -33,6 +33,9 @@ const ROUTES = [
   "/onboarding/3",
   "/onboarding/4",
   "/onboarding/5",
+  "/onboarding/6",
+  "/onboarding/7",
+  "/onboarding/8",
 ] as const;
 
 /** The primary nav order, as the tab order must match it. */
@@ -103,6 +106,14 @@ test.describe("accessibility", () => {
           ),
         );
         return nodes
+          // Radix renders a hidden native `select`/`input` beside each of
+          // its composites, for native form participation and autofill.
+          // They carry `aria-hidden="true"`, the browser never focuses
+          // them, and nothing is announced for them, so they are not
+          // controls a user can reach or hear. Counting them would
+          // demand names and focus rings for nodes that are not in the
+          // tab order at all.
+          .filter((node) => node.getAttribute("aria-hidden") !== "true")
           .filter((node) => {
             const label =
               node.getAttribute("aria-label") ??
@@ -166,6 +177,11 @@ test.describe("accessibility", () => {
         ].join(", ");
         return Array.from(document.querySelectorAll<HTMLElement>(selector))
           .filter((el) => el.getClientRects().length > 0)
+          // Same reason as the naming test: an `aria-hidden` composite's
+          // hidden native control is not a tab stop, so including it
+          // would make the loop expect one press too many and then
+          // report the document body as a control with no focus ring.
+          .filter((el) => el.getAttribute("aria-hidden") !== "true")
           .filter((el) => {
             if (!(el instanceof HTMLInputElement) || el.type !== "radio") {
               return true;
