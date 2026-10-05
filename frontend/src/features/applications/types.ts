@@ -21,6 +21,8 @@ import type {
   FieldOrigin,
   FieldPayload,
   PlanPayload,
+  TransitionEvent,
+  TransitionResponse,
 } from "@/lib/api";
 
 /** The persistence origin column, as `application_answers.origin` stores it. */
@@ -379,4 +381,249 @@ export function candidateAction(status: string): string | null {
     default:
       return null;
   }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Skip, fail, retry - the three transitions the candidate asks for by hand    */
+/* -------------------------------------------------------------------------- */
+//
+// `backend/app/domain/application/state_machine.py`'s `TRANSITIONS` table is
+// the only definition of what a status change is, and the API compares its
+// answer with that table rather than with anything written here. So every set
+// below is that table read off column by column, and nothing is a guess:
+//
+//   * `SKIP_FROM` is every status with a `SKIP` edge. `SUBMITTING` is not in
+//     it - the table has no skip edge out of a submission in progress, so a
+//     button offered there would be refused.
+//   * `FAIL_FROM` is every status with a `FAIL` edge, `SUBMITTING` included:
+//     a submission that visibly went wrong is the case a person is most
+//     likely to be looking at.
+//   * `RETRY_FROM` is every status with a `RETRY` edge. A retry must not
+//     re-enter `SUBMITTING` without passing review again, which is why the
+//     table sends `SUBMITTING` back to `READY_FOR_REVIEW`.
+//
+// The `*_TARGETS` sets are the statuses each event can produce. An
+// application already sitting in one of them is answered `changed: false`
+// rather than refused, because the API checks idempotency before it consults
+// the table - so those are offered too, and what they mean is different.
+/** `TRANSITIONS[status]` contains `SKIP`. */
+const SKIP_FROM: ReadonlySet<string> = new Set([
+  "DISCOVERED",
+  "PLANNING",
+  "GATHERING_CONTEXT",
+  "GENERATING_ANSWERS",
+  "VALIDATING",
+  "PREPARING",
+  "READY_FOR_REVIEW",
+]);
+
+/** `TRANSITIONS[status]` contains `FAIL`. */
+const FAIL_FROM: ReadonlySet<string> = new Set([
+  ...SKIP_FROM,
+  "SUBMITTING",
+]);
+
+/** `TRANSITIONS[status]` contains `RETRY`. */
+const RETRY_FROM: ReadonlySet<string> = new Set([
+  "SUBMITTING",
+  "FAILED",
+  "BLOCKED",
+  "SKIPPED",
+  "USER_DECLINED",
+]);
+
+/** Every status `SKIP` can produce. */
+const SKIP_TARGETS: ReadonlySet<string> = new Set(["SKIPPED"]);
+/** Every status `FAIL` can produce. */
+const FAIL_TARGETS: ReadonlySet<string> = new Set(["FAILED"]);
+/** Every status `RETRY` can produce: `DISCOVERED` and `READY_FOR_REVIEW`. */
+const RETRY_TARGETS: ReadonlySet<string> = new Set(["DISCOVERED", "READY_FOR_REVIEW"]);
+
+/**
+ * The statuses from which a submission can still be reached at all.
+ *
+ * `TRANSITIONS[READY_FOR_REVIEW]` has exactly one edge into `SUBMITTING`
+ * - `USER_APPROVED`, and `USER_APPROVED` is what `/submit` sends - so it
+ * is the only status where the Submit button can mean anything. Every
+ * other status, `SKIPPED` and `FAILED` and `SUBMITTED` included, has no
+ * edge into `SUBMITTING` from anywhere.
+ *
+ * This is a statement about the table, not about readiness: it does not
+ * weaken the checklist, the EEO disposition or the explicit click, and
+ * it is only ever an *additional* reason the button is shut. Leaving it
+ * out would mean offering a Submit that the backend refuses the moment
+ * a candidate skipped the application two buttons away.
+ */
+const SUBMIT_REACHABLE: ReadonlySet<string> = new Set(["READY_FOR_REVIEW"]);
+
+export function submitReachable(status: string): boolean {
+  return SUBMIT_REACHABLE.has(status);
+}
+
+/** Why Submit cannot be pressed from a status with no route into `SUBMITTING`. */
+export function submitRefusal(status: string): string | null {
+  if (submitReachable(status)) return null;
+  return `This application is ${formatStatus(
+    status,
+  )}, and the lifecycle has no step from here into a submission. Submit is not available.`;
+}
+
+const EDGES: Record<TransitionEvent, ReadonlySet<string>> = {
+  skip: SKIP_FROM,
+  fail: FAIL_FROM,
+  retry: RETRY_FROM,
+};
+
+const TARGETS: Record<TransitionEvent, ReadonlySet<string>> = {
+  skip: SKIP_TARGETS,
+  fail: FAIL_TARGETS,
+  retry: RETRY_TARGETS,
+};
+
+/**
+ * The only operation mode that may reach `FAILED` or be retried.
+ *
+ * `state_machine.SUBMITTING_MODES` is an allow-list of exactly this one
+ * mode, so any other mode is refused with a 422 naming it. A button that
+ * would be refused is not offered at all; the alternative is a control
+ * that looks available and then explains itself by failing.
+ */
+export const FAILING_MODES: ReadonlySet<string> = new Set(["REVIEW_AND_SUBMIT"]);
+
+/**
+ * What one control would do if the candidate pressed it.
+ *
+ *  - `moves`: the table has the edge, so the status will change.
+ *  - `unchanged`: the application is already in a status this event
+ *    produces, so the answer is `changed: false` - a real answer, not
+ *    an error, and the reason a double click is harmless.
+ *  - `refused`: the backend would answer 422, so the control is hidden.
+ */
+export type TransitionAffordance = "moves" | "unchanged" | "refused";
+
+export function transitionAffordance(
+  status: string,
+  event: TransitionEvent,
+  mode: string,
+): TransitionAffordance {
+  // The mode gate is checked before idempotency, so a `PREPARE_ONLY`
+  // run is refused even for a status the event could otherwise be a
+  // no-op on. `skip` has no mode gate at all.
+  if (event !== "skip" && !FAILING_MODES.has(mode)) return "refused";
+  if (EDGES[event].has(status)) return "moves";
+  if (TARGETS[event].has(status)) return "unchanged";
+  return "refused";
+}
+
+/** All three controls' answers for one status and mode. */
+export interface TransitionAvailability {
+  skip: TransitionAffordance;
+  fail: TransitionAffordance;
+  retry: TransitionAffordance;
+}
+
+export function transitionAvailability(
+  status: string,
+  mode: string,
+): TransitionAvailability {
+  return {
+    skip: transitionAffordance(status, "skip", mode),
+    fail: transitionAffordance(status, "fail", mode),
+    retry: transitionAffordance(status, "retry", mode),
+  };
+}
+
+const CONTROL_NAME: Record<TransitionEvent, string> = {
+  skip: "Skip this application",
+  fail: "Mark as failed",
+  retry: "Retry this application",
+};
+
+/**
+ * Why a control is not offered, in a sentence the candidate can act on.
+ *
+ * A control that is absent still owes an explanation: "nothing here"
+ * reads as a broken screen rather than as a state machine that has an
+ * opinion. The mode case names the mode, because the backend's refusal
+ * names it too and the two must not tell different stories.
+ */
+export function transitionRefusal(
+  status: string,
+  event: TransitionEvent,
+  mode: string,
+): string | null {
+  if (transitionAffordance(status, event, mode) !== "refused") return null;
+  if (event !== "skip" && !FAILING_MODES.has(mode)) {
+    return `${CONTROL_NAME[event]} is not available: this application runs in ${formatMode(
+      mode,
+    )} mode, and only Review and submit runs may fail or be retried.`;
+  }
+  return `${CONTROL_NAME[event]} is not available from ${formatStatus(
+    status,
+  )}: the lifecycle has no such step from here.`;
+}
+
+/**
+ * The transition's outcome, as the candidate is told it.
+ *
+ * `changed: false` is rendered as its own honest headline - "already
+ * skipped, so nothing changed" - rather than as a success claim about a
+ * status that did not move, and never as a failure: nothing went wrong
+ * and the backend did not refuse anything.
+ */
+export interface TransitionNotice {
+  /** False for the idempotent answer, which is a success. */
+  changed: boolean;
+  /** The status after the request, exactly as the server reported it. */
+  status: string;
+  title: string;
+  detail: string;
+  /** The candidate's own reason, echoed back when they gave one. */
+  reason: string | null;
+}
+
+export function transitionNotice(response: TransitionResponse): TransitionNotice {
+  const status = formatStatus(response.status);
+  const reason = response.reason ? response.reason : null;
+  const echo = reason === null ? "" : ` Your reason: “${reason}”.`;
+
+  if (!response.changed) {
+    const already: Record<TransitionEvent, string> = {
+      skip: "Already skipped",
+      fail: "Already failed",
+      retry: "Nothing to retry",
+    };
+    const because: Record<TransitionEvent, string> = {
+      skip: "this application was already skipped",
+      fail: "this application was already marked failed",
+      retry: `this application is already ${status.toLowerCase()}`,
+    };
+    return {
+      changed: false,
+      status: response.status,
+      title: already[response.event],
+      detail: `The request was answered and nothing was written, because ${because[
+        response.event
+      ]}.${echo}`,
+      reason,
+    };
+  }
+
+  const titles: Record<TransitionEvent, string> = {
+    skip: "Skipped",
+    fail: "Marked as failed",
+    retry: "Retry recorded",
+  };
+  const details: Record<TransitionEvent, string> = {
+    skip: `The application is now ${status}. Nothing was sent, and the run's browser was closed and released.`,
+    fail: `The application is now ${status}. The run's browser was closed and released.`,
+    retry: `The application is now ${status}. The run was kept, so nothing it had already worked out was thrown away.`,
+  };
+  return {
+    changed: true,
+    status: response.status,
+    title: titles[response.event],
+    detail: `${details[response.event]}${echo}`,
+    reason,
+  };
 }

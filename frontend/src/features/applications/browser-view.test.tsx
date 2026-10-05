@@ -13,26 +13,38 @@
 import { describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 
 import { server } from "@/test/server";
+import type { StartResponse } from "@/lib/api";
 
 import {
   applicationDetail,
   reviewPlan,
   reviewHandlers,
+  transitionResponse,
   type RecordedRequest,
 } from "./msw";
 import { FakeEventSource, renderAt, waitForRoute } from "./test-render";
 
-/** A run that has filled three steps and is waiting for a person. */
-const IN_FLIGHT = applicationDetail({
-  status: "PREPARING",
-  steps_filled: [0, 1, 2],
-  fields_filled: ["f-role", "f-why", "f-salary"],
-  attachments: ["resume-1"],
-  screenshots: ["https://example.com/shot.png"],
-  plan: reviewPlan(),
-});
+/**
+ * A run that has filled three steps and is waiting for a person.
+ *
+ * A factory, not a constant: a transition the fixture answers rewrites
+ * the detail it holds - the status moves and, when the run is released,
+ * the screenshots and filled steps go with it - so a shared object would
+ * leak one test's transition into the next one's starting state. That
+ * is exactly how a screenshot assertion passes for the wrong reason.
+ */
+const inFlight = (): StartResponse =>
+  applicationDetail({
+    status: "PREPARING",
+    steps_filled: [0, 1, 2],
+    fields_filled: ["f-role", "f-why", "f-salary"],
+    attachments: ["resume-1"],
+    screenshots: ["https://example.com/shot.png"],
+    plan: reviewPlan(),
+  });
 
 function browserHandlers(
   overrides: Parameters<typeof reviewHandlers>[0],
@@ -47,7 +59,7 @@ function checklist() {
 
 describe("browser view", () => {
   it("shows the progress checklist with each step's state in words", async () => {
-    server.use(...browserHandlers({ detail: IN_FLIGHT }));
+    server.use(...browserHandlers({ detail: inFlight() }));
     renderAt("/applications/app-1/browser");
     await waitForRoute("Browser Automation");
 
@@ -213,9 +225,10 @@ describe("browser view", () => {
     expect(resume.body).toMatchObject({ token: "token-1" });
   });
 
-  it("says plainly that it cannot mark a run failed itself", async () => {
+  it("records the failure with the server and reports the status the server sent", async () => {
     const recorded: RecordedRequest[] = [];
-    server.use(...browserHandlers({ recorded }));
+    server.use(...browserHandlers({ recorded, detail: inFlight() }));
+    const user = userEvent.setup();
     renderAt("/applications/app-1/browser");
     await waitForRoute("Browser Automation");
 
@@ -223,10 +236,274 @@ describe("browser view", () => {
     const markFailed = within(controls).getByRole("button", {
       name: /mark as failed/i,
     });
-    expect(markFailed).toBeDisabled();
-    expect(within(controls).getByText(/the api has no endpoint/i)).toBeInTheDocument();
-    // Nothing was called to find that out.
-    expect(recorded).toEqual([]);
+    expect(markFailed).toBeEnabled();
+
+    await user.click(markFailed);
+
+    // The endpoint is there and the press reached it: one POST, to the
+    // path the API declares, with the empty body the optional reason
+    // makes legal.
+    await waitFor(() =>
+      expect(recorded.some((call) => call.path.endsWith("/fail"))).toBe(true),
+    );
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      method: "POST",
+      path: "/api/applications/app-1/fail",
+      body: {},
+    });
+
+    // And the status shown is the server's own, not a prediction: the
+    // fixture moved the detail to FAILED, so the badge must too.
+    const status = screen.getByRole("status", { name: /current activity/i });
+    await waitFor(() => expect(status).toHaveTextContent("Failed"));
+    expect(await screen.findByText("Marked as failed")).toBeInTheDocument();
+  });
+
+  it("shows the failure in flight rather than answering before the server does", async () => {
+    const recorded: RecordedRequest[] = [];
+    let release: (() => void) | null = null;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      // MSW answers with the *last* matching handler in the list, so
+      // this has to come before the fixture's own: it records the
+      // request the moment it arrives and holds the answer until the
+      // test lets go, which is what makes the in-flight state
+      // observable rather than a race that happens to pass.
+      http.post("/api/applications/app-1/fail", async ({ request }) => {
+        recorded.push({
+          method: "POST",
+          path: "/api/applications/app-1/fail",
+          body: await request.json(),
+        });
+        await gate;
+        return HttpResponse.json(
+          transitionResponse({ event: "fail", status: "FAILED" }),
+        );
+      }),
+      ...browserHandlers({ recorded, detail: inFlight() }),
+    );
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/browser");
+    await waitForRoute("Browser Automation");
+
+    await user.click(
+      within(await screen.findByRole("region", { name: /controls/i })).getByRole(
+        "button",
+        { name: /mark as failed/i },
+      ),
+    );
+
+    // In flight: the request is out, the control says so, and no
+    // outcome has been invented for a response that has not arrived.
+    const busy = await screen.findByRole("button", { name: /recording/i });
+    expect(busy).toBeDisabled();
+    expect(recorded).toHaveLength(1);
+    expect(screen.queryByText("Marked as failed")).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: /current activity/i })).toHaveTextContent(
+      "Opening the application form and filling it",
+    );
+
+release!();
+await waitFor(() => expect(screen.getByText("Marked as failed")).toBeInTheDocument());
+    // The outcome carries the status the answer named, not the status
+    // the button implied.
+    expect(screen.getByText("Marked as failed").closest("[role='status']")).toHaveTextContent(
+      "The application is now Failed",
+    );
+  });
+
+  it("sends the reason the candidate typed, and nothing when they typed none", async () => {
+    const recorded: RecordedRequest[] = [];
+    server.use(...browserHandlers({ recorded, detail: inFlight() }));
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/browser");
+    await waitForRoute("Browser Automation");
+
+    await user.type(
+      await screen.findByLabelText(/what happened/i),
+      "The vendor's form rejected the resume upload",
+    );
+    await user.click(screen.getByRole("button", { name: /mark as failed/i }));
+
+    await waitFor(() => expect(recorded).toHaveLength(1));
+    expect(recorded[0]!.body).toEqual({
+      reason: "The vendor's form rejected the resume upload",
+    });
+    // The reason is echoed back from the recorded response, so the
+    // candidate can see what the server stored rather than what they
+    // think they typed.
+    expect(await screen.findByText(/vendor's form rejected/i)).toBeInTheDocument();
+  });
+
+  it("says exactly what the backend said when it refuses to fail the run", async () => {
+    server.use(
+      ...browserHandlers({
+        detail: inFlight(),
+        transition: {
+          fail: {
+            refusal: {
+              status: 422,
+              code: "permanent",
+              detail:
+                "illegal transition for application: cannot apply fail while in SKIPPED",
+            },
+          },
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/browser");
+    await waitForRoute("Browser Automation");
+
+    await user.click(await screen.findByRole("button", { name: /mark as failed/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "illegal transition for application: cannot apply fail while in SKIPPED",
+    );
+    // A refusal is never replaced by a generic apology: the detail the
+    // backend gave is the only part the candidate could act on.
+    expect(alert).not.toHaveTextContent(/something went wrong/i);
+    // And it is not dressed as a status change either.
+    expect(screen.queryByText("Marked as failed")).not.toBeInTheDocument();
+  });
+
+  it("presents an already-failed run as an answer, never as a failure", async () => {
+    const recorded: RecordedRequest[] = [];
+    server.use(
+      ...browserHandlers({
+        recorded,
+        detail: applicationDetail({ status: "FAILED", plan: reviewPlan() }),
+      }),
+    );
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/browser");
+    await waitForRoute("Browser Automation");
+
+    // The control is still offered, and says what pressing it means.
+    expect(screen.getByRole("button", { name: /mark as failed/i })).toBeEnabled();
+    expect(screen.getByText(/already recorded as failed/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /mark as failed/i }));
+
+    await waitFor(() => expect(recorded).toHaveLength(1));
+    expect(await screen.findByText("Already failed")).toBeInTheDocument();
+    // `changed: false` is the API's answer to the same question twice.
+    // Painting it red would tell the candidate that pressing a button
+    // twice is dangerous, which is the opposite of what it means. The
+    // alert already on screen is the *run's* own advice about a failed
+    // application, not this control's answer.
+    expect(
+      within(screen.getByRole("region", { name: /controls/i })).queryByRole("alert"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(/the run failed/i);
+    expect(screen.getByText(/idempotent answer/i)).toBeInTheDocument();
+    expect(screen.getByText(/nothing changed/i)).toBeInTheDocument();
+  });
+
+  it("offers no failure control outside Review and submit, and says why", async () => {
+    server.use(
+      ...browserHandlers({
+        detail: applicationDetail({
+          status: "PREPARING",
+          mode: "PREPARE_ONLY",
+          plan: reviewPlan(),
+        }),
+      }),
+    );
+    renderAt("/applications/app-1/browser");
+    await waitForRoute("Browser Automation");
+
+    const controls = await screen.findByRole("region", { name: /controls/i });
+    // Hidden rather than shown-and-refused: the backend answers 422
+    // for this mode, and a button that always fails is worse than none.
+    expect(
+      within(controls).queryByRole("button", { name: /mark as failed/i }),
+    ).not.toBeInTheDocument();
+    const explanation = within(controls).getByRole("status");
+    expect(explanation).toHaveTextContent(/prepare only/i);
+    expect(explanation).toHaveTextContent(/only review and submit runs may fail/i);
+  });
+
+  it("offers no failure control from a status the lifecycle cannot fail", async () => {
+    server.use(
+      ...browserHandlers({
+        detail: applicationDetail({ status: "SUBMITTED", plan: reviewPlan() }),
+      }),
+    );
+    renderAt("/applications/app-1/browser");
+    await waitForRoute("Browser Automation");
+
+    const controls = await screen.findByRole("region", { name: /controls/i });
+    expect(
+      within(controls).queryByRole("button", { name: /mark as failed/i }),
+    ).not.toBeInTheDocument();
+    // The absence is explained in the status the run is actually in,
+    // so it reads as a lifecycle decision rather than a dead screen.
+    expect(within(controls).getByRole("status")).toHaveTextContent(
+      /no such step from here/i,
+    );
+  });
+
+  it("keeps the screenshot link until the run is released, and says when it is", async () => {
+    server.use(...browserHandlers({ detail: inFlight() }));
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/browser");
+    await waitForRoute("Browser Automation");
+
+    const evidence = await screen.findByRole("region", { name: /run evidence/i });
+    expect(
+      within(evidence).getByRole("link", { name: /screenshot of the application form/i }),
+    ).toHaveAttribute("href", "https://example.com/shot.png");
+
+    await user.click(screen.getByRole("button", { name: /mark as failed/i }));
+    await waitFor(() =>
+      expect(screen.getByText("Marked as failed")).toBeInTheDocument(),
+    );
+
+    // A screenshot is minted from the run the browser is holding, and
+    // failing the run closes that browser and drops the entry. A link
+    // left on screen would be a promise the backend cannot keep.
+    const after = screen.getByRole("region", { name: /run evidence/i });
+    expect(within(after).queryByRole("link")).not.toBeInTheDocument();
+    expect(after).toHaveTextContent(/browser was closed and released/i);
+  });
+
+  it("moves the failure control with a live status frame", async () => {
+    server.use(
+      ...browserHandlers({
+        detail: applicationDetail({ status: "SUBMITTED", plan: reviewPlan() }),
+      }),
+    );
+    renderAt("/applications/app-1/browser");
+    await waitForRoute("Browser Automation");
+
+    // Nothing to fail from SUBMITTED, and the screen says so.
+    const controls = screen.getByRole("region", { name: /controls/i });
+    expect(
+      within(controls).queryByRole("button", { name: /mark as failed/i }),
+    ).not.toBeInTheDocument();
+
+    // The same screen, told by the stream that the status is now
+    // review-ready: the control appears without a reload, because the
+    // affordance is derived from the merged status rather than from
+    // whatever the first fetch happened to return.
+    FakeEventSource.latest().emit({
+      name: "application.status_changed",
+      occurred_at: "2026-10-03T09:00:00Z",
+      candidate_id: "candidate-1",
+      application_id: "app-1",
+      payload: { current: "READY_FOR_REVIEW", previous: "SUBMITTING" },
+    });
+
+    await waitFor(() =>
+      expect(
+        within(controls).getByRole("button", { name: /mark as failed/i }),
+      ).toBeEnabled(),
+    );
   });
 
   it("updates from the event stream without a reload", async () => {

@@ -9,10 +9,10 @@
  * with optimistic concurrency (`PUT /api/settings`).
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 
-import { ApiProblem } from "@/lib/api";
+import { ApiProblem, api } from "@/lib/api";
 
 import { onboardingApi } from "./api";
 import { hasDraft, clearDraft, loadDraft, saveDraft } from "./draft";
@@ -24,6 +24,7 @@ import {
   type SettingsPayload,
   type SettingsResponse,
   type WizardStep,
+  WIZARD_STEPS,
 } from "./types";
 import { WizardShell } from "./WizardShell";
 
@@ -39,6 +40,14 @@ export function OnboardingPage() {
   const [draft, setDraft] = useState<OnboardingDraft>(() => loadDraft());
   const [resumed, setResumed] = useState<boolean>(() => hasDraft());
   const [completed, setCompleted] = useState(false);
+  const [searchRefusal, setSearchRefusal] = useState<ApiProblem | null>(null);
+  /**
+   * One idempotency key per wizard run. A double press, or a retry
+   * after a network error, joins the same discovery run rather than
+   * starting a second one — which is the backend's contract for
+   * `POST /api/search`, not a guess.
+   */
+  const searchKey = useRef(`onboarding:${Date.now().toString(36)}`);
 
   const update = useCallback((patch: Partial<OnboardingDraft>) => {
     setDraft((current) => ({ ...current, ...patch }));
@@ -67,24 +76,56 @@ export function OnboardingPage() {
     }
   }, [step, pathname, navigate]);
 
+  /**
+   * Finish onboarding: write the preferences, then start the search.
+   *
+   * The order matters. The preferences are written first so the run
+   * that follows is searching with what the candidate just reviewed;
+   * a run started against the previous preferences would be a run the
+   * candidate did not ask for. If the search itself is then refused,
+   * the write has already succeeded and the candidate is told *that*
+   * specifically, rather than being told onboarding failed.
+   */
   const complete = useCallback(async () => {
     const current = await onboardingApi.getSettings();
-    const payload = buildSettingsPayload(current, draft);
     try {
-      await onboardingApi.updateSettings(payload);
+      await onboardingApi.updateSettings(buildSettingsPayload(current, draft));
     } catch (error) {
-      // Optimistic concurrency: the stored preferences
-      // moved since we read them. Re-read once and retry
-      // with the fresh version; a second conflict is a
-      // real error the candidate must see.
+      // Optimistic concurrency: the stored preferences moved since we
+      // read them. Re-read once and retry with the fresh version; a
+      // second conflict is a real error the candidate must see.
       if (!(error instanceof ApiProblem) || error.status !== 409) {
         throw error;
       }
       const fresh = await onboardingApi.getSettings();
       await onboardingApi.updateSettings(buildSettingsPayload(fresh, draft));
     }
-    clearDraft();
-    setCompleted(true);
+    try {
+      await api.startSearch({ idempotency_key: searchKey.current });
+      clearDraft();
+      setCompleted(true);
+    } catch (error) {
+      // The preferences are saved; only the run was refused. Say which,
+      // because "onboarding failed" would send the candidate back
+      // through eight steps to fix something that is already fixed.
+      // A non-problem failure (a network drop, a malformed body) still
+      // becomes a refusal to display, so the candidate sees one shape
+      // of failure rather than two.
+      setSearchRefusal(
+        error instanceof ApiProblem
+          ? error
+          : new ApiProblem({
+              type: "about:blank",
+              title: "Failed",
+              status: 0,
+              code: "internal_error",
+              detail:
+                error instanceof Error && error.message
+                  ? `Your preferences were saved, but the search could not start: ${error.message}`
+                  : "Your preferences were saved, but the search could not start.",
+            }),
+      );
+    }
   }, [draft]);
 
   if (step === null) return <></>;
@@ -103,7 +144,7 @@ export function OnboardingPage() {
         <div className="flex gap-3">
           <Link
             to="/"
-            className="rounded-md bg-accent-default px-4 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover"
+            className="rounded-md bg-accent px-4 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover"
           >
             Go to the dashboard
           </Link>
@@ -122,8 +163,41 @@ export function OnboardingPage() {
     <div>
       <PageHeader
         title="Onboarding"
-        description="Five steps: your CV, your targets, and the limits the agent works within."
+        description="Eight steps: your CV, your targets, the filters, and a review before anything runs."
       />
+      {searchRefusal ? (
+        <div
+          role="alert"
+          className="mb-4 rounded-md border border-status-danger bg-status-danger-surface p-4 text-sm"
+        >
+          <p className="font-semibold">
+            {searchRefusal.isBlocked ? "Blocked by policy" : "The search could not start"}
+          </p>
+          <p className="mt-1">
+            Your preferences were saved. {searchRefusal.message}
+          </p>
+          {searchRefusal.rule ? (
+            <p className="mt-1 text-xs text-muted-safe">
+              Rule: <code>{searchRefusal.rule}</code>
+            </p>
+          ) : null}
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              onClick={() => void complete()}
+              className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken"
+            >
+              Try the search again
+            </button>
+            <Link
+              to="/settings"
+              className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken"
+            >
+              Review settings
+            </Link>
+          </div>
+        </div>
+      ) : null}
       {resumed && step === 1 ? (
         <div
           role="status"
@@ -153,7 +227,9 @@ function parseStep(pathname: string): WizardStep | null {
   const match = /^\/onboarding\/(\d+)\/?$/.exec(pathname);
   if (!match) return null;
   const value = Number(match[1]);
-  return value >= 1 && value <= 5 ? (value as WizardStep) : null;
+  // Bounded by the step list rather than a literal, so a ninth step
+  // cannot be routed to without also being rendered.
+  return WIZARD_STEPS.includes(value as WizardStep) ? (value as WizardStep) : null;
 }
 
 /**
@@ -188,6 +264,23 @@ function buildSettingsPayload(
       prepare: Number(draft.limits.prepare),
       submit: Number(draft.limits.submit),
     },
+    employment_types: [...draft.employmentTypes],
+    seniority_levels: [...draft.seniorityLevels],
+    excluded_companies: {
+      ...current.excluded_companies,
+      names: [...draft.excludedCompanies],
+      mode: draft.companyMatchMode,
+    },
+    preferred_companies: {
+      ...current.preferred_companies,
+      names: [...draft.preferredCompanies],
+      mode: draft.companyMatchMode,
+    },
+    max_age_days: Number(draft.maxAgeDays),
+    complexity_ceiling: draft.complexityCeiling,
+    technologies: [...draft.technologies],
+    min_experience_years: Number(draft.minExperienceYears),
+    require_disclosed_salary: draft.requireDisclosedSalary,
     version: current.version,
   };
 }

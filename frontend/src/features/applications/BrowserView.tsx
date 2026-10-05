@@ -13,23 +13,44 @@
  * browser in front of the person and mint the token that lets the
  * run continue afterwards. That is exactly what `POST /pause`
  * does, which is why "Continue in Browser" calls it.
+ *
+ * The one thing the agent cannot do is stop. It has no way to say
+ * "this run is stuck", because it has no way to know it is stuck, so
+ * the candidate is given `POST /fail` - offered only where the state
+ * machine's table has a `FAIL` edge out of the status the run is
+ * really in, and only in a mode that may fail at all. A button
+ * appearing here records a transition through the same table the
+ * engine writes through, and reports the table's own answer,
+ * including the honest "nothing changed" one.
  */
 
 import { useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/layout/AppShell";
-import { ErrorState, LoadingState } from "@/components/ui/page-states";
+import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { Label } from "@/components/ui/label";
 import { useEventStream, type DomainEvent } from "@/lib/events";
+import { ApiProblem } from "@/lib/api";
 import type { PausePayload, StartResponse } from "@/lib/api";
 
 import { useApplicationId } from "./use-application-id";
 import {
   useApplicationDetail,
+  useFailApplication,
   usePauseApplication,
   useResumeApplication,
 } from "./queries";
-import { candidateAction, formatStatus, statusTone } from "./types";
+import { TransitionOutcome, TransitionRefusal } from "./TransitionNotice";
+import {
+  candidateAction,
+  formatStatus,
+  statusTone,
+  transitionAffordance,
+  transitionNotice,
+  transitionRefusal,
+  type TransitionNotice,
+} from "./types";
 
 /** The run's phases, in the order the state machine moves through them. */
 const PHASES = [
@@ -177,6 +198,7 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
   const detail = useApplicationDetail(applicationId);
   const pause = usePauseApplication(applicationId);
   const resume = useResumeApplication(applicationId);
+  const fail = useFailApplication(applicationId);
 
   const [live, setLive] = useState<{
     status?: string;
@@ -184,6 +206,15 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
   }>({});
   const [surfaced, setSurfaced] = useState(false);
   const [controlError, setControlError] = useState<string | null>(null);
+  const [failReason, setFailReason] = useState("");
+  const [outcome, setOutcome] = useState<TransitionNotice | null>(null);
+  const [failRefusal, setFailRefusal] = useState<string | null>(null);
+  // Set from the backend's own answer, never predicted: a `fail` that
+  // changed the status also closed the run's browser and dropped it
+  // from the registry, so nothing that run held survives. A `fail`
+  // answered `changed: false` never got that far - it short-circuits
+  // before the run is touched - so the browser is still there.
+  const [runReleased, setRunReleased] = useState(false);
 
   // The stream carries this application's frames only. A frame
   // about another application must not move this screen's
@@ -282,6 +313,32 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
     }
   };
 
+  const onMarkFailed = async () => {
+    setControlError(null);
+    setFailRefusal(null);
+    setOutcome(null);
+    try {
+      const response = await fail.mutateAsync(
+        failReason.trim().length > 0 ? { reason: failReason.trim() } : {},
+      );
+      // The server's answer, both parts of it: the status to show and
+      // whether anything was written at all.
+      setOutcome(transitionNotice(response));
+      setRunReleased((released) => released || response.changed);
+      setFailReason("");
+    } catch (error) {
+      // A 422's detail names the status or the mode it refused on.
+      // That sentence is the answer; it is not replaced.
+      setFailRefusal(
+        error instanceof ApiProblem
+          ? error.message
+          : error instanceof Error
+            ? error.message
+            : "The request could not be sent.",
+      );
+    }
+  };
+
   return (
     <>
       <PageHeader
@@ -351,27 +408,25 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
             className="rounded-lg border border-border-subtle p-4"
           >
             <h2 className="text-sm font-semibold">Controls</h2>
-            <button
-              type="button"
-              disabled
-              className="mt-3 block w-full rounded-md border border-border px-3 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              Mark as failed
-            </button>
-            <p className="mt-2 text-xs text-secondary">
-              Marking a run failed is the engine&apos;s call, and the API has no endpoint
-              for it: a button here would report a failure it did not record. The run
-              records its own failure when it gives up.
-            </p>
-            <p className="mt-2 text-xs text-secondary">
-              Skipping this job and retrying are likewise not available from this screen.
-            </p>
+            <FailControl
+              status={merged.status}
+              mode={merged.mode}
+              busy={fail.isPending}
+              reason={failReason}
+              onReason={setFailReason}
+              onMarkFailed={() => void onMarkFailed()}
+            />
             {controlError !== null ? (
               <p role="alert" className="mt-2 text-sm text-status-danger">
                 {controlError}
               </p>
             ) : null}
+            {failRefusal !== null ? (
+              <TransitionRefusal detail={failRefusal} />
+            ) : null}
+            <TransitionOutcome notice={outcome} />
           </section>
+          <RunEvidence screenshots={merged.screenshots} released={runReleased} />
         </aside>
       </div>
     </>
@@ -392,6 +447,140 @@ function DesktopFirstNote() {
       This view is desktop-focused. The agent keeps running without you watching
       it; open it on a wider screen to follow along.
     </p>
+  );
+}
+
+/** How long the API accepts a reason for. Its own bound, not a nicer one. */
+const REASON_MAX = 500;
+
+/**
+ * "Mark as failed", and the reason that goes with it.
+ *
+ * The button is shown when the transition table has a `FAIL` edge out
+ * of the status the run is actually in, and the run's mode allows
+ * failing at all. Anywhere else it is absent rather than disabled: a
+ * disabled control that is going to be refused is a control that
+ * wastes a press, and one that is going to succeed is a control the
+ * candidate is entitled to. Either way the absence is explained -
+ * "a disabled control still explains itself", and so does a missing
+ * one, because a missing button with no sentence reads as a broken
+ * screen rather than as a state machine with an opinion.
+ *
+ * The reason is optional and bounded, because the candidate may be
+ * reporting a failure they watched happen and there may be nothing
+ * more they know than "it stopped".
+ */
+function FailControl({
+  status,
+  mode,
+  busy,
+  reason,
+  onReason,
+  onMarkFailed,
+}: {
+  status: string;
+  mode: string;
+  busy: boolean;
+  reason: string;
+  onReason: (value: string) => void;
+  onMarkFailed: () => void;
+}) {
+  const affordance = transitionAffordance(status, "fail", mode);
+  const refusal = transitionRefusal(status, "fail", mode);
+
+  if (affordance === "refused") {
+    return (
+      <p role="status" className="mt-3 rounded-md border border-border-subtle p-3 text-xs text-secondary">
+        {refusal}
+      </p>
+    );
+  }
+
+  const already = affordance === "unchanged";
+  return (
+    <>
+      <div className="mt-3">
+        <Label htmlFor="fail-reason" className="text-xs">
+          What happened? (optional)
+        </Label>
+        <textarea
+          id="fail-reason"
+          value={reason}
+          onChange={(event) => onReason(event.target.value)}
+          maxLength={REASON_MAX}
+          rows={2}
+          aria-describedby="fail-reason-hint"
+          className="mt-1 w-full rounded-md border border-border bg-raised px-2 py-1 text-sm"
+        />
+        <p id="fail-reason-hint" className="mt-1 text-xs text-secondary">
+          Recorded on the status change, up to {REASON_MAX} characters. Nothing is sent
+          to the vendor and nothing is submitted.
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={onMarkFailed}
+        disabled={busy}
+        className="mt-3 block w-full rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        {busy ? "Recording…" : "Mark as failed"}
+      </button>
+      <p className="mt-2 text-xs text-secondary">
+        {already
+          ? "This run is already recorded as failed, so pressing this reports that nothing changed."
+          : "Records this run as failed and closes the browser it was driving. Nothing is submitted."}
+      </p>
+    </>
+  );
+}
+
+/**
+ * The run's screenshots, and what happened to them.
+ *
+ * A screenshot list is minted from the run the browser is holding, so
+ * it is part of the run rather than a record of it: skip and fail close
+ * that browser and drop the run, and the links stop resolving. The
+ * notice says so instead of leaving a link that 404s, and a retry is
+ * the one transition that leaves the run alone, so after one the links
+ * are still there.
+ */
+function RunEvidence({
+  screenshots,
+  released,
+}: {
+  screenshots: string[];
+  released: boolean;
+}) {
+  if (!released && screenshots.length === 0) return null;
+  return (
+    <section
+      aria-label="Run evidence"
+      className="rounded-lg border border-border-subtle p-4"
+    >
+      <h2 className="text-sm font-semibold">Run evidence</h2>
+      {released ? (
+        <p role="status" className="mt-2 text-sm text-secondary">
+          The run&apos;s browser was closed and released when you recorded that failure,
+          so its screenshots and progress are no longer available. Retrying starts a fresh
+          run.
+        </p>
+      ) : (
+        <ul className="mt-2 space-y-1 text-sm">
+          {screenshots.map((href) => (
+            <li key={href}>
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline"
+              >
+                Screenshot of the application form
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
