@@ -9,6 +9,7 @@ import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
 import { ErrorState } from "@/router";
 import { createAppRouter } from "@/router";
 import { server } from "@/test/server";
+import { http, HttpResponse } from "msw";
 
 beforeAll(() => {
   server.listen({ onUnhandledRequest: "bypass" });
@@ -128,7 +129,21 @@ describe("app shell", () => {
 });
 
 describe("page states", () => {
-  it("shows an empty state rather than a blank page", async () => {
+  it("shows the postings rather than a blank page", async () => {
+    // The jobs page reads a real list now, so "not blank" means the
+    // postings are on screen rather than an empty-state heading.
+    renderAt("/jobs");
+    expect(
+      await screen.findByRole("heading", { name: "Senior Backend Engineer" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows an empty state rather than a blank page when the list is empty", async () => {
+    server.use(
+      http.get("/api/jobs", () =>
+        HttpResponse.json({ items: [], next_cursor: null, has_more: false }),
+      ),
+    );
     renderAt("/jobs");
     expect(await screen.findByText(/no jobs discovered/i)).toBeInTheDocument();
   });
@@ -163,8 +178,28 @@ describe("page states", () => {
     expect(screen.getByText("robots_txt")).toBeInTheDocument();
   });
 
-  it("announces when a service is unavailable", async () => {
+  it("announces when a dependency is unavailable, by name", async () => {
+    // The dashboard reads the summary and the readiness check
+    // independently: an unhealthy API must be announced *and* the
+    // page's own data must still render, or one broken dependency
+    // blanks the whole landing page.
+    server.use(
+      http.get("/api/health/ready", () =>
+        HttpResponse.json(
+          {
+            type: "https://job-agent.local/problems/internal_error",
+            title: "Error",
+            status: 503,
+            code: "internal_error",
+            detail: "The object store is not reachable.",
+          },
+          { status: 503 },
+        ),
+      ),
+    );
     renderAt("/");
-    expect(await screen.findByText(/a service is unavailable/i)).toBeInTheDocument();
+    expect(await screen.findByText(/api is not healthy/i, undefined, { timeout: 5_000 })).toBeInTheDocument();
+    expect(screen.getByText(/the object store is not reachable/i)).toBeInTheDocument();
+    expect(screen.getByText("New matches")).toBeInTheDocument();
   });
 });

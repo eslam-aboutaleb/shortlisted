@@ -22,11 +22,19 @@
 import { expect, test } from "@playwright/test";
 
 /** Module URLs the dev server serves per page. */
+/**
+ * Whether a URL is a page module.
+ *
+ * Pages moved from `src/pages/` into `features/<feature>/`, so the
+ * match is on the file name rather than the directory: the point of
+ * this spec is that exactly one page module is fetched on first paint,
+ * wherever a page happens to live.
+ */
 function isPageModule(url: string): boolean {
   // The dev server appends a cache-busting
   // query parameter, so the match is not
   // anchored to the end of the URL.
-  return /\/src\/pages\/.*Page\.tsx/.test(url);
+  return /\/src\/(pages|features\/\w+)\/.*Page\.tsx/.test(url);
 }
 
 test.describe("route-level code splitting", () => {

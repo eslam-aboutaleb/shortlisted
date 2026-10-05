@@ -8,7 +8,14 @@
  * is discarded rather than crashing the wizard.
  */
 
-import { DEFAULT_DRAFT, type OnboardingDraft } from "./types";
+import {
+  COMPANY_MATCH_MODES,
+  COMPLEXITY_OPTIONS,
+  DEFAULT_DRAFT,
+  EMPLOYMENT_TYPE_OPTIONS,
+  SENIORITY_OPTIONS,
+  type OnboardingDraft,
+} from "./types";
 
 const DRAFT_KEY = "job-agent.onboarding.draft.v1";
 
@@ -116,7 +123,22 @@ function sanitizeDraft(raw: Partial<OnboardingDraft>): OnboardingDraft {
     };
   };
 
+  /**
+   * A list of plain strings from untrusted stored JSON, keeping only
+   * the non-blank entries: a stored `[""]` is not an exclusion.
+   */
+  const nonBlankStrings = (value: unknown): string[] =>
+    stringArray(value)
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
+
+  /** A string that is one of `allowed`, or the fallback. */
+  const oneOf = (value: unknown, allowed: readonly string[], fallback: string): string =>
+    typeof value === "string" && allowed.includes(value) ? value : fallback;
+
   const remoteScopes = new Set(["global", "country", "region", "site_only", "unknown"]);
+  const complexityValues = COMPLEXITY_OPTIONS.map((option) => option.value);
+  const companyModes = COMPANY_MATCH_MODES.map((mode) => mode.value);
 
   return {
     resumeId: typeof raw.resumeId === "string" ? raw.resumeId : null,
@@ -132,5 +154,36 @@ function sanitizeDraft(raw: Partial<OnboardingDraft>): OnboardingDraft {
     salaryEgp: salary(raw.salaryEgp, base.salaryEgp),
     salaryUsd: salary(raw.salaryUsd, base.salaryUsd),
     limits: limits(raw.limits),
+    excludedCompanies: nonBlankStrings(raw.excludedCompanies),
+    preferredCompanies: nonBlankStrings(raw.preferredCompanies),
+    companyMatchMode: oneOf(raw.companyMatchMode, companyModes, base.companyMatchMode),
+    employmentTypes: nonBlankStrings(raw.employmentTypes).filter((entry) =>
+      EMPLOYMENT_TYPE_OPTIONS.includes(entry),
+    ),
+    seniorityLevels: nonBlankStrings(raw.seniorityLevels).filter((entry) =>
+      SENIORITY_OPTIONS.includes(entry),
+    ),
+    maxAgeDays: wholeNumberOr(raw.maxAgeDays, base.maxAgeDays),
+    easyApplyOnly: typeof raw.easyApplyOnly === "boolean" ? raw.easyApplyOnly : base.easyApplyOnly,
+    complexityCeiling: oneOf(raw.complexityCeiling, complexityValues, base.complexityCeiling),
+    requireDisclosedSalary:
+      typeof raw.requireDisclosedSalary === "boolean"
+        ? raw.requireDisclosedSalary
+        : base.requireDisclosedSalary,
+    technologies: nonBlankStrings(raw.technologies),
+    minExperienceYears: wholeNumberOr(raw.minExperienceYears, base.minExperienceYears),
   };
+}
+
+/**
+ * A whole number of 0 or more, as a string.
+ *
+ * The freshness window and the experience floor are stored as strings
+ * because the wizard edits them as free text and refuses to send a
+ * field mid-keystroke. A stale or tampered value that is not a whole
+ * number falls back to the default rather than flowing into the
+ * payload, where the backend would refuse it.
+ */
+function wholeNumberOr(value: unknown, fallback: string): string {
+  return typeof value === "string" && /^\d+$/.test(value.trim()) ? value.trim() : fallback;
 }

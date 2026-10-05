@@ -1,5 +1,5 @@
 /**
- * Onboarding wizard types (spec §89 steps 1–5, sub-plan 2.6).
+ * Onboarding wizard types (spec §38 steps 1–8, sub-plan 2.6).
  *
  * Every shape the wizard renders or persists is declared here so the
  * draft, the API client and the step components share one contract.
@@ -7,9 +7,12 @@
  * draft converts to a `PUT /api/settings` payload without translation.
  */
 
-export const WIZARD_STEPS = [1, 2, 3, 4, 5] as const;
+export const WIZARD_STEPS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 export type WizardStep = (typeof WIZARD_STEPS)[number];
+
+/** The last step: the review, and the only one that starts a run. */
+export const FINAL_STEP: WizardStep = 8;
 
 export const STEP_LABELS: Record<WizardStep, string> = {
   1: "CV upload",
@@ -17,6 +20,9 @@ export const STEP_LABELS: Record<WizardStep, string> = {
   3: "Locations & remote type",
   4: "Salary expectations",
   5: "Max applications",
+  6: "Excluded companies",
+  7: "Advanced filters",
+  8: "Review",
 };
 
 /** How far from the candidate's locations a posting may be. */
@@ -54,6 +60,70 @@ export const REMOTE_SCOPES: readonly RemoteScopeOption[] = [
     label: "Not specified",
     description: "No remote preference yet.",
   },
+];
+
+/**
+ * The freshness windows step 7 offers.
+ *
+ * `ANY_AGE_DAYS` is the widest window the persisted preferences can
+ * express: `max_age_days` is validated to be at least 1, so there is
+ * no "ignore the posting's age" state to store, and writing `0` would
+ * be refused. "Any age" is therefore a hundred-year window, and the
+ * label says so rather than pretending the backend has a flag.
+ */
+export const ANY_AGE_DAYS = 36500;
+
+export interface FreshnessOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+export const FRESHNESS_OPTIONS: readonly FreshnessOption[] = [
+  { value: "1", label: "Past 24 hours" },
+  { value: "3", label: "Past 3 days" },
+  { value: "7", label: "Past week" },
+  { value: "14", label: "Past 2 weeks" },
+  { value: "30", label: "Past 30 days" },
+  { value: String(ANY_AGE_DAYS), label: "Any age (stored as a 100-year window)" },
+];
+
+/** The employment types an adapter may classify a posting as. */
+export const EMPLOYMENT_TYPE_OPTIONS: readonly string[] = [
+  "full_time",
+  "part_time",
+  "contract",
+  "freelance",
+  "internship",
+  "temporary",
+  "unknown",
+];
+
+/** The seniority levels the ranking layer understands. */
+export const SENIORITY_OPTIONS: readonly string[] = [
+  "INTERN",
+  "ENTRY",
+  "JUNIOR",
+  "MID",
+  "SENIOR",
+  "STAFF",
+  "PRINCIPAL",
+  "LEAD",
+  "DIRECTOR",
+];
+
+/** How involved a posting may be and still be considered. */
+export const COMPLEXITY_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: "simple", label: "Simple" },
+  { value: "moderate", label: "Moderate" },
+  { value: "complex", label: "Complex" },
+  { value: "unknown", label: "No preference" },
+];
+
+/** How a company name is matched against a posting's employer. */
+export const COMPANY_MATCH_MODES: readonly { value: string; label: string }[] = [
+  { value: "exact", label: "Exact match" },
+  { value: "substring", label: "Contains (default)" },
+  { value: "regex", label: "Regular expression" },
 ];
 
 /** Normalised pay cadence, mirroring the backend's `SalaryPeriod`. */
@@ -201,6 +271,18 @@ export interface OnboardingDraft {
     prepare: string;
     submit: string;
   };
+  excludedCompanies: string[];
+  preferredCompanies: string[];
+  companyMatchMode: string;
+  employmentTypes: string[];
+  seniorityLevels: string[];
+  /** Days; `ANY_AGE_DAYS` is the widest the preferences can express. */
+  maxAgeDays: string;
+  easyApplyOnly: boolean;
+  complexityCeiling: string;
+  requireDisclosedSalary: boolean;
+  technologies: string[];
+  minExperienceYears: string;
 }
 
 export const DEFAULT_DRAFT: OnboardingDraft = {
@@ -214,4 +296,15 @@ export const DEFAULT_DRAFT: OnboardingDraft = {
   salaryEgp: { amount: "", period: "MONTH" },
   salaryUsd: { amount: "", period: "YEAR" },
   limits: { discover: "50", shortlist: "25", prepare: "10", submit: "5" },
+  excludedCompanies: [],
+  preferredCompanies: [],
+  companyMatchMode: "substring",
+  employmentTypes: [],
+  seniorityLevels: [],
+  maxAgeDays: "14",
+  easyApplyOnly: false,
+  complexityCeiling: "unknown",
+  requireDisclosedSalary: false,
+  technologies: [],
+  minExperienceYears: "0",
 };

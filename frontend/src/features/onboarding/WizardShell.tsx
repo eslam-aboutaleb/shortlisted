@@ -14,6 +14,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { ErrorSummary } from "./components/Field";
 import { validateStep } from "./validation";
 import {
+  FINAL_STEP,
   STEP_LABELS,
   WIZARD_STEPS,
   type OnboardingDraft,
@@ -25,6 +26,9 @@ import { StepTargetRoles } from "./steps/StepTargetRoles";
 import { StepLocations } from "./steps/StepLocations";
 import { StepSalary } from "./steps/StepSalary";
 import { StepMaxApplications } from "./steps/StepMaxApplications";
+import { StepExcludedCompanies } from "./steps/StepExcludedCompanies";
+import { StepAdvancedFilters } from "./steps/StepAdvancedFilters";
+import { StepReview } from "./steps/StepReview";
 
 interface WizardShellProps {
   readonly step: WizardStep;
@@ -43,8 +47,15 @@ export function WizardShell({ step, draft, onUpdate, onComplete }: WizardShellPr
   // A step change is a fresh form: stale errors from the
   // previous step must not survive into it.
   useEffect(() => {
-    setErrors({});
+    // The review step re-validates everything the earlier steps own, and
+    // does it on arrival rather than on the first click: a candidate who
+    // cannot start must be told what is wrong while they are looking at
+    // the review, not after pressing a button that appears dead.
+    setErrors(step === FINAL_STEP ? validateStep(step, draft) : {});
     setCompletionError(null);
+    // `draft` is intentionally not a dependency: re-running on every
+    // keystroke would clear the errors the candidate is still fixing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
   // Focus management: on a failed submit, move focus to
@@ -112,6 +123,20 @@ export function WizardShell({ step, draft, onUpdate, onComplete }: WizardShellPr
         {step === 5 ? (
           <StepMaxApplications draft={draft} errors={errors} onUpdate={onUpdate} />
         ) : null}
+        {step === 6 ? (
+          <StepExcludedCompanies draft={draft} errors={errors} onUpdate={onUpdate} />
+        ) : null}
+        {step === 7 ? (
+          <StepAdvancedFilters draft={draft} errors={errors} onUpdate={onUpdate} />
+        ) : null}
+        {step === 8 ? (
+          <StepReview
+            draft={draft}
+            errors={errors}
+            starting={completing}
+            onStartSearch={() => void handleContinue()}
+          />
+        ) : null}
       </div>
 
       <div className="mt-6 flex items-center justify-between border-t border-border-subtle pt-4">
@@ -130,14 +155,23 @@ export function WizardShell({ step, draft, onUpdate, onComplete }: WizardShellPr
             Cancel
           </Link>
         )}
-        <button
-          type="button"
-          onClick={() => void handleContinue()}
-          disabled={completing}
-          className="rounded-md bg-accent-default px-4 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:opacity-50"
-        >
-          {isLastStep ? (completing ? "Saving…" : "Finish") : "Continue"}
-        </button>
+        {/*
+          The last step carries its own primary action — "Start job
+          search" — because starting a search is not the same act as
+          finishing the form. Two buttons saying "continue" on one
+          screen would leave the candidate guessing which one writes
+          the preferences and which one starts the run.
+        */}
+        {isLastStep ? null : (
+          <button
+            type="button"
+            onClick={() => void handleContinue()}
+            disabled={completing}
+            className="rounded-md bg-accent px-4 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:opacity-50"
+          >
+            Continue
+          </button>
+        )}
       </div>
     </div>
   );
@@ -166,7 +200,7 @@ function StepIndicator({ step }: { readonly step: WizardStep }) {
                   className={[
                     "flex h-5 w-5 items-center justify-center rounded-full border text-xs",
                     done || current
-                      ? "border-accent-default text-accent-default"
+                      ? "border-accent text-accent"
                       : "border-border",
                   ].join(" ")}
                 >

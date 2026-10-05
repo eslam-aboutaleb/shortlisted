@@ -1,0 +1,402 @@
+/**
+ * The jobs list (spec §39, §40).
+ *
+ * The list is where a candidate decides what to read, so the tests are
+ * mostly about the three states every list must have and about the
+ * promises the page makes when it narrows what is on screen.
+ *
+ * **Handler order matters.** MSW resolves a request against the
+ * *first* matching handler in a `server.use(...)` list, so the specific
+ * override in each test comes first and the general feature handlers
+ * come last. Reversed, a test silently keeps talking to the general
+ * fixture and asserts nothing about the scenario it names.
+ *
+ * The loading test is written the hard way on purpose. It parks the
+ * response behind a gate, asserts the loading state is on screen and
+ * the postings are not, releases the gate, and only then asserts the
+ * postings arrive. A page that rendered no loading state at all would
+ * fail the first assertion; a test that simply waited for the data
+ * would pass against such a page and prove nothing.
+ */
+
+import { describe, expect, it } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+
+import { server } from "@/test/server";
+import { createGate, loadingNodes, renderAt, waitForRoute } from "@/test/render";
+
+import { jobHandlers, jobList, jobSummary, problem, unstatedJobSummary } from "./msw";
+import { jobPageState } from "./queries";
+
+async function renderJobs() {
+  renderAt("/jobs");
+  await waitForRoute("Jobs");
+}
+
+describe("jobs list — states", () => {
+  it("shows a loading state with no postings, then the postings when they arrive", async () => {
+    const gate = createGate();
+    server.use(
+      http.get("/api/jobs", async () => {
+        await gate.wait();
+        return HttpResponse.json(
+          jobList([jobSummary({ id: "example-job" }), unstatedJobSummary()]),
+        );
+      }),
+      ...jobHandlers(),
+    );
+    renderAt("/jobs");
+
+    // While the request is genuinely in flight: the loading state is
+    // on screen and the data is not.
+    await waitFor(() => expect(loadingNodes()).not.toHaveLength(0));
+    expect(screen.getByText(/loading jobs/i)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Senior Backend Engineer" })).toBeNull();
+    expect(screen.queryByText("Quiet Harbor")).toBeNull();
+
+    gate.release();
+
+    expect(await screen.findByRole("heading", { name: "Senior Backend Engineer" })).toBeInTheDocument();
+    expect(screen.getByText("Quiet Harbor")).toBeInTheDocument();
+    // And the loading state is gone, so the three states cannot be
+    // confused with one another.
+    expect(loadingNodes()).toHaveLength(0);
+  });
+
+  it("shows an empty state that is not an error and not a loading state", async () => {
+    server.use(...jobHandlers({ pages: [jobList([])] }));
+    await renderJobs();
+
+    expect(screen.getByRole("heading", { name: /no jobs discovered/i })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(loadingNodes()).toHaveLength(0);
+    // The empty state says what to do next, not merely that there is
+    // nothing.
+    expect(screen.getByText(/configure your search/i)).toBeInTheDocument();
+  });
+
+  it("shows the backend's own reason when the list cannot be read", async () => {
+    server.use(
+      http.get("/api/jobs", () =>
+        problem(500, "internal_error", "The job list could not be read.", {
+          trace_id: "trace-jobs-500",
+        }),
+      ),
+      ...jobHandlers(),
+    );
+    await renderJobs();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The job list could not be read.");
+    expect(alert).toHaveTextContent("trace-jobs-500");
+    // An error is not an empty list: nothing may claim there are no
+    // jobs when the truth is that the question was not answered.
+    expect(screen.queryByRole("heading", { name: /no jobs discovered/i })).toBeNull();
+  });
+
+  it("names the network problem when the API is unreachable", async () => {
+    server.use(http.get("/api/jobs", () => HttpResponse.error()), ...jobHandlers());
+    await renderJobs();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/api is unreachable/i);
+  });
+});
+
+describe("jobs list — filters", () => {
+  it("sends the filters the API supports as query parameters", async () => {
+    const queries: string[] = [];
+    server.use(
+      ...jobHandlers({
+        listQueries: queries,
+        pages: [jobList([jobSummary({ id: "example-job" })])],
+      }),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    await user.type(screen.getByLabelText(/search titles and companies/i), "backend");
+    await user.click(screen.getByLabelText(/filter by status/i));
+    await user.click(await screen.findByRole("option", { name: /^shortlisted$/i }));
+
+    await waitFor(() => {
+      expect(queries.some((q) => q.includes("status=SHORTLISTED"))).toBe(true);
+      expect(queries.some((q) => q.includes("search=backend"))).toBe(true);
+    });
+  });
+
+  it("keeps a posting that stated no salary when a salary floor is applied", async () => {
+    server.use(
+      ...jobHandlers({
+        pages: [
+          jobList([
+            jobSummary({ id: "paid", title: "Paid Backend Engineer" }),
+            unstatedJobSummary(),
+          ]),
+        ],
+      }),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    await user.type(screen.getByLabelText(/minimum salary/i), "200000");
+
+    // A posting that never said what it pays is not a posting that
+    // pays nothing, so the floor cannot filter it out.
+    expect(await screen.findByRole("heading", { name: "Platform Engineer" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Paid Backend Engineer" })).toBeNull();
+    expect(screen.getByText("Salary not stated")).toBeInTheDocument();
+  });
+
+  it("says up front that a floor does not filter postings with no stated salary", async () => {
+    server.use(...jobHandlers());
+    await renderJobs();
+
+    expect(
+      await screen.findByText(/postings with no stated salary are kept/i),
+    ).toBeInTheDocument();
+  });
+
+  it("filters by remote type over the page it already holds", async () => {
+    server.use(
+      ...jobHandlers({
+        pages: [
+          jobList([
+            jobSummary({ id: "remote", remote_type: "REMOTE" }),
+            jobSummary({ id: "hybrid", remote_type: "HYBRID", title: "Hybrid Engineer" }),
+          ]),
+        ],
+      }),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    await user.click(screen.getByLabelText(/filter by remote type/i));
+    await user.click(await screen.findByRole("option", { name: /^hybrid$/i }));
+
+    expect(await screen.findByRole("heading", { name: "Hybrid Engineer" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Senior Backend Engineer" })).toBeNull();
+  });
+
+  it("says the page holds nothing rather than implying a filter hid something", async () => {
+    server.use(...jobHandlers({ pages: [jobList([])] }));
+    const user = userEvent.setup();
+    await renderJobs();
+
+    await user.click(screen.getByLabelText(/filter by status/i));
+    await user.click(await screen.findByRole("option", { name: /^applied$/i }));
+
+    // The list itself is empty, so the filter cannot have hidden
+    // anything; the page says so instead of implying it did.
+    expect(screen.getByRole("heading", { name: /no jobs discovered/i })).toBeInTheDocument();
+  });
+});
+
+describe("jobs list — pagination", () => {
+  it("appends the next page when the candidate asks for more", async () => {
+    server.use(
+      ...jobHandlers({
+        pages: [
+          jobList([jobSummary({ id: "first", title: "First Posting" })], {
+            next_cursor: "cursor-2",
+            has_more: true,
+          }),
+          jobList([jobSummary({ id: "second", title: "Second Posting" })], {
+            next_cursor: null,
+            has_more: false,
+          }),
+        ],
+      }),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    expect(await screen.findByRole("heading", { name: "First Posting" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Second Posting" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /load more/i }));
+
+    expect(await screen.findByRole("heading", { name: "Second Posting" })).toBeInTheDocument();
+    // The first page is still there: loading more appends.
+    expect(screen.getByRole("heading", { name: "First Posting" })).toBeInTheDocument();
+    // And there is nothing left to ask for.
+    expect(screen.queryByRole("button", { name: /load more/i })).toBeNull();
+  });
+
+  it("refuses to offer a next page the API cannot identify", async () => {
+    // `has_more` without a cursor is a contradiction. Following it
+    // would refetch page one and render the same rows as "new".
+    server.use(
+      ...jobHandlers({
+        pages: [
+          jobList([jobSummary({ id: "first", title: "First Posting" })], {
+            next_cursor: null,
+            has_more: true,
+          }),
+        ],
+      }),
+    );
+    await renderJobs();
+
+    expect(await screen.findByRole("heading", { name: "First Posting" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /load more/i })).toBeNull();
+    expect(screen.getByText(/the api reported more postings but sent no cursor/i)).toBeInTheDocument();
+  });
+
+  it("derives the same rule the page uses", () => {
+    // The unit behind the two tests above: the button's availability
+    // is a pure function of the pages, so it can be asserted without a
+    // browser and cannot drift from the page's copy of it.
+    expect(
+      jobPageState([jobList([jobSummary({ id: "a" })], { next_cursor: "c2", has_more: true })]).canLoadMore,
+    ).toBe(true);
+    expect(
+      jobPageState([jobList([jobSummary({ id: "a" })], { next_cursor: null, has_more: true })]).canLoadMore,
+    ).toBe(false);
+    expect(jobPageState([jobList([jobSummary({ id: "a" })], { has_more: false })]).canLoadMore).toBe(false);
+  });
+});
+
+describe("jobs list — actions", () => {
+  it("shortlists a posting through the API and shows the refusal when refused", async () => {
+    const writes: string[] = [];
+    server.use(
+      http.post("/api/jobs/example-job/shortlist", () => {
+        writes.push("POST /api/jobs/example-job/shortlist");
+        return problem(409, "conflict", "A withdrawn posting cannot be shortlisted.", {
+          rule: "jobs.shortlist_withdrawn",
+        });
+      }),
+      ...jobHandlers({
+        writes,
+        pages: [jobList([jobSummary({ id: "example-job" })])],
+      }),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    await user.click(await screen.findByRole("button", { name: /^shortlist$/i }));
+
+    const alert = await screen.findByRole("alert");
+    // The refusal's reason is the whole value of the refusal.
+    expect(alert).toHaveTextContent("A withdrawn posting cannot be shortlisted.");
+    expect(alert).toHaveTextContent("jobs.shortlist_withdrawn");
+    expect(writes).toEqual(["POST /api/jobs/example-job/shortlist"]);
+  });
+
+  it("prepares an application in PREPARE_ONLY and never submits", async () => {
+    const modes: string[] = [];
+    const writes: string[] = [];
+    server.use(
+      http.post("/api/applications/prepare", async ({ request }) => {
+        const body = (await request.json()) as { job_id: string; mode: string };
+        modes.push(body.mode);
+        writes.push(`prepare ${body.job_id}`);
+        return HttpResponse.json({
+          application_id: "app-new",
+          status: "PREPARING",
+          mode: body.mode,
+          opened_browser: false,
+          plan: {
+            job_id: body.job_id,
+            application_id: "app-new",
+            resume_id: "resume-1",
+            mode: body.mode,
+            complexity: 2,
+            warnings: [],
+            fields: [],
+          },
+        });
+      }),
+      ...jobHandlers({ writes, pages: [jobList([jobSummary({ id: "example-job" })])] }),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    await user.click(await screen.findByRole("button", { name: /prepare application/i }));
+
+    await waitFor(() => expect(writes).toContain("prepare example-job"));
+    expect(modes).toEqual(["PREPARE_ONLY"]);
+    expect(await screen.findByText(/prepared an application/i)).toBeInTheDocument();
+    expect(screen.getByText(/prepare.only mode/i)).toBeInTheDocument();
+    // Nothing was submitted: a prepare call that submitted would have
+    // broken the human review gate.
+    expect(writes.some((w) => w.includes("submit"))).toBe(false);
+  });
+
+  it("names the reason a prepare was refused instead of a generic failure", async () => {
+    server.use(
+      http.post("/api/applications/prepare", () =>
+        problem(409, "conflict", "An application for this posting is already in progress.", {
+          rule: "applications.one_per_job",
+        }),
+      ),
+      ...jobHandlers({ pages: [jobList([jobSummary({ id: "example-job" })])] }),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    await user.click(await screen.findByRole("button", { name: /prepare application/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("An application for this posting is already in progress.");
+    expect(alert).toHaveTextContent("applications.one_per_job");
+  });
+
+  it("shows what a skip did, and says it is only a view change", async () => {
+    server.use(...jobHandlers({ pages: [jobList([jobSummary({ id: "example-job" })])] }));
+    const user = userEvent.setup();
+    await renderJobs();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Skip Senior Backend Engineer at Example Labs" }),
+    );
+
+    // Skipping is a client-side judgement, so the page says what it did
+    // rather than pretending a server call happened.
+    expect(await screen.findByText(/skipped .* from this list/i)).toBeInTheDocument();
+    expect(screen.getByText(/the posting itself is unchanged/i)).toBeInTheDocument();
+  });
+
+  it("removes a skipped posting from the list and can put it back", async () => {
+    server.use(...jobHandlers({ pages: [jobList([jobSummary({ id: "example-job" })])] }));
+    const user = userEvent.setup();
+    await renderJobs();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Skip Senior Backend Engineer at Example Labs" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Senior Backend Engineer" })).toBeNull(),
+    );
+    // With nothing left, the page says the list is empty rather than
+    // leaving a blank region.
+    expect(screen.getByText(/every posting on this page was skipped/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /show skipped postings/i }));
+
+    expect(await screen.findByRole("heading", { name: "Senior Backend Engineer" })).toBeInTheDocument();
+    expect(screen.getByText(/skipped in this browser/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /put .* back in this list/i }));
+    expect(screen.queryByText(/skipped in this browser/i)).toBeNull();
+  });
+});
+
+describe("jobs list — structure", () => {
+  it("gives each posting its own region so a screen reader can navigate the list", async () => {
+    server.use(
+      ...jobHandlers({
+        pages: [jobList([jobSummary({ id: "example-job" }), unstatedJobSummary()])],
+      }),
+    );
+    await renderJobs();
+
+    const cards = await screen.findAllByRole("article");
+    expect(cards).toHaveLength(2);
+    const first = cards[0];
+    expect(first).toBeDefined();
+    expect(within(first!).getByRole("heading", { name: "Senior Backend Engineer" })).toBeInTheDocument();
+  });
+});

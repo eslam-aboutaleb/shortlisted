@@ -39,12 +39,14 @@ test.describe("error paths", () => {
   test("an API 500 renders the error state with its trace id", async ({ page }) => {
     await enableMocking(page);
     await withScenario(page, "readiness-500");
-    await page.goto("/");
+    await page.goto("/jobs");
 
     const alert = page.getByRole("alert");
     await expect(alert).toBeVisible();
-    await expect(alert).toContainText("Something went wrong");
-    // The specific reason, not a generic message.
+    // The specific reason, not a generic message: the dashboard's
+    // summary still renders, because a failed readiness check does not
+    // mean the page has nothing to say.
+    await expect(alert).toContainText("The API is not healthy");
     await expect(alert).toContainText("The readiness check failed.");
     // The trace id the backend sent, so the user can
     // report it and the team can find the request.
@@ -78,32 +80,21 @@ test.describe("error paths", () => {
   }) => {
     await enableMocking(page);
     await withScenario(page, "settings-500");
-    await page.goto("/onboarding/1");
+    await page.goto("/settings");
 
-    // Drive the wizard to its last step.
-    await page.setInputFiles("#cv-file", "e2e/fixtures/cv.pdf");
-    await expect(page.getByTestId("extraction-review")).toBeVisible();
-    await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Target role").fill("Frontend Engineer");
-    await page.getByRole("button", { name: "Add role" }).click();
-    await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Location").fill("Cairo");
-    await page.getByRole("button", { name: "Add location" }).click();
-    await page.getByLabel("Global").check();
-    await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Minimum salary in EGP").fill("40000");
-    await page.getByLabel("Minimum salary in USD").fill("20000");
-    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByRole("form", { name: "Search preferences" })).toBeVisible();
+    await page.getByLabel("Jobs to discover per cycle").fill("80");
 
-    // Finishing writes the preferences; the write
-    // fails, and the wizard says so specifically.
-    await page.getByRole("button", { name: "Finish" }).click();
+    // Saving writes the preferences; the write fails, and the page
+    // repeats the reason the backend gave rather than "something went
+    // wrong" — and keeps the candidate's edit on screen to retry.
+    await page.getByRole("button", { name: "Save preferences" }).click();
     const alert = page.getByRole("alert");
     await expect(alert).toBeVisible();
     await expect(alert).toContainText("Your preferences could not be saved.");
-    // The candidate is still on the wizard: nothing
-    // was lost, and they can retry.
-    await expect(page.getByRole("button", { name: "Finish" })).toBeVisible();
+    await expect(alert).toContainText("e2e-trace-settings-500");
+    await expect(page.getByLabel("Jobs to discover per cycle")).toHaveValue("80");
+    await expect(page.getByRole("button", { name: "Save preferences" })).toBeVisible();
   });
 
   test("a policy-refused CV upload names the rule", async ({ page }) => {

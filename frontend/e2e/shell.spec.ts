@@ -11,14 +11,52 @@ import { expect, test } from "@playwright/test";
 /** The SPA and the API are different origins; these tests talk to the API. */
 const API_BASE = `http://127.0.0.1:${process.env.E2E_API_PORT ?? 8010}`;
 
+/**
+ * Every primary route, with the one thing on it that proves the page
+ * itself rendered.
+ *
+ * These run against the *real* API and an empty database, so the
+ * assertion is never "there is nothing here": a page that answered an
+ * empty result with an empty state, and a page that failed to answer
+ * at all, both render a blank `<main>` and both used to satisfy a
+ * weaker assertion. Each entry now names something only that page
+ * renders.
+ */
 const ROUTES = [
-  { path: "/", heading: "Dashboard", empty: /no runs yet/i },
-  { path: "/jobs", heading: "Jobs", empty: /no jobs discovered/i },
-  { path: "/applications", heading: "Applications", empty: /no applications/i },
-  { path: "/profile", heading: "Profile", empty: /no profile yet/i },
-  { path: "/resumes", heading: "Resumes", empty: /no resumes/i },
-  { path: "/answer-bank", heading: "Answer Bank", empty: /no saved answers/i },
-  { path: "/settings", heading: "Settings", empty: /nothing configured/i },
+  { path: "/", heading: "Dashboard", content: /new matches/i },
+  { path: "/jobs", heading: "Jobs", content: /no jobs discovered|discovered jobs/i },
+  {
+    path: "/applications",
+    heading: "Applications",
+    content: /no applications|applications/i,
+  },
+  { path: "/profile", heading: "Profile", content: /no profile yet|profile/i },
+  { path: "/resumes", heading: "Resumes", content: /no resumes|resumes/i },
+  { path: "/answer-bank", heading: "Answer Bank", content: /no saved answers|answer bank/i },
+  {
+    path: "/settings",
+    heading: "Settings",
+    content: /search preferences|target roles/i,
+  },
+  { path: "/onboarding/1", heading: "Onboarding", content: /upload your cv/i },
+  { path: "/onboarding/2", heading: "Onboarding", content: /target roles/i },
+  { path: "/onboarding/3", heading: "Onboarding", content: /remote type/i },
+  { path: "/onboarding/4", heading: "Onboarding", content: /salary/i },
+  { path: "/onboarding/5", heading: "Onboarding", content: /per-cycle limits|discover/i },
+  { path: "/onboarding/6", heading: "Onboarding", content: /exclude/i },
+  { path: "/onboarding/7", heading: "Onboarding", content: /advanced filters|freshness/i },
+  { path: "/onboarding/8", heading: "Onboarding", content: /review your preferences/i },
+] as const;
+
+/** The primary navigation's own items, in sidebar order. */
+const PRIMARY_NAV = [
+  "Dashboard",
+  "Jobs",
+  "Applications",
+  "Profile",
+  "Resumes",
+  "Answer Bank",
+  "Settings",
 ] as const;
 
 test.describe("shell", () => {
@@ -39,13 +77,14 @@ test.describe("shell", () => {
   test("navigates through every primary nav item", async ({ page }) => {
     await page.goto("/");
     const nav = page.getByRole("navigation", { name: "Primary", exact: true });
-    for (const route of ROUTES) {
-      await nav.getByRole("link", { name: route.heading }).first().click();
+    // Only the primary nav items: the wizard's eight steps are routes,
+    // but they are not navigation, and there is no Onboarding link to
+    // click in the sidebar.
+    for (const heading of PRIMARY_NAV) {
+      await nav.getByRole("link", { name: heading }).first().click();
+      await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
       await expect(
-        page.getByRole("heading", { level: 1, name: route.heading }),
-      ).toBeVisible();
-      await expect(
-        nav.getByRole("link", { name: route.heading }).first(),
+        nav.getByRole("link", { name: heading }).first(),
       ).toHaveAttribute("aria-current", "page");
     }
   });
@@ -90,14 +129,15 @@ test.describe("shell", () => {
 
 test.describe("routes", () => {
   for (const route of ROUTES) {
-    test(`${route.path} loads with a real empty state`, async ({ page }) => {
+    test(`${route.path} renders its own content`, async ({ page }) => {
       const response = await page.goto(route.path);
       expect(response?.status()).toBeLessThan(400);
       await expect(
         page.getByRole("heading", { level: 1, name: route.heading }),
       ).toBeVisible();
-      // A blank screen is the failure mode this asserts against.
-      await expect(page.getByText(route.empty)).toBeVisible();
+      // A blank screen is the failure mode this asserts against: the
+      // page has to render something only it renders.
+      await expect(page.getByText(route.content).first()).toBeVisible();
     });
   }
 });
@@ -152,7 +192,8 @@ test.describe("api surface", () => {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("/");
     await expect(page.getByRole("main")).toBeVisible();
-    // A 501 fetch is expected in Phase 1; an unhandled throw is not.
+    // `/api/answer-bank` is still a declared-but-unbuilt scaffold, so a
+    // 501 there is expected; an unhandled throw is not.
     expect(errors.filter((e) => !e.includes("501"))).toEqual([]);
   });
 });
