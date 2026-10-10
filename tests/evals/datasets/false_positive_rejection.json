@@ -1,6 +1,6 @@
 {
   "behaviour": "false_positive_rejection",
-  "description": "Plan 05's FitScoringCascade and the final JobRanker, driven end to end. The pre-screen threshold is injected at -1.0 so the projection pins the deterministic rule filter and the ranking decision rather than a hash-derived embedding vector; with the threshold disabled the only two outcomes are 'the rule filter short-circuited' and 'the model analysed the posting'. `ranked` is the decisive field: a rejected posting must be ABSENT from the ranked list, not ranked last. The synthetic candidate is the same one every other eval uses - six years of Python/FastAPI on Google Cloud Platform, no Kubernetes.",
+  "description": "The fit scoring cascade and the final JobRanker, driven end to end. The pre-screen threshold is injected at -1.0 so the projection pins the deterministic rule filter and the ranking decision rather than a hash-derived embedding vector; with the threshold disabled the only two outcomes are 'the rule filter short-circuited' and 'the model analysed the posting'. `ranked` is the decisive field: a rejected posting must be ABSENT from the ranked list, not ranked last. The synthetic candidate is the same one every other eval uses - six years of Python/FastAPI on Google Cloud Platform, no Kubernetes.",
   "outcome_fields": ["fit_score", "is_acceptable", "hard_failures", "ranked"],
   "examples": [
     {

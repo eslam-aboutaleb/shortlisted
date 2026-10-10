@@ -1,6 +1,6 @@
 """Skill normalisation and the canonical taxonomy.
 
-Spec §19/§22 and sub-plan 2.2.5: skills are normalised to a canonical
+Spec §19/§22: skills are normalised to a canonical
 taxonomy with an alias map, version-aware, storing both the raw and the
 canonical form. A skill the taxonomy does not know routes to a
 *proposal* for review rather than being silently invented or dropped.

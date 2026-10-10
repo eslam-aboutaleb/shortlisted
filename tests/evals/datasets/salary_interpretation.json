@@ -1,6 +1,6 @@
 {
   "behaviour": "salary_interpretation",
-  "description": "Plan 04's free-text salary parser (app/domain/job/salary_parser.py) and the period projection in app/domain/job/salary.py. `min`/`max` are the figures exactly as the posting stated them; `annual_min`/`annual_max` are the same figures projected onto a full-time year (2080 hours, 260 working days, 12 months). A string that carries no figure is UNKNOWN, never a guess (spec §8) - that is the case the whole module exists for.",
+  "description": "The free-text salary parser (app/domain/job/salary_parser.py) and the period projection in app/domain/job/salary.py. `min`/`max` are the figures exactly as the posting stated them; `annual_min`/`annual_max` are the same figures projected onto a full-time year (2080 hours, 260 working days, 12 months). A string that carries no figure is UNKNOWN, never a guess (spec §8) - that is the case the whole module exists for.",
   "outcome_fields": [
     "state",
     "currency",

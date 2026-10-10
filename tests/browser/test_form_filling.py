@@ -146,7 +146,7 @@ SUPPORTED_CLAIM = "built python services"
 #:
 #: Deliberately shaped like the *vendor's* view of the form rather than the
 #: engine's: `contact_method` is a radio option's **label** ("Phone"), because
-#: that is what the extractor lists and therefore what a plan must answer,
+#: that is what the extractor lists and therefore what must be answered,
 #: while the vendor receives the option's own `value` ("phone"). A test that
 #: asserted the label had been received would be asserting the wrong thing.
 FIELD_ANSWERS: dict[str, str] = {
@@ -762,8 +762,8 @@ async def test_a_bounded_number_and_a_select_are_sent_as_their_own_values(
     refuse cannot be sent: the "8" that arrives is a value the vendor accepted
     against its own constraint, not a string the adapter formatted. The select
     is chosen by value (`full_time`) rather than by its visible text
-    ("Full-time"), and the vendor receives the value - which is why a plan that
-    answered the label would post nothing at all.
+    ("Full-time"), and the vendor receives the value - which is why an
+    application that answered the label would post nothing at all.
 
     Both live on step one, so they are asserted where the employer reads them:
     the harness's read-back, taken from the DOM while the control was still on
@@ -853,16 +853,16 @@ async def test_a_question_only_the_candidate_can_answer_pauses_and_then_arrives(
     """The unanswerable question stops the run, and the candidate's words ship.
 
     `notice_period` is `data-mystery`: the extractor cannot resolve it, there is
-    no CV fact behind it and no profile field, so the plan refuses to answer it
+    no CV fact behind it and no profile field, so no answer is produced for it
     and the run pauses naming the question. The candidate answers, the run
     resumes without walking the form again, and the vendor receives *their*
     sentence - read back from the server, and distinguishable from the generated
     cover note on the other form because the wording is asserted to be exactly
     what they typed and is not something this system produced.
 
-    The submit is the candidate's own click: a plan carrying a question the
-    system could not answer is one the checklist will not let it submit, and the
-    human review gate says as much.
+    The submit is the candidate's own click: an application carrying a question
+    the system could not answer is one the checklist will not let it submit, and
+    the human review gate says as much.
     """
     _script(fake_llm)
     start, fill = use_cases

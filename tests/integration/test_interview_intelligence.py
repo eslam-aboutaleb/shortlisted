@@ -7,15 +7,15 @@ and it can only be answered from the rows that application wrote.
 **The implementation under test.** `routers/history.py` + `application/
 application/history.py` + `schemas/history.py`, reached at
 `GET /api/applications/{id}/snapshot` and `GET /api/interviews/snapshots`.
-Plan 14's brief reserved `routers/interview.py` for this work; another session
-had already built it in these files and wired both routers into `app.py`, so
-this suite tests that implementation rather than shipping a second read model.
+An earlier pass had reserved `routers/interview.py` for this work, but both
+routers are already wired into `app.py`, so this suite tests that
+implementation rather than asking for a second read model.
 The pure matching rules are tested here directly, because they are where a
 snapshot goes wrong quietly.
 
 **A snapshot is read, never remembered.** Every assertion below is satisfied by
 seeded rows alone - no run registry, no live state - and one test mutates a row
-after the fact to prove the snapshot follows the row rather than a cached plan.
+after the fact to prove the snapshot follows the row rather than a cached read.
 A snapshot rebuilt from the run's memory is right during the run and wrong
 weeks later, which is the only time anybody reads it.
 
@@ -30,7 +30,6 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Iterator
-from dataclasses import replace
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
@@ -48,7 +47,6 @@ from app.application.application.history import (
 )
 from app.config.settings import Settings
 from app.domain.common.ids import CandidateId, JobId
-from app.domain.common.text_norm import JobStatus
 from app.domain.ports import ApplicationRecord, ApplicationStatus, JobRecord, OperationMode
 from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
 from app.infrastructure.db.engine import build_engine
@@ -382,9 +380,7 @@ def test_a_snapshot_does_not_invent_a_stated_salary(
 # ---------------------------------------------------------------------------
 
 
-def test_another_candidates_application_is_a_404(
-    api: TestClient, settings: Settings
-) -> None:
+def test_another_candidates_application_is_a_404(api: TestClient, settings: Settings) -> None:
     """403 would confirm the id is real, which is itself the disclosure."""
     stranger = _stranger()
     posting = _job(stranger, title="Secret Role")
@@ -448,9 +444,7 @@ def test_a_search_only_returns_the_callers_own_snapshots(
     response = api.get(SEARCH_PATH, params={"q": f"secret {_SALT}"})
     assert response.status_code == 200
     assert "Secret Role" not in response.text
-    assert all(
-        item["application"]["id"] != str(theirs.id) for item in response.json()["items"]
-    )
+    assert all(item["application"]["id"] != str(theirs.id) for item in response.json()["items"])
 
 
 # ---------------------------------------------------------------------------
@@ -477,7 +471,7 @@ def test_a_search_matches_the_posting_the_candidate_remembers(
 def test_a_search_matches_an_answer_value_as_well_as_the_posting(
     settings: Settings, migrated_db: str
 ) -> None:
-    """"What did I say about payments" is a question about the answers."""
+    """ "What did I say about payments" is a question about the answers."""
     candidate_id, client = _fresh(settings)
     posting, application = _with_posting(candidate_id)
     _seed(
@@ -485,15 +479,13 @@ def test_a_search_matches_an_answer_value_as_well_as_the_posting(
         candidate_id=candidate_id,
         jobs=(posting,),
         applications=(application,),
-        answers=(
-            _answer(application, field_id="field_salary", value="45000 EGP per year"),
-        ),
+        answers=(_answer(application, field_id="field_salary", value="45000 EGP per year"),),
     )
     with client:
         body = client.get(SEARCH_PATH, params={"q": "45000 EGP per year"}).json()
-    assert [
-        answer["field_id"] for item in body["items"] for answer in item["answers"]
-    ] == ["field_salary"]
+    assert [answer["field_id"] for item in body["items"] for answer in item["answers"]] == [
+        "field_salary"
+    ]
 
 
 def test_a_search_can_be_narrowed_by_company(settings: Settings, migrated_db: str) -> None:
@@ -515,16 +507,14 @@ def test_a_search_can_be_narrowed_by_company(settings: Settings, migrated_db: st
 def test_a_search_that_matches_nothing_returns_an_empty_list_not_an_error(
     settings: Settings, migrated_db: str
 ) -> None:
-    candidate_id, client = _fresh(settings)
+    _candidate_id, client = _fresh(settings)
     with client:
         response = client.get(SEARCH_PATH, params={"q": "zzzznotathing"})
     assert response.status_code == 200
     assert response.json()["items"] == []
 
 
-def test_a_search_reports_whether_more_pages_exist(
-    settings: Settings, migrated_db: str
-) -> None:
+def test_a_search_reports_whether_more_pages_exist(settings: Settings, migrated_db: str) -> None:
     """Pagination is exercised on a candidate of this run's own.
 
     `CALLER`'s rows are never cleaned up, so after a few runs its history is

@@ -12,6 +12,7 @@
 import { describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 
 import { server } from "@/test/server";
 
@@ -47,6 +48,111 @@ async function openReview() {
 }
 
 describe("answer editor", () => {
+  it("keeps each field's own text when the editor moves to another row", async () => {
+    // The editor seeded its value once, and the component it rendered
+    // was not keyed by field, so opening a second row kept the first
+    // row's draft on screen under the wrong heading — and then PATCHed
+    // it to the second row's answer id.
+    const recorded: RecordedRequest[] = [];
+    server.use(
+      ...reviewHandlers({
+        answers: answersResponse("app-1", [
+          answer({
+            id: "a-why",
+            field_id: "f-why",
+            question_text: "Why this role",
+            value: "Your payments pipeline matches this team's billing work.",
+            origin: "GENERATED",
+            edited_by_user: false,
+          }),
+          answer({
+            id: "a-role",
+            field_id: "f-role",
+            question_text: "Current title",
+            value: "Backend Engineer",
+            origin: "RESUME",
+            edited_by_user: false,
+          }),
+        ]),
+        recorded,
+      }),
+    );
+    const user = userEvent.setup();
+    const table = await openReview();
+
+    const why = within(table).getByText("Why this role").closest("tr")!;
+    await user.click(within(why).getByRole("button", { name: /^edit/i }));
+    const editor = screen.getByRole("textbox", { name: /your answer/i });
+    await user.clear(editor);
+    // Left unsaved on purpose: the every-answer-is-editable screen lets a
+    // candidate wander, and a draft in one field must not follow them.
+    await user.type(editor, "I want the billing work.");
+
+    const title = within(table).getByText("Current title").closest("tr")!;
+    await user.click(within(title).getByRole("button", { name: /^edit/i }));
+
+    const moved = screen.getByRole("region", { name: /edit current title/i });
+    const movedBox = within(moved).getByRole("textbox", { name: /your answer/i });
+    expect(movedBox).toHaveValue("Backend Engineer");
+
+    await user.clear(movedBox);
+    await user.type(movedBox, "Backend Engineering Lead");
+    await user.click(within(moved).getByRole("button", { name: /save answer/i }));
+
+    await waitFor(() => expect(recorded).toHaveLength(1));
+    expect(recorded[0]).toMatchObject({
+      method: "PATCH",
+      path: "/api/applications/app-1/answers/a-role",
+      body: { value: "Backend Engineering Lead" },
+    });
+  });
+
+  it("binds a refusal that names the field to the textarea it is about", async () => {
+    // `ApiProblem` parses the 422's `errors[]` into `fieldErrors`. A
+    // message that names the field only helps if it is reachable from
+    // the control it is about, so the textarea carries the
+    // `aria-describedby` link rather than a paragraph floating above it.
+    server.use(
+      http.patch("/api/applications/:id/answers/:answerId", () =>
+        HttpResponse.json(
+          {
+            type: "about:blank",
+            title: "One answer was refused",
+            status: 422,
+            code: "validation_failed",
+            detail: "one answer was refused",
+            errors: [
+              {
+                field: "f-why",
+                message: "This answer is locked by the vendor.",
+                type: "locked",
+              },
+            ],
+          },
+          { status: 422 },
+        ),
+      ),
+      ...reviewHandlers({ answers: STORED, recorded: [] }),
+    );
+    const user = userEvent.setup();
+    const table = await openReview();
+
+    const row = within(table).getByText("Why this role").closest("tr")!;
+    await user.click(within(row).getByRole("button", { name: /^edit/i }));
+    await user.type(screen.getByRole("textbox", { name: /your answer/i }), "edited");
+    await user.click(screen.getByRole("button", { name: /save answer/i }));
+
+    const box = screen.getByRole("textbox", { name: /your answer/i });
+    expect(box).toHaveAttribute("aria-invalid", "true");
+    const describedBy = box.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy as string)).toHaveTextContent(
+      /this answer is locked by the vendor/i,
+    );
+    // The backend's own detail is still shown, unedited, beside it.
+    expect(screen.getByText(/one answer was refused/i)).toBeInTheDocument();
+  });
+
   it("shows the evidence a generated answer was written from", async () => {
     server.use(...reviewHandlers({ answers: STORED }));
     const user = userEvent.setup();

@@ -19,12 +19,21 @@ from typing import Any
 import pytest
 
 from app.application.job.discovery import (
+    DEFAULT_RETRY_BASE_SECONDS,
+    DEFAULT_RETRY_MAX_SECONDS,
+    DEFAULT_SOURCE_ATTEMPTS,
+    SOURCE_SKIPPED,
     DiscoverJobsUseCase,
     DiscoverySummary,
     normalize_raw_job,
 )
 from app.domain.common.clock import FrozenClock, SequentialGenerator
-from app.domain.common.errors import BlockedError, PermanentError
+from app.domain.common.errors import (
+    BlockedError,
+    PermanentError,
+    TransientError,
+    UnknownError,
+)
 from app.domain.common.ids import CandidateId, JobId
 from app.domain.common.money import SalaryPeriod
 from app.domain.common.text_norm import Seniority
@@ -116,6 +125,61 @@ class BlockedSource(FakeSource):
         raise BlockedError("source refused the search", rule="source_allow_list")
 
 
+class FailingSource(FakeSource):
+    """A source that raises the same classified error on every search."""
+
+    def __init__(self, error: Exception, name: str = "failing") -> None:
+        super().__init__()
+        self._error = error
+        self.name = name
+
+    async def search(self, query: JobQuery) -> list[RawJob]:
+        self.search_calls.append(query)
+        raise self._error
+
+
+class TransientSource(FakeSource):
+    """A source that fails transiently, then recovers.
+
+    `failures` is how many calls raise: a source that never
+    recovers is one with `failures` above the retry budget.
+    """
+
+    def __init__(self, jobs: list[RawJob] | None = None, *, failures: int = 99) -> None:
+        super().__init__(jobs)
+        self._failures = failures
+        self.name = "transient"
+
+    async def search(self, query: JobQuery) -> list[RawJob]:
+        self.search_calls.append(query)
+        if len(self.search_calls) <= self._failures:
+            raise TransientError("the upstream timed out")
+        return list(self._jobs)
+
+
+class RecordingSleeper:
+    """The injected sleeper: records the backoff, never waits."""
+
+    def __init__(self) -> None:
+        self.delays: list[float] = []
+
+    async def __call__(self, seconds: float) -> None:
+        self.delays.append(seconds)
+
+
+class PinnedRandom:
+    """A `RandomSource` pinned to one value, so jitter is reproducible."""
+
+    def __init__(self, value: float = 1.0) -> None:
+        self._value = value
+
+    def random(self) -> float:
+        return self._value
+
+    def randint(self, low: int, high: int) -> int:
+        return low
+
+
 class FakeEventBus:
     """An event bus recording every published event."""
 
@@ -131,8 +195,8 @@ class FakeEventBus:
         candidate_id: CandidateId,
         event_names: Sequence[str] | None = None,
     ) -> AsyncIterator[DomainEvent]:
+        del candidate_id, event_names
         raise AssertionError("subscribe is not part of the discovery path")
-        yield  # pragma: no cover - makes this an async generator
 
     def by_name(self, name: str) -> list[DomainEvent]:
         return [event for event in self.events if event.name == name]
@@ -191,7 +255,7 @@ class FakeJobStore:
 
 
 class FakeScorer:
-    """The Plan 05 scoring hook, returning one fixed score."""
+    """The scoring hook used to pin discovery, returning one fixed score."""
 
     def __init__(self, score: int = 80) -> None:
         self.fixed_score = score
@@ -671,6 +735,149 @@ async def test_a_blocked_source_does_not_fail_the_run() -> None:
     assert summary.raw == 1
     assert summary.discovered == 1
     assert summary.shortlisted == 1
+    assert summary.sources_skipped == ("fake",)
+
+
+async def test_a_transient_source_failure_is_retried_then_recovered() -> None:
+    """A network blip costs a backoff, not the cycle.
+
+    The retry is injected: the sleeper records the delays it was
+    asked for instead of waiting, and the jitter source is pinned,
+    so the backoff sequence is an assertion and not a sleep.
+    """
+    source = TransientSource(jobs=[_raw_job(index=1)], failures=1)
+    sleeper = RecordingSleeper()
+    harness = Harness(source, sleeper=sleeper, random_source=PinnedRandom(1.0))
+
+    summary = await harness.run()
+
+    assert summary.raw == 1
+    assert summary.shortlisted == 1
+    assert summary.sources_skipped == ()
+    assert len(source.search_calls) == 2
+    assert sleeper.delays == [DEFAULT_RETRY_BASE_SECONDS]
+
+
+async def test_a_transient_source_that_never_recovers_is_skipped_not_fatal() -> None:
+    """An unavailable source ends the cycle for itself, not for the run.
+
+    The other sources still answer, the source is recorded as
+    skipped on an event and in the summary, and the run row is
+    still written.
+    """
+    transient = TransientSource(jobs=[], failures=99)
+    working = FakeSource(jobs=[_raw_job(index=1)])
+    sleeper = RecordingSleeper()
+    harness = Harness(transient, working, sleeper=sleeper, random_source=PinnedRandom(1.0))
+
+    summary = await harness.run()
+
+    assert summary.raw == 1
+    assert summary.discovered == 1
+    assert summary.shortlisted == 1
+    assert summary.sources_skipped == ("transient",)
+    # Three attempts, so two backoffs: bounded, not a loop.
+    assert len(transient.search_calls) == DEFAULT_SOURCE_ATTEMPTS
+    assert sleeper.delays == [DEFAULT_RETRY_BASE_SECONDS, DEFAULT_RETRY_BASE_SECONDS * 2]
+
+    skipped = [event for event in harness.bus.events if event.name == SOURCE_SKIPPED]
+    assert len(skipped) == 1
+    assert skipped[0].payload["source"] == "transient"
+    assert skipped[0].payload["error"] == "transient"
+    assert skipped[0].candidate_id == CANDIDATE
+    assert skipped[0].trace_id is None
+
+
+async def test_the_backoff_stops_doubling_at_the_ceiling() -> None:
+    """A source that is down for minutes must not hold the cycle open."""
+    source = TransientSource(jobs=[], failures=99)
+    sleeper = RecordingSleeper()
+    harness = Harness(
+        source,
+        sleeper=sleeper,
+        source_attempts=7,
+        random_source=PinnedRandom(1.0),
+    )
+
+    await harness.run()
+
+    assert len(sleeper.delays) == 6
+    assert sleeper.delays == [
+        DEFAULT_RETRY_BASE_SECONDS,
+        DEFAULT_RETRY_BASE_SECONDS * 2,
+        DEFAULT_RETRY_BASE_SECONDS * 4,
+        DEFAULT_RETRY_BASE_SECONDS * 8,
+        DEFAULT_RETRY_MAX_SECONDS,
+        DEFAULT_RETRY_MAX_SECONDS,
+    ]
+
+
+async def test_a_permanent_or_blocked_failure_skips_the_source_without_retrying() -> None:
+    """The error taxonomy decides: these classes are never blind-retried."""
+    for error in (
+        PermanentError("the source rejected the request"),
+        BlockedError("compliance refused the search", rule="egress_guard"),
+    ):
+        source = FailingSource(error)
+        working = FakeSource(jobs=[_raw_job(index=1)])
+        sleeper = RecordingSleeper()
+        harness = Harness(source, working, sleeper=sleeper)
+
+        summary = await harness.run()
+
+        assert summary.raw == 1
+        assert summary.shortlisted == 1
+        assert summary.sources_skipped == ("failing",)
+        assert len(source.search_calls) == 1
+        assert sleeper.delays == []
+
+
+async def test_an_unclassified_failure_is_retried_once_then_skipped() -> None:
+    """The error policy for `UnknownError` is one retry, then surface.
+
+    Surfaced here means recorded as a skipped source — the cycle
+    contract is that one unavailable source never fails the run — and
+    never a blind retry loop.
+    """
+    source = FailingSource(UnknownError("the source did something unexpected"))
+    working = FakeSource(jobs=[_raw_job(index=1)])
+    sleeper = RecordingSleeper()
+    harness = Harness(source, working, sleeper=sleeper, random_source=PinnedRandom(1.0))
+
+    summary = await harness.run()
+
+    assert summary.raw == 1
+    assert summary.shortlisted == 1
+    assert len(source.search_calls) == 2
+    assert sleeper.delays == [DEFAULT_RETRY_BASE_SECONDS]
+
+
+async def test_the_retry_jitter_comes_from_the_injected_random_source() -> None:
+    """Half-jitter: the delay is the ceiling scaled into [1/2, 1], so a
+    fleet of workers does not retry in lockstep."""
+    source = TransientSource(jobs=[], failures=99)
+    sleeper = RecordingSleeper()
+    harness = Harness(source, sleeper=sleeper, random_source=PinnedRandom(0.0))
+
+    await harness.run()
+
+    assert sleeper.delays == [DEFAULT_RETRY_BASE_SECONDS / 2, DEFAULT_RETRY_BASE_SECONDS]
+
+
+async def test_the_default_random_source_is_the_system_one() -> None:
+    """Production keeps its own jitter source: no `random` in domain code."""
+    use_case = DiscoverJobsUseCase(
+        sources=(),
+        fx_provider=FakeFXRateProvider(),
+        event_bus=FakeEventBus(),
+        search_run_store=FakeSearchRunStore(),
+        search_matrix_store=FakeSearchMatrixStore(),
+        job_store=FakeJobStore(),
+        clock=FrozenClock(start=NOW),
+        id_generator=SequentialGenerator(prefix="job"),
+    )
+    assert type(use_case.random_source).__name__ == "SystemRandomSource"
+    assert use_case.source_attempts == DEFAULT_SOURCE_ATTEMPTS
 
 
 # ---------------------------------------------------------------------------
@@ -750,6 +957,85 @@ def test_normalization_prefers_the_source_seniority_label() -> None:
     job = normalize_raw_job(raw, id_generator=SequentialGenerator(prefix="job"))
 
     assert job.seniority is Seniority.STAFF
+
+
+def test_normalization_extracts_the_stated_requirements_from_the_description() -> None:
+    """The deterministic requirement guard can only fire on requirements
+    the pipeline populated.
+
+    A posting that states its requirements in prose is the common case:
+    the sentences that state a requirement are kept, split by polarity,
+    so the cascade and the experience filter see "5+ years Python
+    required" as a requirement and "Kubernetes preferred" as a
+    preference.
+    """
+    raw = _raw_job(
+        index=1,
+        description_html=(
+            "<p>Build the AI platform. 5+ years of Python required. Kubernetes preferred.</p>"
+        ),
+    )
+
+    job = normalize_raw_job(raw, id_generator=SequentialGenerator(prefix="job"))
+
+    assert job.requirements == ("5+ years of Python required",)
+    assert job.preferred_requirements == ("Kubernetes preferred",)
+
+
+def test_normalization_finds_an_experience_floor_without_a_polarity_word() -> None:
+    raw = _raw_job(index=1, description_html="<p>Minimum 5 years of experience.</p>")
+
+    job = normalize_raw_job(raw, id_generator=SequentialGenerator(prefix="job"))
+
+    assert job.requirements == ("Minimum 5 years of experience",)
+
+
+def test_normalization_leaves_prose_out_of_the_requirements() -> None:
+    """A sentence about the role is not a requirement.
+
+    Parsing every sentence would turn every verb in every posting into
+    a required technology and veto good postings, which is exactly what
+    the cascade's requirement text is documented not to do.
+    """
+    raw = _raw_job(
+        index=1,
+        description_html="<p>You will build the AI platform with Python.</p>",
+    )
+
+    job = normalize_raw_job(raw, id_generator=SequentialGenerator(prefix="job"))
+
+    assert job.requirements == ()
+    assert job.preferred_requirements == ()
+
+
+def test_normalization_records_no_requirement_for_a_posting_that_states_none() -> None:
+    """A listing that states nothing has no requirements, not a
+    requirement of zero: downstream that is "nothing stated", which the
+    experience filter keeps and the cascade does not veto."""
+    raw = _raw_job(index=1, description_html="<p>Join us.</p>")
+
+    job = normalize_raw_job(raw, id_generator=SequentialGenerator(prefix="job"))
+
+    assert job.requirements == ()
+    assert job.preferred_requirements == ()
+
+
+def test_normalization_coerces_a_naive_posted_at_to_utc() -> None:
+    """A JSON-LD `datePosted` arrives naive.
+
+    Coerced here, so subtracting it from the clock's aware instant
+    elsewhere never raises `TypeError`, and the fingerprint agrees with
+    the one an aware source computes for the same instant.
+    """
+    yesterday = NOW - timedelta(days=1)
+    naive = yesterday.replace(tzinfo=None)
+    raw = _raw_job(index=1, posted_at=naive)
+
+    job = normalize_raw_job(raw, id_generator=SequentialGenerator(prefix="job"))
+
+    assert job.posted_at == yesterday
+    assert job.posted_at is not None
+    assert job.posted_at.tzinfo is not None
 
 
 # ---------------------------------------------------------------------------

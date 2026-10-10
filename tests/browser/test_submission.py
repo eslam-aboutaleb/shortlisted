@@ -23,9 +23,9 @@ only that the controller obeys a boolean.
 
 Every path runs through `SubmitApplicationUseCase` over the real in-memory
 repository and the real state machine, so a status asserted here is one the
-transition table allowed. The plan is hand-built on purpose: the planner has
-its own tests, and a plan whose every answer came from the CV would only prove
-the fixture.
+transition table allowed. The prepared application is hand-built on purpose:
+the planner has its own tests, and an application whose every answer came from
+the CV would only prove the fixture.
 """
 
 from __future__ import annotations
@@ -132,7 +132,7 @@ ATS_ADAPTER_MEMBERS = (
     "detect_submission",
 )
 
-#: The names Plan 08 retired in favour of the members above. A recorder that
+#: The adapter members retired in favour of the ones above. A recorder that
 #: still answered them would be an adapter the registry could route to and the
 #: engine could never submit through.
 RETIRED_ADAPTER_MEMBERS = (
@@ -701,7 +701,15 @@ async def test_an_unanswered_required_question_refuses_before_the_vendor(
     repository: InMemoryApplicationRepository,
     store: MemorySession,
 ) -> None:
-    """A field the vendor demands and the plan left blank is a refusal, not a guess."""
+    """A field the vendor demands and the prepared answer leaves blank is a question, not a failure.
+
+    Nothing has been sent, nothing has broken, and the vendor has seen
+    none of it, so the answer belongs to the human (spec §30, §53). The
+    application stays reviewable and *no failure evidence is written*: a
+    `FAILED` row with a screenshot and a DOM dump would tell the
+    candidate the employer refused something that never reached the
+    employer.
+    """
     review_url = f"{ats}/step/2"
     await _reviewed(repository, store)
     incomplete = ApplicationPlan(
@@ -713,7 +721,7 @@ async def test_an_unanswered_required_question_refuses_before_the_vendor(
     )
     run = await _at_review(session, review_url, plan=incomplete)
 
-    with pytest.raises(PermanentError) as exc:
+    with pytest.raises(NeedsUserActionError) as exc:
         await _use_case(repository, RecordingEventBus()).execute(
             _request(run, job=_job(review_url), approval=APPROVE)
         )
@@ -721,9 +729,15 @@ async def test_an_unanswered_required_question_refuses_before_the_vendor(
     codes = [failure["code"] for failure in exc.value.details["failures"]]
     assert codes == ["required_unanswered"]
     assert "referral" in str(exc.value)
+    # Asked, with a prompt the review screen can put in front of them.
+    assert exc.value.prompt
+    # Nothing failed, so nothing is recorded as one.
     row = _row(store)
-    assert row["status"] == "FAILED"
-    assert "referral" in row["error"]
+    assert row["status"] == "READY_FOR_REVIEW"
+    # The in-memory repo only writes the `error` column when a failure is
+    # recorded, so its absence is the proof that none was.
+    assert "error" not in row
+    assert "failure_evidence" not in row
     assert session.adapter.submit_calls == 0
     assert session.page.url == review_url
     assert await _received(ats) == []
@@ -758,10 +772,10 @@ async def test_a_checkbox_only_the_candidate_may_check_is_left_unchecked(
     repository: InMemoryApplicationRepository,
     store: MemorySession,
 ) -> None:
-    """The real box stays as the candidate left it, because the plan filled it.
+    """The real box stays as the candidate left it, because the answer left it alone.
 
     `_at_review` deliberately does not tick `#sponsorship`: the refusal is
-    about a plan that says the box was ticked, so the box on the page is
+    about an answer that says the box was ticked, so the box on the page is
     untouched either way and the row is what proves the claim was refused.
     """
     review_url = f"{ats}/step/2"
@@ -807,6 +821,11 @@ async def test_a_salary_or_demographic_answer_the_system_owns_is_refused(
     A system-stated salary expectation and an inferred demographic answer are
     both things a human never said, so the checklist refuses each one by name
     however plausible the origin looks.
+
+    It refuses by *asking*, not by failing: the candidate has not answered,
+    nothing has reached the vendor, and a `FAILED` row with the employer's
+    screenshot on it would describe a refusal that never happened. The field
+    names and the prompt are what the review screen needs to say "you".
     """
     review_url = f"{ats}/step/2"
     await _reviewed(repository, store)
@@ -845,7 +864,7 @@ async def test_a_salary_or_demographic_answer_the_system_owns_is_refused(
     )
     run = await _at_review(session, review_url, plan=protected)
 
-    with pytest.raises(PermanentError) as exc:
+    with pytest.raises(NeedsUserActionError) as exc:
         await _use_case(repository, RecordingEventBus()).execute(
             _request(run, job=_job(review_url), approval=APPROVE)
         )
@@ -857,9 +876,62 @@ async def test_a_salary_or_demographic_answer_the_system_owns_is_refused(
         "ethnicity",
         "work_authorisation",
     ]
+    assert "expected_salary" in str(exc.value)
     assert session.adapter.submit_calls == 0
+    row = _row(store)
+    assert row["status"] == "READY_FOR_REVIEW"
+    assert "error" not in row
+    assert "failure_evidence" not in row
     assert session.page.url == review_url
     assert await _received(ats) == []
+
+
+async def test_an_optional_question_left_blank_does_not_block_the_submission(
+    session: PlaywrightBrowserSession,
+    ats: str,
+    repository: InMemoryApplicationRepository,
+    store: MemorySession,
+) -> None:
+    """A question the form asked *optionally* is information, not a refusal (spec §53).
+
+    The planner warns about every field the candidate has yet to answer,
+    required and optional alike, and a submit that read those warnings as
+    failures would be refused for ever on a form that asked something the
+    candidate chose not to say. So the checklist blocks on required
+    fields only, and this one reaches the vendor - the warning stays on
+    the review screen, where it belongs.
+
+    The warning text is the planner's own (`planner.py:_warnings`), because
+    that is what a real application carries into this check.
+    """
+    review_url = f"{ats}/step/2"
+    await _reviewed(repository, store)
+    optional = ApplicationPlan(
+        job_id=JOB_ID,
+        application_id=APPLICATION_ID,
+        mode=OperationMode.REVIEW_AND_SUBMIT,
+        resume_id=RESUME_ID,
+        warnings=("1 questions need the candidate's own answer",),
+        fields=(
+            _field(
+                "newsletter",
+                "Subscribe to our newsletter",
+                "",
+                origin=FieldOrigin.NEEDS_USER,
+                required=False,
+            ),
+        ),
+    )
+    run = await _at_review(session, review_url, plan=optional)
+
+    submission = await _use_case(repository, RecordingEventBus()).execute(
+        _request(run, job=_job(review_url), approval=APPROVE)
+    )
+
+    assert submission.submitted is True
+    assert session.adapter.submit_calls == 1
+    assert _row(store)["status"] == "SUBMITTED"
+    assert await _received(ats) != []
 
 
 async def test_a_form_on_another_domain_is_refused(

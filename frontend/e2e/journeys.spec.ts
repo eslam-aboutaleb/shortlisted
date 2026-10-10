@@ -9,8 +9,8 @@
  *
  * Journeys 2-7 need the pages F2 (dashboard/jobs),
  * F4 (application review) and F5 (browser execution)
- * build. They are declared now - with the exact
- * journey from the plan - and enable when those
+ * build. They are declared now - with the flow each
+ * one must exercise - and enabled when those
  * phases land; the routes they navigate to already
  * exist as placeholders.
  */
@@ -155,7 +155,7 @@ test.describe("critical journeys", () => {
 });
 
 test.describe("blocked on F2/F4/F5 (pages not built yet)", () => {
-  // The journeys below are the plan's critical paths.
+  // The journeys below are critical paths.
   // They navigate to routes that exist as placeholders
   // until their phase lands; they are skipped rather
   // than asserted against placeholder content, because

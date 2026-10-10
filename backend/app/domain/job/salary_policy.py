@@ -30,13 +30,8 @@ from typing import Final
 
 from app.domain.common.clock import Clock
 from app.domain.common.money import SalaryPeriod
-from app.domain.job.salary import (
-    DEFAULT_PERIOD_ASSUMPTIONS,
-    MoneyRange,
-    PeriodAssumptions,
-    SalaryInfo,
-)
-from app.domain.ports import FXRateProvider
+from app.domain.job.salary import MoneyRange, PeriodAssumptions, SalaryInfo
+from app.domain.ports import FXRate, FXRateProvider
 
 #: How old an FX rate may be before a conversion built on it is
 #: flagged `STALE` rather than trusted.
@@ -101,7 +96,6 @@ async def evaluate(
     *,
     clock: Clock,
     max_rate_age_days: float = DEFAULT_MAX_RATE_AGE_DAYS,
-    assumptions: PeriodAssumptions = DEFAULT_PERIOD_ASSUMPTIONS,
 ) -> SalaryVerdict:
     """Evaluate one posting's salary against the candidate's floors.
 
@@ -111,6 +105,10 @@ async def evaluate(
     the minimum acceptable amount in that cadence. The clock is
     injected so rate staleness is reproducible; no rate is ever
     invented here.
+
+    The cadence axis is not a parameter: it is read from the posting
+    itself, so the posting and its floors are always projected with
+    one `PeriodAssumptions` (spec §3.5.2).
     """
     if job_salary is None or not job_salary.is_known:
         if require_disclosed_salary:
@@ -133,6 +131,11 @@ async def evaluate(
     if not salary_floors:
         return SalaryVerdict(SalaryOutcome.ELIGIBLE)
 
+    # One axis for both sides: the floor is annualized with the same
+    # schedule the posting was annualized with. Callers cannot pass a
+    # different one, so the two sides cannot disagree.
+    assumptions = job_salary.assumptions
+    rates: dict[tuple[str, str], FXRate | None] = {}
     results: list[FloorResult] = []
     for (currency, period), floor in salary_floors.items():
         results.append(
@@ -146,6 +149,7 @@ async def evaluate(
                 clock=clock,
                 max_rate_age_days=max_rate_age_days,
                 assumptions=assumptions,
+                rates=rates,
             )
         )
 
@@ -170,6 +174,7 @@ async def _evaluate_floor(
     clock: Clock,
     max_rate_age_days: float,
     assumptions: PeriodAssumptions,
+    rates: dict[tuple[str, str], FXRate | None],
 ) -> FloorResult:
     """One floor, one verdict. Never raises on an unknown cadence."""
     try:
@@ -182,7 +187,7 @@ async def _evaluate_floor(
     if job_currency == floor_currency:
         converted = annual
     else:
-        rate = await fx_provider.get_rate(job_currency, floor_currency)
+        rate = await _cached_rate(job_currency, floor_currency, fx_provider, rates)
         if rate is None:
             return FloorResult(
                 floor_currency,
@@ -205,6 +210,25 @@ async def _evaluate_floor(
     if converted.min is not None and converted.min.amount >= floor_annual:
         return FloorResult(floor_currency, period, SalaryOutcome.ELIGIBLE, "meets_minimum")
     return FloorResult(floor_currency, period, SalaryOutcome.REVIEW, "range_overlaps_floor")
+
+
+async def _cached_rate(
+    job_currency: str,
+    floor_currency: str,
+    fx_provider: FXRateProvider,
+    rates: dict[tuple[str, str], FXRate | None],
+) -> FXRate | None:
+    """One `get_rate` call per currency pair, per evaluation.
+
+    Several floors in one currency are compared against the same
+    market, so they read one rate - and one `rate_timestamp`, so they
+    agree about whether that rate is stale instead of each deciding
+    separately.
+    """
+    pair = (job_currency, floor_currency)
+    if pair not in rates:
+        rates[pair] = await fx_provider.get_rate(job_currency, floor_currency)
+    return rates[pair]
 
 
 __all__ = [

@@ -1,5 +1,5 @@
 /**
- * Labelled form controls for the onboarding wizard (sub-plan 2.6.4).
+ * Labelled form controls for the onboarding wizard.
  *
  * Every control renders a real `<label htmlFor>`, and every error
  * is tied to its control through `aria-describedby` plus

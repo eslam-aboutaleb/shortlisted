@@ -170,4 +170,4 @@ class Job:
         )
 
 
-__all__ = ["EmploymentType", "Job", "RemoteType", "enum_or_unknown"]
+__all__ = ["EmploymentType", "Job", "JobId", "RemoteType", "enum_or_unknown"]

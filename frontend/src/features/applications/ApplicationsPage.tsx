@@ -1,16 +1,21 @@
 /**
  * Applications list (spec §34, §75).
  *
- * One page of the candidate's applications, newest first,
- * with the status that names where each one stands — never
- * colour alone — and a status filter that narrows the page
- * the candidate is already looking at. Every state a page
- * can be in is rendered: loading, empty, and an error that
- * names its reason rather than apologising.
+ * The candidate's applications, newest first, with the status that
+ * names where each one stands — never colour alone — and a status
+ * filter that narrows the page the candidate is already looking at.
+ * Every state a page can be in is rendered: loading, empty, and an
+ * error that names its reason rather than apologising.
+ *
+ * The list is paginated by the cursor the API hands back. One page
+ * used to be rendered as though it were the whole list, so a
+ * candidate with more applications than one page silently lost the
+ * older ones with nothing on screen to say so; `has_more` and the
+ * load-more control are what make that boundary visible.
  *
  * The list endpoint returns the application summary; job
  * detail (company, title, salary, fit) arrives with the
- * Plan 06 jobs API, so those columns are deliberately
+ * jobs API, so those columns are deliberately
  * absent rather than guessed at.
  */
 
@@ -35,10 +40,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useApplications } from "@/lib/queries";
 import type { ApplicationSummary } from "@/lib/api";
 
 import { candidateAction, formatMode, formatStatus, statusTone } from "./types";
+import { applicationPageState, useApplicationPages } from "./queries";
 
 /** "2026-10-03T09:00:00Z" -> "Oct 3, 2026". */
 function formatDate(iso: string): string {
@@ -63,10 +68,14 @@ const FILTER_STATUSES = [
 ] as const;
 
 export function ApplicationsPage() {
-  const { data, isPending, error } = useApplications();
+  const { data, isPending, error, isFetchingNextPage, fetchNextPage } =
+    useApplicationPages();
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
-  const items = useMemo(() => data?.items ?? [], [data]);
+  const { items, hasMore, canLoadMore } = useMemo(
+    () => applicationPageState(data?.pages ?? []),
+    [data],
+  );
   const visible = useMemo(
     () =>
       statusFilter === "all"
@@ -125,6 +134,31 @@ export function ApplicationsPage() {
             <p className="mt-4 text-sm text-secondary" role="status">
               No applications with status{" "}
               {statusFilter === "all" ? "any" : formatStatus(statusFilter)}.
+            </p>
+          ) : null}
+          {/*
+            The page boundary, said out loud. A list that stops without
+            a boundary looks like the whole list; `has_more` with no
+            cursor to advance on is a different problem and is named as
+            one rather than hidden behind a button that would refetch
+            the first page.
+          */}
+          {hasMore && canLoadMore ? (
+            <div className="mt-4">
+              <button
+                type="button"
+                onClick={() => void fetchNextPage()}
+                disabled={isFetchingNextPage}
+                className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-hover disabled:opacity-50"
+              >
+                {isFetchingNextPage ? "Loading more" : "Load more applications"}
+              </button>
+            </div>
+          ) : null}
+          {hasMore && !canLoadMore ? (
+            <p className="mt-4 text-sm text-secondary" role="status">
+              There are more applications, but the API sent no cursor to read the next
+              page with, so they cannot be loaded here.
             </p>
           ) : null}
         </>

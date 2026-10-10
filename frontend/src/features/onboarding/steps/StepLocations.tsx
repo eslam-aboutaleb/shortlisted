@@ -1,5 +1,5 @@
 /**
- * Wizard step 3 — locations and remote type (sub-plan 2.6.3).
+ * Wizard step 3 — locations and remote type.
  *
  * Locations are free-form strings; the remote scope is a
  * closed enum rendered as a radio group (one choice from

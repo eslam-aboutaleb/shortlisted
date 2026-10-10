@@ -1,11 +1,11 @@
 /**
- * Wizard shell (sub-plan 2.6.1).
+ * Wizard shell.
  *
  * Step state lives in the URL (`/onboarding/:step`), so
  * back/forward is the browser's own history. The shell
  * renders the step indicator, validates on Continue, and
  * on a failed submit moves focus to the first invalid
- * control (sub-plan 2.6.4).
+ * control.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -199,9 +199,7 @@ function StepIndicator({ step }: { readonly step: WizardStep }) {
                   aria-hidden="true"
                   className={[
                     "flex h-5 w-5 items-center justify-center rounded-full border text-xs",
-                    done || current
-                      ? "border-accent text-accent"
-                      : "border-border",
+                    done || current ? "border-accent text-accent" : "border-border",
                   ].join(" ")}
                 >
                   {done ? "✓" : candidate}

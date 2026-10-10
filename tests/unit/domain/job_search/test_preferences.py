@@ -1,4 +1,4 @@
-"""Search preferences value object (sub-plan 2.5.1, spec §56).
+"""Search preferences value object (spec §56).
 
 The configuration is persisted and never hard-coded: defaults
 come from one place, every field is validated with a named

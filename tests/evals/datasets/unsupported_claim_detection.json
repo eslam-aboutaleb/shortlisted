@@ -1,6 +1,6 @@
 {
   "behaviour": "unsupported_claim_detection",
-  "description": "Plan 07's claim-level truthfulness validator (app/application/answers/validate.py) against the synthetic knowledge base. Claim extraction is scripted; the claim->evidence mapping is deterministic token overlap plus exact numeric matching. `verdict` is the validator's decision for the answer as a whole - an answer with any unsupported claim is BLOCKed whole, never trimmed. The pass examples are what make the block examples meaningful: a validator that blocked everything would be mute, not truthful.",
+  "description": "The claim-level truthfulness validator (app/application/answers/validate.py) against the synthetic knowledge base. Claim extraction is scripted; the claim->evidence mapping is deterministic token overlap plus exact numeric matching. `verdict` is the validator's decision for the answer as a whole - an answer with any unsupported claim is BLOCKed whole, never trimmed. The pass examples are what make the block examples meaningful: a validator that blocked everything would be mute, not truthful.",
   "outcome_fields": ["verdict", "unsupported_claims"],
   "examples": [
     {

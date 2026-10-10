@@ -1,6 +1,101 @@
-# Local development stack: PostgreSQL 16 + pgvector, Redis.
+# Local development stack: PostgreSQL 16 + pgvector, Redis, the backend API
+# (multi-stage image: uv sync from uv.lock -> slim Python runtime) and the
+# frontend (multi-stage image: pnpm build -> nginx serving dist/ + /api proxy).
 # Loopback-bound only - this stack is not exposed to the network.
 name: job-agent
+
+# The backend image is built once and run twice (API + worker), so the build
+# stanza is shared rather than duplicated: `docker compose build` resolves it
+# once and both services attach to the same `job-agent-backend` tag.
+x-backend-build: &backend-build
+  context: ./backend
+  dockerfile: Dockerfile
+
+# ---------------------------------------------------------------------------
+# Environment shared by the backend and the worker (defined here because an
+# anchor has to precede its first use, and `x-` marks it as an extension field
+# rather than a service).
+#
+# Two rules it follows:
+#   * Nothing secret is written here. Credentials are pass-throughs
+#     `${VAR:-}` that resolve to empty unless the operator exported them
+#     (`export APP_LLM__API_KEY=... && docker compose up`), so no key is ever
+#     committed.
+#   * Host credentials are interpolated the same way the postgres and redis
+#     services read them; only the hostname changes, because inside this network
+#     "postgres" and "redis" are service names and 127.0.0.1 is the container
+#     itself. A default .env points at 127.0.0.1 for host-side processes.
+#
+# There is deliberately no `env_file: .env` here. Docker's env parser does not
+# strip inline comments the way pydantic-settings' dotenv reader does, so the
+# .env that `cp .env.example .env` produces hands the container literal
+# placeholder text - `APP_LLM__API_KEY=# provider credential; ...` instead of
+# empty - and `APP_FX__MANUAL_RATES_JSON` is validated as JSON at startup, so
+# that one fails the process outright. Which is also why the three keys whose
+# .env.example line ends in a comment are NOT passed through below.
+#
+# APP_LLM__MODELS__* is NOT optional: app/config/settings.py:186 refuses to
+# start any process - API or worker - with a role missing. The defaults below
+# are the ones .env.example ships; override them with a provider/model pair.
+# ---------------------------------------------------------------------------
+x-backend-env: &backend-env
+  APP_SERVER__HOST: 0.0.0.0
+  # The app refuses a non-loopback bind without this
+  # (app/config/settings.py:98, README "Privacy"). It is set here because a
+  # container has to bind 0.0.0.0 for the published port to reach it, and
+  # compose only publishes on 127.0.0.1, so the API stays off the network.
+  APP_SERVER__ALLOW_REMOTE_BIND: "true"
+  # Drives three things together: the port uvicorn binds inside the container
+  # (the image already defaults it to 8000), the healthcheck that probes it, and
+  # the host side of the published port. BACKEND_HOST_PORT overrides only the
+  # host side when 8000 is taken by something unrelated.
+  APP_SERVER__PORT: ${APP_SERVER__PORT:-8000}
+  APP_DATABASE__URL: postgresql+asyncpg://${POSTGRES_USER:-jobagent}:${POSTGRES_PASSWORD:-jobagent}@postgres:5432/${POSTGRES_DB:-jobagent}
+  # Alembic connects with the sync driver, and it reads the same setting group.
+  APP_DATABASE__SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-jobagent}:${POSTGRES_PASSWORD:-jobagent}@postgres:5432/${POSTGRES_DB:-jobagent}
+  APP_REDIS__URL: redis://redis:6379/0
+  # Cache/locks on db 0, broker and results on their own, as in .env.example.
+  APP_REDIS__QUEUE_URL: redis://redis:6379/1
+  APP_REDIS__RESULT_URL: redis://redis:6379/2
+  # Celery reads the broker from QueueSettings, not RedisSettings.
+  APP_QUEUE__REDIS_URL: redis://redis:6379/1
+  APP_LLM__MODELS__EXTRACTION: ${APP_LLM__MODELS__EXTRACTION:-gpt-4o-mini}
+  APP_LLM__MODELS__CLASSIFICATION: ${APP_LLM__MODELS__CLASSIFICATION:-gpt-4o-mini}
+  APP_LLM__MODELS__EMBEDDINGS: ${APP_LLM__MODELS__EMBEDDINGS:-text-embedding-3-small}
+  APP_LLM__MODELS__JOB_MATCHING: ${APP_LLM__MODELS__JOB_MATCHING:-gpt-4o}
+  APP_LLM__MODELS__ANSWER_GENERATION: ${APP_LLM__MODELS__ANSWER_GENERATION:-gpt-4o}
+  APP_LLM__MODELS__VALIDATION: ${APP_LLM__MODELS__VALIDATION:-gpt-4o-mini}
+  # --- optional credentials, empty unless exported ---------------------------
+  # A container has no OS keychain, so with APP_SECURITY__MASTER_KEY unset the
+  # first encrypted write fails with "the OS keychain is unavailable"
+  # (app/infrastructure/crypto/cipher.py:229). Generate one with
+  # `openssl rand -base64 32` and export it before `docker compose up`.
+  APP_SECURITY__MASTER_KEY: ${APP_SECURITY__MASTER_KEY:-}
+  # This is the one pass-through that still inherits the placeholder-comment
+  # problem: an unfilled `.env` line reads
+  # `APP_LLM__API_KEY=                     # provider credential; ...`
+  # and compose hands the comment text over as the value. The app then believes
+  # a key is set and the readiness probe reports llm_gateway unhealthy. Blank
+  # the line in .env (or export the real key) and the probe correctly reports
+  # "no API key configured (optional)" instead.
+  APP_LLM__API_KEY: ${APP_LLM__API_KEY:-}
+  APP_LLM__GATEWAY_MODE: ${APP_LLM__GATEWAY_MODE:-litellm}
+  APP_OTEL__ENABLED: ${APP_OTEL__ENABLED:-false}
+  # Job-search sources are all default-off and each needs its own credential
+  # (.env.example §Discovery / §Sources) - they are pass-throughs only.
+  APP_DISCOVERY__WEB_SEARCH_ENABLED: ${APP_DISCOVERY__WEB_SEARCH_ENABLED:-false}
+  APP_DISCOVERY__SERPAPI_API_KEY: ${APP_DISCOVERY__SERPAPI_API_KEY:-}
+  APP_DISCOVERY__GOOGLE_CSE_API_KEY: ${APP_DISCOVERY__GOOGLE_CSE_API_KEY:-}
+  APP_DISCOVERY__GOOGLE_CSE_CX: ${APP_DISCOVERY__GOOGLE_CSE_CX:-}
+  APP_SOURCES__ADZUNA__APP_ID: ${APP_SOURCES__ADZUNA__APP_ID:-}
+  APP_SOURCES__ADZUNA__APP_KEY: ${APP_SOURCES__ADZUNA__APP_KEY:-}
+  APP_SOURCES__USAJOBS__API_KEY: ${APP_SOURCES__USAJOBS__API_KEY:-}
+  APP_SOURCES__USAJOBS__EMAIL: ${APP_SOURCES__USAJOBS__EMAIL:-}
+  # APP_AUTH__API_TOKEN, APP_SECURITY__REDACTION_PATTERNS and
+  # APP_FX__MANUAL_RATES_JSON are intentionally absent: their .env.example line
+  # ends in an inline comment, so a pass-through would deliver that comment as
+  # the value. Set them on the `command:` line or a service of your own if you
+  # need them, e.g. `-e APP_AUTH__API_TOKEN`.
 
 services:
   postgres:
@@ -37,6 +132,123 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # SPA built by frontend/Dockerfile (deps -> build -> nginx runtime). nginx
+  # serves dist/ and proxies /api to the backend so the browser stays
+  # same-origin, exactly as the Vite dev proxy does.
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: job-agent-frontend
+    container_name: job-agent-frontend
+    environment:
+      # uvicorn binds 127.0.0.1 on the host; Docker Desktop (macOS/Windows)
+      # resolves host.docker.internal to the host loopback. On plain Linux it
+      # resolves to the bridge gateway, which a loopback-bound uvicorn ignores
+      # - there, start the API with APP_SERVER__HOST=0.0.0.0 and
+      # APP_SERVER__ALLOW_REMOTE_BIND=true instead.
+      #
+      # That is what the backend service below does, so once it is up this
+      # default reaches it through the published port. Point API_UPSTREAM at
+      # http://backend:8000 instead if you never run the API on the host and
+      # want the proxy to skip the host round-trip.
+      API_UPSTREAM: http://host.docker.internal:${APP_SERVER__PORT:-8000}
+    ports:
+      # Overridable: the Vite dev server may already hold 5173.
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:80"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Backend (API + Celery worker)
+  # ---------------------------------------------------------------------------
+  # One image, two processes. `backend` runs the ASGI app; `worker` runs the
+  # same image with the Celery worker command, which is what `make dev-worker`
+  # runs on the host. The shared environment comes from x-backend-env below.
+  #
+  # Migrations are NOT applied on start, matching `make migrate` and
+  # scripts/dev.sh:37, which run `alembic upgrade head` as their own step.
+  # Run them once against a fresh database with:
+  #
+  #   docker compose run --rm backend alembic upgrade head
+  #
+  # Scheduled discovery is Celery Beat (`make dev-beat`). One scheduler per
+  # deployment, so it is not started here; add a third service with
+  #   command:
+  #     - celery
+  #     - -A
+  #     - app.infrastructure.queue.celery_app:celery_app
+  #     - beat
+  #     - --loglevel=info
+  # when you want the 30-minute cadence (APP_QUEUE__DISCOVERY_CRON).
+  backend:
+    build: *backend-build
+    image: job-agent-backend
+    container_name: job-agent-backend
+    environment: *backend-env
+    ports:
+      # Host side of APP_SERVER__PORT - the same key the API binds inside the
+      # container and the healthcheck probes, so `make dev-api` moving off 8000
+      # is the only knob needed. BACKEND_HOST_PORT breaks the tie when the host
+      # port is held by something unrelated (another project's container, say)
+      # and you do not want to move the container too.
+      - "127.0.0.1:${BACKEND_HOST_PORT:-${APP_SERVER__PORT:-8000}}:${APP_SERVER__PORT:-8000}"
+    volumes:
+      # Candidate data: uploads, screenshots, browser profiles
+      # (APP_STORAGE__LOCAL_ROOT defaults to var/storage). A named volume rather
+      # than a bind mount so it survives `docker compose down`.
+      - backend_var:/app/var
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # /api/health is liveness only - no Postgres, no Redis, no auth
+      # (app/interfaces/api/routers/health.py:78), so it says "the process is
+      # up" rather than "the pipeline can run". /api/health/ready reports that.
+      test:
+        - CMD-SHELL
+        - curl -fsS "http://127.0.0.1:${APP_SERVER__PORT:-8000}/api/health" || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  worker:
+    build: *backend-build
+    image: job-agent-backend
+    container_name: job-agent-worker
+    environment: *backend-env
+    # Same image, different command - the image's default CMD is the API.
+    command:
+      - celery
+      - -A
+      - app.infrastructure.queue.celery_app:celery_app
+      - worker
+      - --loglevel=info
+    volumes:
+      - backend_var:/app/var
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # The image's HEALTHCHECK curls /api/health, which only the API serves - a
+    # worker that kept failing it would flap to unhealthy forever. Disabled, not
+    # replaced: a worker has nothing local to probe, and Celery reports its own
+    # broker connection in its logs.
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   redis_data:
+  backend_var:

@@ -1,6 +1,6 @@
 """Matching ports: the scorer hook and fit persistence.
 
-The contracts for Plan 05 live here, next to the domain
+The scorer and persistence contracts live here, next to the domain
 model they return:
 
 * **`FitScorer`** — the pipeline's scoring hook

@@ -24,6 +24,13 @@ write. Every other transition - approval, uncertainty, failure -
 goes through the machine, and the machine's table is what makes a
 second submit after `SUBMITTED` illegal rather than merely unlikely.
 
+The click is serialised, not merely checked afterwards. The
+compare-and-set is the second line of defence and always was; the
+first is a guard taken before the vendor's control is touched and
+held until the compare-and-set has answered, so two submits that
+arrive together produce one click and one duplicate rather than two
+clicks and an argument.
+
 Approval is idempotent with respect to the persisted status. A
 process that dies between the `SUBMITTING` commit and the vendor's
 submit control leaves a row the table has no `USER_APPROVED` edge
@@ -33,10 +40,21 @@ says it may still submit from. So the approval is applied only when the
 row has not been approved yet, and the machine stays the sole writer
 of every status that is applied.
 
-Failure is recorded, not raised and forgotten: a failed submission
-lands in `FAILED` with a screenshot, the DOM and the error on the row
-itself, so the candidate can see what they sent and what the vendor
-said back (spec §44).
+Refusing and failing are different answers, and this controller now
+gives them. A form the candidate has not finished answering - a
+required field the plan could not fill, a salary or demographic
+question the plan answered from somewhere other than the candidate -
+is *not yet answerable*: nothing has been sent, nothing has broken,
+and the vendor is not involved. That is a question for the human
+(`NeedsUserActionError`, 409) and it records nothing. Only a refusal
+that happens with the vendor - a page with no submit control, an
+adapter that stops answering, a checklist that catches a claim the
+candidate never made - is a failure, and a failure lands in `FAILED`
+with a screenshot, the DOM and the error on the row itself, so the
+candidate can see what they sent and what the vendor said back
+(spec §44). An optional question the candidate left blank is
+information for the review screen, never a refusal: the checklist
+blocks on required fields only.
 """
 
 from __future__ import annotations
@@ -45,7 +63,8 @@ import contextlib
 from collections.abc import Coroutine
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Any, Final
+from types import TracebackType
+from typing import Any, Final, Protocol
 from urllib.parse import urlparse
 
 from app.application.application.execute import (
@@ -53,7 +72,7 @@ from app.application.application.execute import (
     FillOutcome,
     StartedRun,
 )
-from app.application.application.planner import FieldOrigin, PlannedField
+from app.application.application.planner import ApplicationPlan, FieldOrigin, PlannedField
 from app.domain.application.state_machine import (
     SUBMITTABLE_STATES,
     ApplicationEvent,
@@ -157,6 +176,38 @@ class Confirmation:
         }
 
 
+class SubmitGuard(Protocol):
+    """What serialises one application's submits around its click.
+
+    Declared as a protocol because the guard itself lives in the run
+    registry (`application/runs.py`), which already imports this
+    module for the approval decision: naming it here would be the
+    circle this avoids. A caller that holds the guard already - the
+    API holds it across the submit and its commit - passes the same
+    one, which re-enters for the task that took it.
+    """
+
+    async def __aenter__(self) -> None: ...
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None: ...
+
+
+def _guard_of(request: SubmissionRequest) -> contextlib.AbstractAsyncContextManager[None]:
+    """The request's guard, or nothing to wait for.
+
+    A request that carries no guard is submitted without serialisation -
+    which is how every test that exercises one submission at a time runs.
+    """
+    if request.submit_guard is None:
+        return contextlib.nullcontext()
+    return request.submit_guard
+
+
 @dataclass(frozen=True, slots=True)
 class SubmissionRequest:
     """Everything a submission needs, and nothing it may invent.
@@ -166,6 +217,10 @@ class SubmissionRequest:
     live session the submit control is clicked through. A request
     without a run cannot submit, because the form is on a screen
     somewhere, not in a database.
+
+    `submit_guard` is the per-application serialisation. It is taken
+    before the click and held across the compare-and-set, so a second
+    submit waits for the first instead of clicking beside it.
     """
 
     application_id: ApplicationId
@@ -178,6 +233,7 @@ class SubmissionRequest:
     approval: ApprovalDecision | None = None
     resume_id: ResumeId | None = None
     trace_id: str | None = None
+    submit_guard: SubmitGuard | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,6 +264,12 @@ class SubmitApplicationUseCase:
     confirmation, compare-and-set. Each stage refuses before the next
     one does any work, so a refused submission never touches a
     vendor's form.
+
+    Everything from the row's own status onwards runs under the
+    submit guard, and the row is read *again* inside it. A submit that
+    waited for another one must not act on the status it read before
+    it waited: the row it finds under the guard is the one that
+    counts.
     """
 
     def __init__(
@@ -249,8 +311,48 @@ class SubmitApplicationUseCase:
                     "status": record.status.value,
                 },
             )
+        async with _guard_of(request):
+            return await self._submit_once(request)
+
+    async def _submit_once(self, request: SubmissionRequest) -> SubmissionOutcome:
+        """The submission itself, with the guard held around it.
+
+        The row is re-read here rather than reused from `execute`: the
+        guard was free when that read happened, and a submit that
+        completed while this one waited has already clicked. Finding
+        `SUBMITTED` now is the duplicate answer - the vendor has the
+        application and this request must not send it again - and it
+        is answered without touching the row, because a duplicate is
+        not a failure and a failure would put evidence on a row that
+        says the application was sent.
+        """
+        record = await self._repository.get_by_id(request.application_id)
+        if record is None:
+            raise PermanentError(
+                "the application does not exist",
+                details={"application_id": str(request.application_id)},
+            )
+        if record.status is ApplicationStatus.SUBMITTED:
+            return SubmissionOutcome(
+                application_id=request.application_id,
+                candidate_id=request.candidate_id,
+                job_id=request.job_id,
+                status=ApplicationStatus.SUBMITTED,
+                submitted=True,
+                duplicate=True,
+            )
         try:
             approval = self._approval(request)
+            unanswerable = self._unanswerable(request)
+            if unanswerable:
+                raise NeedsUserActionError(
+                    f"the application is not ready to submit: {_named(unanswerable)}",
+                    prompt=("Answer the fields the submission is waiting on, then submit again."),
+                    details={
+                        "application_id": str(request.application_id),
+                        "failures": [asdict(failure) for failure in unanswerable],
+                    },
+                )
             failures = self._checklist(request)
             if failures:
                 raise PermanentError(
@@ -265,8 +367,8 @@ class SubmitApplicationUseCase:
 
         events: list[DomainEvent] = []
         # Annotated, not inferred: the `SUBMITTABLE_STATES` membership test
-        # above narrows `status` to the literal members of that set, and the
-        # approval transition returns any status at all.
+        # in `execute` narrows `status` to the literal members of that set,
+        # and the approval transition returns any status at all.
         status: ApplicationStatus = record.status
         # Outside the failure handler on purpose: if the machine refuses the
         # approval it is because the row moved underneath us, and recording a
@@ -297,6 +399,48 @@ class SubmitApplicationUseCase:
                 details={"application_id": str(request.application_id)},
             )
         return approval
+
+    def _unanswerable(self, request: SubmissionRequest) -> tuple[ChecklistFailure, ...]:
+        """What only the candidate can supply, and has not (spec §30, §53).
+
+        Two states, and neither is a failure: a *required* field the
+        plan could not fill, and a field that is the candidate's own
+        to answer - salary, EEO, LEGAL - that the plan filled from
+        somewhere else. Both mean the candidate has not answered yet.
+        Nothing has been sent, nothing has broken, and the vendor has
+        seen none of it, so the honest answer is a question for the
+        human (`NeedsUserActionError`) that records nothing: a `FAILED`
+        row with a screenshot would tell the candidate the employer
+        refused something that never reached the employer.
+        """
+        plan = request.outcome.plan
+        failures: list[ChecklistFailure] = []
+        for planned in plan.required_unanswered:
+            failures.append(
+                ChecklistFailure(
+                    code="required_unanswered",
+                    detail=f"{planned.label} is required and has no answer",
+                    field_id=planned.field_id,
+                )
+            )
+        for planned in plan.fields:
+            if (
+                not planned.is_answered
+                or planned.origin is FieldOrigin.USER_PROVIDED
+                or not (planned.category in _PROTECTED_CATEGORIES or _mentions_salary(planned))
+            ):
+                continue
+            failures.append(
+                ChecklistFailure(
+                    code="answer_not_user_provided",
+                    detail=(
+                        f"{planned.label} is the candidate's own to answer, "
+                        f"but the plan filled it from {planned.origin.value}"
+                    ),
+                    field_id=planned.field_id,
+                )
+            )
+        return tuple(failures)
 
     def _checklist(self, request: SubmissionRequest) -> tuple[ChecklistFailure, ...]:
         """Spec §53, re-derived from the plan's own data.
@@ -330,15 +474,19 @@ class SubmitApplicationUseCase:
             )
         self._check_destination(request, failures)
         self._check_attachments(request, failures)
-        for planned in plan.required_unanswered:
-            failures.append(
-                ChecklistFailure(
-                    code="required_unanswered",
-                    detail=f"{planned.label} is required and has no answer",
-                    field_id=planned.field_id,
-                )
-            )
         for warning in plan.warnings:
+            # A warning about a *question* is the same state the
+            # unanswerable check above already ruled on, and the
+            # planner writes one for every field the candidate has yet
+            # to answer, optional ones included. Treating it as a
+            # refusal as well would block an application for ever
+            # because a form asked an optional question the candidate
+            # chose not to answer. `_question_warnings` re-derives
+            # those from the plan's own fields; a warning it does not
+            # reproduce is one the planner raised for another reason
+            # and it refuses.
+            if warning in _question_warnings(plan):
+                continue
             failures.append(ChecklistFailure(code="unresolved_warning", detail=warning))
         for planned in plan.fields:
             self._check_field(planned, failures)
@@ -409,30 +557,21 @@ class SubmitApplicationUseCase:
             )
 
     def _check_field(self, planned: PlannedField, failures: list[ChecklistFailure]) -> None:
-        """One field's provenance against the categories the human owns.
+        """One field's provenance against the claims the fill must not make.
 
-        Salary, EEO and LEGAL answers are the candidate's to give, so
-        a planned value from any other origin is refused - the system
-        never states a salary expectation and never answers a
-        demographic question on the candidate's behalf. A checkbox
-        that is checked must have been checked by the candidate too:
-        an unchecked box sends nothing, a checked one sends a claim.
+        A salary, EEO or LEGAL answer the plan filled from somewhere
+        other than the candidate is asked for here: `_unanswerable` puts
+        the question to them instead of failing the submission, because
+        the vendor has seen nothing and the candidate has simply not
+        answered yet.
+
+        A checkbox is different. An unchecked box sends nothing, a
+        checked one sends a claim - and ticking it is an act, not a
+        value, so a box the plan checked from any other origin is
+        refused even though it is also "just" an unanswered question.
         """
         if not planned.is_answered:
             return
-        if (
-            planned.category in _PROTECTED_CATEGORIES or _mentions_salary(planned)
-        ) and planned.origin is not FieldOrigin.USER_PROVIDED:
-            failures.append(
-                ChecklistFailure(
-                    code="answer_not_user_provided",
-                    detail=(
-                        f"{planned.label} is the candidate's own to answer, "
-                        f"but the plan filled it from {planned.origin.value}"
-                    ),
-                    field_id=planned.field_id,
-                )
-            )
         if planned.kind is FieldKind.CHECKBOX and planned.origin is not FieldOrigin.USER_PROVIDED:
             failures.append(
                 ChecklistFailure(
@@ -699,6 +838,29 @@ def _mentions_salary(planned: PlannedField) -> bool:
     return "salary" in named or "compensation" in named or "pay " in named
 
 
+def _question_warnings(plan: ApplicationPlan) -> frozenset[str]:
+    """The planner's warnings about questions, re-derived from the plan.
+
+    The planner summarises the plan's own fields in words
+    (`planner.py:_warnings`), so a checklist that reads those words back
+    cannot tell a warning about a *question* from one about anything
+    else without recomputing the same counts from the same fields. That
+    is what this does.
+
+    A warning the planner no longer writes with this wording is not
+    reproduced here, so it is treated as a refusal - the safe direction
+    to be wrong in.
+    """
+    warnings: set[str] = set()
+    unanswered = sum(1 for planned in plan.fields if planned.is_required_unanswered)
+    if unanswered:
+        warnings.add(f"{unanswered} required questions are unanswered")
+    awaiting = sum(1 for planned in plan.fields if planned.needs_user)
+    if awaiting:
+        warnings.add(f"{awaiting} questions need the candidate's own answer")
+    return frozenset(warnings)
+
+
 __all__ = [
     "APPROVED",
     "SKIPPED",
@@ -708,4 +870,5 @@ __all__ = [
     "SubmissionOutcome",
     "SubmissionRequest",
     "SubmitApplicationUseCase",
+    "SubmitGuard",
 ]

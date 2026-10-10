@@ -15,7 +15,12 @@ import pytest
 
 from app.domain.common.clock import FrozenClock
 from app.domain.common.money import Money, SalaryPeriod
-from app.domain.job.salary import SalaryInfo, SalaryState
+from app.domain.job.salary import (
+    DEFAULT_PERIOD_ASSUMPTIONS,
+    PeriodAssumptions,
+    SalaryInfo,
+    SalaryState,
+)
 from app.domain.job.salary_parser import ParsedSalary
 from app.domain.job.salary_policy import (
     DEFAULT_MAX_RATE_AGE_DAYS,
@@ -43,6 +48,7 @@ class FakeFXProvider:
     ) -> None:
         self._rates = rates or {}
         self._rate_timestamp = rate_timestamp or NOW
+        self.calls: list[tuple[str, str]] = []
 
     @property
     def requires_credentials(self) -> bool:
@@ -52,6 +58,7 @@ class FakeFXProvider:
         return True
 
     async def get_rate(self, base: str, quote: str) -> FXRate | None:
+        self.calls.append((base, quote))
         rate = self._rates.get((base, quote))
         if rate is None:
             return None
@@ -74,6 +81,7 @@ def _salary(
     max: str | None = None,
     currency: str = "USD",
     period: SalaryPeriod = SalaryPeriod.YEAR,
+    assumptions: PeriodAssumptions = DEFAULT_PERIOD_ASSUMPTIONS,
 ) -> SalaryInfo:
     return SalaryInfo.from_parsed(
         ParsedSalary(
@@ -82,7 +90,8 @@ def _salary(
             currency=currency,
             period=period,
             raw_text=f"{min or max} {currency} per {period.value}",
-        )
+        ),
+        assumptions=assumptions,
     )
 
 
@@ -368,3 +377,71 @@ def test_a_known_salary_is_untouched_by_the_policy() -> None:
     assert salary.state is SalaryState.SALARY_KNOWN
     assert salary.original.min == Money.of("100000", "USD")
     assert salary.original.currency == "USD"
+
+
+async def test_the_floor_is_projected_on_the_postings_own_axis() -> None:
+    """One assumptions axis for the posting and the floor (spec §3.5.2).
+
+    The posting is annualized with the assumptions it was parsed under,
+    so the floor must be annualized with those same assumptions.
+    Comparing a posting projected on one schedule against a floor
+    projected on another invents the difference between them.
+    """
+    assumptions = PeriodAssumptions(months_per_year=13)
+    salary = _salary(min="260000", max="260000", assumptions=assumptions)
+    assert salary.normalized.annual is not None
+    assert salary.normalized.annual.min == Money.of("260000.00", "USD")
+    verdict = await _evaluate(
+        salary,
+        floors={("USD", "MONTH"): 21000},
+        fx=FakeFXProvider(),
+    )
+    # 21,000 a month over thirteen months is 273,000 - above the
+    # posting. On the default twelve months the same floor would be
+    # 252,000 and the posting would pass.
+    assert verdict.outcome is SalaryOutcome.REJECT
+
+
+async def test_floors_sharing_a_currency_make_one_fx_call() -> None:
+    """A rate is fetched once per pair, not once per floor.
+
+    Two floors in the same currency compare against the same market,
+    so they share one rate - and share the `fetched_at` that decides
+    whether that rate is stale, instead of disagreeing about it.
+    """
+    salary = _salary(min="100000", max="100000", currency="USD")
+    fx = FakeFXProvider(rates={("USD", "EGP"): Decimal("48")})
+    verdict = await _evaluate(
+        salary,
+        floors={("EGP", "MONTH"): 400_000, ("EGP", "YEAR"): 4_800_000},
+        fx=fx,
+    )
+    assert verdict.outcome is SalaryOutcome.ELIGIBLE
+    assert fx.calls == [("USD", "EGP")]
+
+
+async def test_floors_in_different_currencies_get_one_rate_each() -> None:
+    salary = _salary(min="100000", max="100000", currency="USD")
+    fx = FakeFXProvider(rates={("USD", "EGP"): Decimal("48"), ("USD", "GBP"): Decimal("0.79")})
+    await _evaluate(
+        salary,
+        floors={("EGP", "YEAR"): 4_800_000, ("GBP", "YEAR"): 79_000},
+        fx=fx,
+    )
+    assert fx.calls == [("USD", "EGP"), ("USD", "GBP")]
+
+
+async def test_a_stale_rate_is_stale_for_every_floor_it_serves() -> None:
+    salary = _salary(min="100000", max="100000", currency="USD")
+    stale = NOW - timedelta(days=DEFAULT_MAX_RATE_AGE_DAYS + 1)
+    fx = FakeFXProvider(
+        rates={("USD", "EGP"): Decimal("48")},
+        rate_timestamp=stale,
+    )
+    verdict = await _evaluate(
+        salary,
+        floors={("EGP", "MONTH"): 400_000, ("EGP", "YEAR"): 4_800_000},
+        fx=fx,
+    )
+    assert verdict.outcome is SalaryOutcome.STALE
+    assert fx.calls == [("USD", "EGP")]

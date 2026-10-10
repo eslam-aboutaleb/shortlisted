@@ -12,6 +12,7 @@ from __future__ import annotations
 import hmac
 from typing import Any
 
+from app.config.settings import ConfigurationError
 from app.domain.common.errors import NeedsUserActionError
 from app.domain.common.ids import DEFAULT_CANDIDATE_ID
 from app.domain.ports import AuthProvider, Principal
@@ -32,13 +33,24 @@ class LocalSingleUserAuth(AuthProvider):
     ) -> None:
         self._api_token = api_token
         self._require_token = require_token
+        if require_token and not api_token:
+            # Fail at startup, not at the first request: a token that was asked
+            # for and never supplied is a misconfiguration, and honouring it
+            # here means nothing runs with the flag set and no authentication.
+            raise ConfigurationError(
+                "APP_AUTH__REQUIRE_TOKEN=true requires APP_AUTH__API_TOKEN to be set"
+            )
         self._candidate_id = candidate_id
 
     @property
     def is_token_required(self) -> bool:
-        # A configured token is always enforced, even if `require_token` is
-        # false: leaving it inert after setting it would be a surprise.
-        return bool(self._api_token)
+        """Whether a request must carry the token.
+
+        A configured token is always enforced, even if `require_token` is
+        false: leaving it inert after setting it would be a surprise. The flag
+        itself is enforced by being impossible to set without a token.
+        """
+        return self._require_token or bool(self._api_token)
 
     async def authenticate(self, headers: dict[str, str]) -> Principal | None:
         if not self.is_token_required:

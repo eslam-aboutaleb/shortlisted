@@ -58,6 +58,8 @@ from app.application.application.interrupts import (
     Pause,
     PauseKind,
     ResumeInput,
+    SpentResumeTokens,
+    mint_resume_token,
     save_banked_answers,
 )
 from app.application.application.planner import (
@@ -249,7 +251,7 @@ async def test_an_account_wall_pauses_with_a_plan_and_types_nothing(
     fake_llm: FakeLLMProvider,
     fake_ats: str,
 ) -> None:
-    """The system will not create an account, so it hands the candidate a plan."""
+    """The system will not create an account, so the run pauses for the candidate."""
     _script(fake_llm)
     start, fill = use_cases
     request = _request(OperationMode.REVIEW_AND_SUBMIT, fake_ats, path="/account-required")
@@ -593,6 +595,82 @@ async def test_a_resume_without_the_pauses_own_token_is_refused(
 
     with pytest.raises(PermanentError, match="requires the token of the pause"):
         await fill.execute(forged, run=started.run, pause=_pause_of(paused))
+
+
+# ---------------------------------------------------------------------------
+# A spent token
+# ---------------------------------------------------------------------------
+
+
+def test_a_token_authorises_one_resume_and_a_fresh_pause_mints_a_fresh_one(
+    frozen_clock: FrozenClock,
+    id_generator: SequentialGenerator,
+) -> None:
+    """A pause's token is spent by the resume it authorised.
+
+    The engine verifies a token against the pause it resumes and says
+    nothing about a token it has already honoured, so the interrupt side
+    keeps the spent set itself: a replayed token is refused as a question
+    for the candidate ("pause again for a fresh one"), which is what stops
+    a one-time code being typed twice into the same wall.
+    """
+    signer = HmacTokenSigner(SIGNING_KEY)
+
+    def mint() -> str:
+        return mint_resume_token(
+            application_id=_application("spent"),
+            session_id=SESSION,
+            step_index=1,
+            reason=InterruptReason.OTP_REQUIRED,
+            signer=signer,
+            ids=id_generator,
+            clock=frozen_clock,
+        ).value
+
+    spent = SpentResumeTokens()
+    token = mint()
+    spent.guard(token)  # a live token is not refused
+
+    spent.spend(token)
+
+    with pytest.raises(NeedsUserActionError, match="already been used") as refusal:
+        spent.guard(token)
+    assert "pause" in refusal.value.prompt.lower()
+
+    # A later pause is a new token: the nonce is random per mint, so the
+    # token a fresh stop issues is not the one this resume spent.
+    fresh = mint()
+    assert fresh != token
+    spent.guard(fresh)
+
+
+def test_a_malformed_token_is_neither_spent_nor_recorded(
+    frozen_clock: FrozenClock,
+    id_generator: SequentialGenerator,
+) -> None:
+    """A token that names no nonce cannot be spent, so it cannot poison the set.
+
+    Refusing a malformed token is the engine's job - it does not belong to
+    the pause being resumed. The guard only ever refuses what it actually
+    spent, which keeps the failure for the check that can explain it.
+    """
+    signer = HmacTokenSigner(SIGNING_KEY)
+    spent = SpentResumeTokens()
+
+    for value in ("", "rt_", "rt_nonsense", "not-a-token"):
+        spent.guard(value)
+        spent.spend(value)
+
+    live = mint_resume_token(
+        application_id=_application("malformed"),
+        session_id=SESSION,
+        step_index=1,
+        reason=InterruptReason.OTP_REQUIRED,
+        signer=signer,
+        ids=id_generator,
+        clock=frozen_clock,
+    )
+    spent.guard(live.value)
 
 
 # ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 {
   "behaviour": "job_fit_accuracy",
-  "description": "Plan 05's deterministic requirement evaluation (app/domain/matching/requirements.py). The projection is the RequirementsEvaluation a profile gets from a posting's parsed requirements. A missing PREFERRED requirement is a gap, never a hard failure (spec §7); a year range contributes its floor, not its ceiling. The projection deliberately reports the structured fields rather than the rendered prose, so a wording change to a failure message does not silently unpin the behaviour it describes.",
+  "description": "The deterministic requirement evaluation (app/domain/matching/requirements.py). The projection is the RequirementsEvaluation a profile gets from a posting's parsed requirements. A missing PREFERRED requirement is a gap, never a hard failure (spec §7); a year range contributes its floor, not its ceiling. The projection deliberately reports the structured fields rather than the rendered prose, so a wording change to a failure message does not silently unpin the behaviour it describes.",
   "outcome_fields": [
     "missing_required_tech",
     "missing_preferred_tech",

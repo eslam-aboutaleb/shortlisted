@@ -1,5 +1,5 @@
 /**
- * Wizard step 5 — maximum applications (sub-plan 2.6.3).
+ * Wizard step 5 — maximum applications.
  *
  * Per-cycle budgets, each with a hard upper bound the
  * backend enforces (`SearchLimits`). The bounds are shown

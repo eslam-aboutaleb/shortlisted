@@ -3,8 +3,8 @@
 The base class pins the port's shape; the suites and the rules below pin the
 behaviour. `FakeNotificationProvider` is the double the rest of the test suite
 sends through, and `SmtpEmailProvider` and `TelegramProvider` are the two real
-channels Plan 14 added. All three are driven through an injected transport, so
-this suite sends no email and calls no Bot API - and
+channels the notification port ships. All three are driven through an injected
+transport, so this suite sends no email and calls no Bot API - and
 `tests/contract/conftest.py` fails any test in this directory that opens a
 socket, which is what makes that claim checkable rather than a promise.
 

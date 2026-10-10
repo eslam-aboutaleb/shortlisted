@@ -7,18 +7,17 @@ to domain ports and stores them on `app.state`; nothing in `domain/` or
 Override any dependency by passing it to `create_app`. That is how the tests get
 a `FakeLLMProvider` and an in-memory event bus without patching module globals.
 
-**Providers are opt-in.** `sources`, `scorer` and `fx_provider` are the three
-slots the discovery pipeline reads, and all three default to `None`: an app
-built with no providers registers no job source, scores nothing and reports
-`SALARY_UNKNOWN` for a cross-currency salary floor. That is a supported state,
-not a broken one — it is what lets the whole suite run with no network and no
-model — and it is why `routers/discovery.py` reads these slots with `getattr`
-and a default rather than requiring them.
+**Providers are opt-in.** The default composition builds the SerpAPI Google
+Jobs source only when its explicit settings are enabled. Fit scoring is built
+when an LLM key and embeddings provider are available. Exchange-rate support is
+injected when available. Explicitly injected adapters take precedence. With no
+provider configuration, the app reports which capabilities are unavailable
+instead of claiming coverage it cannot provide.
 
-The factories that build them live in `infrastructure/composition.py`, one per
-capability (`build_source_registry`, `build_job_scorer`, `build_fx_provider`,
-`build_ats_registry`). Nothing is constructed here: a deployment passes what it
-has, and what it does not have stays unset.
+The factories that build these providers live in
+`infrastructure/composition.py`, one per capability
+(`build_source_registry`, `build_job_scorer`, `build_fx_provider`,
+`build_ats_registry`).
 """
 
 from __future__ import annotations
@@ -33,6 +32,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.application.application.runs import RunRegistry
 from app.config.settings import Settings, get_settings
+from app.domain.common.clock import SystemClock
+from app.domain.common.ids import DEFAULT_CANDIDATE_ID
 from app.domain.job.events import JobScorer
 from app.domain.ports import AuthProvider, EventBus, FXRateProvider, LLMProvider
 from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
@@ -89,11 +90,11 @@ def create_app(
     """Build the ASGI application.
 
     `sources`, `scorer` and `fx_provider` are what the discovery pipeline reads
-    off `app.state`, and each one is left `None` unless a caller supplies it:
-    no registered source discovers nothing, no scorer means no `job.scored`,
-    and no FX provider means every cross-currency floor compares as
-    `SALARY_UNKNOWN`. All three are honest states, and the app builds and runs
-    in every one of them.
+    off `app.state`. Callers may inject them; otherwise configured providers
+    are built at composition time. An absent source discovers nothing, an
+    absent scorer emits no `job.scored`, and an absent FX provider leaves
+    cross-currency salary comparisons unknown. Readiness reports missing
+    capabilities, and the app builds and runs in each state.
     """
     resolved = settings or get_settings()
     configure_logging(level=resolved.log_level, fmt=resolved.log_format)
@@ -110,7 +111,28 @@ def create_app(
         except Exception:
             logger.warning("llm gateway unavailable; the app will start degraded", exc_info=True)
             app.state.llm = llm_provider
+        if app.state.scorer is None and resolved.llm.api_key.strip():
+            from app.infrastructure.composition import build_embeddings, build_job_scorer
+
+            app.state.scorer = build_job_scorer(
+                resolved,
+                llm=app.state.llm,
+                embeddings=build_embeddings(resolved),
+                uow_factory=SqlAlchemyUnitOfWork,
+                candidate_id=DEFAULT_CANDIDATE_ID,
+                clock=SystemClock(),
+            )
         yield
+        # An adapter configured without a shared client opens its own httpx
+        # transport, and nothing else in the process closes it. Best-effort:
+        # one stuck transport must not abort the rest of the teardown, and
+        # `close` is already idempotent about its own failures.
+        try:
+            from app.infrastructure.composition import close_sources
+
+            await close_sources(getattr(app.state, "sources", None))
+        except Exception:
+            logger.warning("job sources did not close cleanly at shutdown", exc_info=True)
         registry = getattr(app.state, "run_registry", None)
         if registry is not None:
             # Open browser sessions do not outlive the process.
@@ -149,7 +171,13 @@ def create_app(
         api_token=resolved.auth.api_token,
         require_token=resolved.auth.require_token,
     )
-    _publish_providers(app, sources=sources, scorer=scorer, fx_provider=fx_provider)
+    _publish_providers(
+        app,
+        resolved,
+        sources=sources,
+        scorer=scorer,
+        fx_provider=fx_provider,
+    )
 
     # --- middleware -------------------------------------------------------
     # Order matters: trace id first, so every later log line and error body has
@@ -175,6 +203,7 @@ def create_app(
 
 def _publish_providers(
     app: FastAPI,
+    settings: Settings,
     *,
     sources: SourceRegistry | None,
     scorer: JobScorer | None,
@@ -190,6 +219,13 @@ def _publish_providers(
     The providers themselves are built by `infrastructure/composition.py`; this
     only publishes what the caller was given.
     """
+    if sources is None:
+        from app.infrastructure.composition import build_serpapi_source, build_source_registry
+
+        serpapi = build_serpapi_source(settings)
+        sources = (
+            build_source_registry(settings, job_sources=(serpapi,)) if serpapi is not None else None
+        )
     app.state.sources = sources
     app.state.scorer = scorer
     app.state.fx_provider = fx_provider
@@ -284,14 +320,14 @@ def _build_scaffold_router() -> APIRouter:
     Declared up front so the OpenAPI document is the real contract from day one
     and the frontend's generated client compiles against a stable surface.
 
-    A path leaves this tuple when its phase replaces it with a real router.
-    `/api/jobs`, `/api/discovery/*`, `/api/dashboard/summary` and
-    `/api/analytics/funnel` left it in Plan 06, and `/api/applications` in
-    Plan 09; each is served by the router its plan added, which is included
-    above and therefore matched first.
+    A path leaves this tuple when a real router replaces it. `/api/jobs`,
+    `/api/discovery/*`, `/api/dashboard/summary` and
+    `/api/analytics/funnel` left it with the dashboard and analytics phase, and
+    `/api/applications` with the application phase; each is served by its real
+    router, which is included above and therefore matches first.
 
-    `/api/analytics/responses` left it in Plan 14, which is why the analytics
-    router now serves both analytics paths. A path is removed from this tuple
+    `/api/analytics/responses` left it when the analytics router began serving
+    both analytics paths. A path is removed from this tuple
     rather than left to be shadowed: the OpenAPI document is the contract, and
     a scaffold that is merely outranked by a real route is still a 501 in the
     spec a client generates from.

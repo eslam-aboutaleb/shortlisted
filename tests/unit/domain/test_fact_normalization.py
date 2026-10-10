@@ -1,6 +1,6 @@
 """Fact normalisation.
 
-Sub-plan 2.3.2: the evidence store must not contain
+The evidence store must not contain
 near-duplicates, compound facts, or claims that cannot
 be traced to the source. This module normalises a raw
 extraction into a clean fact list.

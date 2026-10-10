@@ -1,4 +1,4 @@
-"""The resume selection layer (master plan §2.4.1).
+"""The resume selection layer.
 
 `ResumeDocument` (in `app.domain.candidate.career`) is the parsed,
 immutable upload. A `Resume` is the layer *above* it: the candidate's

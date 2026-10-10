@@ -1,8 +1,8 @@
 """Idempotency for the endpoints that do not already have it.
 
 Spec §45: an idempotency key means "same result", not "same refusal". Two of the
-three endpoints Plan 12 names already promise that, and this middleware must not
-become a second answer to it:
+three endpoints that share this concern already promise that, and this
+middleware must not become a second answer to it:
 
 * **`POST /api/search`** is keyed by `search_runs.run_key`, written by
   `DiscoverJobsUseCase` in the same transaction as the cycle. A second search
@@ -13,10 +13,12 @@ become a second answer to it:
   cached body: the caller gets the same id, the same status and the same plan,
   because it *is* the same row.
 * **`POST /api/applications/{id}/submit`** has neither. Its guard is that the
-  request carries its own approval decision — correct, and not a substitute: a
-  double-clicked button, a client retry after a dropped response, or two tabs
-  pressing Submit twice all carry a *valid* decision each time, and only the
-  second one has to be stopped.
+   request carries its own approval decision — correct, and not a substitute: a
+   double-clicked button, a client retry after a dropped response, or two tabs
+   pressing Submit twice all carry a *valid* decision each time, and only the
+   second one has to be stopped. This is also the one endpoint where the key is
+   required, not merely honoured, because a submit nothing identifies is a submit
+   nothing can answer later.
 
 So the policy is explicit rather than blanket. `ALREADY_GUARANTEED` names the two
 endpoints whose guarantee lives in the domain, and this middleware passes them
@@ -51,7 +53,12 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from app.domain.common.ids import DEFAULT_CANDIDATE_ID, CandidateId
-from app.interfaces.api.middleware.errors import problem as error_problem
+from app.interfaces.api.middleware.errors import (
+    problem as error_problem,
+)
+from app.interfaces.api.middleware.errors import (
+    trace_id_of,
+)
 
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 CANDIDATE_HEADER = "X-Candidate-Id"
@@ -80,10 +87,24 @@ STATUS_COMPLETED: Final[str] = "completed"
 
 @dataclass(frozen=True, slots=True)
 class IdempotentEndpoint:
-    """One operation a key may be recorded against."""
+    """One replay-guarded endpoint.
+
+    `pattern` matches a request path exactly, and that is deliberate:
+    `/submit/extra` is not `/submit`, and neither requirement is
+    documented anywhere.
+
+    `required` marks an endpoint whose key is not optional. A submit
+    is the one operation where the key is what makes a replay
+    answerable at all: a replayed submit nothing identifies is a second
+    application sent to an employer who already has one. So a submit
+    without the key is refused with a field error naming the header,
+    rather than being let through to rely on the endpoint's own
+    compare-and-set alone.
+    """
 
     operation: str
     pattern: str
+    required: bool = False
 
 
 #: Endpoints whose idempotency the domain already guarantees.
@@ -94,7 +115,7 @@ ALREADY_GUARANTEED: Final[tuple[IdempotentEndpoint, ...]] = (
 
 #: Endpoints this middleware guards.
 GUARDED: Final[tuple[IdempotentEndpoint, ...]] = (
-    IdempotentEndpoint(OPERATION_SUBMIT, SUBMIT_PATTERN),
+    IdempotentEndpoint(OPERATION_SUBMIT, SUBMIT_PATTERN, required=True),
 )
 
 
@@ -131,20 +152,64 @@ def request_fingerprint(operation: str, method: str, path: str, body: bytes) -> 
 
 
 def problem(
-    *, status_code: int, title: str, detail: str, code: str, trace_id: str | None = None
+    *,
+    status_code: int,
+    title: str,
+    detail: str,
+    code: str,
+    trace_id: str | None = None,
+    errors: list[dict[str, str]] | None = None,
 ) -> JSONResponse:
     """The app's own problem body, from `middleware.errors.problem`.
 
     Imported rather than re-derived: a second problem shape would be a second
     vocabulary for one API, and a client that reads `code` from a
     `409 idempotency_key_in_progress` would find it missing here.
+
+    `errors` is the per-field list the client already parses, so a header
+    the submit call needs is named the way a field it needs would be.
     """
     return JSONResponse(
         status_code=status_code,
         content=error_problem(
-            status_code=status_code, title=title, detail=detail, code=code, trace_id=trace_id
+            status_code=status_code,
+            title=title,
+            detail=detail,
+            code=code,
+            trace_id=trace_id,
+            extra={"errors": errors} if errors else None,
         ),
         media_type="application/problem+json",
+    )
+
+
+def _missing_key_problem(request: Request) -> JSONResponse:
+    """The refusal for a guarded request that carries no key.
+
+    Nothing identifies this submit, so nothing can answer a replay of
+    it: the header is named as a field, which is what a client already
+    knows how to read off a 422, rather than as prose it would have to
+    parse.
+    """
+    return problem(
+        status_code=422,
+        title="Missing idempotency key",
+        detail=(
+            f"The {IDEMPOTENCY_HEADER} header is required on a submission: "
+            "without it nothing can tell a replayed submit from a second one."
+        ),
+        code="idempotency_key_required",
+        trace_id=trace_id_of(request),
+        errors=[
+            {
+                "field": IDEMPOTENCY_HEADER,
+                "message": (
+                    "Send a key that identifies this submission, one the "
+                    "client keeps for as long as the submission is in flight."
+                ),
+                "type": "missing",
+            }
+        ],
     )
 
 
@@ -159,7 +224,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
         self._uow_factory = uow_factory
 
-    async def dispatch(
+    async def dispatch(  # noqa: PLR0911 - one early answer per guard, not per branch
         self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         if request.method.upper() != "POST":
@@ -171,6 +236,8 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         raw_key = request.headers.get(IDEMPOTENCY_HEADER)
         if raw_key is None or not raw_key.strip():
+            if endpoint.required:
+                return _missing_key_problem(request)
             return await call_next(request)
         key = raw_key.strip()
         if len(key) > MAX_KEY_LENGTH:

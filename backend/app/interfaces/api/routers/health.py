@@ -95,6 +95,8 @@ async def readiness(request: Request, response: Response) -> ReadinessResponse:
     from app.infrastructure.llm.gateway import check_llm_gateway
 
     settings = _settings_of(request)
+    job_search_ready = await _has_configured_job_source(request)
+    fit_scoring_ready = getattr(request.app.state, "scorer", None) is not None
     dependencies = [
         await _timed("database", lambda: check_database(settings)),
         await _timed("redis", lambda: _redis_probe(settings)),
@@ -105,12 +107,50 @@ async def readiness(request: Request, response: Response) -> ReadinessResponse:
             healthy=await check_llm_gateway(settings),
             detail=None if settings.llm.api_key else "no API key configured (optional)",
         ),
+        DependencyHealth(
+            name="job_search",
+            healthy=job_search_ready,
+            detail=(
+                None
+                if job_search_ready
+                else (
+                    "No configured job source. Set up a supported provider in deployment "
+                    "settings; SerpAPI Google Jobs is the built-in web-search source."
+                )
+            ),
+        ),
+        DependencyHealth(
+            name="fit_scoring",
+            healthy=fit_scoring_ready,
+            detail=(
+                None
+                if fit_scoring_ready
+                else "Fit scoring needs an LLM API key and a working embeddings provider."
+            ),
+        ),
     ]
     # The database and Redis are hard requirements: without them nothing persists.
     ready = all(d.healthy for d in dependencies if d.name in {"database", "redis"})
     if not ready:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return ReadinessResponse(status="ready" if ready else "degraded", dependencies=dependencies)
+
+
+async def _has_configured_job_source(request: Request) -> bool:
+    """Whether the configured source registry can search at least one source."""
+    registry = getattr(request.app.state, "sources", None)
+    if registry is None:
+        return False
+    try:
+        sources = tuple(registry.job_sources())
+        for source in sources:
+            if await source.is_configured():
+                return True
+    except Exception:
+        # Readiness names the capability, never an adapter exception that may
+        # contain a provider URL or other configuration detail.
+        return False
+    return False
 
 
 async def _redis_probe(settings: Any) -> bool:

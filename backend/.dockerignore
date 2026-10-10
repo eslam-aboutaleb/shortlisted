@@ -1,0 +1,42 @@
+# Keep the build context minimal and reproducible: the image installs its own
+# dependencies from uv.lock, so none of what a developer has locally may leak
+# in and overwrite it.
+
+# The host venv is the one `uv sync` installs into. Copying it would either
+# replace the image's own resolved tree or drag host-built binaries into a
+# layer that is supposed to be interpreter-pinned.
+.venv
+venv
+env
+
+# Python bytecode, build artefacts and caches.
+__pycache__
+*.py[cod]
+*.egg-info
+build
+dist
+.import_linter_cache
+
+# Test, lint and type artefacts.
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.hypothesis
+.coverage
+coverage.xml
+htmlcov
+
+# Local secrets and settings. Configuration reaches the app as APP_* environment
+# variables only - a host .env must never be baked into an image layer.
+.env
+.env.*
+
+# Runtime state. Candidate data (CVs, answers, screenshots, browser profiles)
+# is never an image layer, and var/ can be arbitrarily large.
+var
+logs
+screenshots
+data
+*.sqlite*
+
+.DS_Store

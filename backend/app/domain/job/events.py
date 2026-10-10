@@ -18,8 +18,8 @@ the events they feed:
   depends on the abstractions only.
 
 * **The scoring hook**: `JobScorer` is the pipeline's
-  only LLM boundary. Plan 04 defines the interface;
-  Plan 05 owns the implementation and injects it.
+  only LLM boundary. The interface is defined here;
+  the fit-scoring layer owns the implementation and injects it.
 
 Every factory takes the event timestamp explicitly:
 domain code never reads the wall clock, so event time
@@ -193,7 +193,7 @@ class ScoreOutcome:
 class JobScorer(Protocol):
     """The pipeline's scoring hook (spec §14).
 
-    Plan 05 owns the implementation; the discovery
+    The fit-scoring layer owns the implementation; the discovery
     pipeline calls it on the shortlist and emits
     `job.scored` with whatever it returns. No LLM call
     happens anywhere else in the pipeline.

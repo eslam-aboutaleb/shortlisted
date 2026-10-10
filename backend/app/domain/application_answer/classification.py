@@ -5,7 +5,9 @@ else happens: the category decides which strategy may answer
 it, and the EEO and LEGAL categories decide that *no* strategy
 may. Classification is a deterministic cascade of keyword rules
 that handles the obvious cases, so the classification model is
-only paid for the genuinely ambiguous remainder (cost cascade).
+only paid for the genuinely ambiguous remainder (cost cascade);
+`QuestionClassifier` adds a cache in front of that call so a
+repeated question is free too.
 
 The EEO rule runs first and is deliberately over-broad: a
 question that asks about a protected attribute - by keyword, by
@@ -26,6 +28,7 @@ from typing import Any
 
 from app.domain.candidate.sensitive_data import SensitiveDataScan
 from app.domain.common.errors import TransientError
+from app.domain.common.text_norm import DEFAULT_NORMALIZER
 from app.domain.ports import (
     ApplicationField,
     FieldKind,
@@ -59,7 +62,7 @@ class QuestionCategory(StrEnum):
 class ApplicationQuestion:
     """One question from an application form, classified.
 
-    `field_type` is the extracted control kind (Plan 08's
+    `field_type` is the extracted control kind (the ATS layer's
     `ApplicationField`), kept here so a strategy can use the
     control shape - a checkbox is a yes/no question even when
     its label is ambiguous.
@@ -307,7 +310,7 @@ def classify_question(
 
 
 def question_from_field(field: ApplicationField) -> ApplicationQuestion:
-    """Classify an extracted `ApplicationField` (Plan 08 handoff)."""
+    """Classify an extracted `ApplicationField`."""
     return ApplicationQuestion(
         id=field.field_id,
         label=field.label,
@@ -321,20 +324,34 @@ def question_from_field(field: ApplicationField) -> ApplicationQuestion:
 class QuestionClassifier:
     """Deterministic-first classifier with an LLM fallback.
 
-    The cascade is the cost cascade: the model is only consulted
-    for questions the keyword rules cannot classify, and its
-    answer is accepted only when it names a known category.
+    The cascade is the cost cascade: the deterministic rules
+    are free, the cache makes a repeated question free, and the
+    model is only consulted for questions the keyword rules
+    cannot classify. Its answer is accepted only when it names
+    a known category - anything else stays `UNKNOWN`, which no
+    strategy answers, so an unclassifiable question is the
+    candidate's decision rather than a guess.
     """
 
     def __init__(self, llm: LLMProvider, prompt: ClassificationPrompt) -> None:
         self._llm = llm
         self._prompt = prompt
+        #: Decisions already made, keyed by the whole question. The key
+        #: carries the options and the control kind as well as the label,
+        #: because the same wording over different options is a different
+        #: question and must be decided on its own.
+        self._cache: dict[tuple[str, tuple[str, ...], FieldKind], QuestionCategory] = {}
 
     async def classify(self, question: ApplicationQuestion) -> ApplicationQuestion:
+        key = _cache_key(question)
+        cached = self._cache.get(key)
+        if cached is not None:
+            return replace(question, category=cached)
         deterministic = classify_question(
             question.label, options=question.options, field_type=question.field_type
         )
         if deterministic is not QuestionCategory.UNKNOWN:
+            self._cache[key] = deterministic
             return replace(question, category=deterministic)
         response = await self._llm.complete_structured(
             LLMRequest(
@@ -349,7 +366,18 @@ class QuestionClassifier:
         )
         if response.parsed is None:
             raise TransientError("question classification returned no parsable JSON")
-        return replace(question, category=_coerce_category(response.parsed.get("category")))
+        category = _coerce_category(response.parsed.get("category"))
+        self._cache[key] = category
+        return replace(question, category=category)
+
+
+def _cache_key(question: ApplicationQuestion) -> tuple[str, tuple[str, ...], FieldKind]:
+    """The identity of a classification decision: same question, same answer."""
+    return (
+        DEFAULT_NORMALIZER.normalize(question.label),
+        tuple(question.options),
+        question.field_type,
+    )
 
 
 def _coerce_category(raw: Any) -> QuestionCategory:

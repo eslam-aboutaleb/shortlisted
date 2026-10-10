@@ -9,8 +9,8 @@ adapters — generic, Greenhouse, Lever, Ashby and Workday.
 The shape is the spec §24 vocabulary: `can_handle` decides whether
 the adapter claims a URL, `detect_application` whether the page is a
 form, `extract_form` maps the DOM to typed fields, and
-`fill_field`/`navigate_next`/`detect_submission` execute a
-prevalidated plan one step at a time. `detect_auth_requirement` and
+`fill_field`/`navigate_next`/`detect_submission` execute the agreed
+application, one step at a time. `detect_auth_requirement` and
 `detect_captcha` feed the interrupt flow and stay on the port.
 
 Filling goes through a `_FakePage`: the adapters resolve controls with

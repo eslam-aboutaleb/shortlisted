@@ -157,7 +157,7 @@ class SqlApplicationRepository:
         `submitted_at` is the confirmation's own `captured_at`, not
         the moment this statement ran: the audit question is when the
         application was sent, and a write-time clock would answer a
-        different one (master plan §2.8). No wall-clock read happens
+        different one. No wall-clock read happens
         here at all, so a row is never stamped with a time this
         process invented.
         """

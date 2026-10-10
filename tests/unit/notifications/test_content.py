@@ -110,7 +110,7 @@ def test_a_high_fit_job_notification_reports_the_score_it_stored() -> None:
         job_id=JOB,
         fit_score=91,
     )
-    assert "New high-fit role: Staff Engineer at Example Labs" == message.subject
+    assert message.subject == "New high-fit role: Staff Engineer at Example Labs"
     assert "Fit score: 91." in message.body
     assert f"/jobs/{JOB}" in message.body
 
@@ -145,7 +145,9 @@ def test_every_notification_type_declares_the_content_rule_on_its_own_body(
     ],
     ids=["message", "name", "token", "answer", "prose", "unbounded"],
 )
-def test_a_reason_that_is_not_a_taxonomy_code_is_withheld(notification_type: NotificationType, reason: str) -> None:
+def test_a_reason_that_is_not_a_taxonomy_code_is_withheld(
+    notification_type: NotificationType, reason: str
+) -> None:
     """The refusal to forward free text is the point of the rule.
 
     `reason` is the one field a caller could fill with an exception message,
@@ -209,7 +211,9 @@ async def test_the_email_provider_refuses_when_email_is_off() -> None:
     from app.infrastructure.notifications.email import SmtpEmailProvider
 
     settings = load_settings(
-        _env_file=None, environment="test", llm={"models": TEST_MODELS},
+        _env_file=None,
+        environment="test",
+        llm={"models": TEST_MODELS},
         notifications={"enabled": True, "email_enabled": False},
     )
     provider = SmtpEmailProvider(settings, connect=lambda *a, **k: pytest.fail("connected"))
@@ -221,7 +225,9 @@ async def test_the_telegram_provider_refuses_when_telegram_is_off() -> None:
     from app.infrastructure.notifications.telegram import TelegramProvider
 
     settings = load_settings(
-        _env_file=None, environment="test", llm={"models": TEST_MODELS},
+        _env_file=None,
+        environment="test",
+        llm={"models": TEST_MODELS},
         notifications={"enabled": True, "telegram_enabled": False},
     )
     provider = TelegramProvider(settings)
@@ -250,9 +256,7 @@ def test_enabling_a_channel_without_its_credentials_is_a_startup_error() -> None
 
 
 def test_notifications_are_off_by_default() -> None:
-    settings = load_settings(
-        _env_file=None, environment="test", llm={"models": TEST_MODELS}
-    )
+    settings = load_settings(_env_file=None, environment="test", llm={"models": TEST_MODELS})
     assert settings.notifications.enabled is False
     assert settings.notifications.email_enabled is False
     assert settings.notifications.telegram_enabled is False

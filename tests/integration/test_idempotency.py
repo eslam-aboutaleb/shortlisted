@@ -17,7 +17,7 @@ rather than duplicate:
   middleware guards.
 
 The middleware is attached to the real app here. `create_app` in
-`interfaces/api/app.py` is main's file and this plan does not edit it; `main`
+`interfaces/api/app.py` is main's file and this change does not edit it; `main`
 adds the same `app.add_middleware(IdempotencyMiddleware, uow_factory=get_uow)`
 call. What these tests pin is the middleware's own behaviour, which is unchanged
 by where it is registered.
@@ -242,13 +242,28 @@ def test_a_repeated_prepare_returns_the_same_application(
     assert _idempotency_rows(settings, PREPARE_KEY) == []
 
 
-def test_a_submit_without_the_header_is_not_guarded(client: TestClient) -> None:
-    """No key, no guarantee — the endpoint's own approval gate is still there."""
+def test_a_submit_without_the_header_is_refused_by_name(
+    settings: Settings, client: TestClient
+) -> None:
+    """A submit carries no key at all is a client bug, not an unguarded call.
+
+    A key is what makes a replay answerable: without one nothing can tell a
+    double-clicked Submit from the first press. So the request is refused
+    before the endpoint, and the header is named as a field - what a client
+    already knows how to read off a 422 - rather than left to the endpoint's
+    own approval gate, which a double submit carries a valid decision
+    through.
+    """
     response = client.post(
         "/api/applications/11111111-1111-1111-1111-111111111111/submit",
         json={"answers": {}},
     )
-    assert response.status_code in (400, 404, 409, 422, 503), response.text
+
+    assert response.status_code == 422, response.text
+    body = response.json()
+    assert body["code"] == "idempotency_key_required"
+    assert body["errors"][0]["field"] == "Idempotency-Key"
+    assert _idempotency_rows(settings) == []
 
 
 def test_a_repeated_submit_with_one_key_records_and_replays_once(

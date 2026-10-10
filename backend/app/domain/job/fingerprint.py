@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from typing import Final
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from app.domain.common.text_norm import stable_hash
+from app.domain.common.text_norm import DEFAULT_NORMALIZER, stable_hash
 from app.domain.job.company import company_key
 
 #: Query parameters that carry no identity: tracking and session ids.
@@ -78,16 +78,21 @@ def canonicalize_url(url: str) -> str:
 
 
 def _title_key(title: str) -> str:
-    """The comparable form of a title: case folded, alphanumerics only."""
-    folded = title.casefold()
-    return "".join(ch for ch in folded if ch.isalnum())
+    """The comparable form of a title (spec §3.4).
+
+    Delegates to the canonical normalizer rather than folding the string
+    here, so a composed title, a decomposed spelling of the same title
+    (a letter plus its combining accent) and a full-width spelling all
+    produce one key. Folding locally kept each of those a distinct key,
+    which under-merged the same posting across two sources.
+    """
+    return DEFAULT_NORMALIZER.normalize_key(title)
 
 
 def _location_key(location: str | None) -> str:
     if not location or not location.strip():
         return ""
-    folded = location.casefold()
-    return "".join(ch for ch in folded if ch.isalnum())
+    return DEFAULT_NORMALIZER.normalize_key(location)
 
 
 def _posted_at_bucket(posted_at: datetime | None) -> str:

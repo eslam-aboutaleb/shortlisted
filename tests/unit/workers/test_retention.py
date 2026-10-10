@@ -2,7 +2,7 @@
 
 Screenshots and checkpoints are candidate data. A browser run stores a page image
 per step, and an unbounded table of them is a privacy problem, not a housekeeping
-one — so Plan 09 wrote them and deliberately deferred the purge here.
+one — so the storage layer writes them and the purge lives here.
 
 What the tests pin down:
 
@@ -434,6 +434,8 @@ def test_the_sweep_runs_on_a_queue_a_worker_actually_consumes() -> None:
 
 
 def test_beat_schedules_the_sweep_on_the_configured_cron() -> None:
+    from celery.schedules import crontab
+
     from app.infrastructure.queue.celery_app import create_celery_app
     from app.workers.retention import TASK_NAME
 
@@ -441,4 +443,4 @@ def test_beat_schedules_the_sweep_on_the_configured_cron() -> None:
     entries = app.conf.beat_schedule
     assert entries["scheduled-discovery"]["task"].startswith("app.workers.discovery.")
     assert entries["retention-purge"]["task"] == TASK_NAME
-    assert entries["retention-purge"]["schedule"] == "0 4 * * *"
+    assert entries["retention-purge"]["schedule"] == crontab.from_string("0 4 * * *")

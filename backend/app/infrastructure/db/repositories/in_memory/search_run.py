@@ -61,6 +61,13 @@ def _to_row(run: Mapping[str, Any]) -> dict[str, Any]:
         "jobs_deduplicated": run.get("jobs_deduplicated", 0),
         "jobs_filtered_out": run.get("jobs_filtered_out", 0),
         "error": run.get("error"),
+        # The audit counters the funnel computes and a replay reads back.
+        # `jobs_shortlisted` is the cap the live run applied — the funnel
+        # arithmetic cannot recover a capped count — and
+        # `salary_unverified` counts the postings kept because their
+        # cross-currency floor could not be evaluated.
+        "jobs_shortlisted": run.get("jobs_shortlisted", 0),
+        "salary_unverified": run.get("salary_unverified", 0),
     }
 
 

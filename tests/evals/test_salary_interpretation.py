@@ -1,4 +1,4 @@
-"""Salary interpretation: Plan 04's parser and period projection.
+"""Salary interpretation: the free-text parser and the period projection.
 
 The behaviour pinned here is the one that decides whether a posting
 can be compared against the candidate's floor: what the posting

@@ -3,8 +3,13 @@
 Two spellings of one employer must always produce one key, and two
 different employers must never produce the same key. The key is a
 projection: NFKD fold, diacritics stripped, case folded, punctuation
-and whitespace removed, and corporate suffixes stripped repeatedly
-("Acme Inc. Ltd." needs two passes to reduce to "Acme").
+and whitespace removed, and trailing tokens stripped in two tiers.
+Legal wrappers (`Inc.`, `LLC`, `S.A.`) are dropped unconditionally
+because they carry no identity; business descriptors (`Technologies`,
+`Services`, `Group`) are dropped only while a token that names an
+employer rather than a category survives below them, so "Acme
+Services" and "Acme" share one key while "Data Services", "Data
+Group" and "Data" keep three.
 
 The registry layers user-editable aliases and parent/subsidiary
 relations on top of the key. The match modes are deliberately
@@ -23,14 +28,13 @@ from typing import Final
 
 from app.domain.common.errors import PermanentError
 
-#: Corporate suffixes as single folded tokens. Multi-word legal forms
-#: ("S. de R.L.", "Pty Ltd", "Sdn Bhd", "de CV") are decomposed into
-#: their constituent tokens, so stripping is confluent: any trailing
-#: run of suffix tokens strips regardless of how it is grouped, and
-#: "Acme Inc. Ltd." needs as many passes as it has suffix tokens.
-_SUFFIX_TOKENS: Final[frozenset[str]] = frozenset(
+#: Jurisdictional wrappers: `Inc.`, `LLC`, `GmbH`, `S.A.`, `Pty Ltd`.
+#: They carry no identity, so "Acme Inc." and "Acme" are one employer
+#: and a trailing run of them is always strippable - including the
+#: degenerate case where the whole name is nothing but a wrapper
+#: (": Inc" folds to "inc", which must reduce to "" like ":" does).
+_LEGAL_TOKENS: Final[frozenset[str]] = frozenset(
     {
-        # Legal suffixes.
         "inc",
         "llc",
         "ltd",
@@ -62,24 +66,10 @@ _SUFFIX_TOKENS: Final[frozenset[str]] = frozenset(
         "bv",
         "nv",
         "sa",
-        # Generic corporate suffixes.
-        "corporation",
-        "technologies",
-        "enterprises",
-        "industries",
-        "consulting",
-        "solutions",
-        "services",
-        "ventures",
-        "partners",
-        "capital",
-        "company",
-        "holdings",
-        "software",
-        "group",
-        "labs",
         "corp",
+        "corporation",
         "co",
+        "company",
         # Constituent tokens of multi-word legal forms:
         # "S. de R.L.", "S.p.A.", "S.A.", "Pty Ltd", "Sdn Bhd", "de CV".
         "s",
@@ -94,15 +84,57 @@ _SUFFIX_TOKENS: Final[frozenset[str]] = frozenset(
     }
 )
 
-# A suffix token is stripped when it follows whitespace, or when the
-# whole name is nothing but suffix tokens (": Inc" folds to "inc",
-# which must reduce to "" like ":" does, or the projection is not
-# idempotent). Longer tokens are listed first so the alternation
-# prefers the longest match at a given position.
-_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:\s+|^)(?:" + "|".join(sorted(_SUFFIX_TOKENS, key=len, reverse=True)) + r")$",
-    re.IGNORECASE,
+#: Business descriptors. Unlike a legal wrapper these are often the
+#: distinctive half of a name, so they are dropped from the tail only
+#: when a token that names an employer rather than a category survives
+#: below them: "Acme Services" and "Acme" are one employer, while
+#: "Data Services" and "Data Group" are two.
+_DESCRIPTOR_TOKENS: Final[frozenset[str]] = frozenset(
+    {
+        "technologies",
+        "enterprises",
+        "industries",
+        "consulting",
+        "solutions",
+        "services",
+        "ventures",
+        "partners",
+        "capital",
+        "holdings",
+        "software",
+        "group",
+        "labs",
+    }
 )
+
+#: Category words that name a kind of business rather than a brand. A
+#: name built only from them - "Data Services", "Tech Group" - has no
+#: distinctive token, so nothing is stripped and the whole name stays in
+#: the key instead of collapsing onto its head word. The list is a
+#: documented heuristic, not an exhaustive lexicon: an unlisted word
+#: simply keeps its descriptor, which is the safe direction.
+_GENERIC_HEAD_WORDS: Final[frozenset[str]] = frozenset(
+    {
+        "data",
+        "tech",
+        "digital",
+        "cloud",
+        "cyber",
+        "ai",
+        "analytics",
+        "insights",
+        "systems",
+        "media",
+        "global",
+        "it",
+        "network",
+        "security",
+    }
+)
+
+#: Everything that describes a category rather than an employer.
+_DESCRIPTIVE_TOKENS: Final[frozenset[str]] = _DESCRIPTOR_TOKENS | _GENERIC_HEAD_WORDS
+
 _PUNCT_RE: Final[re.Pattern[str]] = re.compile(r"[^\w\s]", flags=re.UNICODE)
 _WHITESPACE_RE: Final[re.Pattern[str]] = re.compile(r"\s+")
 
@@ -115,24 +147,58 @@ def _fold(name: str) -> str:
     return _WHITESPACE_RE.sub(" ", no_punct).strip()
 
 
+def _strip_tail(tokens: list[str]) -> list[str]:
+    """Drop the trailing tokens that name no employer.
+
+    A legal wrapper goes whenever one remains after it. A business
+    descriptor goes only while a token naming an employer rather than a
+    category survives below it: "Acme Services" keeps nothing, while
+    "Data Services" keeps both words. The two rules interleave because
+    removing a descriptor can expose a wrapper, and removing a wrapper
+    can expose a descriptor ("Acme Technologies Inc.").
+    """
+    stripped = list(tokens)
+    while len(stripped) > 1 and (
+        stripped[-1] in _LEGAL_TOKENS
+        or (
+            stripped[-1] in _DESCRIPTOR_TOKENS
+            and any(token not in _DESCRIPTIVE_TOKENS for token in stripped[:-1])
+        )
+    ):
+        stripped.pop()
+    return stripped
+
+
 def company_key(name: str) -> str:
     """The dedup key for a company name.
 
-    Trailing suffix tokens are stripped repeatedly until the name is
-    stable, so "Acme Inc. Ltd." and "Acme" share one key. The result
-    carries no whitespace or punctuation, which makes it safe as a hash
-    input.
+    Stripping is token-wise and ordered:
+
+    1. A trailing legal wrapper (`Inc.`, `LLC`, `S.A.`) is dropped,
+       repeatedly, because it carries no identity at all.
+    2. A trailing business descriptor (`Technologies`, `Services`,
+       `Group`) is dropped only while a token naming an employer rather
+       than a category survives below it.
+    3. What remains is joined without whitespace or punctuation, which
+       makes it safe as a hash input, and a key that names no employer
+       at all (a single wrapper or descriptor) reduces to "".
+
+    Step 2 is what keeps "Data Services", "Data Group" and "Data" three
+    different employers; without it they all stripped down to "data",
+    and a company-level exclude of one hit all three. A name that is
+    nothing but wrappers still reduces to "", so the projection stays
+    idempotent.
     """
-    folded = _fold(name)
-    previous: str | None = None
-    while folded and folded != previous:
-        previous = folded
-        folded = _SUFFIX_RE.sub("", folded).strip()
-    key = folded.replace(" ", "")
-    # The space-free key can be a bare suffix token even when the
-    # folded form was not ("c o" folds to "c o" but keys to "co").
-    # Reducing it keeps the projection idempotent.
-    if key in _SUFFIX_TOKENS:
+    tokens = _fold(name).split()
+    if not tokens:
+        return ""
+    key = "".join(_strip_tail(tokens))
+    # A name that reduced to a single wrapper or descriptor names no
+    # employer and reduces to "", exactly as ": Inc" and ":" both do.
+    # The joined form is checked, not the token list, because the
+    # space-free key can be a wrapper even when the folded form was not
+    # ("c o" folds to "c o" but keys to "co").
+    if key in _LEGAL_TOKENS or key in _DESCRIPTOR_TOKENS:
         return ""
     return key
 

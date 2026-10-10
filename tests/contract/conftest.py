@@ -1,10 +1,10 @@
 """Shared fixtures for the contract suites.
 
 **A contract suite must run with nothing installed.** No container, no network,
-no mail server, no Bot API. The implementations are driven entirely through the
-transports Plan 14 made injectable - `httpx.MockTransport` for the Bot API and
-the `connect` callable for SMTP - so a suite that needs a real dependency
-belongs in `tests/integration/`, not here.
+no mail server, no Bot API. The implementations are driven entirely through
+injected transports - `httpx.MockTransport` for the Bot API and the `connect`
+callable for SMTP - so a suite that needs a real dependency belongs in
+`tests/integration/`, not here.
 
 To keep that honest rather than aspirational, `_no_outbound_socket` is
 autouse for this directory: any attempt to connect fails the test that made

@@ -1,4 +1,4 @@
-"""Search settings use cases (sub-plan 2.5.2, spec §56).
+"""Search settings use cases (spec §56).
 
 Read and replace the candidate's persisted search preferences.
 The preferences are a domain value object, so every field

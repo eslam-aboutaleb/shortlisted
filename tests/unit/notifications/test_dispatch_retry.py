@@ -106,9 +106,10 @@ def test_every_attempt_number_classifies_the_same_way_as_the_worker_policy(
     from app.workers.checkpoints import decide_retry
 
     for attempt in (1, 2, 3):
-        assert should_retry(error, attempt=attempt, max_attempts=3) is decide_retry(
-            error=error, attempt=attempt, max_attempts=3
-        ).retry
+        assert (
+            should_retry(error, attempt=attempt, max_attempts=3)
+            is decide_retry(error=error, attempt=attempt, max_attempts=3).retry
+        )
 
 
 def test_a_permanent_failure_is_permanent_even_on_the_first_attempt() -> None:
@@ -123,7 +124,7 @@ def test_a_transient_failure_is_retried_up_to_the_attempt_budget() -> None:
 
 
 def test_an_unclassified_error_gets_exactly_one_retry() -> None:
-    """Plan 12's rule, not a new one: unknown is retried once, then given up on."""
+    """The rule, not a new one: unknown is retried once, then given up on."""
     assert should_retry(UnknownError("?"), attempt=1, max_attempts=5) is True
     assert should_retry(UnknownError("?"), attempt=2, max_attempts=5) is False
 

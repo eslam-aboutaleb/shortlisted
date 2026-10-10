@@ -6,7 +6,7 @@ internals:
 
 * `POST /api/search` **returns before the run finishes** - the request answers
   while the pipeline is still searching, which is the only behaviour that makes
-  the endpoint usable against real sources (plan 06 handoff notes);
+  the endpoint usable against real sources;
 * a repeated or concurrent post with the same idempotency key produces **one**
   run, never a `UniqueViolationError` (spec §45, §69);
 * `GET /api/discovery/runs` reports stage progress and is **candidate-scoped**;

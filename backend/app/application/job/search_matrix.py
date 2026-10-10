@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Final
 
 from app.domain.common.money import SalaryPeriod
@@ -141,6 +142,15 @@ DEFAULT_ROLE_ALIASES: Final[dict[str, tuple[str, ...]]] = {
 #: How several floors in one currency combine.
 CURRENCY_FLOOR_MODE: Final[str] = "MAX"
 
+#: Scopes that ask for remote work. `SITE_ONLY` is the opposite
+#: request and `UNKNOWN` is no request, so neither may set the query's
+#: `remote_only` flag: an on-site-only candidate would otherwise have
+#: every source asked for remote postings that the hard filters then
+#: reject.
+_REMOTE_SCOPES: Final[frozenset[RemoteScope]] = frozenset(
+    {RemoteScope.GLOBAL, RemoteScope.COUNTRY, RemoteScope.REGION}
+)
+
 #: The currencies the matrix persists floors for.
 _FLOOR_CURRENCIES: Final[tuple[str, ...]] = ("EGP", "USD")
 
@@ -215,7 +225,7 @@ class SearchMatrix:
         return tuple(entry.to_dict() for entry in self.entries)
 
 
-def expand(prefs: SearchPreferences) -> SearchMatrix:
+def expand(prefs: SearchPreferences, *, since: datetime | None = None) -> SearchMatrix:
     """Expand `prefs` into the search matrix (spec §66).
 
     Every included role contributes itself plus its
@@ -225,7 +235,7 @@ def expand(prefs: SearchPreferences) -> SearchMatrix:
     no roles the matrix is empty.
     """
     locations = prefs.locations or (None,)
-    remote_only = prefs.remote_scope is not RemoteScope.UNKNOWN
+    remote_only = prefs.remote_scope in _REMOTE_SCOPES
     floors = _annualized_floors(prefs.salary_floors)
     excluded = prefs.excluded_companies.names
 
@@ -240,6 +250,7 @@ def expand(prefs: SearchPreferences) -> SearchMatrix:
                     location=location,
                     remote_only=remote_only,
                     limit=prefs.limits.discover,
+                    since=since,
                     roles=(role,),
                     locations=prefs.locations,
                     remote_scope=prefs.remote_scope,

@@ -1,6 +1,6 @@
 """Unit tests: importing a worker connects to nothing.
 
-The plan's handoff note is explicit — a worker module must be importable with no
+The rule is explicit — a worker module must be importable with no
 broker and no Redis — and CI runs unit tests without either. A module-level
 `Redis(...)` would connect eagerly and take the whole suite down, so this is
 pinned as a test rather than left to whoever notices.

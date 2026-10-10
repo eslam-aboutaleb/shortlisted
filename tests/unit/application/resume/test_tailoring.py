@@ -1,4 +1,4 @@
-"""Resume tailoring use case (master plan §2.4.4, §2.4.8).
+"""Resume tailoring use case: operations are validated, not trusted.
 
 The model returns an operation list over the resume's own
 blocks. The use case validates that list against the real

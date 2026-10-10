@@ -1,6 +1,6 @@
 """Years-of-experience computation from date ranges.
 
-Spec §22 / sub-plan 2.2.4: experience is computed from stated date
+Spec §22: experience is computed from stated date
 ranges, with an explicit rule for overlapping roles. It is never
 taken from model output, because a model that says "10 years" is a
 claim, not a computation.

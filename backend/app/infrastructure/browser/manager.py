@@ -22,6 +22,7 @@ a real browser, and Playwright re-attaches to the same context.
 from __future__ import annotations
 
 import contextlib
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -38,6 +39,8 @@ from app.infrastructure.observability.metrics import (
 
 if TYPE_CHECKING:
     pass
+
+logger = logging.getLogger(__name__)
 
 #: Kept deliberately small and boring. Anything here is a behavioural change a
 #: site could reasonably call automation, so nothing stealthy goes in it.
@@ -190,8 +193,18 @@ class BrowserManager:
         return self
 
     async def __aexit__(self, *_exc: object) -> None:
-        with contextlib.suppress(Exception):
+        try:
             await self.close()
+        except Exception as exc:
+            # `close()` raises a `TransientError` when the shutdown was
+            # incomplete, which means a browser process was leaked and the next
+            # run can block on it. Suppressing it here would hide exactly that,
+            # in the one place every session tears down.
+            logger.warning(
+                "browser shutdown was incomplete for session %s: %s",
+                self._session_id,
+                exc,
+            )
 
     # -- navigation --------------------------------------------------------
 
@@ -277,9 +290,18 @@ class BrowserManagerFactory:
         return manager
 
     async def close_all(self) -> None:
-        for manager in list(self.sessions.values()):
-            with contextlib.suppress(Exception):
+        for session_id, manager in list(self.sessions.items()):
+            try:
                 await manager.close()
+            except Exception as exc:
+                # Same rule as `__aexit__`: a shutdown that failed leaks a
+                # browser process, and it must be observable even though every
+                # other session still has to be closed.
+                logger.warning(
+                    "browser shutdown was incomplete for session %s: %s",
+                    session_id,
+                    exc,
+                )
         self.sessions.clear()
 
 

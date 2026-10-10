@@ -830,6 +830,81 @@ def _token(
 
 
 # ---------------------------------------------------------------------------
+# A spent resume token
+# ---------------------------------------------------------------------------
+
+#: How a resume token travels: `rt_<nonce>.<signature>`.
+#:
+#: The `noqa` is for the bandit-shaped false positive this name earns: it
+#: names a *format*, the prefix every minted token starts with, and not a
+#: value anybody authenticates with. The secret half of the token is the
+#: signature, and it is never stored here.
+RESUME_TOKEN_PREFIX: str = "rt_"  # noqa: S105
+
+
+def resume_token_nonce(value: str) -> str | None:
+    """The nonce a travelling token names, or `None` when it names none.
+
+    The nonce is the random half of the token, minted fresh for every
+    pause, which is what makes a spent one recognisable. The signature half
+    is deliberately dropped: it authorises nothing by itself, and a keyed
+    value does not belong in a set that is compared and logged.
+    """
+    body = value.strip()
+    if not body.startswith(RESUME_TOKEN_PREFIX):
+        return None
+    nonce, separator, _signature = body[len(RESUME_TOKEN_PREFIX) :].partition(".")
+    if not separator or not nonce:
+        return None
+    return nonce
+
+
+class SpentResumeTokens:
+    """The resume tokens this process has already honoured.
+
+    A pause's token authorises *one* resume - the code it carries was typed
+    once, and a second resume would type it again, or walk a page the
+    candidate has already answered. The engine verifies a token against the
+    pause being resumed and says nothing about a token it has already
+    honoured, so the spent set lives here, beside the mints: the interrupt
+    module owns the token's whole life, and `runs.py` owns the run.
+
+    The set is process memory, and that is on purpose. It is the same
+    lifetime `RunRegistry` has, because it guards the same thing: a run
+    this process is holding. A restart clears it, which costs a re-pause
+    and never a replay - a token from before the restart belongs to a pause
+    that process no longer has, and the engine refuses it for not matching.
+    """
+
+    def __init__(self) -> None:
+        self._spent: set[str] = set()
+
+    def guard(self, token: str) -> None:
+        """Refuse a token this process has already spent.
+
+        A question for the candidate rather than a refusal of the resume:
+        the browser is still waiting on them, and "pause again for a fresh
+        token" is the one action that can succeed next.
+        """
+        nonce = resume_token_nonce(token)
+        if nonce is not None and nonce in self._spent:
+            raise NeedsUserActionError(
+                "this resume token has already been used for this application",
+                prompt=(
+                    "This application was already resumed with that token. "
+                    "Pause the run again to get a fresh one, then resume with it."
+                ),
+                details={"nonce": nonce},
+            )
+
+    def spend(self, token: str) -> None:
+        """Mark a token spent, so the next resume asks for a fresh one."""
+        nonce = resume_token_nonce(token)
+        if nonce is not None:
+            self._spent.add(nonce)
+
+
+# ---------------------------------------------------------------------------
 # Field inspection
 # ---------------------------------------------------------------------------
 
@@ -929,6 +1004,7 @@ async def _reference_for(
 
 
 __all__ = [
+    "RESUME_TOKEN_PREFIX",
     "AccountCreationPlan",
     "AccountCreationStep",
     "CredentialFill",
@@ -941,6 +1017,7 @@ __all__ = [
     "PauseKind",
     "ResumeInput",
     "ResumeToken",
+    "SpentResumeTokens",
     "TokenSigner",
     "UserQuestion",
     "account_creation_steps",
@@ -948,5 +1025,6 @@ __all__ = [
     "detect_unresolved_questions",
     "fill_stored_credential",
     "mint_resume_token",
+    "resume_token_nonce",
     "save_banked_answers",
 ]

@@ -1,4 +1,4 @@
-"""Resume selection strategies (master plan §2.4.3).
+"""Resume selection strategies.
 
 Every strategy here is deterministic: the same job
 description and the same resumes must always select the

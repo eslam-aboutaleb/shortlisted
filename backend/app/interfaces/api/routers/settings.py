@@ -1,4 +1,4 @@
-"""Search settings endpoints (sub-plan 2.5.3, spec §56).
+"""Search settings endpoints (spec §56).
 
 `GET /api/settings` reads the candidate's search preferences;
 `PATCH` — and `PUT`, for the day-one scaffold — replaces them.

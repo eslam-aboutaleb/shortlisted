@@ -1,4 +1,4 @@
-"""Sensitive-data scan (spec §20, sub-plan 2.2.6).
+"""Sensitive-data scan (spec §20).
 
 The extraction schema forbids demographic *keys*, so a
 model cannot populate a ``race`` field. But a

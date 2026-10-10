@@ -343,7 +343,7 @@ async def test_illegal_status_update_is_possible_but_transitions_are_governed_in
 
     Postgres cannot express a transition table, so it accepts any valid status
     as a direct update. That is exactly why `ApplicationStateMachine` is the
-    only writer of this column (master plan §2.4); the domain test asserts the
+    only writer of this column; the domain test asserts the
     transition rules, and this test asserts the value vocabulary.
     """
     job_id = await _insert_job(migrated, f"fp_transition_{RUN_ID}")

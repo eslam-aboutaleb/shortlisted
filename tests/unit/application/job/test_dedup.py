@@ -10,7 +10,9 @@ dropped.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from difflib import SequenceMatcher
 
 import pytest
 
@@ -258,3 +260,165 @@ def test_dedup_is_deterministic() -> None:
     first = dedup(jobs)
     second = dedup(jobs)
     assert first == second
+
+
+# ---------------------------------------------------------------------------
+# The length pre-filter
+# ---------------------------------------------------------------------------
+
+
+def _counting_matcher(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Record every `SequenceMatcher` the module constructs.
+
+    The expensive comparison is the only thing the pre-filter is meant
+    to gate, so counting constructions counts the work.
+    """
+    original = SequenceMatcher
+    calls: list[tuple[str, str]] = []
+
+    def spy(
+        isjunk: Callable[[str], bool] | None,
+        left: str,
+        right: str,
+    ) -> SequenceMatcher[str]:
+        calls.append((left, right))
+        return original(isjunk, left, right)
+
+    monkeypatch.setattr("app.application.job.dedup.SequenceMatcher", spy)
+    return calls
+
+
+def test_the_length_prefilter_refuses_a_pair_that_cannot_reach_the_threshold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 27-character title against a 2-character one is never compared.
+
+    `ratio()` cannot match more characters than the shorter title
+    holds, so the pair is refused on arithmetic alone: same company,
+    plausibly related words, no expensive comparison.
+    """
+    calls = _counting_matcher(monkeypatch)
+    jobs = [
+        _job(id="job-1", title="Senior AI Engineer", fingerprint="fp-1"),
+        _job(id="job-2", title="AI", fingerprint="fp-2"),
+    ]
+
+    dedup(jobs)
+
+    assert calls == []
+
+
+def test_the_length_prefilter_still_compares_a_pair_that_can_reach_the_threshold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gate refuses pairs, not candidates."""
+    calls = _counting_matcher(monkeypatch)
+    jobs = [
+        _job(id="job-1", title="Senior AI Engineer", fingerprint="fp-1"),
+        _job(id="job-2", title="Senior AI Engineer II", fingerprint="fp-2"),
+    ]
+
+    result = dedup(jobs)
+
+    assert len(result.fuzzy_candidates) == 1
+    assert len(calls) == 1
+    assert calls[0] == ("senior ai engineer", "senior ai engineer ii")
+
+
+def test_the_prefilter_gates_the_expensive_call_and_changes_nothing_else(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fuzzy outcome is the one the unfiltered comparison produces.
+
+    Every same-company pair is compared here, with and without the
+    pre-filter, and the two results agree exactly: the gate prunes
+    work, never an answer.
+    """
+    jobs = [
+        _job(
+            id=f"job-{index}",
+            title=title,
+            fingerprint=f"fp-{index}",
+        )
+        for index, title in enumerate(
+            [
+                "Senior AI Engineer",
+                "Senior AI Engineer II",
+                "AI Engineer",
+                "AI",
+                "Senior AI Platform Engineer",
+                "Senior AI Platform Reliability Engineer",
+                "Senior AI Platform Reliability and Infrastructure Engineer",
+                "Marketing Manager",
+            ]
+        )
+    ]
+
+    calls = _counting_matcher(monkeypatch)
+    filtered = dedup(jobs)
+    gate_passing_pairs = list(calls)
+
+    # The same board, compared with no gate: the reference result.
+    monkeypatch.setattr(
+        "app.application.job.dedup._lengths_allow",
+        lambda _left, _right, _threshold: True,
+    )
+    unfiltered = dedup(jobs)
+
+    assert filtered == unfiltered
+    assert jobs[0].company_normalized == jobs[1].company_normalized
+    # The gate really did prune: this board has more same-company pairs
+    # than the one it compared.
+    same_company_pairs = sum(1 for index in range(len(jobs)) for _ in jobs[index + 1 :])
+    assert len(gate_passing_pairs) < same_company_pairs
+
+
+def test_a_large_single_company_board_is_not_fully_quadratic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One employer, one flat board, a wide spread of title lengths.
+
+    Folding titles once per posting instead of once per pair, and
+    refusing the pairs whose lengths alone rule the threshold out,
+    keeps the quadratic sweep from touching every pair. The bound is
+    exact, which is what makes the pruning safe: the candidates the
+    gate allows are exactly the candidates the unfiltered sweep finds.
+    """
+    titles = (
+        "Engineer",
+        "Senior Software Engineer",
+        "Senior Software Engineer, Platform",
+        "Senior Software Engineer, Platform Infrastructure",
+        "Staff Software Engineer, Platform Infrastructure and Reliability",
+        "Staff Software Engineer, Platform Infrastructure and Reliability Group",
+        "Director of Engineering, Platform Infrastructure and Reliability",
+        "Director of Engineering, Platform Infrastructure and Reliability Group",
+    )
+    jobs = [
+        _job(
+            id=f"job-{index}",
+            title=titles[index % len(titles)],
+            fingerprint=f"fp-{index}",
+        )
+        for index in range(200)
+    ]
+    pairs = len(jobs) * (len(jobs) - 1) // 2
+
+    calls = _counting_matcher(monkeypatch)
+    result = dedup(jobs)
+
+    # Half the same-company pairs never reach the matcher.
+    assert len(calls) < pairs // 2
+
+    # The prune is of work, not of answers: compared with no gate at all,
+    # the same board yields the same candidates.
+    monkeypatch.setattr(
+        "app.application.job.dedup._lengths_allow",
+        lambda _left, _right, _threshold: True,
+    )
+    reference = dedup(jobs)
+
+    assert result.fuzzy_candidates == reference.fuzzy_candidates
+    assert all(
+        candidate.similarity >= DEFAULT_FUZZY_THRESHOLD for candidate in result.fuzzy_candidates
+    )

@@ -6,14 +6,21 @@ the public boards API onto `RawJob` and nothing else —
 filtering, scoring and dedup happen in the application
 layer, so this adapter can never decide what the
 candidate sees.
+
+The retry policy lives in the shared `sources.client`
+helpers, so this adapter and the SerpAPI one cannot
+drift apart on how a throttle is handled: 429 is
+transient with capped exponential backoff and jitter,
+a readable `Retry-After` is honoured, every other 4xx
+is permanent and a 5xx is transient.
 """
 
 from __future__ import annotations
 
-import asyncio
+import random
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -21,7 +28,14 @@ import httpx
 
 from app.domain.common.errors import PermanentError, TransientError
 from app.domain.ports import JobQuery, RawJob
-from app.infrastructure.sources.client import build_source_client
+from app.infrastructure.sources.client import (
+    MAX_BACKOFF_SECONDS,
+    RateLimiter,
+    Sleeper,
+    backoff_for_response,
+    build_source_client,
+    sleep,
+)
 
 BOARDS_API = "https://boards-api.greenhouse.io/v1/boards"
 HOST = "boards-api.greenhouse.io"
@@ -34,42 +48,7 @@ DEFAULT_BACKOFF_SECONDS = 2.0
 #: A Greenhouse job URL ends in the numeric job id.
 _JOB_ID_PATTERN = re.compile(r"/jobs/(\d+)")
 
-Sleeper = Callable[[float], Awaitable[None]]
-
-
-async def _sleep(seconds: float) -> None:
-    await asyncio.sleep(seconds)
-
-
-class _RateLimiter:
-    """Per-host request pacing from `rate_limit_per_host_rps`.
-
-    The clock and the sleeper are injected, so a test
-    observes the pacing without waiting real time.
-    """
-
-    def __init__(
-        self,
-        rps: float,
-        *,
-        clock: Callable[[], float],
-        sleeper: Sleeper,
-    ) -> None:
-        self._min_interval = 1.0 / rps if rps > 0 else 0.0
-        self._clock = clock
-        self._sleeper = sleeper
-        self._last: dict[str, float] = {}
-
-    async def acquire(self, host: str) -> None:
-        if self._min_interval <= 0:
-            return
-        now = self._clock()
-        last = self._last.get(host)
-        if last is not None:
-            delay = self._min_interval - (now - last)
-            if delay > 0:
-                await self._sleeper(delay)
-        self._last[host] = self._clock()
+_Jitter = Callable[[], float]
 
 
 class GreenhouseSource:
@@ -85,14 +64,16 @@ class GreenhouseSource:
         client: httpx.AsyncClient | None = None,
         rate_limit_per_host_rps: float = 0.5,
         clock: Callable[[], float] = time.monotonic,
-        sleeper: Sleeper = _sleep,
+        sleeper: Sleeper = sleep,
+        jitter: _Jitter = random.random,
     ) -> None:
         self._board_token = board_token
         self._company = company
         self._client = client
         self._owns_client = client is None
-        self._limiter = _RateLimiter(rate_limit_per_host_rps, clock=clock, sleeper=sleeper)
+        self._limiter = RateLimiter(rate_limit_per_host_rps, clock=clock, sleeper=sleeper)
         self._sleeper = sleeper
+        self._jitter = jitter
 
     @property
     def requires_credentials(self) -> bool:
@@ -126,7 +107,7 @@ class GreenhouseSource:
         return _detailed_job(_json(response), job_url, self._company)
 
     async def supports_application(self) -> bool:
-        """Greenhouse apply URLs are supported (Plan 08's adapter)."""
+        """Greenhouse apply URLs are supported (the Greenhouse adapter)."""
         return True
 
     async def close(self) -> None:
@@ -147,7 +128,15 @@ class GreenhouseSource:
         *,
         params: dict[str, Any] | None = None,
     ) -> httpx.Response:
-        for _ in range(MAX_RATE_LIMIT_RETRIES):
+        """One request, with a throttle handled the way Greenhouse is.
+
+        A 429 is retried a bounded number of times — the delay comes from
+        the response's own `Retry-After`, or from a capped exponential
+        with jitter when it states none — and a throttle that never clears
+        is a `TransientError`: the caller's policy decides whether to try
+        again, and this adapter never mistakes a pause for a fault.
+        """
+        for attempt in range(MAX_RATE_LIMIT_RETRIES):
             try:
                 response = await self._http().request(method, url, params=params)
             except httpx.TransportError as exc:
@@ -156,7 +145,17 @@ class GreenhouseSource:
                     details={"url": url},
                 ) from exc
             if response.status_code == 429:
-                await self._sleeper(_retry_after(response))
+                if attempt == MAX_RATE_LIMIT_RETRIES - 1:
+                    break
+                await self._sleeper(
+                    backoff_for_response(
+                        response,
+                        DEFAULT_BACKOFF_SECONDS,
+                        attempt,
+                        cap=MAX_BACKOFF_SECONDS,
+                        rng=self._jitter,
+                    )
+                )
                 continue
             if response.status_code >= 500:
                 raise TransientError(
@@ -171,7 +170,7 @@ class GreenhouseSource:
             return response
         raise TransientError(
             "Greenhouse rate limit did not clear",
-            details={"url": url},
+            details={"url": url, "retries": MAX_RATE_LIMIT_RETRIES},
         )
 
 
@@ -199,16 +198,6 @@ def _job_id_from_url(job_url: str) -> str:
             details={"url": job_url},
         )
     return match.group(1)
-
-
-def _retry_after(response: httpx.Response) -> float:
-    header = response.headers.get("Retry-After")
-    if header is None:
-        return DEFAULT_BACKOFF_SECONDS
-    try:
-        return float(header)
-    except ValueError:
-        return DEFAULT_BACKOFF_SECONDS
 
 
 def _listing_job(entry: Any, company: str) -> RawJob:

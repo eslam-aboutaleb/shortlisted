@@ -1,4 +1,4 @@
-"""Settings API contract tests (sub-plan 2.5.3).
+"""Settings API contract tests.
 
 GET reads the persisted search preferences; PATCH — and PUT, for
 the day-one scaffold — replaces them. Every write carries the

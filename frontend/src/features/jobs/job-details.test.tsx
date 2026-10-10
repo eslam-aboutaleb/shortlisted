@@ -90,7 +90,9 @@ describe("job details — states", () => {
     gate.release();
 
     // The posting's own title is an h2 under the page's h1.
-    expect(await screen.findByRole("heading", { level: 2, name: "Senior Backend Engineer" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Senior Backend Engineer" }),
+    ).toBeInTheDocument();
     expect(loadingNodes()).toHaveLength(0);
   });
 
@@ -146,7 +148,9 @@ describe("job details — the header", () => {
 
   it("quotes a stated salary as a range in the posting's own currency", async () => {
     server.use(
-      http.get("/api/jobs/example-job", () => HttpResponse.json(jobDetail({ salary: salary() }))),
+      http.get("/api/jobs/example-job", () =>
+        HttpResponse.json(jobDetail({ salary: salary() })),
+      ),
       ...detailHandlers(),
     );
     await renderDetails();
@@ -221,7 +225,9 @@ describe("job details — the analysis sections", () => {
     const why = await screen.findByRole("region", { name: /why this matches/i });
     expect(within(why).getByText(/no fit analysis stored/i)).toBeInTheDocument();
     const description = screen.getByRole("region", { name: /full job description/i });
-    expect(within(description).getByText(/no description was captured/i)).toBeInTheDocument();
+    expect(
+      within(description).getByText(/no description was captured/i),
+    ).toBeInTheDocument();
   });
 
   it("says no application exists yet instead of showing an empty status", async () => {
@@ -229,7 +235,9 @@ describe("job details — the analysis sections", () => {
     await renderDetails();
 
     const status = await screen.findByRole("region", { name: /application status/i });
-    expect(within(status).getByText(/no application for this posting yet/i)).toBeInTheDocument();
+    expect(
+      within(status).getByText(/no application for this posting yet/i),
+    ).toBeInTheDocument();
   });
 });
 
@@ -312,7 +320,9 @@ describe("job details — an existing application", () => {
 
     const status = await screen.findByRole("region", { name: /application status/i });
     expect(await within(status).findByText("Needs your input")).toBeInTheDocument();
-    expect(within(status).getByText("A required question needs your answer.")).toBeInTheDocument();
+    expect(
+      within(status).getByText("A required question needs your answer."),
+    ).toBeInTheDocument();
   });
 });
 
@@ -321,7 +331,9 @@ describe("job details — actions", () => {
     server.use(...detailHandlers());
     await renderDetails();
 
-    expect(await screen.findByRole("button", { name: /prepare application/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: /prepare application/i }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /open job/i })).toHaveAttribute(
       "href",
       "https://boards.example.test/jobs/example-job/apply",
@@ -337,7 +349,9 @@ describe("job details — actions", () => {
 
     await user.click(await screen.findByRole("button", { name: /^skip$/i }));
 
-    expect(await screen.findByText(/the posting itself is unchanged/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/the posting itself is unchanged/i),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /put back in this list/i }));
     expect(await screen.findByText(/put .* back in this list/i)).toBeInTheDocument();
   });
@@ -423,8 +437,15 @@ describe("job details — actions", () => {
 
     await user.click(await screen.findByRole("button", { name: /prepare application/i }));
 
-    expect(await screen.findByText(/prepare-only mode/i)).toBeInTheDocument();
-    expect(screen.getByText(/nothing is submitted until you approve it/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/prepared an application for this posting/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/nothing is submitted until you approve it/i),
+    ).toBeInTheDocument();
+    // The notice leads to the review screen, where the approval that
+    // submission waits on is actually given.
+    expect(screen.getByRole("link", { name: /review it now/i })).toBeInTheDocument();
     expect(modes).toEqual(["PREPARE_ONLY"]);
   });
 });

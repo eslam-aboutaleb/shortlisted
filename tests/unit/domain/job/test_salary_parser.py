@@ -501,6 +501,91 @@ def test_parsed_salary_defaults() -> None:
     assert parsed.equity_raw is None
 
 
+@pytest.mark.parametrize(
+    ("text", "expected_min", "expected_max"),
+    [
+        ("$60-70k", "60000", "70000"),
+        ("$60k-70k", "60000", "70000"),
+        ("$60k to 70k", "60000", "70000"),
+        ("50k to 70k", "50000", "70000"),
+        ("$1-2M", "1000000", "2000000"),
+        ("$120k-$90k", "90000", "120000"),
+    ],
+    ids=[
+        "$60-70k",
+        "$60k-70k",
+        "$60k to 70k",
+        "50k to 70k",
+        "$1-2M",
+        "$120k-$90k",
+    ],
+)
+def test_a_shared_scale_suffix_bounds_the_whole_range(
+    text: str, expected_min: str, expected_max: str
+) -> None:
+    """A trailing scale suffix is the frame of the whole range.
+
+    "$60-70k" states one scale for both figures. Binding it to the last
+    figure alone left the recorded floor at 60 while the ceiling read
+    70,000 - a miscalibration, which is the fabrication this parser
+    must never commit. A figure carrying its own suffix is never
+    re-scaled, and a backwards range is still sorted.
+    """
+    salary = parse_salary_text(text, default_currency="USD")
+    assert salary is not None, f"expected a parse for {text!r}"
+    assert salary.min == _money(expected_min, "USD")
+    assert salary.max == _money(expected_max, "USD")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_min", "expected_max"),
+    [
+        ("₹12-15 lakh", "1200000", "1500000"),
+        ("₹1-2 crore", "10000000", "20000000"),
+        ("₹12-15 lpa", "1200000", "1500000"),
+    ],
+    ids=["₹12-15 lakh", "₹1-2 crore", "₹12-15 lpa"],
+)
+def test_a_shared_lakh_or_crore_suffix_bounds_the_whole_range(
+    text: str, expected_min: str, expected_max: str
+) -> None:
+    """A lakh/crore suffix binds both figures, and implies a year.
+
+    "₹12-15 lakh" is 1,200,000 to 1,500,000 INR. The suffix also carries
+    the cadence (lakh/crore figures are annual by convention), which the
+    first figure inherits along with the scale.
+    """
+    salary = parse_salary_text(text)
+    assert salary is not None, f"expected a parse for {text!r}"
+    assert salary.currency == "INR"
+    assert salary.period is SalaryPeriod.YEAR
+    assert salary.min == _money(expected_min, "INR")
+    assert salary.max == _money(expected_max, "INR")
+
+
+def test_a_single_affixed_figure_is_never_rescaled() -> None:
+    """One figure with its own suffix is the case that already worked."""
+    salary = parse_salary_text("$90k")
+    assert salary is not None
+    assert salary.min == _money("90000", "USD")
+    assert salary.max == _money("90000", "USD")
+
+
+def test_from_x_to_y_keeps_the_ceiling() -> None:
+    """ "from X to Y" is a range, not a floor: the ceiling is stated."""
+    salary = parse_salary_text("from $60k to $70k")
+    assert salary is not None
+    assert salary.min == _money("60000", "USD")
+    assert salary.max == _money("70000", "USD")
+
+
+def test_from_a_single_figure_is_still_a_floor() -> None:
+    salary = parse_salary_text("from $90,000")
+    assert salary is not None
+    assert salary.min == _money("90000", "USD")
+    assert salary.max is None
+
+
 def test_decimal_amounts_are_decimal() -> None:
     salary = parse_salary_text("$90k")
     assert salary is not None

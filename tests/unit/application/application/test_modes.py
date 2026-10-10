@@ -242,7 +242,15 @@ def test_no_path_in_the_table_reaches_submitted_outside_a_confirmation() -> None
         if target is ApplicationStatus.SUBMITTED
     ]
 
-    assert into_submitted == [(ApplicationStatus.SUBMITTING, ApplicationEvent.SUBMISSION_CONFIRMED)]
+    assert into_submitted == [
+        (ApplicationStatus.SUBMITTING, ApplicationEvent.SUBMISSION_CONFIRMED),
+        (ApplicationStatus.SUBMISSION_UNCERTAIN, ApplicationEvent.SUBMISSION_CONFIRMED),
+    ]
+    # Both edges are confirmation-gated: no other event, from no other
+    # status, may move an application into `SUBMITTED`. The second edge
+    # only exists because the candidate carried the artefact themselves.
+    for _status, event in into_submitted:
+        assert event is ApplicationEvent.SUBMISSION_CONFIRMED
     assert ApplicationStatus.SUBMITTED in TERMINAL_STATES
     assert TRANSITIONS[ApplicationStatus.SUBMITTED] == {}
 
