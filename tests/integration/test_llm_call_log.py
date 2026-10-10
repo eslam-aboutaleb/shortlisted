@@ -6,9 +6,9 @@ file answers, and it is the one that decides whether the table is worth having:
 
 **is the recorder actually attached to the gateway in a running process?**
 
-The gateway has had a `recorder` hook since Plan 07 and the recorder has existed
-since Plan 14, and for a while nothing connected them: `LiteLLMGateway` was
-constructed with no recorder in `create_app` and in the worker runtime, so
+The gateway has had a `recorder` hook and the recorder has existed for a while
+without anything connecting them: `LiteLLMGateway` was constructed with no
+recorder in `create_app` and in the worker runtime, so
 `_record` returned at its first line and `llm_call_log` was empty. This file
 drives the real gateway with a fake transport and asserts rows land in the table,
 so the wiring is a property with a test rather than an intention.

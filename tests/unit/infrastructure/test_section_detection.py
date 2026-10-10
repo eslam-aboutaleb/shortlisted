@@ -1,6 +1,6 @@
 """CV section detection.
 
-Sub-plan 2.1.5: a rule-based heading classifier labels each
+A rule-based heading classifier labels each
 block of a CV with a section and a confidence. Unrecognized
 layouts are handed to the LLM, but the rule layer must carry
 the common shapes on its own.

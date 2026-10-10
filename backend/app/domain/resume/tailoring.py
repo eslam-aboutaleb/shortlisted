@@ -438,7 +438,16 @@ def _reject_new_content(replacement: str, source_text: str) -> None:
 
 
 def _content_tokens(text: str) -> frozenset[str]:
-    return frozenset(token for token in KEYWORD_NORMALIZER.tokens(text) if len(token) > 2)
+    """Every token of a text, the short ones included.
+
+    A token of one or two characters is not noise: `Go`,
+    `AI`, `ML`, `UX`, `QA`, `CI` and `CD` are exactly the
+    technologies a reword could try to introduce, and
+    dropping short tokens let them pass as though the
+    source had said them. Numeric claims stay guarded by
+    `validate_claims`, which compares them as multisets.
+    """
+    return frozenset(KEYWORD_NORMALIZER.tokens(text))
 
 
 def _apply_reorder_skills(

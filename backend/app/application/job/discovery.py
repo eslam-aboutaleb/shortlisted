@@ -8,9 +8,10 @@ cycle:
     -> shortlist cap -> score hook -> persist -> run row
 
 Every stage is pure domain logic or an injected port.
-The only LLM boundary is the scoring hook, which Plan
-05 owns: this pipeline defines the interface and calls
-it, and no LLM call happens anywhere else.
+The only LLM boundary is the scoring hook, which the
+fit-scoring layer implements: this pipeline defines
+the interface and calls it, and no LLM call happens
+anywhere else.
 
 The discover budget travels in the `JobQuery` the
 matrix builds (`SearchLimits.discover`); the
@@ -21,28 +22,51 @@ a later cycle may prepare — it never bounds discovery
 (spec §69).
 
 The use case is a plain class with one `execute`
-method, so a worker (Plan 12) wraps it in a task and
+method, so a worker task wraps it in a task and
 calls it directly: no framework lifecycle, no hidden
 state. A re-run with a `run_key` that already has a
 `search_runs` row replays the recorded outcome instead
 of searching again, which makes retrying a failed run
 safe.
+
+Nothing in the cycle may fail because of one
+misbehaving source: an unavailable source is retried
+within a bounded budget and then skipped and recorded,
+and the run continues. Retry is not free-form, either —
+the attempt budget and the backoff shape are constants
+here, the delay is jittered through an injected random
+source, and the sleeping happens behind an injected
+sleeper, so a test asserts the backoff without waiting
+for it.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from datetime import timedelta
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any, Final
 
 from app.application.job.dedup import dedup
 from app.application.job.filters import HardFilterChain
 from app.application.job.search_matrix import SearchMatrix, expand
-from app.domain.common.clock import Clock, IdGenerator
-from app.domain.common.errors import BlockedError, PermanentError
+from app.domain.common.clock import (
+    Clock,
+    IdGenerator,
+    RandomSource,
+    SystemRandomSource,
+    ensure_utc,
+)
+from app.domain.common.errors import (
+    NON_RETRYABLE,
+    DomainError,
+    PermanentError,
+    TransientError,
+    UnknownError,
+)
 from app.domain.common.ids import CandidateId, JobId
 from app.domain.common.text_norm import (
     Seniority,
@@ -79,9 +103,11 @@ from app.domain.job.salary import SalaryInfo
 from app.domain.job.salary_parser import parse_salary_text
 from app.domain.job.salary_policy import SalaryOutcome, evaluate
 from app.domain.job_search.preferences import SearchPreferences
+from app.domain.matching.requirements import JobRequirements, parse_requirements
 from app.domain.ports import (
     CompliancePolicy,
     ComplianceVerdict,
+    DomainEvent,
     EventBus,
     FXRateProvider,
     JobQuery,
@@ -96,6 +122,81 @@ _HTML_TAG_RE: Final[re.Pattern[str]] = re.compile(r"<[^>]*>")
 
 #: The normalizer is stateless, so one instance is shared.
 _NORMALIZER = TextNormalizer()
+
+#: Total attempts per `(source, query)` call: one try plus bounded
+#: retries. A source is skipped after this many transient failures,
+#: never retried without limit (spec: one unavailable source must
+#: not fail the cycle, and an unavailable one must not hang it).
+DEFAULT_SOURCE_ATTEMPTS: Final[int] = 3
+
+#: An unclassified failure is retried once and then surfaced, which is
+#: the error taxonomy's own policy for `UnknownError`.
+UNKNOWN_SOURCE_ATTEMPTS: Final[int] = 2
+
+#: The base backoff between source retries, in seconds. Each retry
+#: doubles it, so three attempts cost about a second and a half in
+#: total instead of a hot loop against an already-struggling source.
+DEFAULT_RETRY_BASE_SECONDS: Final[float] = 0.5
+
+#: The backoff ceiling: a source that is down for minutes must not hold
+#: a discovery cycle open for minutes.
+DEFAULT_RETRY_MAX_SECONDS: Final[float] = 8.0
+
+#: The event a skipped source is recorded on. Mirrors the spec §59
+#: dotted vocabulary the pipeline's other events use; it is written here
+#: because `domain/job/events.py` owns the posting-level names only.
+SOURCE_SKIPPED: Final[str] = "discovery.source_skipped"
+
+#: Half-jitter: the delay is the backoff scaled into `[1/2, 1]`, so a
+#: fleet of workers retrying the same source does not do so in
+#: lockstep while the bound still holds.
+_JITTER_FLOOR: Final[float] = 0.5
+
+#: Phrasings that make a sentence a *stated* requirement. Mirrors the
+#: polarity vocabulary in `domain/matching/requirements.py`, which
+#: parses the sentences this filter keeps.
+_REQUIRED_SIGNALS: Final[tuple[str, ...]] = (
+    "required",
+    "requires",
+    "requirement",
+    "must have",
+    "must be",
+    "necessary",
+    "needed",
+    "we expect",
+    "you will need",
+)
+#: Phrasings that soften a sentence into a preference.
+_PREFERRED_SIGNALS: Final[tuple[str, ...]] = (
+    "preferred",
+    "preferably",
+    "nice to have",
+    "nice-to-have",
+    "is a plus",
+    "a plus",
+    "advantage",
+    "desirable",
+    "bonus",
+    "ideally",
+)
+#: A sentence naming an experience floor is a requirement even with no
+#: polarity word: "Minimum 5 years of experience" asks for five years.
+_EXPERIENCE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b\d+\s*\+?\s*(?:years?|months?)\b",
+    re.IGNORECASE,
+)
+#: Sentence and bullet boundaries. Abbreviations are not protected: a
+#: clause split mid-sentence only loses a requirement, and losing a
+#: stated requirement under-filters rather than vetoing a good posting.
+_CLAUSE_RE: Final[re.Pattern[str]] = re.compile(r"[\n;•]|(?<=\.)\s+|\s+[-*]\s+")
+
+#: The injected sleeper, so a test never waits on a real backoff.
+Sleeper = Callable[[float], Awaitable[None]]
+
+
+async def _sleep(seconds: float) -> None:
+    """The production sleeper: `asyncio.sleep`, behind an injection point."""
+    await asyncio.sleep(seconds)
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +244,12 @@ class DiscoverySummary:
     shortlisted: int
     #: Postings the scoring hook scored.
     scored: int
+    #: Sources the cycle could not use — unconfigured or compliance-
+    #: refused ones are silent, a source that failed every attempt
+    #: (including its bounded retries) is named here and recorded on
+    #: a `discovery.source_skipped` event. One unavailable source must
+    #: not fail the cycle, but it must not be invisible either.
+    sources_skipped: tuple[str, ...] = ()
     #: The shortlist itself; empty on a replay.
     shortlist: tuple[Job, ...] = ()
     #: The expanded search matrix; `None` on a replay.
@@ -154,16 +261,21 @@ class DiscoverySummary:
     def from_run_row(cls, row: Mapping[str, Any], *, candidate_id: CandidateId) -> DiscoverySummary:
         """The recorded outcome of a completed run.
 
-        The shortlist count is derived from the funnel
-        arithmetic the pipeline guarantees — every
-        normalized posting is either an exact
-        duplicate, a salary or hard-filter rejection,
-        or a shortlisted posting — so a replay
-        reports it without reloading the postings.
+        The shortlist count is the one the live run recorded, because
+        the funnel arithmetic alone cannot recover it: the pipeline
+        caps the shortlist, so `discovered - duplicates -
+        filtered_out` over-reports every capped run. A row written
+        before the cap was persisted falls back to that arithmetic.
         """
         discovered = int(row.get("jobs_discovered") or 0)
         duplicates = int(row.get("jobs_deduplicated") or 0)
         filtered_out = int(row.get("jobs_filtered_out") or 0)
+        recorded_shortlist = row.get("jobs_shortlisted")
+        shortlisted = (
+            max(discovered - duplicates - filtered_out, 0)
+            if recorded_shortlist is None
+            else int(recorded_shortlist)
+        )
         return cls(
             candidate_id=candidate_id,
             run_key=str(row["run_key"]),
@@ -172,10 +284,10 @@ class DiscoverySummary:
             duplicates=duplicates,
             fuzzy_candidates=0,
             salary_rejected=0,
-            salary_unverified=0,
+            salary_unverified=int(row.get("salary_unverified") or 0),
             filtered=0,
             filtered_out=filtered_out,
-            shortlisted=max(discovered - duplicates - filtered_out, 0),
+            shortlisted=shortlisted,
             scored=0,
             replayed=True,
         )
@@ -192,7 +304,7 @@ class DiscoverJobsUseCase:
     so the application layer never names an
     implementation. The optional `compliance` policy
     re-checks each source at search time; the optional
-    `scorer` is Plan 05's hook — when it is unset the
+    `scorer` is the fit-scoring hook — when it is unset the
     pipeline stops at the shortlist.
     """
 
@@ -208,6 +320,17 @@ class DiscoverJobsUseCase:
     scorer: JobScorer | None = None
     company_registry: CompanyRegistry | None = None
     company_relation: MatchMode | None = None
+    #: Total attempts per source query before the source is skipped.
+    source_attempts: int = DEFAULT_SOURCE_ATTEMPTS
+    #: The base retry backoff in seconds; each retry doubles it, capped
+    #: at `retry_max_seconds` and jittered into `[1/2, 1]`.
+    retry_base_seconds: float = DEFAULT_RETRY_BASE_SECONDS
+    #: The backoff ceiling.
+    retry_max_seconds: float = DEFAULT_RETRY_MAX_SECONDS
+    #: Injected so a test records the backoff instead of waiting on it.
+    sleeper: Sleeper = _sleep
+    #: Injected jitter: the domain never calls `random` itself.
+    random_source: RandomSource = field(default_factory=SystemRandomSource)
 
     async def execute(
         self,
@@ -233,14 +356,22 @@ class DiscoverJobsUseCase:
         if recorded is not None:
             return DiscoverySummary.from_run_row(recorded, candidate_id=candidate_id)
 
-        matrix = expand(preferences)
+        # The window the sources are actually asked about, recorded as the
+        # run's `window_start`: computing it again at the end would date the
+        # window from the run's own finish, not from the `since` sent.
+        since = self.clock.now() - timedelta(days=preferences.max_age_days)
+        matrix = expand(preferences, since=since)
         await self.search_matrix_store.replace_matrix(
             candidate_id=candidate_id,
             run_key=run_key,
             entries=matrix.to_dicts(),
         )
 
-        raw_jobs = await self._search(matrix.queries)
+        raw_jobs, sources_skipped = await self._search(
+            matrix.queries,
+            candidate_id=candidate_id,
+            trace_id=trace_id,
+        )
         jobs = tuple(normalize_raw_job(raw, id_generator=self.id_generator) for raw in raw_jobs)
         for job in jobs:
             await self.event_bus.publish(
@@ -344,7 +475,7 @@ class DiscoverJobsUseCase:
                 "candidate_id": str(candidate_id),
                 "run_key": run_key,
                 "preferences_hash": _preferences_hash(preferences),
-                "window_start": window_end - timedelta(days=preferences.max_age_days),
+                "window_start": since,
                 "window_end": window_end,
                 "status": "COMPLETED",
                 "jobs_discovered": len(jobs),
@@ -355,6 +486,10 @@ class DiscoverJobsUseCase:
                 # arithmetic above still holds: an unverified posting is
                 # shortlisted, not filtered.
                 "salary_unverified": salary_unverified,
+                # The cap the pipeline actually applied: the funnel
+                # arithmetic cannot recover it, and a replay that guessed
+                # would report a shortlist larger than the one stored.
+                "jobs_shortlisted": len(shortlist),
             }
         )
 
@@ -371,19 +506,30 @@ class DiscoverJobsUseCase:
             filtered_out=salary_rejected + len(rejected),
             shortlisted=len(shortlist),
             scored=scored,
+            sources_skipped=sources_skipped,
             shortlist=shortlist,
             matrix=matrix,
         )
 
-    async def _search(self, queries: Sequence[JobQuery]) -> list[RawJob]:
+    async def _search(
+        self,
+        queries: Sequence[JobQuery],
+        *,
+        candidate_id: CandidateId,
+        trace_id: str | None,
+    ) -> tuple[list[RawJob], tuple[str, ...]]:
         """Search every source with every query.
 
-        A source that is not configured, that the
-        compliance policy disallows, or that refuses a
-        search (`BlockedError`) is skipped: one
-        unavailable source must not fail the cycle.
+        A source that is not configured, that the compliance policy
+        disallows, or that cannot answer a query is skipped: one
+        unavailable source must not fail the cycle. A transient failure
+        is retried with bounded exponential backoff first, so a network
+        blip costs a fraction of a second instead of the run; once the
+        budget is spent the source is skipped and recorded rather than
+        allowed to abort the cycle.
         """
         raw_jobs: list[RawJob] = []
+        skipped: list[str] = []
         for source in self.sources:
             if not await source.is_configured():
                 continue
@@ -393,10 +539,94 @@ class DiscoverJobsUseCase:
                     continue
             for query in queries:
                 try:
-                    raw_jobs.extend(await source.search(query))
-                except BlockedError:
-                    continue
-        return raw_jobs
+                    raw_jobs.extend(await self._search_query(source, query))
+                except DomainError as exc:
+                    # The source is out for this cycle. Skip the rest of its
+                    # queries too: a source that just failed is not going to
+                    # answer the next one, and the cycle carries on.
+                    if source.name not in skipped:
+                        skipped.append(source.name)
+                    await self.event_bus.publish(
+                        _source_skipped(
+                            occurred_at=self.clock.now(),
+                            candidate_id=candidate_id,
+                            source=source.name,
+                            error=exc,
+                            trace_id=trace_id,
+                        )
+                    )
+                    break
+        return raw_jobs, tuple(skipped)
+
+    async def _search_query(self, source: JobSource, query: JobQuery) -> list[RawJob]:
+        """One source query, retried when the failure is transient.
+
+        The domain's own error policy decides the budget:
+        `errors.NON_RETRYABLE` — `PermanentError`,
+        `NeedsUserActionError` and `BlockedError` — is never
+        blind-retried, `TransientError` gets the bounded backoff, and an
+        unclassified `UnknownError` is retried once before it is
+        surfaced.
+        """
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                return await source.search(query)
+            except tuple(NON_RETRYABLE):
+                raise
+            except (TransientError, UnknownError) as exc:
+                budget = (
+                    UNKNOWN_SOURCE_ATTEMPTS
+                    if isinstance(exc, UnknownError)
+                    else max(self.source_attempts, 1)
+                )
+                if attempt >= budget:
+                    raise
+                await self.sleeper(self._backoff(attempt))
+
+    def _backoff(self, attempt: int) -> float:
+        """The delay before attempt `attempt`'s successor.
+
+        Exponential in the attempt number, capped, then scaled into
+        `[1/2, 1]` by the injected random source, so retries spread
+        without ever exceeding the ceiling or going negative.
+        """
+        # The exponent is clamped: the ceiling caps the result long
+        # before it does, and `2 ** n` stops being a finite float for n
+        # in the thousands.
+        exponent = min(max(attempt - 1, 0), 32)
+        ceiling = min(self.retry_max_seconds, self.retry_base_seconds * 2.0**exponent)
+        return ceiling * (_JITTER_FLOOR + self.random_source.random() / 2)
+
+
+def _source_skipped(
+    *,
+    occurred_at: datetime,
+    candidate_id: CandidateId,
+    source: str,
+    error: DomainError,
+    trace_id: str | None,
+) -> DomainEvent:
+    """A source the cycle could not use, with the classified reason.
+
+    The cycle continues, so the skip has to be recorded somewhere: an
+    empty shortlist and a silently skipped source look identical
+    otherwise, which is the same class of defect as a dropped
+    `salary_unverified` counter.
+    """
+    return DomainEvent(
+        name=SOURCE_SKIPPED,
+        occurred_at=occurred_at,
+        candidate_id=candidate_id,
+        payload={
+            "source": source,
+            "error": error.code,
+            "message": error.message,
+            "details": dict(error.details),
+        },
+        trace_id=trace_id,
+    )
 
 
 def normalize_raw_job(raw: RawJob, *, id_generator: IdGenerator) -> Job:
@@ -407,9 +637,16 @@ def normalize_raw_job(raw: RawJob, *, id_generator: IdGenerator) -> Job:
     as the `UNKNOWN` sentinel, never as an error, and a
     salary that does not parse stays `None` so the salary
     policy reports `SALARY_UNKNOWN` rather than guessing.
+
+    The posting date is coerced to UTC (a JSON-LD `datePosted` is
+    naive) and the description's stated requirements are extracted,
+    because the deterministic requirement guard downstream can only
+    fire on requirements the pipeline actually populated.
     """
     description = _plain_text(raw.description_html)
     salary = _parse_salary(raw)
+    requirements, preferred = _stated_requirements(description)
+    posted_at = raw.posted_at
     return Job(
         id=JobId(id_generator.new_id()),
         source=raw.source,
@@ -422,9 +659,11 @@ def normalize_raw_job(raw: RawJob, *, id_generator: IdGenerator) -> Job:
         employment_type=enum_or_unknown(EmploymentType, raw.employment_type),
         seniority=_seniority(raw, description),
         description=description,
+        requirements=requirements,
+        preferred_requirements=preferred,
         skills=tuple(raw.tags),
         salary=salary,
-        posted_at=raw.posted_at,
+        posted_at=None if posted_at is None else ensure_utc(posted_at),
         job_url=raw.url,
         apply_url=raw.url,
         raw_source_data=dict(raw.raw),
@@ -434,8 +673,70 @@ def normalize_raw_job(raw: RawJob, *, id_generator: IdGenerator) -> Job:
             url=raw.url,
             location=raw.location_raw,
             external_id=raw.external_id,
-            posted_at=raw.posted_at,
+            posted_at=posted_at,
         ),
+    )
+
+
+def _stated_requirements(description: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The requirement sentences a posting states, split by polarity.
+
+    Only sentences the parser would recognize as requirements are
+    kept: one that states an experience floor ("Minimum 5 years of
+    experience") or carries a polarity word ("Python required",
+    "Kubernetes preferred"). Prose about the role is deliberately left
+    out — parsing "Build the AI platform" would turn every verb in
+    every posting into a hard requirement and veto good postings.
+
+    Each kept sentence is re-parsed to confirm it really states
+    something, so an empty or malformed clause never becomes a
+    requirement, and a posting that states nothing yields `((), ())`
+    — which downstream is "nothing stated", not "requirement unmet".
+    """
+    required: list[str] = []
+    preferred: list[str] = []
+    for clause in _CLAUSE_RE.split(description):
+        sentence = clause.strip(" -•*.,:").strip()
+        if not sentence:
+            continue
+        lowered = sentence.casefold()
+        states_experience = _EXPERIENCE_RE.search(sentence) is not None
+        is_preferred = _is_preferred(lowered)
+        if not is_preferred and not states_experience and not _is_required(lowered):
+            continue
+        parsed = parse_requirements(sentence)
+        if not _states_anything(parsed):
+            continue
+        (preferred if is_preferred else required).append(sentence)
+    return tuple(required), tuple(preferred)
+
+
+def _is_preferred(lowered: str) -> bool:
+    """Whether a lowered clause states a preference.
+
+    A clause that says both ("X required, Y preferred") is a
+    requirement: required wins, because under-filtering is the safer
+    failure.
+    """
+    if _is_required(lowered):
+        return False
+    return any(signal in lowered for signal in _PREFERRED_SIGNALS)
+
+
+def _is_required(lowered: str) -> bool:
+    """Whether a lowered clause states a requirement."""
+    return any(signal in lowered for signal in _REQUIRED_SIGNALS)
+
+
+def _states_anything(parsed: JobRequirements) -> bool:
+    """Whether a parsed clause carries any requirement content."""
+    return bool(
+        parsed.required_years
+        or parsed.preferred_years
+        or parsed.leadership_required
+        or parsed.management_required
+        or parsed.required_tech
+        or parsed.preferred_tech
     )
 
 
@@ -488,7 +789,12 @@ def _preferences_hash(preferences: SearchPreferences) -> str:
 
 
 __all__ = [
+    "DEFAULT_RETRY_BASE_SECONDS",
+    "DEFAULT_RETRY_MAX_SECONDS",
+    "DEFAULT_SOURCE_ATTEMPTS",
+    "SOURCE_SKIPPED",
     "DiscoverJobsUseCase",
     "DiscoverySummary",
+    "Sleeper",
     "normalize_raw_job",
 ]

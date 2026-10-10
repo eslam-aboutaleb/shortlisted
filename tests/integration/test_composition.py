@@ -902,7 +902,7 @@ def test_no_provider_is_ever_a_guessed_rate(harness: Callable[..., Harness]) -> 
 
 
 def test_every_vendor_adapter_is_registered() -> None:
-    """Plan 08's adapters are reachable, and every other URL still resolves.
+    """The registered vendor adapters are reachable, and every other URL still resolves.
 
     The generic adapter is the fallback, so this changes nothing for a host no
     vendor claims - which is what makes registering them safe.

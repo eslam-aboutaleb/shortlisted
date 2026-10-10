@@ -241,6 +241,11 @@ class _Amount:
     end: int
     currency: str | None
     period: SalaryPeriod | None
+    #: The scale/lakh/crore suffix this figure carried itself, or `None`
+    #: when it carried none. Kept apart from `value` so a suffix shared
+    #: by a range ("$60-70k") can be bound to every bound without
+    #: re-deriving it from the text.
+    multiplier: Decimal | None = None
 
 
 def _parse(
@@ -270,7 +275,7 @@ def _parse(
     if period is None:
         return None, f"conflicting pay periods in {text!r}"
     kind = _range_kind(text, amounts)
-    low, high = _bounds(amounts, kind, currency)
+    low, high = _bounds(_bind_shared_suffix(amounts), kind, currency)
     bonus, bonus_raw = _bonus_from_clauses(clauses, currency)
     equity_raw = _equity_from_clauses(clauses)
     if low is None and high is None:
@@ -355,7 +360,7 @@ def _build_amount(text: str, match: re.Match[str], default_currency: str | None)
     scale_match = _SCALE_RE.match(text, end)
     lakh_match = _LAKH_RE.match(text, end)
     token_end = end
-    multiplier = Decimal("1")
+    multiplier: Decimal | None = None
     period: SalaryPeriod | None = None
     if lakh_match:
         multiplier = _lakh_multiplier(lakh_match.group(0))
@@ -378,11 +383,12 @@ def _build_amount(text: str, match: re.Match[str], default_currency: str | None)
     if token_end == end and currency is None and amount_period is None and default_currency is None:
         return None
     return _Amount(
-        value=value * multiplier,
+        value=value if multiplier is None else value * multiplier,
         start=match.start(),
         end=token_end,
         currency=currency,
         period=amount_period,
+        multiplier=multiplier,
     )
 
 
@@ -539,16 +545,63 @@ def _resolve_period(
 
 
 def _range_kind(text: str, amounts: list[_Amount]) -> _AmountKind:
-    """Whether the figure is a point, a floor or a ceiling."""
+    """Whether the figure is a point, a floor or a ceiling.
+
+    A floor marker ("from", "at least", "or more", a trailing "+")
+    only describes a floor when it governs a single figure. With two
+    figures the ceiling is stated as well, so "from $60k to $70k" is a
+    range: collapsing it to a floor would drop a figure the posting
+    disclosed.
+    """
     first = amounts[0]
     last = amounts[-1]
     before = text[max(0, first.start - _ADJACENCY_WINDOW) : first.start]
     after = text[last.end : last.end + _ADJACENCY_WINDOW]
     if _UP_TO_RE.search(before):
         return _AmountKind.MAX_ONLY
-    if _MIN_ONLY_BEFORE_RE.search(before) or after.startswith("+") or _OR_MORE_RE.search(after):
+    if len(amounts) == 1 and (
+        _MIN_ONLY_BEFORE_RE.search(before) or after.startswith("+") or _OR_MORE_RE.search(after)
+    ):
         return _AmountKind.MIN_ONLY
     return _AmountKind.BOTH
+
+
+def _bind_shared_suffix(amounts: list[_Amount]) -> list[_Amount]:
+    """Give a shared trailing scale suffix to every bound that lacks one.
+
+    "$60-70k" and "₹12-15 lakh" write the scale once and let it cover
+    the whole range, exactly as the currency symbol does. Binding it to
+    the figure it sits behind leaves the earlier bound at its bare
+    number - 60 against 70,000 - so the recorded floor is off by the
+    scale factor. That is a miscalibration, not a guess, and it is
+    worse than one: it looks like a figure and it sorts as one.
+
+    A figure carrying its own suffix is never re-scaled, so
+    "$60k-70k" and "$60k to $70k" parse exactly as they always did,
+    and a single figure is untouched. The cadence a lakh/crore suffix
+    implies is inherited alongside the scale.
+    """
+    if len(amounts) < 2:
+        return amounts
+    shared = amounts[-1].multiplier
+    if shared is None or shared == 1:
+        return amounts
+    bound: list[_Amount] = []
+    for amount in amounts:
+        if amount.multiplier is not None:
+            bound.append(amount)
+            continue
+        bound.append(
+            _Amount(
+                value=amount.value * shared,
+                start=amount.start,
+                end=amount.end,
+                currency=amount.currency,
+                period=amount.period if amount.period is not None else amounts[-1].period,
+                multiplier=shared,
+            )
+        )
+    return bound
 
 
 def _bounds(

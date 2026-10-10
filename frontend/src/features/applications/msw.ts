@@ -1,5 +1,5 @@
 /**
- * MSW fixtures and handlers for the Plan 09 application
+ * MSW fixtures and handlers for the application
  * endpoints, plus the profile/resumes endpoints the
  * application pages read.
  *
@@ -581,7 +581,8 @@ export function reviewHandlers(options: {
    * watching the same thing the real API does, not a fixture that kept
    * a stale array alive.
    */
-  const transitionHandler = (event: TransitionEvent) =>
+  const transitionHandler =
+    (event: TransitionEvent) =>
     async ({ params, request }: { params: { id?: string }; request: Request }) => {
       const body = (await request.json().catch(() => null)) as {
         reason?: string;

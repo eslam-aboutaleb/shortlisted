@@ -12,13 +12,23 @@
  * of those writes the candidate's answers as a draft instead -
  * the API exposes no other way to store a value the planner
  * never persisted.
+ *
+ * A refusal is shown in the backend's own words. When the 422 names
+ * this field in its `errors[]`, that message is bound to the control
+ * it is about, so a screen reader reaches it from the textarea rather
+ * than leaving it as a floating paragraph above the button.
  */
 
 import { useId, useState } from "react";
 
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import type { AnswerPayload, CareerFact, FieldPayload } from "@/lib/api";
+import {
+  ApiProblem,
+  type AnswerPayload,
+  type CareerFact,
+  type FieldPayload,
+} from "@/lib/api";
 
 import { effectiveOrigin, effectiveValue, originBadge } from "./types";
 
@@ -38,6 +48,11 @@ export function AnswerEditor({
   const fieldId = useId();
   const [value, setValue] = useState(() => effectiveValue(field, persisted));
   const [error, setError] = useState<string | null>(null);
+  // The 422's `errors[]` entry for *this* field, when the backend sent
+  // one. `ApiProblem` parses those into `fieldErrors`, and a refusal
+  // that names the field is only actionable if the message sits beside
+  // the control it is about — the same binding the settings form makes.
+  const [fieldError, setFieldError] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -55,13 +70,17 @@ export function AnswerEditor({
       return;
     }
     setError(null);
+    setFieldError(null);
     setFailure(null);
     setSaving(true);
     try {
       await onSave(value);
     } catch (cause) {
+      const problem = cause instanceof ApiProblem ? cause : null;
+      setFieldError(problem?.fieldErrors[field.field_id] ?? null);
       setFailure(
-        cause instanceof Error ? cause.message : "The answer could not be saved.",
+        problem?.message ??
+          (cause instanceof Error ? cause.message : "The answer could not be saved."),
       );
     } finally {
       setSaving(false);
@@ -108,8 +127,14 @@ export function AnswerEditor({
           id={fieldId}
           value={value}
           rows={3}
-          aria-invalid={error !== null}
-          aria-describedby={error !== null ? `${fieldId}-error` : undefined}
+          aria-invalid={error !== null || fieldError !== null}
+          aria-describedby={
+            error !== null
+              ? `${fieldId}-error`
+              : fieldError !== null
+                ? `${fieldId}-field-error`
+                : undefined
+          }
           onChange={(event) => {
             setValue(event.target.value);
             if (error !== null) setError(null);
@@ -125,6 +150,15 @@ export function AnswerEditor({
           className="mt-2 text-sm text-status-danger"
         >
           {error}
+        </p>
+      ) : null}
+      {fieldError !== null ? (
+        <p
+          id={`${fieldId}-field-error`}
+          role="alert"
+          className="mt-2 text-sm text-status-danger"
+        >
+          {fieldError}
         </p>
       ) : null}
       {failure !== null ? (

@@ -1,4 +1,4 @@
-"""Unit tests: credentials are read, never written down (Plan 14 Task 3).
+"""Unit tests: credentials are read, never written down.
 
 `tests/unit/notifications/` covers what a notification *says* and how a failure
 is classified. This file covers the two properties that sit either side of both
@@ -19,8 +19,8 @@ wiring mistake - with a settings object nobody validated. `send` must therefore
 refuse on its own, and refuse *permanently*: retrying a channel nobody turned on
 is how a retry loop turns into a denial-of-service against one's own mail server.
 
-The failure distinction the plan requires - Transient is retried, Permanent is
-given up - is pinned in `tests/unit/notifications/test_dispatch_retry.py`. What
+The failure distinction the dispatcher relies on - Transient is retried,
+Permanent is given up - is pinned in `tests/unit/notifications/test_dispatch_retry.py`. What
 is pinned here is that a disabled channel lands on the Permanent side of that
 distinction, and that the two providers agree.
 """

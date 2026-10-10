@@ -111,20 +111,28 @@ def _fuzzy_candidates(
     unique: list[Job],
     threshold: float,
 ) -> tuple[FuzzyMatch, ...]:
-    """Every same-company title pair at or above `threshold`."""
+    """Every same-company title pair at or above `threshold`.
+
+    Compared pair by pair, so a single-company board is quadratic in its
+    postings. Two things keep that affordable: each title is folded once
+    instead of once per pair, and a cheap length bound refuses a pair
+    before the expensive comparison runs.
+    """
     candidates: list[FuzzyMatch] = []
-    for index, kept in enumerate(unique):
-        kept_company = company_key(kept.company)
-        if not kept_company:
+    prepared = tuple(
+        (job, company_key(job.company), _normalized_title(job.title)) for job in unique
+    )
+    for index, (kept, kept_company, kept_title) in enumerate(prepared):
+        if not kept_company or not kept_title:
             continue
-        kept_title = _normalized_title(kept.title)
-        if not kept_title:
-            continue
-        for candidate in unique[index + 1 :]:
-            if company_key(candidate.company) != kept_company:
+        for candidate, other_company, other_title in prepared[index + 1 :]:
+            if other_company != kept_company:
                 continue
-            other_title = _normalized_title(candidate.title)
             if not other_title:
+                continue
+            if not _lengths_allow(kept_title, other_title, threshold):
+                # The pair cannot reach the threshold however similar it
+                # looks, so it is never compared.
                 continue
             similarity = SequenceMatcher(None, kept_title, other_title).ratio()
             if similarity >= threshold:
@@ -136,6 +144,21 @@ def _fuzzy_candidates(
                     )
                 )
     return tuple(candidates)
+
+
+def _lengths_allow(left: str, right: str, threshold: float) -> bool:
+    """Whether two titles could possibly reach `threshold`.
+
+    `SequenceMatcher.ratio()` is `2 * matches / (len(left) + len(right))`
+    and `matches` can never exceed the shorter title's length, so this
+    bound is exact rather than a heuristic: a pair it refuses is a pair
+    the matcher would have refused too, so the fuzzy result is unchanged
+    by skipping it.
+    """
+    total = len(left) + len(right)
+    if total == 0:
+        return False
+    return 2 * min(len(left), len(right)) / total >= threshold
 
 
 def _normalized_title(title: str) -> str:

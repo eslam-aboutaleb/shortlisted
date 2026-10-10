@@ -19,13 +19,20 @@ project's own terms instead of the library's.
 **The attempt log is the evidence.** Every attempt records its number, its
 classification and whether it was retried, so a caller can prove a permanent
 failure stopped rather than infer it from a return value.
+
+**A delivery that might already have arrived is never re-sent.** There is no
+idempotency key on either channel, so a retry after a read timeout is a second
+message. `delivery_uncertain` is the one thing a provider can say that
+outranks the retry decision: when it is set, the attempt budget is spent on
+evidence rather than on another copy of the same notification, and the outcome
+says `uncertain` rather than `exhausted`.
 """
 
 from __future__ import annotations
 
 import logging
 import smtplib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Final
@@ -51,11 +58,17 @@ MAX_DELAY_SECONDS: Final[float] = 600.0
 
 
 class Classification(StrEnum):
-    """How a failure was read, in the taxonomy's own words."""
+    """How one attempt was read.
+
+    A failure is read in the taxonomy's own words; a success has no failure to
+    read, so it gets its own member rather than borrowing one.
+    """
 
     TRANSIENT = "transient"
     PERMANENT = "permanent"
     UNCLASSIFIED = "unclassified"
+    #: There was no failure to read: the attempt delivered.
+    SUCCEEDED = "succeeded"
 
 
 class DeliveryOutcome(StrEnum):
@@ -66,6 +79,49 @@ class DeliveryOutcome(StrEnum):
     PERMANENT_FAILURE = "permanent_failure"
     #: The attempt budget was spent on a failure that might have succeeded later.
     EXHAUSTED = "exhausted"
+    #: The last attempt may already have delivered the message, so no further
+    #: attempt was made: a retry would be a second copy, not a second chance.
+    UNCERTAIN = "uncertain"
+
+
+#: The `DomainError.details` key a provider sets when a failure may already
+#: have delivered the message. A key rather than a class, so a provider in
+#: another channel can set it without importing the Telegram error type.
+DELIVERY_UNCERTAIN: Final[str] = "delivery_uncertain"
+
+#: The metadata keys a stable delivery reference is built from. Identifiers
+#: only: a reference names *which* notification, never what it said.
+REFERENCE_KEYS: Final[tuple[str, ...]] = ("application_id", "notification_type")
+
+
+def delivery_uncertain(error: BaseException) -> bool:
+    """Whether a failure may already have delivered the message.
+
+    The one signal that outranks the retry budget. A read timeout after the
+    request was written is not "nothing happened": the server may have taken
+    the message and lost the answer, so the honest reading is "delivered,
+    unconfirmed" and the honest action is to stop and report it.
+    """
+    details = getattr(error, "details", None)
+    if not isinstance(details, Mapping):
+        return False
+    return details.get(DELIVERY_UNCERTAIN) is True
+
+
+def idempotency_reference(metadata: Mapping[str, Any] | None) -> str | None:
+    """`application_id/notification_type`, or `None` when either is missing.
+
+    A stable name for one notification. Neither channel accepts an idempotency
+    key, so this cannot prevent a duplicate; it makes one visible, because two
+    log lines that share a reference are the same message sent twice rather
+    than two notifications.
+    """
+    if not metadata:
+        return None
+    parts = [str(metadata.get(key) or "").strip() for key in REFERENCE_KEYS]
+    if not all(parts):
+        return None
+    return "/".join(parts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +137,9 @@ class DeliveryAttempt:
     #: quote a server response, which can carry an address.
     error_code: str | None = None
     delay_seconds: float | None = None
+    #: Whether this attempt may already have delivered the message, which is
+    #: why it was not followed by another one.
+    delivery_uncertain: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,7 +238,14 @@ def should_retry(error: BaseException, *, attempt: int, max_attempts: int) -> bo
     Delegates to the worker's `decide_retry`, so this cannot drift from the
     policy the rest of the system runs on. The transport is classified first,
     which is the one thing the worker path does not need to do.
+
+    The taxonomy says "retry" and this still answers `False` for one case: a
+    failure that may already have delivered the message. There is no idempotency
+    key on either channel, so a second send is a second message rather than a
+    second chance.
     """
+    if delivery_uncertain(error):
+        return False
     return decide_retry(translate(error), attempt=attempt, max_attempts=max_attempts).retry
 
 
@@ -222,6 +288,7 @@ class NotificationDispatcher:
         log: list[DeliveryAttempt] = []
         attempt = 0
         last: DeliveryAttempt | None = None
+        reference = idempotency_reference(metadata)
         while attempt < self._max_attempts:
             attempt += 1
             try:
@@ -230,19 +297,24 @@ class NotificationDispatcher:
                 )
             except Exception as exc:  # any channel failure is an answer, not a crash
                 classified = translate(exc)
-                retry = decide_retry(
+                uncertain = delivery_uncertain(exc)
+                decision = decide_retry(
                     classified,
                     attempt=attempt,
                     max_attempts=self._max_attempts,
                     base_delay_seconds=self._base,
                     max_delay_seconds=MAX_DELAY_SECONDS,
                 )
+                # The taxonomy's answer, narrowed by the one thing it cannot
+                # know: this attempt may already have delivered the message.
+                retry = decision.retry and not uncertain
                 last = DeliveryAttempt(
                     attempt=attempt,
                     classification=classify_delivery_error(exc),
-                    retry=retry.retry,
+                    retry=retry,
                     error_code=classified.code,
-                    delay_seconds=retry.countdown,
+                    delay_seconds=decision.countdown,
+                    delivery_uncertain=uncertain,
                 )
                 log.append(last)
                 logger.warning(
@@ -251,36 +323,51 @@ class NotificationDispatcher:
                         "channel": self._provider.name,
                         "attempt": attempt,
                         "classification": str(last.classification),
-                        "retry": retry.retry,
+                        "retry": retry,
                         "error_code": classified.code,
+                        "reference": reference,
+                        "delivery_uncertain": uncertain,
                     },
                 )
-                if not retry.retry:
+                if not retry:
                     break
-                await self._sleep(retry.countdown or 0.0)
+                await self._sleep(decision.countdown or 0.0)
                 continue
+            # A success has no failure to classify, so it gets its own member
+            # rather than borrowing `TRANSIENT` and misreporting the log.
             log.append(
                 DeliveryAttempt(
                     attempt=attempt,
-                    classification=Classification.TRANSIENT,
+                    classification=Classification.SUCCEEDED,
                     retry=False,
                 )
+            )
+            logger.info(
+                "notification delivered",
+                extra={
+                    "channel": self._provider.name,
+                    "attempt": attempt,
+                    "reference": reference,
+                },
             )
             return DeliveryResult(
                 outcome=DeliveryOutcome.SENT, attempts=attempt, attempt_log=tuple(log)
             )
 
         assert last is not None  # a loop that never ran cannot reach here
-        outcome = (
-            DeliveryOutcome.PERMANENT_FAILURE
-            if last.classification is Classification.PERMANENT
-            else DeliveryOutcome.EXHAUSTED
-        )
+        if last.classification is Classification.PERMANENT:
+            outcome = DeliveryOutcome.PERMANENT_FAILURE
+        elif last.delivery_uncertain:
+            outcome = DeliveryOutcome.UNCERTAIN
+        else:
+            outcome = DeliveryOutcome.EXHAUSTED
         return DeliveryResult(outcome=outcome, attempts=attempt, attempt_log=tuple(log))
 
 
 __all__ = [
+    "DELIVERY_UNCERTAIN",
     "MAX_DELAY_SECONDS",
+    "REFERENCE_KEYS",
     "UNKNOWN_ERROR_ATTEMPTS",
     "Classification",
     "DeliveryAttempt",
@@ -288,6 +375,8 @@ __all__ = [
     "DeliveryResult",
     "NotificationDispatcher",
     "classify_delivery_error",
+    "delivery_uncertain",
+    "idempotency_reference",
     "should_retry",
     "translate",
 ]

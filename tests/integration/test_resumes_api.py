@@ -1,4 +1,4 @@
-"""Integration tests for `POST /api/resumes` (sub-plan 2.1.4).
+"""Integration tests for `POST /api/resumes`: the upload contract.
 
 These run against the real application factory with the real
 use case, the real parsers and the real encrypted local

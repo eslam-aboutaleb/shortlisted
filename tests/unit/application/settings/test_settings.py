@@ -1,4 +1,4 @@
-"""Search settings use cases (sub-plan 2.5.2).
+"""Search settings use cases.
 
 Nothing stored is the baseline, not an error: the defaults come
 back with the baseline version. Every save bumps the version, and

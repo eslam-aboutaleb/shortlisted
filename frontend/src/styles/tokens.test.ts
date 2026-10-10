@@ -1,5 +1,5 @@
 /**
- * Design-token snapshot (sub-plan 1.5.2).
+ * Design-token snapshot.
  *
  * Guards the constraints that are easy to violate by accident and expensive to
  * notice: a gradient creeping into the surface tokens, motion that ignores

@@ -1,0 +1,52 @@
+# Rendered to /etc/nginx/conf.d/default.conf by the nginx image's entrypoint
+# (envsubst over /etc/nginx/templates/*.template). ${API_UPSTREAM} is the only
+# variable substituted - nginx's own $vars pass through untouched.
+server {
+    listen 80;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml
+        text/plain;
+
+    # Vite emits content-hashed filenames under /assets/, so they are immutable.
+    location /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        try_files $uri =404;
+    }
+
+    # index.html must never be cached or a deploy never lands in the browser.
+    location = /index.html {
+        add_header Cache-Control "no-cache";
+    }
+
+    # Same-origin API proxy (the SPA always calls /api/..., see src/lib/api.ts).
+    # proxy_buffering off: the agent streams SSE, and a buffered proxy would
+    # deliver the whole stream at disconnect instead of frame by frame - the
+    # exact failure vite.config.ts guards against in development.
+    location /api {
+        proxy_pass ${API_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Empty Connection header enables keepalive to the upstream; without it
+        # SSE connections are re-established on every frame batch.
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_cache off;
+        gzip off;
+        # The agent runs longer than nginx's 60s default read timeout.
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    # SPA fallback: the router owns the paths, nginx does not know them.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

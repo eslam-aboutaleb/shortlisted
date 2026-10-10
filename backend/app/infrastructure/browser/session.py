@@ -12,6 +12,9 @@ those, and never crosses this boundary.
 
 from __future__ import annotations
 
+import os
+import re
+import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -33,6 +36,19 @@ from app.infrastructure.browser.manager import (
 
 #: Resolves a stored resume to its storage object id.
 ResumeLocator = Callable[[ResumeId], Awaitable[str]]
+
+
+#: A capture label reaches a scratch filename, so anything that is not a plain
+#: filename character is folded away. The label is chosen by the engine rather
+#: than by a person, but `../` inside a `tempfile` prefix would point the
+#: scratch file outside the profile directory.
+_UNSAFE_LABEL_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+_MAX_LABEL_CHARS = 40
+
+
+def _label_prefix(label: str) -> str:
+    cleaned = _UNSAFE_LABEL_CHARS.sub("-", label).strip("-")
+    return cleaned[:_MAX_LABEL_CHARS]
 
 
 class PlaywrightBrowserSession:
@@ -96,15 +112,21 @@ class PlaywrightBrowserSession:
     async def upload_resume(self, *, resume_id: ResumeId) -> None:
         """Attach a stored resume to the page's file control.
 
-        The stored object is resolved by id and streamed
-        through a scratch file: no filesystem path ever
-        reaches the engine, the plan, or the vendor's form.
+        The stored object is resolved by id and streamed through a scratch
+        file that exists for the length of this call and no longer: the CV is
+        decrypted to reach Playwright, and a decrypted CV left on disk is a CV
+        stored unencrypted. The unlink is in a `finally` so an upload that
+        refuses to complete leaves nothing behind either. No filesystem path
+        ever reaches the engine, the plan, or the vendor's form.
         """
         object_id = await self._resume_locator(resume_id)
         data = await self._storage.get(object_id, owner=self._owner)
-        scratch = self._scratch(f"{resume_id}.bin")
-        scratch.write_bytes(data)
-        await self.page.locator('input[type="file"]').first.set_input_files(str(scratch))
+        scratch = self._scratch(f"resume-{resume_id}-", ".bin")
+        try:
+            scratch.write_bytes(data)
+            await self.page.locator('input[type="file"]').first.set_input_files(str(scratch))
+        finally:
+            scratch.unlink(missing_ok=True)
 
     async def fill_field(self, field_id: str, value: str) -> None:
         control = await self._control(field_id)
@@ -130,15 +152,24 @@ class PlaywrightBrowserSession:
         )
 
     async def capture_state(self, *, label: str) -> str:
-        """Screenshot the page and store it; return the object reference."""
-        scratch = self._scratch(f"{label}.png")
-        await self.page.screenshot(path=str(scratch), full_page=True)
-        stored = await self._storage.put(
-            scratch.read_bytes(),
-            content_type="image/png",
-            owner=self._owner,
-            prefix="screenshots",
-        )
+        """Screenshot the page and store it; return the object reference.
+
+        Chromium writes the screenshot to a scratch file that only exists for
+        the length of this call, and the bytes are handed to `Storage` - which
+        encrypts them - before it is removed. A screenshot of a form showing a
+        CV is candidate data, so it is not left on disk unencrypted.
+        """
+        scratch = self._scratch(f"screenshot-{_label_prefix(label)}-", ".png")
+        try:
+            await self.page.screenshot(path=str(scratch), full_page=True)
+            stored = await self._storage.put(
+                scratch.read_bytes(),
+                content_type="image/png",
+                owner=self._owner,
+                prefix="screenshots",
+            )
+        finally:
+            scratch.unlink(missing_ok=True)
         return stored.object_id
 
     async def promote_to_headed(self) -> None:
@@ -180,10 +211,19 @@ class PlaywrightBrowserSession:
             details={"field_id": field_id},
         )
 
-    def _scratch(self, name: str) -> Path:
-        path = self._settings.profile_dir / "scratch" / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        return path
+    def _scratch(self, prefix: str, suffix: str) -> Path:
+        """A private, uniquely named scratch file inside the profile dir.
+
+        `tempfile` rather than a name derived from the id: a predictable name
+        would put the candidate's resume at a path another process on the
+        machine could guess, and a name the caller chose could escape the
+        scratch directory entirely.
+        """
+        directory = self._settings.profile_dir / "scratch"
+        directory.mkdir(parents=True, exist_ok=True)
+        handle, name = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=directory)
+        os.close(handle)
+        return Path(name)
 
 
 def _host(url: str) -> str:

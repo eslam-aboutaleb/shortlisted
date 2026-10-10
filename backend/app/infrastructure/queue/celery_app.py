@@ -14,6 +14,7 @@ import importlib
 from typing import Any
 
 from celery import Celery
+from celery.schedules import crontab
 from kombu import Queue
 
 from app.config.settings import QueueConcurrency, Settings, get_settings
@@ -37,9 +38,9 @@ def _queue_names() -> tuple[str, ...]:
 def _beat_schedule(settings: Settings) -> dict[str, dict[str, Any]]:
     """The periodic schedule, built from settings and never hard-coded.
 
-    The cron expression is `QueueSettings.discovery_cron` verbatim. A literal
-    here would make `APP_QUEUE__DISCOVERY_CRON` a lie on every deployment except
-    the one it was typed in.
+    Celery Beat needs a schedule object, not the cron string itself. Parse the
+    deployment's five fields into a `crontab`; a malformed expression then
+    fails at startup instead of leaving Beat with a string that cannot run.
 
     The tick is routed onto the `discovery` queue itself rather than onto
     `celery`. The tick publishes deliveries and finishes; running that publisher
@@ -53,10 +54,18 @@ def _beat_schedule(settings: Settings) -> dict[str, dict[str, Any]]:
     )
 
     options = {"expires": settings.queue.visibility_timeout_seconds}
+    minute, hour, day_of_month, month_of_year, day_of_week = settings.queue.discovery_cron.split()
+    cadence = crontab(
+        minute=minute,
+        hour=hour,
+        day_of_month=day_of_month,
+        month_of_year=month_of_year,
+        day_of_week=day_of_week,
+    )
     return {
         "scheduled-discovery": {
             "task": DISCOVERY_BEAT_TASK,
-            "schedule": settings.queue.discovery_cron,
+            "schedule": cadence,
             "options": {"queue": DISCOVERY_QUEUE, **options},
         },
         # Retention rides the same cron on purpose: both are the daily
@@ -64,7 +73,7 @@ def _beat_schedule(settings: Settings) -> dict[str, dict[str, Any]]:
         # setting is a second thing to configure wrongly.
         "retention-purge": {
             "task": RETENTION_TASK,
-            "schedule": settings.queue.discovery_cron,
+            "schedule": cadence,
             "options": {"queue": APPLICATIONS_QUEUE, **options},
         },
     }

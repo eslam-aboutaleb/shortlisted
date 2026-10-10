@@ -1,7 +1,7 @@
 """The retention sweep (spec §29, §44, §56).
 
-Plan 09 stored a screenshot per browser step and a checkpoint per transition,
-and deliberately left the purge to a scheduled job: a run can write hundreds of
+The application engine stores a screenshot per browser step and a checkpoint per
+transition, and leaves the purge to a scheduled job: a run can write hundreds of
 page images and their lifetime was not bounded by anything. That is candidate
 data, so "later" is not good enough — this is the job that bounds it.
 
@@ -18,8 +18,8 @@ purge was off. That is the only reading of `0` an operator can act on.
 **One mechanism.** Screenshot rows and their stored objects go through the
 `Storage` port, so the local backend's ownership check still applies. Checkpoint
 rows go through `CheckpointPurger`, whose only method is a delete — the
-checkpoint *writes* remain Plan 09's `SessionCheckpointStore`, and nothing here
-adds a second way to write one.
+checkpoint *writes* remain the browser layer's `SessionCheckpointStore`, and
+nothing here adds a second way to write one.
 """
 
 from __future__ import annotations

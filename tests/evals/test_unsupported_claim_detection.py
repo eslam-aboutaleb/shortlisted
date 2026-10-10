@@ -1,4 +1,4 @@
-"""Unsupported-claim detection: Plan 07's truthfulness validator.
+"""Unsupported-claim detection: the truthfulness validator.
 
 The validator is the answer pipeline's security boundary, so it is
 pinned on both of its verdicts. The block examples prove it refuses

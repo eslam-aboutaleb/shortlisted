@@ -36,9 +36,9 @@ from app.domain.candidate.career import (
     FactOrigin,
 )
 from app.domain.common.clock import FrozenClock
-from app.domain.common.ids import CandidateId, FactId
+from app.domain.common.ids import CandidateId, FactId, JobId
 from app.domain.job.events import JobScorer, ScoreOutcome
-from app.domain.job.job import Job, JobId
+from app.domain.job.job import Job
 from app.domain.job_search.preferences import SearchPreferences
 from app.domain.matching.fit_score import FitScore
 from app.domain.matching.ports import FitScorer
@@ -128,6 +128,11 @@ class ScriptedEmbeddings:
     Unknown texts fall back to `default`, so a test only
     names the texts whose similarity it wants to control.
     """
+
+    #: The protocol's identity attributes. The cascade never reads them:
+    #: the vectors are scripted, so there is no model to name.
+    model = "scripted-embeddings"
+    dimensions = 2
 
     def __init__(
         self,
@@ -383,6 +388,74 @@ async def test_a_finalist_reaches_the_model_exactly_once(
     assert fit.fit_score == 72
     assert fit.strengths == ("Python experience",)
     assert fit.hard_failures == ()
+
+
+async def test_a_requirement_stated_only_in_the_posting_is_a_hard_failure(
+    fake_llm: FakeLLMProvider,
+) -> None:
+    """The requirement the posting states, not the one a UI typed.
+
+    `normalize_raw_job` now populates `Job.requirements` from the
+    description's requirement sentences, so the deterministic guard
+    fires on a posting that states "5+ years of Python required" and
+    the posting never reaches an embedding or the model — which is what
+    made the guard dead code while normalization left the field empty.
+
+    The requirements below are exactly what normalization extracts from
+    that sentence.
+    """
+    embeddings = ScriptedEmbeddings(default=[1.0, 0.0])
+    cascade = _cascade(fake_llm, embeddings)
+    fake_llm.when(purpose="job_matching").returns(dict(ANALYSIS))
+
+    fit = await cascade.analyze(
+        _job(requirements=("5+ years of Python required",)),
+        preferences=_preferences(),
+    )
+
+    assert fit.fit_score == 0
+    assert any("shortfall" in failure for failure in fit.hard_failures)
+    assert fake_llm.call_count == 0
+    assert embeddings.document_calls == []
+    assert embeddings.query_calls == []
+
+
+async def test_a_required_technology_stated_only_in_the_posting_is_a_hard_failure(
+    fake_llm: FakeLLMProvider,
+) -> None:
+    embeddings = ScriptedEmbeddings(default=[1.0, 0.0])
+    cascade = _cascade(fake_llm, embeddings)
+    fake_llm.when(purpose="job_matching").returns(dict(ANALYSIS))
+
+    fit = await cascade.analyze(
+        _job(requirements=("Kubernetes required",), skills=()),
+        preferences=_preferences(),
+    )
+
+    assert any("kubernetes" in failure for failure in fit.hard_failures)
+    assert fake_llm.call_count == 0
+
+
+async def test_a_posting_that_states_no_requirement_is_not_vetoed(
+    fake_llm: FakeLLMProvider,
+) -> None:
+    """Nothing stated is not a requirement unmet.
+
+    A listing whose description says nothing about years or
+    technologies must not be dropped at stage 1: the guard has nothing
+    to enforce, so the posting proceeds to the embedding and the model.
+    """
+    embeddings = ScriptedEmbeddings(default=[1.0, 0.0])
+    cascade = _cascade(fake_llm, embeddings)
+    fake_llm.when(purpose="job_matching").returns(dict(ANALYSIS))
+
+    fit = await cascade.analyze(
+        _job(requirements=(), preferred_requirements=(), description="Join us."),
+        preferences=_preferences(),
+    )
+
+    assert fit.hard_failures == ()
+    assert fake_llm.call_count == 1
 
 
 # ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 """Hybrid retrieval.
 
-Sub-plan 2.3.4: retrieval is hybrid - structured
+Retrieval is hybrid - structured
 lookup, keyword match and vector similarity, fused
 with Reciprocal Rank Fusion. Two properties matter:
 

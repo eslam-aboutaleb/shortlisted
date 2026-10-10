@@ -1,9 +1,9 @@
-"""LiteLLM-backed embeddings (sub-plan 2.3.3).
+"""LiteLLM-backed embeddings.
 
 The production `EmbeddingProvider`. The model is
 resolved from the `embeddings` role in settings, so
 the embedding model is configured exactly like every
-other model. Texts are embedded in one batched call,
+other model. Texts are embedded in batched calls,
 and a sha256 content-hash cache makes a second run of
 unchanged text free: a rebuild asks for the same fact
 texts every time, and re-embedding them would be pure
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import OrderedDict
-from typing import Any
+from typing import Any, Final
 
 from app.config.settings import Settings
 from app.domain.common.errors import (
@@ -33,6 +33,14 @@ DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
 #: without limit; the least-recently-used entry is evicted once
 #: the bound is reached.
 CACHE_MAX_ENTRIES = 4096
+
+#: How many texts one embedding request carries.
+#:
+#: Deliberately far below `CACHE_MAX_ENTRIES`: a request larger than the cache
+#: bound evicts entries the same call still has to hand back, so the window in
+#: which an entry can disappear between being stored and being read is kept
+#: small, and a single request to the provider stays a sane size.
+EMBED_MAX_INPUTS: Final[int] = 512
 
 
 class LiteLLMEmbeddingProvider:
@@ -52,18 +60,41 @@ class LiteLLMEmbeddingProvider:
         return self._dimensions
 
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        """One vector per text, in the order asked for.
+
+        The vectors are read from a local pairing, never by re-subscripting
+        `self._cache` at the end. The cache is bounded and LRU, so a batch
+        larger than `CACHE_MAX_ENTRIES` evicts entries *this very call* has to
+        return - including one that was cached before it started - and the
+        subscript then raises `KeyError` on the earliest text of the batch.
+        Holding the answer locally costs a reference and cannot go stale: the
+        cache is only ever read through here.
+        """
+        keys = [_content_hash(text) for text in texts]
+        resolved: dict[str, list[float]] = {}
         pending: list[str] = []
         seen: set[str] = set()
-        for text in texts:
-            key = _content_hash(text)
-            if key not in self._cache and key not in seen:
-                pending.append(text)
+        for text, key in zip(texts, keys, strict=True):
+            if key in resolved:
+                continue
+            cached = self._lookup(key)
+            if cached is not None:
+                resolved[key] = list(cached)
+            elif key not in seen:
+                # One entry per distinct text: a batch that repeats a text is
+                # embedded once, not once per occurrence.
                 seen.add(key)
-        if pending:
-            vectors = await self._embed(pending)
-            for text, vector in zip(pending, vectors, strict=True):
-                self._remember(_content_hash(text), vector)
-        return [list(self._cache[_content_hash(text)]) for text in texts]
+                pending.append(text)
+
+        for start in range(0, len(pending), EMBED_MAX_INPUTS):
+            chunk = pending[start : start + EMBED_MAX_INPUTS]
+            vectors = await self._embed(chunk)
+            for text, vector in zip(chunk, vectors, strict=True):
+                key = _content_hash(text)
+                resolved[key] = vector
+                self._remember(key, vector)
+
+        return [list(resolved[key]) for key in keys]
 
     async def embed_query(self, text: str) -> list[float]:
         key = _content_hash(text)

@@ -1,6 +1,6 @@
 """The application planner (spec §26, §30).
 
-The plan is reviewable data, so the tests assert on its contents:
+The planner's output is reviewable data, so the tests assert on its contents:
 which value each field carries, which of the five provenance labels
 it was given, and that a required field the system cannot ground is
 flagged rather than filled. The provenance mapping is the part that
@@ -21,8 +21,11 @@ from app.application.application.planner import (
     ApplicationPlan,
     ApplicationPlanner,
     FieldOrigin,
+    PlannedField,
     assert_plan_may_submit,
 )
+from app.domain.application_answer.answer import AnswerOrigin, GeneratedAnswer
+from app.domain.application_answer.classification import ApplicationQuestion, QuestionCategory
 from app.domain.candidate.career import (
     CandidateProfile,
     CareerFact,
@@ -207,8 +210,8 @@ async def test_every_field_is_planned_with_an_answer_and_an_origin(
 
     plan = await _planner(fake_llm).plan(_job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME))
 
-    # Every extracted field appears in the plan, with an origin drawn
-    # from the closed vocabulary and nothing invented.
+    # Every extracted field appears in the planner's output, with an origin
+    # drawn from the closed vocabulary and nothing invented.
     assert [planned.field_id for planned in plan.fields] == [
         "first_name",
         "email",
@@ -308,7 +311,7 @@ async def test_a_generated_answer_the_cv_does_not_support_routes_to_the_user(
     """The validator is the security boundary, and it blocks whole.
 
     A trimmed answer is still an answer the candidate never approved,
-    so none of the generated text survives into the plan.
+    so none of the generated text survives into the output.
     """
     _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM, UNSUPPORTED_CLAIM])
 
@@ -321,10 +324,15 @@ async def test_a_generated_answer_the_cv_does_not_support_routes_to_the_user(
     assert UNSUPPORTED_CLAIM in (cover.note or "")
 
 
-async def test_a_plan_with_no_answer_service_flags_every_answerable_field() -> None:
-    plan = await ApplicationPlanner(resume_selection=GeneralStrategy()).plan(
-        _job(), _form(), resumes=(BACKEND_RESUME,)
+async def test_a_plan_with_no_answer_service_flags_every_answerable_field(
+    fake_llm: FakeLLMProvider,
+) -> None:
+    planner = ApplicationPlanner(
+        validator=TruthfulnessValidator(fake_llm, _knowledge()),
+        resume_selection=GeneralStrategy(),
     )
+
+    plan = await planner.plan(_job(), _form(), resumes=(BACKEND_RESUME,))
 
     # Planning without an answer engine produces a review list, never
     # an invented one: even the profile fields are flagged, because
@@ -332,6 +340,138 @@ async def test_a_plan_with_no_answer_service_flags_every_answerable_field() -> N
     assert plan.field("first_name").origin is FieldOrigin.NEEDS_USER
     assert plan.needs_review
     assert plan.field("resume").resume_id == ResumeId("resume-backend")
+
+
+# ---------------------------------------------------------------------------
+# The validator is not optional
+# ---------------------------------------------------------------------------
+
+
+def test_a_planner_without_a_validator_refuses_to_be_built() -> None:
+    """The truthfulness validator is the security boundary, so it is structural.
+
+    A planner that could be built without one would mark generated text
+    `GENERATED_FROM_CV_AND_JD` unchecked, and the guarantee would rest on
+    every call site remembering to pass it. The constructor refuses instead.
+    """
+    with pytest.raises(PermanentError, match="validator"):
+        ApplicationPlanner()
+
+    with pytest.raises(PermanentError, match="validator"):
+        ApplicationPlanner(validator=None)
+
+
+class _WriterThatWantsItsTextAccepted:
+    """An answer engine that always returns generated text with no evidence.
+
+    Stands in for a writer that "knows" its own answer is fine: the planner
+    must not take its word for it, because a generated sentence with no
+    evidence id is a sentence no reviewer can check.
+    """
+
+    async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        return GeneratedAnswer(
+            question_id=question.id,
+            question=question.label,
+            category=question.category,
+            answer=GENERATED_ANSWER,
+            grounded=True,
+            evidence_ids=(),
+            confidence=0.95,
+            origin=AnswerOrigin.GENERATED,
+        )
+
+
+async def test_a_generated_answer_that_names_no_evidence_is_routed_to_the_user(
+    fake_llm: FakeLLMProvider,
+) -> None:
+    """An ungrounded generated field is the candidate's decision, never a send.
+
+    The text the writer wanted auto-accepted does not survive into the
+    prepared application:
+    a reviewer who cannot trace a sentence cannot check it, and an
+    uncheckable sentence is an invented one.
+    """
+    planner = ApplicationPlanner(
+        answers=_WriterThatWantsItsTextAccepted(),
+        validator=TruthfulnessValidator(fake_llm, _knowledge()),
+        resume_selection=GeneralStrategy(),
+    )
+
+    plan = await planner.plan(_job(), _form(), resumes=(BACKEND_RESUME,))
+
+    cover = plan.field("cover")
+    assert cover.origin is FieldOrigin.NEEDS_USER
+    assert cover.answer == ""
+    assert cover.evidence_ids == ()
+    assert cover.note is not None
+    assert "evidence" in cover.note
+    assert not cover.is_submittable
+    assert cover in plan.unsubmittable
+
+
+def test_a_generated_field_needs_its_evidence_to_be_submittable() -> None:
+    """The checklist rule: origin `GENERATED_FROM_CV_AND_JD` with no evidence
+    is never submittable, whatever else the field carries."""
+    grounded = PlannedField(
+        field_id="cover",
+        label="Describe your experience",
+        kind=FieldKind.TEXTAREA,
+        required=True,
+        category=QuestionCategory.OPEN_ENDED,
+        answer=GENERATED_ANSWER,
+        origin=FieldOrigin.GENERATED_FROM_CV_AND_JD,
+        evidence_ids=("fact-python",),
+    )
+    ungrounded = PlannedField(
+        field_id="cover",
+        label="Describe your experience",
+        kind=FieldKind.TEXTAREA,
+        required=True,
+        category=QuestionCategory.OPEN_ENDED,
+        answer=GENERATED_ANSWER,
+        origin=FieldOrigin.GENERATED_FROM_CV_AND_JD,
+    )
+
+    assert grounded.is_submittable
+    assert not ungrounded.is_submittable
+
+
+def test_every_other_origin_stays_submittable() -> None:
+    """A profile value, a career fact and the candidate's own answer are each
+    checkable by the reviewer, so the rule narrows only to ungrounded
+    generation - it never widens what may be sent."""
+    profile = PlannedField(
+        field_id="email",
+        label="Email address",
+        kind=FieldKind.EMAIL,
+        required=True,
+        category=QuestionCategory.PERSONAL,
+        answer="eslam@example.com",
+        origin=FieldOrigin.PROFILE,
+    )
+    fact = PlannedField(
+        field_id="python",
+        label="Have you worked with Python?",
+        kind=FieldKind.CHECKBOX,
+        required=False,
+        category=QuestionCategory.YES_NO,
+        answer="Yes",
+        origin=FieldOrigin.CV_FACT,
+    )
+    user = PlannedField(
+        field_id="salary",
+        label="Expected salary",
+        kind=FieldKind.TEXT,
+        required=True,
+        category=QuestionCategory.SALARY,
+        answer="45000 EGP per month",
+        origin=FieldOrigin.USER_PROVIDED,
+    )
+
+    assert profile.is_submittable
+    assert fact.is_submittable
+    assert user.is_submittable
 
 
 # ---------------------------------------------------------------------------
@@ -349,8 +489,8 @@ async def test_a_file_field_carries_the_selected_resume_id_and_never_a_path(
     attachment = plan.field("resume")
     assert attachment.resume_id == ResumeId("resume-backend")
     assert attachment.origin is FieldOrigin.USER_PROVIDED
-    # The stored object is attached by id; a path in the plan would be
-    # the wrong file's way into an employer's inbox.
+    # The stored object is attached by id; a path in the prepared
+    # application would be the wrong file's way into an employer's inbox.
     assert attachment.answer == ""
     assert not any(BACKEND_RESUME.file_ref in planned.answer for planned in plan.fields)
     assert plan.resume_id == ResumeId("resume-backend")
@@ -398,7 +538,7 @@ async def test_a_form_without_an_upload_selects_no_resume(
 
 
 # ---------------------------------------------------------------------------
-# The plan is data
+# The prepared application is data
 # ---------------------------------------------------------------------------
 
 
@@ -426,7 +566,7 @@ async def test_the_plan_carries_the_complexity_estimate_and_only_values(
 
     assert plan.complexity is not None
     assert plan.complexity.score >= 1
-    # Planning is inert: the plan holds values and identifiers, so
+    # Preparing is inert: it holds values and identifiers, so
     # rendering, storing or discarding it applied nothing.
     assert set(ApplicationPlan.__dataclass_fields__) == {
         "job_id",

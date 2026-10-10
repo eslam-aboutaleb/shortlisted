@@ -1,7 +1,6 @@
 """Fact normalisation for the evidence store.
 
-Three rules keep the evidence store trustworthy
-(sub-plan 2.3.2):
+Three rules keep the evidence store trustworthy:
 
 * **Near-duplicates collapse.** The same skill listed
   twice is one fact, and the merged fact keeps the

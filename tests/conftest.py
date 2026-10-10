@@ -1,4 +1,4 @@
-"""Shared test fixtures (sub-plan 1.6.2).
+"""Shared test fixtures for the whole suite.
 
 Marker policy and the default `-m "not llm and not eval"` filter live in
 `backend/pyproject.toml`; this file supplies the fixtures and enforces the

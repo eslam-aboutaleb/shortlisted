@@ -2,7 +2,8 @@
 
 A worker task is a process that can die at any instruction. What makes that
 recoverable is that the run is a row before the work starts, and that the run's
-*position* is written through the same checkpoint store Plan 09 already owns
+*position* is written through the same checkpoint store the browser layer
+already owns
 (`infrastructure/browser/checkpoint_store.py`, `browser_sessions.checkpoint`).
 This module therefore does not invent a second checkpoint mechanism: it records
 positions through `SessionCheckpointStore` and records in the run log only
@@ -19,9 +20,9 @@ Two things are deliberately separated:
   session id it had.
 
 The event seam is narrow on purpose. `workflow_events` is a general-purpose
-stream and Plan 14 owns writing it; this module writes four names
+stream, so this module writes only four event names
 (`worker.attempt`, `worker.checkpoint`, `worker.result`, `worker.paused`) and
-Plan 14 may subscribe to them without this module changing.
+a subscriber reads them without this module changing.
 
 The store takes its `AsyncSession` from the caller, so every call runs inside a
 transaction the caller owns. Nothing here opens a connection, and importing the
@@ -80,7 +81,7 @@ TERMINAL_WORKFLOW_STATUSES: Final[frozenset[str]] = frozenset(
 class WorkflowEventName:
     """The event names this module writes.
 
-    Named here rather than inlined so a subscriber (Plan 14) has one place to
+    Named here rather than inlined so a subscriber has one place to
     import them from, and so a typo is an attribute error at import time.
     """
 
@@ -259,9 +260,9 @@ def _checkpoint_of(payload: Any) -> ExecutionCheckpoint:
 class SqlWorkflowRunStore:
     """`workflow_runs` and `workflow_events`, over the caller's session.
 
-    The checkpoint column is written through `SessionCheckpointStore` — Plan
-    09's port, whose SQL implementation owns the `browser_sessions` mapping.
-    This class never writes that column itself.
+    The checkpoint column is written through `SessionCheckpointStore` — the
+    browser layer's port, whose SQL implementation owns the `browser_sessions`
+    mapping. This class never writes that column itself.
     """
 
     def __init__(

@@ -1,8 +1,7 @@
 """Tailored-resume rendering: the ATS-safe template (§2.4.5).
 
-The template is the ATS-safety boundary (master plan
-§2.7, risk R6): an ATS parses text, so the rendered
-resume must be a single column of real text in
+The template is the ATS-safety boundary (risk R6): an ATS parses text,
+so the rendered resume must be a single column of real text in
 standard web-safe fonts. These tests pin the template's
 structural guarantees - no images, no multi-column
 layout, no web fonts, escaped untrusted content - and

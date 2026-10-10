@@ -12,11 +12,20 @@
  * honoured, and the app keeps its one retry.
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
+import { useRef } from "react";
 
 import {
   api,
   type AnswersResponse,
+  type ApplicationListResponse,
   type CareerFact,
   type JobDetail,
   type ResumeSummary,
@@ -26,10 +35,7 @@ import {
 } from "@/lib/api";
 
 /** The three transition calls, named so the hook can pick one by event. */
-type TransitionMethod =
-  | "skipApplication"
-  | "failApplication"
-  | "retryApplication";
+type TransitionMethod = "skipApplication" | "failApplication" | "retryApplication";
 
 const RESOURCE_STALE_MS = 30_000;
 
@@ -39,7 +45,31 @@ export const applicationKeys = {
   job: (id: string) => ["job", id] as const,
   resumes: ["resumes"] as const,
   facts: ["career-facts"] as const,
+  /** The cursor-paginated list. The `["applications"]` prefix is shared with the flat list hook so every invalidation reaches both. */
+  pages: ["applications", "pages"] as const,
 };
+
+/**
+ * The reads an application action moves besides its own.
+ *
+ * A skip, a failure, a retry or a submit changes which statuses the
+ * candidate's applications are in, and two screens — the dashboard's
+ * cards and the funnel — are nothing *but* a count of those statuses.
+ * Leaving them alone means a dashboard that still says "1 ready to
+ * apply" after that one was submitted, which is a number that has been
+ * quietly telling the candidate something untrue since the click.
+ *
+ * Both keys are invalidated rather than patched: the counts are the
+ * server's to compute, and a client that recomputed them would be
+ * guessing at what the backend's next read will say.
+ */
+const DERIVED_READ_KEYS = [["dashboard-summary"], ["analytics-funnel"]] as const;
+
+function invalidateDerivedReads(client: QueryClient): void {
+  for (const key of DERIVED_READ_KEYS) {
+    void client.invalidateQueries({ queryKey: key });
+  }
+}
 
 export function useApplicationDetail(id: string) {
   return useQuery({
@@ -133,25 +163,39 @@ export function usePutAnswers(applicationId: string) {
  * backend (spec §53), and a caller that could reach `/submit`
  * without passing through `/approve` would be a caller that can
  * submit without the round trip the review screen promises.
+ *
+ * The submit carries a key of its own, minted once per mounted review
+ * screen. The API refuses a submit that carries nothing for it to
+ * recognise a replay by, and a key that is not regenerated on a retry
+ * is what turns "the response was lost, press it again" into the same
+ * answer instead of a second application. `/approve` needs no key: it
+ * is already idempotent, and the approval it records authorises
+ * nothing on its own.
  */
 export function useSubmitApplication(applicationId: string) {
   const client = useQueryClient();
+  const submitKey = useRef(`submit:${applicationId}:${Date.now().toString(36)}`);
   return useMutation({
     mutationFn: async (input: {
       approval: { approved: boolean; eeo_legal: string; notes: string };
       resumeId: string | null;
     }) => {
       await api.approveApplication(applicationId, input.approval);
-      return api.submitApplication(applicationId, {
-        approval: input.approval,
-        resume_id: input.resumeId,
-      });
+      return api.submitApplication(
+        applicationId,
+        {
+          approval: input.approval,
+          resume_id: input.resumeId,
+        },
+        submitKey.current,
+      );
     },
     onSuccess: () => {
       void client.invalidateQueries({
         queryKey: applicationKeys.detail(applicationId),
       });
       void client.invalidateQueries({ queryKey: ["applications"] });
+      invalidateDerivedReads(client);
     },
   });
 }
@@ -231,7 +275,10 @@ function useTransition(
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: { reason?: string } = {}) =>
-      api[transitionMethod[event]](applicationId, input.reason ? { reason: input.reason } : {}),
+      api[transitionMethod[event]](
+        applicationId,
+        input.reason ? { reason: input.reason } : {},
+      ),
     onSuccess: (response) => {
       client.setQueryData(applicationKeys.detail(applicationId), (previous) =>
         previous ? { ...previous, status: response.status } : previous,
@@ -240,9 +287,13 @@ function useTransition(
         void client.invalidateQueries({
           queryKey: applicationKeys.detail(applicationId),
         });
-        return;
+      } else {
+        void client.invalidateQueries({ queryKey: ["applications"] });
       }
-      void client.invalidateQueries({ queryKey: ["applications"] });
+      // Every transition moves a status between the buckets the
+      // dashboard cards and the funnel count, whichever of the detail
+      // and the list the run itself made stale.
+      invalidateDerivedReads(client);
     },
   });
 }
@@ -261,9 +312,68 @@ export function useRetryApplication(applicationId: string) {
 
 export type {
   AnswersResponse,
+  ApplicationListResponse,
   CareerFact,
   JobDetail,
   ResumeSummary,
   StartResponse,
   TransitionResponse,
 };
+
+/* -------------------------------------------------------------------------- */
+/* The paginated list (spec §75)                                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Reduce the loaded pages to what the page renders.
+ *
+ * The cursor is opaque: the page never builds one, it only replays the
+ * `next_cursor` it was given. A page that says `has_more` but sends no
+ * `next_cursor` cannot be advanced, so `canLoadMore` is false rather
+ * than a button that would refetch the first page and render the same
+ * rows again — the same rule the jobs list follows.
+ */
+export function applicationPageState(pages: readonly ApplicationListResponse[]): {
+  items: ApplicationListResponse["items"];
+  hasMore: boolean;
+  nextCursor: string | null;
+  canLoadMore: boolean;
+} {
+  // `has_more` and `next_cursor` describe the page the candidate is
+  // standing on, not the walk so far: once the last page loaded says
+  // it is the last one, there is nothing further to ask for.
+  const last = pages.at(-1);
+  const nextCursor = last?.next_cursor ?? null;
+  const hasMore = last?.has_more ?? false;
+  return {
+    items: pages.flatMap((page) => page.items),
+    hasMore,
+    nextCursor,
+    canLoadMore: hasMore && nextCursor !== null,
+  };
+}
+
+/**
+ * The candidate's applications, one page per cursor the API hands back.
+ *
+ * The page size is the server's own default: no `limit` is sent, so the
+ * number of rows is decided by the same constant the API applies to
+ * every other caller rather than by a figure written here that could
+ * drift from it.
+ *
+ * The key keeps the `["applications"]` prefix the flat hook uses, so
+ * every existing invalidation — a submit, a retry, a prepared
+ * application — reaches this list too.
+ */
+export function useApplicationPages() {
+  const query = useInfiniteQuery({
+    queryKey: applicationKeys.pages,
+    queryFn: ({ pageParam }) =>
+      api.listApplications(pageParam === null ? undefined : { cursor: pageParam }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.next_cursor,
+    placeholderData: keepPreviousData,
+    staleTime: RESOURCE_STALE_MS,
+  });
+  return { ...query, pages: query.data?.pages ?? [] };
+}

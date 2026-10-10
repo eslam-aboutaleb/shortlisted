@@ -12,7 +12,7 @@ database does not have and any full-entity SELECT against them fails with
 This is the same class of defect as the `_fk(table=...)` calls that broke
 `v0002_phase1_schema.py`: a migration and the models disagree, and the
 disagreement stays invisible for as long as nothing selects those rows
-through the ORM. `job_matches` hid until Plan 06's dashboard had to count
+through the ORM. `job_matches` hid until the dashboard had to count
 scored jobs, which is the first code to load one.
 
 `nullable=False` with `server_default=now()` matches the mixin, so this

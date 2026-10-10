@@ -74,11 +74,11 @@ def _no_provider_escapes_this_file() -> Iterator[None]:
     """
     from opentelemetry import trace
 
-    previous = trace._TRACER_PROVIDER  # noqa: SLF001 - the only way to install one
+    previous = trace._TRACER_PROVIDER
     try:
         yield
     finally:
-        trace._TRACER_PROVIDER = previous  # noqa: SLF001
+        trace._TRACER_PROVIDER = previous
 
 
 @pytest.fixture

@@ -19,10 +19,16 @@ Three rules shape the composition:
 * **Nothing is filled to be filled.** A required field with no
   grounded answer is flagged, never padded with a plausible value.
 * **Generation is not enough.** A generated answer goes through
-  Plan 07's truthfulness validator before it is planned, and an
+  the truthfulness validator before it is planned, and an
   answer carrying an unsupported claim is routed to the user whole -
   it is never trimmed, because a trimmed answer is still an answer
   the candidate never approved.
+* **The validator is not optional.** The planner refuses to be built
+  without one, because a safety property that depends on every call
+  site remembering to pass the validator is not a safety property.
+  A generated answer that names no evidence is routed to the user
+  for the same reason: a sentence a reviewer cannot trace is a
+  sentence nobody approved.
 * **Attachments are identifiers.** A FILE field carries the selected
   `ResumeId` and never a path: the browser attaches a stored object,
   and the planner has no business knowing where it lives.
@@ -160,6 +166,21 @@ class PlannedField:
         """Whether the value is a stored resume rather than text."""
         return self.resume_id is not None
 
+    @property
+    def is_submittable(self) -> bool:
+        """Whether a submission checklist may fill this field from the plan.
+
+        The one structural rule of planned generation: a field whose origin
+        is `GENERATED_FROM_CV_AND_JD` and whose `evidence_ids` are empty is
+        never submittable, however confident its text looks. Every other
+        origin is checkable by the reviewer - a profile value, a career
+        fact, the candidate's own answer - so the rule narrows only to
+        ungrounded generation and never widens what may be sent.
+        """
+        if self.origin is FieldOrigin.GENERATED_FROM_CV_AND_JD:
+            return bool(self.evidence_ids)
+        return self.origin is not FieldOrigin.NEEDS_USER
+
 
 @dataclass(frozen=True, slots=True)
 class ApplicationPlan:
@@ -222,15 +243,30 @@ class ApplicationPlan:
         """Every field with no value, required or not."""
         return tuple(planned for planned in self.fields if not planned.is_answered)
 
+    @property
+    def unsubmittable(self) -> tuple[PlannedField, ...]:
+        """Fields a submission checklist must never fill from this plan.
+
+        The checklist re-derives this from the data rather than trusting a
+        stored flag, so an ungrounded generated field cannot reach an
+        employer by being forgotten.
+        """
+        return tuple(planned for planned in self.fields if not planned.is_submittable)
+
 
 class ApplicationPlanner:
     """Turns a job and an extracted form into a reviewable plan.
 
-    Composes Plan 07's answer generation and truthfulness validation
+    Composes answer generation and truthfulness validation
     per field, and selects the attachment through the domain's
     resume-selection strategies rather than choosing a file itself.
     Deterministic: the same job, form and dependencies yield the same
     plan, so a re-run cannot quietly send a different CV.
+
+    The truthfulness validator is required, not optional: without it
+    `_unsupported_claims` would have to assume generated text is
+    grounded, and the plan would mark it `GENERATED_FROM_CV_AND_JD`
+    with no check behind it. Construction refuses instead.
     """
 
     def __init__(
@@ -241,6 +277,11 @@ class ApplicationPlanner:
         resume_selection: ResumeSelectionStrategy | None = None,
         user_answers: Mapping[str, str] | None = None,
     ) -> None:
+        if validator is None:
+            raise PermanentError(
+                "the application planner requires a truthfulness validator; "
+                "a planner without one would plan generated text unchecked",
+            )
         self._answers = answers
         self._validator = validator
         self._resume_selection = resume_selection
@@ -351,6 +392,15 @@ class ApplicationPlanner:
                 answer=generated.answer,
                 note="the answer engine could not ground an answer",
             )
+        if generated.origin is AnswerOrigin.GENERATED and not generated.evidence_ids:
+            # A generated sentence that names no evidence is one no reviewer
+            # can check, so it is the candidate's decision however confident
+            # its text looks.
+            return _needs_user(
+                field,
+                question,
+                note="a generated answer must name the evidence it drew on",
+            )
         unsupported = await self._unsupported_claims(generated)
         if unsupported:
             return _needs_user(
@@ -375,7 +425,7 @@ class ApplicationPlanner:
         profile or the fact, and checking those against the evidence
         that produced them would reject every correct answer.
         """
-        if self._validator is None or generated.origin is not AnswerOrigin.GENERATED:
+        if generated.origin is not AnswerOrigin.GENERATED:
             return ()
         report = await self._validator.validate(generated)
         return report.unsupported_claims

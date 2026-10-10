@@ -161,6 +161,12 @@ class SalaryInfo:
     bonus: Money | None = None
     equity_raw: str | None = None
     state: SalaryState = SalaryState.SALARY_UNKNOWN
+    #: The cadence assumptions the projection was built on (spec
+    #: §3.5.2). They travel with the figure so that anything later
+    #: comparing it - the salary policy's floor projection above all -
+    #: is on the same axis: a posting annualized on one schedule cannot
+    #: be tested against a floor annualized on another.
+    assumptions: PeriodAssumptions = DEFAULT_PERIOD_ASSUMPTIONS
 
     @classmethod
     def from_parsed(
@@ -175,6 +181,10 @@ class SalaryInfo:
         module owns the free-text grammar; this module owns the
         value objects, and the import is type-only so the two
         stay decoupled at runtime.
+
+        `assumptions` is recorded as `SalaryInfo.assumptions` so the
+        cadence axis survives serialization and stays available to
+        whatever compares this figure later.
         """
         original = OriginalSalary(
             min=parsed.min,
@@ -192,6 +202,7 @@ class SalaryInfo:
             bonus=parsed.bonus,
             equity_raw=parsed.equity_raw,
             state=SalaryState.SALARY_KNOWN,
+            assumptions=assumptions,
         )
 
     def with_conversions(
@@ -220,6 +231,7 @@ class SalaryInfo:
             bonus=self.bonus,
             equity_raw=self.equity_raw,
             state=SalaryState.SALARY_STALE if stale else SalaryState.SALARY_KNOWN,
+            assumptions=self.assumptions,
         )
 
     @property
@@ -247,6 +259,7 @@ class SalaryInfo:
             "bonus": _money_dict(self.bonus),
             "equity_raw": self.equity_raw,
             "state": self.state.value,
+            "assumptions": _assumptions_dict(self.assumptions),
         }
 
     @classmethod
@@ -275,6 +288,10 @@ class SalaryInfo:
                 bonus=_money_from_dict(data.get("bonus")),
                 equity_raw=_optional_str(data.get("equity_raw")),
                 state=SalaryState(str(data.get("state", SalaryState.SALARY_UNKNOWN.value))),
+                # A payload written before assumptions were recorded
+                # still carries a figure projected on the defaults, so
+                # the defaults are what that figure was built on.
+                assumptions=_assumptions_from_dict(data.get("assumptions")),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise PermanentError(f"invalid SalaryInfo payload: {exc}") from exc
@@ -383,6 +400,41 @@ def _expect_mapping(data: object, label: str) -> dict[str, object]:
     if not isinstance(data, dict):
         raise TypeError(f"{label} must be a mapping")
     return data
+
+
+def _assumptions_dict(assumptions: PeriodAssumptions) -> dict[str, object]:
+    """JSON-safe form: five integers, no Decimal."""
+    return {
+        "working_days_per_year": assumptions.working_days_per_year,
+        "working_hours_per_year": assumptions.working_hours_per_year,
+        "hours_per_day": assumptions.hours_per_day,
+        "weeks_per_year": assumptions.weeks_per_year,
+        "months_per_year": assumptions.months_per_year,
+    }
+
+
+def _assumptions_from_dict(data: object) -> PeriodAssumptions:
+    """Rebuild the cadence schedule a figure was projected on.
+
+    A payload written before assumptions were recorded still carries a
+    figure projected on the documented defaults, so a missing or
+    unusable value means exactly those defaults rather than no axis. An
+    inconsistent set is refused rather than silently repaired, because a
+    projection built on a repaired assumption is not the projection the
+    posting was published with.
+    """
+    if not isinstance(data, dict):
+        return DEFAULT_PERIOD_ASSUMPTIONS
+    try:
+        return PeriodAssumptions(
+            working_days_per_year=int(data.get("working_days_per_year", 260)),
+            working_hours_per_year=int(data.get("working_hours_per_year", 2080)),
+            hours_per_day=int(data.get("hours_per_day", 8)),
+            weeks_per_year=int(data.get("weeks_per_year", 52)),
+            months_per_year=int(data.get("months_per_year", 12)),
+        )
+    except (TypeError, ValueError):
+        return DEFAULT_PERIOD_ASSUMPTIONS
 
 
 def _optional_str(data: object) -> str | None:

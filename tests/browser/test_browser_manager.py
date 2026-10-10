@@ -129,7 +129,7 @@ class TestEgressPolicy:
         ],
     )
     def test_denies_local_and_private_networks(self, url: str) -> None:
-        """The plan's own case: `127.0.0.1:5432` must be unreachable."""
+        """The documented case: `127.0.0.1:5432` must be unreachable."""
         policy = EgressPolicy(
             allowed_hosts={"example.com"}, allowed_loopback_ports=frozenset({5173, 8000})
         )

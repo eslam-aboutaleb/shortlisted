@@ -7,8 +7,8 @@
  * empty, error — each rendered honestly.
  *
  * Company, title, fit score and salary are *not* shown: the
- * Plan 09 list endpoint returns the application summary, and
- * job detail arrives with the Plan 06 jobs API. Showing a
+ * application list endpoint returns the application summary, and
+ * job detail arrives with the jobs API. Showing a
  * column the API cannot fill would be inventing data, which
  * the truthfulness rule (spec §16) forbids.
  */
@@ -33,7 +33,13 @@ import {
   reviewPlan,
   transitionResponse,
 } from "./msw";
-import { applicationKeys, useFailApplication, useRetryApplication, useSkipApplication } from "./queries";
+import {
+  applicationKeys,
+  useFailApplication,
+  useRetryApplication,
+  useSkipApplication,
+  useSubmitApplication,
+} from "./queries";
 import { renderAt, waitForRoute } from "./test-render";
 
 const APPLICATIONS = applicationList([
@@ -425,9 +431,8 @@ describe("skip, fail and retry on the wire", () => {
         detailInvalidated: client.getQueryState(applicationKeys.detail("app-1"))
           ?.isInvalidated,
         listInvalidated: client.getQueryState(["applications"])?.isInvalidated,
-        cachedStatus: client.getQueryData<StartResponse>(
-          applicationKeys.detail("app-1"),
-        )?.status,
+        cachedStatus: client.getQueryData<StartResponse>(applicationKeys.detail("app-1"))
+          ?.status,
       };
     }
 
@@ -455,5 +460,120 @@ describe("skip, fail and retry on the wire", () => {
     expect(retried.listInvalidated).toBe(true);
     expect(retried.detailInvalidated).toBe(false);
     expect(retried.cachedStatus).toBe("READY_FOR_REVIEW");
+  });
+});
+
+/**
+ * Submit safety (spec §53, §45).
+ *
+ * The submit call is the one request in this client that has to keep
+ * the server from doing twice what it was asked once: the API refuses
+ * a submit that carries no `Idempotency-Key`, and a key that is not
+ * minted for each press is what makes a retry after a dropped
+ * response a replay rather than a second application.
+ */
+describe("the submit carries a key of its own", () => {
+  function renderSubmit(applicationId = "app-1") {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { result } = renderHook(() => useSubmitApplication(applicationId), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    return result;
+  }
+
+  it("mints one key per review and reuses it for every press of Submit", async () => {
+    const seen: (string | null)[] = [];
+    server.use(
+      http.post("/api/applications/:id/approve", () =>
+        HttpResponse.json({
+          application_id: "app-1",
+          approved: true,
+          eeo_legal: "skipped",
+        }),
+      ),
+      http.post("/api/applications/:id/submit", ({ request }) => {
+        seen.push(request.headers.get("idempotency-key"));
+        return HttpResponse.json({
+          application_id: "app-1",
+          status: "SUBMITTED",
+          submitted: true,
+          duplicate: false,
+          confirmation: null,
+        });
+      }),
+    );
+    const result = renderSubmit();
+
+    // The same review, pressed twice: a second press after a lost
+    // response must not look like a new submission to the server.
+    await act(async () => {
+      await result.current.mutateAsync({
+        approval: { approved: true, eeo_legal: "skipped", notes: "" },
+        resumeId: null,
+      });
+      await result.current.mutateAsync({
+        approval: { approved: true, eeo_legal: "skipped", notes: "" },
+        resumeId: null,
+      });
+    });
+
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toBeTruthy();
+    expect(seen[0]).toBe(seen[1]);
+  });
+
+  it("surfaces a 422's field error on the submit rather than swallowing it", async () => {
+    server.use(
+      http.post("/api/applications/:id/approve", () =>
+        HttpResponse.json({
+          application_id: "app-1",
+          approved: true,
+          eeo_legal: "skipped",
+        }),
+      ),
+      http.post("/api/applications/:id/submit", () =>
+        HttpResponse.json(
+          {
+            type: "about:blank",
+            title: "Missing idempotency key",
+            status: 422,
+            code: "idempotency_key_required",
+            detail: "The Idempotency-Key header is required on a submission.",
+            errors: [
+              {
+                field: "Idempotency-Key",
+                message: "Send a key that identifies this submission.",
+                type: "missing",
+              },
+            ],
+          },
+          { status: 422 },
+        ),
+      ),
+    );
+    const result = renderSubmit();
+
+    let raised: unknown;
+    await act(async () => {
+      raised = await result.current
+        .mutateAsync({
+          approval: { approved: true, eeo_legal: "skipped", notes: "" },
+          resumeId: null,
+        })
+        .catch((error: unknown) => error);
+    });
+
+    // The error the review screen renders is the API's own, and it
+    // names the header as a field - which is what a 422's `errors`
+    // is for.
+    expect(raised).toBeInstanceOf(ApiProblem);
+    const problem = raised as ApiProblem;
+    expect(problem.status).toBe(422);
+    expect(problem.code).toBe("idempotency_key_required");
+    expect(problem.fieldErrors["Idempotency-Key"]).toContain("Send a key");
   });
 });

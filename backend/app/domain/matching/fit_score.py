@@ -5,7 +5,7 @@ confidence, and the human-readable evidence behind
 both. The score is never the sole decision mechanism
 (spec §15): hard constraints, salary, location,
 seniority and user preferences all feed the final
-ranking (Plan 05 Task 5), and a posting with hard
+ranking, and a posting with hard
 failures can still carry a high semantic score — the
 hard failures are what the cascade filters on.
 

@@ -587,7 +587,7 @@ async def test_a_missing_session_still_records_the_error() -> None:
 
 
 async def test_a_failed_checklist_is_recorded_and_fails() -> None:
-    """An unresolved plan warning is a submission failure, not a shrug."""
+    """An unresolved warning is a submission failure, not a shrug."""
     harness = await _harness(plan=_plan(warnings=("an answer needs the candidate's eye",)))
 
     with pytest.raises(PermanentError) as exc:

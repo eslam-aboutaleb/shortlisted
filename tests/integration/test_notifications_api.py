@@ -1,9 +1,9 @@
 """Integration tests for the notification subsystem (spec §60).
 
-There is no HTTP surface for notifications in Plan 14 - a notification is
-produced by a worker, not requested by a browser - so this exercises the
-subsystem end to end against the real database and the real settings: the
-dispatcher's attempt accounting, the `notifications` row a delivery leaves, and
+There is no HTTP surface for notifications - a notification is produced by a
+worker, not requested by a browser - so this exercises the subsystem end to end
+against the real database and the real settings: the dispatcher's attempt
+accounting, the `notifications` row a delivery leaves, and
 the channel configuration that decides whether anything is sent at all.
 
 What these tests are for, given that a stubbed transport only proves the code
@@ -30,7 +30,6 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Iterator
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +37,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import Settings
+from app.domain.common.errors import PermanentError, TransientError
 from app.domain.common.ids import CandidateId
 from app.infrastructure.db.engine import build_engine
 from app.infrastructure.db.models import Notification as NotificationModel
@@ -50,7 +50,6 @@ from app.infrastructure.notifications.dispatch import (
 from app.infrastructure.notifications.email import SmtpEmailProvider
 from app.infrastructure.notifications.render import NotificationType, render
 from app.infrastructure.notifications.telegram import TelegramProvider, _raise_for_status
-from app.domain.common.errors import PermanentError, TransientError
 
 pytestmark = [pytest.mark.integration]
 
@@ -148,9 +147,7 @@ async def test_a_telegram_rate_limit_is_transient_and_is_retried() -> None:
     async def _no_sleep(seconds: float) -> None:
         return None
 
-    dispatcher = NotificationDispatcher(
-        provider=_RateLimited(), max_attempts=3, sleep=_no_sleep
-    )
+    dispatcher = NotificationDispatcher(provider=_RateLimited(), max_attempts=3, sleep=_no_sleep)
     result = await dispatcher.deliver(recipient="1", subject="s", body="b")
     assert attempts == 3
     assert result.outcome is DeliveryOutcome.EXHAUSTED
@@ -287,13 +284,17 @@ async def _read_notification(
             async with SqlAlchemyUnitOfWork(engine=engine) as uow:
                 session = cast_session(uow.session)
                 row = (
-                    await session.execute(
-                        select(NotificationModel).where(
-                            NotificationModel.recipient == recipient,
-                            NotificationModel.channel == channel,
+                    (
+                        await session.execute(
+                            select(NotificationModel).where(
+                                NotificationModel.recipient == recipient,
+                                NotificationModel.channel == channel,
+                            )
                         )
                     )
-                ).scalars().first()
+                    .scalars()
+                    .first()
+                )
                 assert row is not None, "the notification row was not written"
                 return StoredNotification(row)
         finally:

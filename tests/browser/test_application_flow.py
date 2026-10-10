@@ -8,7 +8,8 @@ was planned but never typed fails here.
 
 The mode ladder is the point of the suite:
 
-* `PREPARE_ONLY` produces a plan and never launches a browser;
+* `PREPARE_ONLY` produces the review page's data and never launches a
+  browser;
 * `SEARCH_ONLY` is refused outright;
 * `FILL_ONLY` and `REVIEW_AND_SUBMIT` leave the *same* filled review page in
   front of the candidate, and the only difference is whether the outcome may
@@ -491,8 +492,8 @@ async def test_an_optional_question_the_cv_cannot_answer_is_left_empty(
     """A generated answer the validator refuses is never typed.
 
     The cover note is optional, so an ungrounded generation does not block the
-    run: the field stays empty and the plan names it, rather than the page
-    receiving a sentence the CV cannot support.
+    run: the field stays empty and the prepared answer names it, rather than
+    the page receiving a sentence the CV cannot support.
     """
     _script(fake_llm, claims=[UNSUPPORTED_CLAIM])
     start, fill = use_cases

@@ -1,6 +1,6 @@
 """Trace id propagation and structlog binding.
 
-Every log line carries the correlation fields named in the master plan §5.9:
+Every log line carries the correlation fields:
 `trace_id`, `candidate_id`, `job_id`, `application_id`, `workflow_id`. Without
 them, a bug report from the user cannot be tied to a run.
 

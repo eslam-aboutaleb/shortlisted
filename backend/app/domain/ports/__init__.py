@@ -1,4 +1,4 @@
-"""Every port the application depends on, in one place (master plan §2.3).
+"""Every port the application depends on, in one place.
 
 This module contains Protocols only: no implementations, no framework imports.
 The `domain` layer may import this module, and `infrastructure` implements it,
@@ -122,7 +122,7 @@ class LLMProvider(Protocol):
         """Complete and parse against `schema`.
 
         A schema violation is a `PermanentError` for that attempt. It must not
-        silently fall through to another provider (master plan §1).
+        silently fall through to another provider.
         """
         ...
 
@@ -920,7 +920,7 @@ class Event(StrEnum):
 
 @runtime_checkable
 class ApplicationStateMachine(Protocol):
-    """The only writer of `applications.status` (master plan §2.4)."""
+    """The only writer of `applications.status`."""
 
     async def transition(self, application_id: ApplicationId, event: Event) -> ApplicationStatus:
         """Apply `event`, or raise `PermanentError` and change nothing."""

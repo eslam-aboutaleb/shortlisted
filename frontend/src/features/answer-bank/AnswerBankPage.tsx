@@ -18,11 +18,7 @@
 import { useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/layout/AppShell";
-import {
-  EmptyState,
-  ErrorState,
-  LoadingState,
-} from "@/components/ui/page-states";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiProblem, api, type BankedAnswer } from "@/lib/api";
@@ -164,6 +160,19 @@ function BankedAnswerRow({ answer }: { answer: BankedAnswer }) {
       void client.invalidateQueries({ queryKey: ["answer-bank"] });
     },
   });
+  // The edit itself. This button used to close the editor and write
+  // nothing, which left the candidate looking at their new text while
+  // every form the bank served went on using the old answer.
+  const save = useMutation({
+    mutationFn: () => api.patchAnswerBankAnswer(answer.id, { answer: value.trim() }),
+    onSuccess: () => {
+      // The list is re-read rather than patched: what a saved answer
+      // means to the bank - approved, needing adaptation, variants it
+      // now covers - is the server's to say, not this row's to guess.
+      void client.invalidateQueries({ queryKey: ["answer-bank"] });
+      setEditing(false);
+    },
+  });
 
   return (
     <li className="border-b border-border-subtle pb-4 last:border-b-0 last:pb-0">
@@ -189,13 +198,11 @@ function BankedAnswerRow({ answer }: { answer: BankedAnswer }) {
           <div className="mt-2 flex gap-2">
             <button
               type="button"
-              onClick={() => {
-                setEditing(false);
-                approve.reset();
-              }}
-              className="rounded-md border border-border px-2 py-1 text-sm font-medium hover:bg-surface-hover"
+              onClick={() => void save.mutate()}
+              disabled={save.isPending}
+              className="rounded-md border border-border px-2 py-1 text-sm font-medium hover:bg-surface-hover disabled:opacity-50"
             >
-              Save answer
+              {save.isPending ? "Saving" : "Save answer"}
             </button>
             <button
               type="button"
@@ -270,6 +277,20 @@ function BankedAnswerRow({ answer }: { answer: BankedAnswer }) {
         <p role="alert" className="mt-2 text-sm text-status-danger">
           {remove.error.message}
         </p>
+      ) : null}
+      {/* A refused edit is shown as the backend wrote it: the detail
+          names what it would not accept, and the trace id is what makes
+          the failure findable afterwards. The editor stays open, because
+          closing it would throw away the text the candidate just wrote. */}
+      {save.error ? (
+        <div role="alert" className="mt-2 text-sm text-status-danger">
+          <p>{save.error.message}</p>
+          {save.error instanceof ApiProblem && save.error.traceId ? (
+            <p className="mt-1 text-xs text-muted-safe">
+              Trace: <code>{save.error.traceId}</code>
+            </p>
+          ) : null}
+        </div>
       ) : null}
     </li>
   );

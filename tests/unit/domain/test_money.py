@@ -67,8 +67,13 @@ def test_convert_rejects_non_positive_rate() -> None:
 def test_annualize_monthly_and_yearly() -> None:
     monthly = Money.of("1000", "USD")
     assert monthly.annualize(SalaryPeriod.YEAR) is monthly
-    # 1000/month x (2080 h/year / 12 months) = 173,333.33
-    assert monthly.annualize(SalaryPeriod.MONTH).amount == Decimal("173333.33")
+    # 1,000/month x 12 months = 12,000 a year. The multiplier is a count
+    # of periods, not an hours ratio: a month is not 173.33 hours of an
+    # already-annual figure (that reading inflated the floor 14x).
+    # `tests/unit/domain/common/test_money.py` pins every cadence.
+    assert monthly.annualize(SalaryPeriod.MONTH).amount == Decimal("12000.00")
+    assert Money.of("1000", "USD").annualize(SalaryPeriod.WEEK).amount == Decimal("52000.00")
+    assert Money.of("1000", "USD").annualize(SalaryPeriod.DAY).amount == Decimal("260000.00")
     assert Money.of("50", "USD").annualize(SalaryPeriod.HOUR).amount == Decimal("104000.00")
 
 

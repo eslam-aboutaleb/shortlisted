@@ -1,5 +1,5 @@
 /**
- * Wizard step 1 — CV upload (sub-plan 2.6.2).
+ * Wizard step 1 — CV upload.
  *
  * Flow: drag/drop or browse -> upload with progress -> parse
  * status polling -> extraction review. The review is editable
@@ -448,7 +448,11 @@ function EditableProfileSection({
 
 function CareerFactsList() {
   const { data: facts, isError } = useQuery({
-    queryKey: ["onboarding", "career-facts"],
+    // One key for one resource: the rest of the app reads the same
+    // `/profile/facts` response under `["career-facts"]`, so a second
+    // key here was a second copy of the same facts that could not be
+    // invalidated by anything that wrote to the first.
+    queryKey: ["career-facts"],
     queryFn: () => onboardingApi.listFacts(),
     staleTime: 30_000,
     retry: false,
@@ -497,7 +501,7 @@ function CareerFactCard({ fact }: { readonly fact: CareerFact }) {
       });
       // The list is query-cached; a successful edit updates
       // the cache so the card shows what was saved.
-      queryClient.setQueryData<CareerFact[]>(["onboarding", "career-facts"], (current) =>
+      queryClient.setQueryData<CareerFact[]>(["career-facts"], (current) =>
         (current ?? []).map((item) => (item.id === fact.id ? updated : item)),
       );
       setPersistStatus("saved");

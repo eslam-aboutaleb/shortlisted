@@ -1,4 +1,4 @@
-"""Retrieval budget and the minimality gate (sub-plan 2.3.5).
+"""Retrieval budget and the minimality gate.
 
 Retrieval is not "everything relevant" - it is "as much as fits,
 and nothing untraceable". Two rules govern context assembly:

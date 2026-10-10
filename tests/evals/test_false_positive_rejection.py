@@ -1,4 +1,4 @@
-"""False-positive rejection: Plan 05's cascade and the final ranking.
+"""False-positive rejection: the rule filter and the final ranking.
 
 A false positive is the failure that costs the candidate an
 interview: a posting that should never have reached the top of the

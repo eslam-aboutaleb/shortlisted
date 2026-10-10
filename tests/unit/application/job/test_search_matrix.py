@@ -11,6 +11,8 @@ wins over a built-in one.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from app.application.job.search_matrix import (
@@ -42,6 +44,20 @@ def test_the_role_itself_is_always_a_term() -> None:
     assert len(matrix.entries) == 1
     assert matrix.entries[0].alias == "AI Engineer"
     assert matrix.entries[0].label == "AI Engineer"
+
+
+def test_freshness_cutoff_is_carried_to_each_source_query() -> None:
+    cutoff = datetime(2026, 10, 1, tzinfo=UTC)
+
+    matrix = expand(
+        _prefs(included_roles=("AI fullstack engineer",), locations=("Egypt",)),
+        since=cutoff,
+    )
+
+    assert len(matrix.entries) == 1
+    assert matrix.entries[0].query.keywords == ("AI fullstack engineer",)
+    assert matrix.entries[0].query.location == "Egypt"
+    assert matrix.entries[0].query.since == cutoff
 
 
 def test_default_aliases_expand_the_matrix() -> None:
@@ -119,13 +135,22 @@ def test_a_role_with_no_locations_searches_everywhere() -> None:
     assert matrix.entries[0].query.location is None
 
 
-def test_remote_only_is_derived_from_the_remote_scope() -> None:
-    scoped = expand(_prefs(remote_scope=RemoteScope.COUNTRY))
-    assert all(entry.remote_only for entry in scoped.entries)
-    assert all(entry.query.remote_only for entry in scoped.entries)
-    assert all(entry.query.remote_scope is RemoteScope.COUNTRY for entry in scoped.entries)
-    unscoped = expand(_prefs())
-    assert not any(entry.remote_only for entry in unscoped.entries)
+def test_remote_only_is_true_only_for_a_remote_scoped_preference() -> None:
+    """`remote_only` asks the source for remote work, so it is set only
+    when the candidate actually asked for remote work.
+
+    `SITE_ONLY` is the opposite preference: sending it as
+    `remote_only=True` asks every source for remote postings and then
+    filters them all out.
+    """
+    for scope in (RemoteScope.GLOBAL, RemoteScope.COUNTRY, RemoteScope.REGION):
+        matrix = expand(_prefs(remote_scope=scope))
+        assert all(entry.remote_only for entry in matrix.entries), scope
+        assert all(entry.query.remote_only for entry in matrix.entries), scope
+    for scope in (RemoteScope.SITE_ONLY, RemoteScope.UNKNOWN):
+        matrix = expand(_prefs(remote_scope=scope))
+        assert not any(entry.remote_only for entry in matrix.entries), scope
+        assert not any(entry.query.remote_only for entry in matrix.entries), scope
 
 
 def test_queries_carry_the_preference_scope() -> None:

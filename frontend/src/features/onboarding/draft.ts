@@ -1,5 +1,5 @@
 /**
- * Wizard draft persistence (sub-plan 2.6.1).
+ * Wizard draft persistence.
  *
  * The draft lives in `sessionStorage`, so it survives a reload
  * mid-wizard but not a closed tab: onboarding is a one-shot flow,
@@ -164,8 +164,13 @@ function sanitizeDraft(raw: Partial<OnboardingDraft>): OnboardingDraft {
       SENIORITY_OPTIONS.includes(entry),
     ),
     maxAgeDays: wholeNumberOr(raw.maxAgeDays, base.maxAgeDays),
-    easyApplyOnly: typeof raw.easyApplyOnly === "boolean" ? raw.easyApplyOnly : base.easyApplyOnly,
-    complexityCeiling: oneOf(raw.complexityCeiling, complexityValues, base.complexityCeiling),
+    easyApplyOnly:
+      typeof raw.easyApplyOnly === "boolean" ? raw.easyApplyOnly : base.easyApplyOnly,
+    complexityCeiling: oneOf(
+      raw.complexityCeiling,
+      complexityValues,
+      base.complexityCeiling,
+    ),
     requireDisclosedSalary:
       typeof raw.requireDisclosedSalary === "boolean"
         ? raw.requireDisclosedSalary
@@ -185,5 +190,7 @@ function sanitizeDraft(raw: Partial<OnboardingDraft>): OnboardingDraft {
  * payload, where the backend would refuse it.
  */
 function wholeNumberOr(value: unknown, fallback: string): string {
-  return typeof value === "string" && /^\d+$/.test(value.trim()) ? value.trim() : fallback;
+  return typeof value === "string" && /^\d+$/.test(value.trim())
+    ? value.trim()
+    : fallback;
 }

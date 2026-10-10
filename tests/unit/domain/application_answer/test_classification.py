@@ -27,6 +27,17 @@ from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
 pytestmark = pytest.mark.unit
 
 
+def _classifier(fake_llm: FakeLLMProvider) -> QuestionClassifier:
+    return QuestionClassifier(
+        fake_llm,
+        ClassificationPrompt(
+            content="classify",
+            output_schema={"type": "object"},
+            version_label="answer_classification@v1",
+        ),
+    )
+
+
 class TestDeterministicCascade:
     def test_first_name_is_personal(self) -> None:
         assert classify_question("First name?") is QuestionCategory.PERSONAL
@@ -245,3 +256,66 @@ class TestLlmFallback:
         )
         classified = await classifier.classify(ApplicationQuestion(id="q1", label="xyzzy plugh?"))
         assert classified.category is QuestionCategory.NUMERIC
+
+
+class TestCostCascade:
+    """The documented cascade is deterministic rules → cache → model.
+
+    The deterministic rules are free, the cache makes a repeated question
+    free, and the model is paid only for a genuinely ambiguous question it
+    has not seen before.
+    """
+
+    async def test_a_repeated_unknown_question_pays_the_model_once(
+        self, fake_llm: FakeLLMProvider
+    ) -> None:
+        fake_llm.when(purpose="classification").returns({"category": "open_ended"})
+        classifier = _classifier(fake_llm)
+
+        first = await classifier.classify(ApplicationQuestion(id="q1", label="xyzzy plugh?"))
+        second = await classifier.classify(ApplicationQuestion(id="q1", label="xyzzy plugh?"))
+
+        assert first.category is QuestionCategory.OPEN_ENDED
+        assert second.category is QuestionCategory.OPEN_ENDED
+        assert len(fake_llm.calls_for("classification")) == 1
+
+    async def test_a_repeated_unknown_keeps_the_fail_closed_verdict_without_a_second_call(
+        self, fake_llm: FakeLLMProvider
+    ) -> None:
+        """A question the model cannot name is UNKNOWN, and UNKNOWN is cached:
+        paying again to relearn the same ambiguity would be waste, not
+        caution."""
+        fake_llm.when(purpose="classification").returns({"category": "demographic"})
+        classifier = _classifier(fake_llm)
+
+        first = await classifier.classify(ApplicationQuestion(id="q1", label="xyzzy plugh?"))
+        second = await classifier.classify(ApplicationQuestion(id="q1", label="xyzzy plugh?"))
+
+        assert first.category is QuestionCategory.UNKNOWN
+        assert second.category is QuestionCategory.UNKNOWN
+        assert len(fake_llm.calls_for("classification")) == 1
+
+    async def test_a_deterministic_rule_is_cached_too(self, fake_llm: FakeLLMProvider) -> None:
+        classifier = _classifier(fake_llm)
+
+        first = await classifier.classify(ApplicationQuestion(id="q1", label="First name?"))
+        second = await classifier.classify(ApplicationQuestion(id="q2", label="First name?"))
+
+        assert first.category is QuestionCategory.PERSONAL
+        assert second.category is QuestionCategory.PERSONAL
+        assert fake_llm.call_count == 0
+
+    async def test_the_cache_is_keyed_by_the_whole_question_not_only_the_label(
+        self, fake_llm: FakeLLMProvider
+    ) -> None:
+        """The same wording with different options or a different control kind
+        is a different question, and must be decided on its own."""
+        fake_llm.when(purpose="classification").returns({"category": "open_ended"})
+        classifier = _classifier(fake_llm)
+
+        await classifier.classify(ApplicationQuestion(id="q1", label="xyzzy plugh?"))
+        await classifier.classify(
+            ApplicationQuestion(id="q1", label="xyzzy plugh?", options=("Maybe",))
+        )
+
+        assert len(fake_llm.calls_for("classification")) == 2

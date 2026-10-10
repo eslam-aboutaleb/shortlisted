@@ -16,8 +16,11 @@ they started.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
+from types import TracebackType
+from typing import Any
 
 from app.application.application.execute import (
     FillOutcome,
@@ -55,17 +58,85 @@ class RunEntry:
     pause: Pause | None = None
 
 
+class SubmitGuard:
+    """One application's submit serialisation, re-entrant for its own task.
+
+    Two submits for one application are the case the system must not
+    interleave: the click is irreversible, and a second one re-sends the
+    application to an employer that already holds it. So the guard is
+    taken *before* the click and held across the compare-and-set, which
+    is what makes "wait for the other submit and report a duplicate"
+    the answer instead of "click again".
+
+    The submission controller takes it around the click, and the API
+    takes the same guard one level out - around the submit *and* its
+    commit - because the second request has to see the first one's
+    committed row, not the row it read before it waited. That nesting
+    is why the guard re-enters for the task that already holds it: a
+    plain `asyncio.Lock` would deadlock a request against itself, and a
+    guard that did not cover the commit would let a second submit read
+    a stale status and click after the first one finished.
+
+    A guard outlives the run entry it was taken for. A submit that has
+    already removed its entry may still be holding the guard, and a
+    fresh lock for the same application would serialise nothing.
+    """
+
+    __slots__ = ("_depth", "_lock", "_owner")
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._owner: asyncio.Task[Any] | None = None
+        self._depth = 0
+
+    async def __aenter__(self) -> None:
+        task = asyncio.current_task()
+        if task is not None and self._owner is task:
+            self._depth += 1
+            return
+        await self._lock.acquire()
+        self._owner = task
+        self._depth = 1
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self._depth -= 1
+        if self._depth > 0:
+            return
+        self._owner = None
+        self._lock.release()
+
+
 class RunRegistry:
     """In-flight runs, keyed by application id."""
 
     def __init__(self) -> None:
         self._entries: dict[str, RunEntry] = {}
+        self._guards: dict[str, SubmitGuard] = {}
 
     def put(self, application_id: ApplicationId, entry: RunEntry) -> None:
         self._entries[str(application_id)] = entry
 
     def get(self, application_id: ApplicationId) -> RunEntry | None:
         return self._entries.get(str(application_id))
+
+    def submit_guard(self, application_id: ApplicationId) -> SubmitGuard:
+        """The serialisation for this application's submits, made once.
+
+        One guard per application id for the life of the process: two
+        guards for one id would let two submits each hold one and
+        interleave anyway, which is the whole defect this closes.
+        """
+        key = str(application_id)
+        guard = self._guards.get(key)
+        if guard is None:
+            guard = SubmitGuard()
+            self._guards[key] = guard
+        return guard
 
     def pop(self, application_id: ApplicationId) -> RunEntry | None:
         return self._entries.pop(str(application_id), None)
@@ -102,4 +173,4 @@ class RunRegistry:
             self._entries.clear()
 
 
-__all__ = ["RunEntry", "RunRegistry"]
+__all__ = ["RunEntry", "RunRegistry", "SubmitGuard"]

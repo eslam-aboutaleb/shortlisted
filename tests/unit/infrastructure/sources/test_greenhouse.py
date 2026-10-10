@@ -8,6 +8,8 @@ observable without waiting real time.
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 import httpx
@@ -15,7 +17,10 @@ import pytest
 
 from app.domain.common.errors import PermanentError, TransientError
 from app.domain.ports import JobQuery
+from app.infrastructure.sources.client import RateLimiter, backoff_seconds
 from app.infrastructure.sources.greenhouse import GreenhouseSource
+
+pytestmark = pytest.mark.unit
 
 BOARD_TOKEN = "acme"
 
@@ -80,6 +85,7 @@ def _source(
     *,
     board_token: str = BOARD_TOKEN,
     sleeper: _Sleeper | None = None,
+    jitter: Callable[[], float] | None = None,
 ) -> GreenhouseSource:
     return GreenhouseSource(
         board_token,
@@ -88,6 +94,7 @@ def _source(
         rate_limit_per_host_rps=1000,
         clock=_FakeClock(),
         sleeper=sleeper or _Sleeper(),
+        **({"jitter": jitter} if jitter is not None else {}),
     )
 
 
@@ -183,6 +190,75 @@ async def test_a_rate_limit_backs_off_and_retries() -> None:
     jobs = await source.search(JobQuery(keywords=("x",)))
     assert len(jobs) == 2
     assert sleeper.delays == [2.0]
+
+
+async def test_a_rate_limit_without_the_header_grows_with_capped_jitter() -> None:
+    """Two throttled answers, then a normal one.
+
+    The fixed 2s pause is gone: the delay is a capped exponential with
+    jitter, so a board that keeps throttling does not hold the worker in
+    lockstep with every other caller.
+    """
+    sleeper = _Sleeper()
+    responses = [
+        httpx.Response(429),
+        httpx.Response(429),
+        httpx.Response(200, json=_LISTING),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return responses.pop(0)
+
+    source = _source(httpx.MockTransport(handler), sleeper=sleeper, jitter=lambda: 0.5)
+    jobs = await source.search(JobQuery(keywords=("x",)))
+    assert len(jobs) == 2
+    assert sleeper.delays == [2.0, 4.0]
+
+
+async def test_a_rate_limit_that_never_clears_is_transient_and_bounded() -> None:
+    sleeper = _Sleeper()
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(429)
+
+    source = _source(httpx.MockTransport(handler), sleeper=sleeper, jitter=lambda: 0.5)
+
+    with pytest.raises(TransientError) as raised:
+        await source.search(JobQuery(keywords=("x",)))
+
+    assert not isinstance(raised.value, PermanentError)
+    assert calls == 3
+    assert sleeper.delays == [2.0, 4.0]
+
+
+def test_the_shared_backoff_is_capped() -> None:
+    assert [backoff_seconds(2.0, n, cap=30.0, rng=lambda: 0.5) for n in range(6)] == [
+        2.0,
+        4.0,
+        8.0,
+        16.0,
+        30.0,
+        30.0,
+    ]
+
+
+def test_the_shared_limiter_paces_one_host() -> None:
+    """The limiter Greenhouse uses is shared, and it spaces a host out."""
+    held: dict[str, float] = {"now": 100.0}
+    sleeper = _Sleeper()
+    limiter = RateLimiter(2.0, clock=lambda: held["now"], sleeper=sleeper)
+
+    async def scenario() -> None:
+        await limiter.acquire("boards-api.greenhouse.io")
+        await limiter.acquire("boards-api.greenhouse.io")
+        await limiter.acquire("boards-api.example")
+
+    asyncio.run(scenario())
+
+    assert sleeper.delays == [0.5]
 
 
 async def test_supports_application_is_true() -> None:

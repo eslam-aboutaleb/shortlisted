@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run API + worker + frontend for local development.
+# Run API + worker + scheduled discovery + frontend for local development.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,8 +23,8 @@ if ! docker compose version >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "==> starting services"
-docker compose up -d
+echo "==> starting PostgreSQL and Redis"
+docker compose up -d postgres redis
 echo "==> waiting for postgres"
 for _ in $(seq 1 60); do
   if docker compose exec -T postgres pg_isready -U "${POSTGRES_USER:-jobagent}" -d "${POSTGRES_DB:-jobagent}" >/dev/null 2>&1; then
@@ -42,6 +42,10 @@ pids+=($!)
 
 echo "==> worker    celery"
 (cd "$REPO_ROOT/backend" && .venv/bin/celery -A app.infrastructure.queue.celery_app:celery_app worker --loglevel=info) &
+pids+=($!)
+
+echo "==> scheduler celery beat (discovery cadence from APP_QUEUE__DISCOVERY_CRON)"
+(cd "$REPO_ROOT/backend" && .venv/bin/celery -A app.infrastructure.queue.celery_app:celery_app beat --loglevel=info) &
 pids+=($!)
 
 echo "==> frontend  http://localhost:5173"

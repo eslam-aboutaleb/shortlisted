@@ -205,6 +205,82 @@ class TestValidateOperations:
         validate_operations((), _by_id(_blocks()))
 
 
+#: A block that names no two-character technology, so the guard has to
+#: refuse one a reword tries to add.
+_NO_SHORT_TOKEN_BLOCK = ContentBlock(
+    id="block-plain",
+    heading="EXPERIENCE",
+    text=(
+        "Senior Engineer at Acme\n"
+        "- Cut p99 latency by moving hot paths to the edge\n"
+        "- Led a team of 5 engineers"
+    ),
+)
+
+#: The same block, saying Go. A reword may reuse the abbreviations the
+#: source already contains.
+_GO_BLOCK = ContentBlock(
+    id="block-go",
+    heading="EXPERIENCE",
+    text=(
+        "Senior Engineer at Acme\n"
+        "- Cut p99 latency by moving hot paths to Go\n"
+        "- Led a team of 5 engineers"
+    ),
+)
+
+
+class TestNoveltyGuardCoversShortTokens:
+    """Two characters is not noise.
+
+    `Go`, `AI`, `ML`, `UX`, `QA`, `CI` and `CD` are exactly the technologies a
+    reword could introduce, and the guard used to drop every token of two
+    characters or fewer, so a reintroduced one passed as if the source had
+    said it. Numeric claims stay guarded by `validate_claims`, which compares
+    them as multisets.
+    """
+
+    @pytest.mark.parametrize("token", ["go", "ai", "ci", "qa", "ux"])
+    def test_a_reintroduced_short_tech_token_is_rejected(self, token: str) -> None:
+        replacement = (
+            "Senior Engineer at Acme\n"
+            f"- Cut p99 latency by moving hot paths to {token.upper()}\n"
+            "- Led a team of 5 engineers"
+        )
+
+        with pytest.raises(PermanentError) as exc_info:
+            validate_operations(
+                (Reword(block_id=_NO_SHORT_TOKEN_BLOCK.id, replacement_text=replacement),),
+                {_NO_SHORT_TOKEN_BLOCK.id: _NO_SHORT_TOKEN_BLOCK},
+            )
+
+        assert exc_info.value.details["word"] == token
+
+    def test_a_short_token_the_source_already_has_may_be_reused(self) -> None:
+        replacement = (
+            "Senior Engineer at Acme\n"
+            "- Moving hot paths to Go cut p99 latency\n"
+            "- Led a team of 5 engineers"
+        )
+
+        validate_operations(
+            (Reword(block_id=_GO_BLOCK.id, replacement_text=replacement),),
+            {_GO_BLOCK.id: _GO_BLOCK},
+        )
+
+    def test_a_single_character_token_absent_from_the_source_is_rejected(self) -> None:
+        """The shortest real technology tokens - `C`, `R` - are guarded too."""
+        block = ContentBlock(id="block-lang", heading="SKILLS", text="Python, FastAPI")
+
+        with pytest.raises(PermanentError) as exc_info:
+            validate_operations(
+                (Reword(block_id=block.id, replacement_text="Python, FastAPI, R"),),
+                {block.id: block},
+            )
+
+        assert exc_info.value.details["word"] == "r"
+
+
 class TestApplyOperations:
     def test_reorder_skills_reorders_the_listed_blocks(self) -> None:
         blocks = (

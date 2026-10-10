@@ -54,7 +54,7 @@ from app.domain.resume.resume import Resume, ResumeKind
 
 DATASETS_DIR = Path(__file__).resolve().parent / "datasets"
 
-#: Every behaviour the suite must cover (Plan 13 Task 2). The
+#: Every behaviour the suite must cover. The
 #: dataset contract test compares this against what is on disk in
 #: both directions, so neither an orphan file nor an uncovered
 #: behaviour can survive.

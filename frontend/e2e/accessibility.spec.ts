@@ -1,5 +1,5 @@
 /**
- * Accessibility baseline (sub-plan 1.5.6, spec §76), asserted
+ * Accessibility baseline (spec §76), asserted
  * on the real shell.
  *
  * `axe` is a floor, not a ceiling: it cannot tell whether the
@@ -105,27 +105,29 @@ test.describe("accessibility", () => {
             "button, a[href], input, select, textarea",
           ),
         );
-        return nodes
-          // Radix renders a hidden native `select`/`input` beside each of
-          // its composites, for native form participation and autofill.
-          // They carry `aria-hidden="true"`, the browser never focuses
-          // them, and nothing is announced for them, so they are not
-          // controls a user can reach or hear. Counting them would
-          // demand names and focus rings for nodes that are not in the
-          // tab order at all.
-          .filter((node) => node.getAttribute("aria-hidden") !== "true")
-          .filter((node) => {
-            const label =
-              node.getAttribute("aria-label") ??
-              (node.id
-                ? document.querySelector(`label[for="${CSS.escape(node.id)}"]`)
-                    ?.textContent
-                : null) ??
-              node.textContent ??
-              "";
-            return label.trim() === "";
-          })
-          .map((node) => `${node.tagName.toLowerCase()}#${node.id || "(no id)"}`);
+        return (
+          nodes
+            // Radix renders a hidden native `select`/`input` beside each of
+            // its composites, for native form participation and autofill.
+            // They carry `aria-hidden="true"`, the browser never focuses
+            // them, and nothing is announced for them, so they are not
+            // controls a user can reach or hear. Counting them would
+            // demand names and focus rings for nodes that are not in the
+            // tab order at all.
+            .filter((node) => node.getAttribute("aria-hidden") !== "true")
+            .filter((node) => {
+              const label =
+                node.getAttribute("aria-label") ??
+                (node.id
+                  ? document.querySelector(`label[for="${CSS.escape(node.id)}"]`)
+                      ?.textContent
+                  : null) ??
+                node.textContent ??
+                "";
+              return label.trim() === "";
+            })
+            .map((node) => `${node.tagName.toLowerCase()}#${node.id || "(no id)"}`)
+        );
       });
       expect(unnamed, `unnamed controls on ${path}`).toEqual([]);
     }
@@ -175,25 +177,27 @@ test.describe("accessibility", () => {
           "textarea:not([disabled])",
           "[tabindex]:not([tabindex='-1'])",
         ].join(", ");
-        return Array.from(document.querySelectorAll<HTMLElement>(selector))
-          .filter((el) => el.getClientRects().length > 0)
-          // Same reason as the naming test: an `aria-hidden` composite's
-          // hidden native control is not a tab stop, so including it
-          // would make the loop expect one press too many and then
-          // report the document body as a control with no focus ring.
-          .filter((el) => el.getAttribute("aria-hidden") !== "true")
-          .filter((el) => {
-            if (!(el instanceof HTMLInputElement) || el.type !== "radio") {
-              return true;
-            }
-            const group = Array.from(
-              document.querySelectorAll<HTMLInputElement>(
-                `input[type="radio"][name="${CSS.escape(el.name)}"]`,
-              ),
-            );
-            const checked = group.find((radio) => radio.checked);
-            return checked ? el === checked : el === group[0];
-          }).length;
+        return (
+          Array.from(document.querySelectorAll<HTMLElement>(selector))
+            .filter((el) => el.getClientRects().length > 0)
+            // Same reason as the naming test: an `aria-hidden` composite's
+            // hidden native control is not a tab stop, so including it
+            // would make the loop expect one press too many and then
+            // report the document body as a control with no focus ring.
+            .filter((el) => el.getAttribute("aria-hidden") !== "true")
+            .filter((el) => {
+              if (!(el instanceof HTMLInputElement) || el.type !== "radio") {
+                return true;
+              }
+              const group = Array.from(
+                document.querySelectorAll<HTMLInputElement>(
+                  `input[type="radio"][name="${CSS.escape(el.name)}"]`,
+                ),
+              );
+              const checked = group.find((radio) => radio.checked);
+              return checked ? el === checked : el === group[0];
+            }).length
+        );
       });
       expect(focusableCount, `focusable controls on ${path}`).toBeGreaterThan(0);
 

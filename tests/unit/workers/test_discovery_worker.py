@@ -274,6 +274,30 @@ class ExplodingSource(FakeSource):
         return []
 
 
+class ExplodingBus(RecordingBus):
+    """An event bus that fails the first `failures` publishes, then works.
+
+    The pipeline's own retry is scoped to a failing *source*: it re-asks a
+    source and skips it when the budget is spent, so an injected source
+    failure settles inside the cycle and never reaches the worker's loop.
+    Every other port the cycle touches - the bus, the FX provider, the
+    scorer - has no such protection, which is what makes one of them the
+    place to exercise the *worker*'s retry policy.
+    """
+
+    def __init__(self, *, failures: int, error: type[Exception] = TransientError) -> None:
+        super().__init__()
+        self._failures = failures
+        self._error = error
+        self.publishes = 0
+
+    async def publish(self, event: Any) -> None:
+        self.publishes += 1
+        if self.publishes <= self._failures:
+            raise self._error("the event bus is unreachable")
+        self.published.append(event)
+
+
 def _raw() -> RawJob:
     return RawJob(
         source="fake",
@@ -522,7 +546,13 @@ class _RetrySignalError(Exception):
 
 
 def test_a_transient_failure_schedules_a_retry_with_the_recorded_backoff() -> None:
-    """Proves the retry happened: the task asked Celery for one, with a delay."""
+    """Proves the retry happened: the task asked Celery for one, with a delay.
+
+    The failure is injected on the event bus rather than the source. The
+    discovery pipeline re-asks a failing source itself, so a source blip is
+    settled inside the cycle and this loop never sees it; an unprotected port
+    is what leaves the decision to the worker.
+    """
     import asyncio
 
     from app.workers.discovery import DiscoveryRequest, execute
@@ -530,7 +560,7 @@ def test_a_transient_failure_schedules_a_retry_with_the_recorded_backoff() -> No
     uow = FakeUnitOfWork()
     runs = InMemoryWorkflowRunStore(FrozenClock(NOW))
     probe = _RetryProbe()
-    deps = _deps(uow, runs, sources=(ExplodingSource(failures=99),))
+    deps = _deps(uow, runs, events=ExplodingBus(failures=99))
     request = DiscoveryRequest(
         candidate_id=CANDIDATE, run_key="run-retry", preferences=_prefs().to_dict()
     )
@@ -557,7 +587,7 @@ def test_a_permanent_failure_asks_for_no_retry_and_leaves_the_run_failed() -> No
     uow = FakeUnitOfWork()
     runs = InMemoryWorkflowRunStore(FrozenClock(NOW))
     probe = _RetryProbe()
-    deps = _deps(uow, runs, sources=(ExplodingSource(failures=99, error=PermanentError),))
+    deps = _deps(uow, runs, events=ExplodingBus(failures=99, error=PermanentError))
 
     with pytest.raises(PermanentError):
         asyncio.run(
@@ -585,10 +615,15 @@ def test_celery_really_re_delivers_a_transient_failure_until_it_succeeds(
 ) -> None:
     """The end-to-end proof, in eager mode.
 
-    `task_always_eager` re-runs a task when it calls `self.retry`, so a source
-    that fails twice and then succeeds must be entered three times, with the
-    attempt counter climbing and the run carrying every attempt. A test that only
-    asserted the final return value would pass even if `self.retry` were a no-op.
+    `task_always_eager` re-runs a task when it calls `self.retry`, so a bus
+    that fails twice and then works must be entered three times, with the
+    attempt counter climbing and the run carrying every attempt. A test that
+    only asserted the final return value would pass even if `self.retry`
+    were a no-op.
+
+    The failure is injected on the bus because the pipeline absorbs a source
+    failure by design: it would re-ask the source and record the cycle
+    successful, and the worker's loop would never be reached.
     """
     from app.infrastructure.queue import celery_app as celery_module
 
@@ -599,8 +634,9 @@ def test_celery_really_re_delivers_a_transient_failure_until_it_succeeds(
 
     uow = FakeUnitOfWork()
     runs = InMemoryWorkflowRunStore(FrozenClock(NOW))
-    source = ExplodingSource(failures=2)
-    deps = _deps(uow, runs, sources=(source,))
+    source = FakeSource([_raw()])
+    bus = ExplodingBus(failures=2)
+    deps = _deps(uow, runs, sources=(source,), events=bus)
     from app.workers import discovery as discovery_module
 
     monkeypatch.setattr(
@@ -623,7 +659,9 @@ def test_celery_really_re_delivers_a_transient_failure_until_it_succeeds(
     outcome = discovery_module.run_discovery.apply(args=(payload,))
 
     assert outcome.state == "SUCCESS", "the third delivery succeeded"
-    assert source.attempts == 3, "eager mode must re-enter the task once per retry"
+    assert len(source.searches) == 3, "eager mode must re-enter the task once per retry"
+    assert bus.publishes >= 3, "each of the failing deliveries died publishing; the last did not"
+    assert bus.published, "the delivery that worked also published what it found"
     failures = [
         event["payload"] for event in runs.events if event["name"] == WorkflowEventName.ATTEMPT
     ]
@@ -874,19 +912,20 @@ def test_the_scheduled_task_is_the_one_the_routes_send_to_the_discovery_queue() 
 
 
 def test_the_beat_schedule_runs_the_configured_cron_and_not_a_literal() -> None:
+    from celery.schedules import crontab
+
     from app.infrastructure.queue.celery_app import create_celery_app
     from app.workers.discovery import BEAT_TASK
 
     configured = _settings(queue={"discovery_cron": "17 3 * * *"})
     entry = create_celery_app(configured).conf.beat_schedule["scheduled-discovery"]
     assert entry["task"] == BEAT_TASK
-    assert entry["schedule"] == "17 3 * * *"
+    assert entry["schedule"] == crontab.from_string("17 3 * * *")
 
     other = _settings(queue={"discovery_cron": "*/5 * * * *"})
-    assert (
-        create_celery_app(other).conf.beat_schedule["scheduled-discovery"]["schedule"]
-        == "*/5 * * * *"
-    )
+    assert create_celery_app(other).conf.beat_schedule["scheduled-discovery"][
+        "schedule"
+    ] == crontab.from_string("*/5 * * * *")
 
 
 async def test_a_beat_tick_enqueues_one_cycle_per_candidate_with_the_saved_preferences() -> None:

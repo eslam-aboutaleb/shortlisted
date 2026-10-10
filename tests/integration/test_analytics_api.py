@@ -1,8 +1,8 @@
 """Integration tests for the analytics funnel skeleton (spec §55).
 
 This endpoint ships the funnel *shape* the dashboard needs, not the
-analytics product: response rates and interview rates over time are
-Plan 14. What is pinned here is that every number is a real row count
+analytics product: response rates and interview rates over time are a
+later addition. What is pinned here is that every number is a real row count
 over the candidate's own data, and that a stage the codebase cannot
 measure says so instead of reporting a zero:
 
@@ -68,7 +68,7 @@ OWNED_PATHS = frozenset(
 
 DISCOVERED_AT = datetime(2026, 2, 1, 9, 0, tzinfo=UTC)
 
-#: The stage names the plan asks for, in pipeline order.
+#: The stage names the funnel reports, in pipeline order.
 PIPELINE_STAGES = (
     "discovered",
     "normalized",
@@ -684,7 +684,7 @@ def test_another_candidate_never_appears_in_the_funnel(
 
 
 # ---------------------------------------------------------------------------
-# Response, interview and outcome analytics (spec §55, Plan 14 Task 1)
+# Response, interview and outcome analytics (spec §55)
 # ---------------------------------------------------------------------------
 
 #: Two applications two weeks after `DISCOVERED_AT`, so the timeline has more
@@ -740,9 +740,9 @@ def _responses(api: TestClient) -> dict[str, Any]:
 
 def test_the_response_analytics_route_is_real_not_a_501(api: TestClient) -> None:
     # `/api/analytics/responses` was declared up front as a scaffold so the
-    # frontend client would compile. Plan 14 replaces it, and the OpenAPI
-    # document is the contract: the path must leave the `scaffold` tag or the
-    # replacement is shadowed rather than done.
+    # frontend client would compile. The real router replaces it, and the
+    # OpenAPI document is the contract: the path must leave the `scaffold` tag
+    # or the replacement is shadowed rather than done.
     spec = api.get("/openapi.json").json()
     tags = [
         tag

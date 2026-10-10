@@ -9,13 +9,22 @@ not actually present in the CV is **dropped and reported**, not stored with a
 lowered confidence. Storing it at all would put an unverified claim into the
 evidence store, which is exactly what the rest of the system assumes it can
 trust.
+
+The profile block is judged by the same rule and the same primitive: the prompt
+promises the block is copied from the CV, never composed, so a profile field the
+CV does not contain is dropped and reported too. `full_name` and `email` are the
+exception - `CandidateProfile` cannot exist without them - so an unverified one
+is surfaced in the report instead of dropped. That is a limit of the domain
+object, not a licence to trust the field.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from typing import Final
 
 from app.domain.candidate.career import (
     CandidateProfile,
@@ -69,6 +78,24 @@ FORBIDDEN_FIELDS: frozenset[str] = frozenset(
 
 _DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 
+#: Profile fields verified against the CV with the same normalised-substring
+#: primitive the facts use. The prompt promises the block is copied, not
+#: composed, so a field the CV does not contain was invented.
+_PROFILE_FIELDS: Final[tuple[str, ...]] = (
+    "full_name",
+    "email",
+    "phone",
+    "location_city",
+    "location_country",
+    "headline",
+    "summary",
+)
+
+#: Profile fields `CandidateProfile` requires. An unverified one cannot be
+#: dropped - the domain object has no empty name or email - so it is surfaced
+#: in the report rather than silently stored.
+_REQUIRED_PROFILE_FIELDS: Final[frozenset[str]] = frozenset({"full_name", "email"})
+
 
 @dataclass(frozen=True, slots=True)
 class ValidationReport:
@@ -78,6 +105,11 @@ class ValidationReport:
     dropped_facts: tuple[tuple[str, str], ...] = ()
     kept_education: tuple[EducationRecord, ...] = ()
     dropped_education: tuple[tuple[str, str], ...] = ()
+    #: Profile fields whose value occurs in the CV text.
+    verified_profile_fields: tuple[str, ...] = ()
+    #: Profile fields whose value does not. The required two cannot be
+    #: dropped, so they are reported here instead.
+    unverified_profile_fields: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
 
     @property
@@ -94,8 +126,23 @@ class ValidationReport:
             "dropped_education": [
                 {"title": title, "reason": reason} for title, reason in self.dropped_education
             ],
+            "verified_profile_fields": list(self.verified_profile_fields),
+            "unverified_profile_fields": list(self.unverified_profile_fields),
             "warnings": list(self.warnings),
         }
+
+
+@dataclass(frozen=True, slots=True)
+class _ProfileVerification:
+    """The candidate block after it was checked against the CV text."""
+
+    #: The values that occur in the CV, by field name.
+    values: Mapping[str, str]
+    #: The links that occur in the CV.
+    links: tuple[str, ...]
+    #: Field names that were verified, and field names that were not.
+    verified_fields: tuple[str, ...]
+    unverified_fields: tuple[str, ...]
 
 
 @dataclass(slots=True)
@@ -171,6 +218,10 @@ class ExtractProfileAgent:
         if response.parsed is None:
             raise TransientError("extraction returned no parsable JSON")
 
+        candidate = response.parsed.get("candidate")
+        if not isinstance(candidate, dict):
+            raise PermanentError("extraction is missing the `candidate` object")
+
         report = validate_extraction(
             response.parsed,
             cv_text=cv_text,
@@ -183,7 +234,10 @@ class ExtractProfileAgent:
             raise PermanentError("extraction produced no verifiable facts")
 
         profile = _build_profile(
-            response.parsed, candidate_id=self._candidate_id, resume_id=resume_id
+            response.parsed,
+            candidate_id=self._candidate_id,
+            resume_id=resume_id,
+            verification=_verify_profile(candidate, cv_text=cv_text),
         )
         facts = [
             CareerFact(
@@ -504,13 +558,71 @@ def validate_extraction(
             "could not be found in the CV text"
         )
 
+    profile = _verify_profile(candidate, cv_text=cv_text)
+    dropped_profile = tuple(
+        name for name in profile.unverified_fields if name not in _REQUIRED_PROFILE_FIELDS
+    )
+    if dropped_profile:
+        warnings.append(
+            "profile field(s) absent from the CV text were discarded: " + ", ".join(dropped_profile)
+        )
+
     return ValidationReport(
         kept_facts=tuple(kept),
         dropped_facts=tuple(dropped),
         kept_education=tuple(kept_education),
         dropped_education=tuple(dropped_education),
+        verified_profile_fields=profile.verified_fields,
+        unverified_profile_fields=profile.unverified_fields,
         warnings=tuple(warnings),
     )
+
+
+def _verify_profile(candidate: dict[str, object], *, cv_text: str) -> _ProfileVerification:
+    """Check the candidate block against the CV, field by field.
+
+    The same primitive the facts use - normalise, then a substring test - so a
+    PDF's soft hyphens and spacing differences do not fail a genuine value and
+    a paraphrased one does not pass. Returns the values that occur in the CV,
+    the links that occur in the CV, and which field names were verified.
+    """
+    values: dict[str, str] = {}
+    unverified: list[str] = []
+    for name in _PROFILE_FIELDS:
+        value = _optional_str(candidate.get(name))
+        if value is None:
+            continue
+        if _normalizer_excerpt_present(value, cv_text):
+            values[name] = value
+        else:
+            unverified.append(name)
+    links, dropped_link = _verified_links(candidate, cv_text=cv_text)
+    if dropped_link:
+        unverified.append("links")
+    return _ProfileVerification(
+        values=values,
+        links=links,
+        verified_fields=tuple(values),
+        unverified_fields=tuple(unverified),
+    )
+
+
+def _verified_links(candidate: dict[str, object], *, cv_text: str) -> tuple[tuple[str, ...], bool]:
+    """The links that occur in the CV, and whether any link was dropped."""
+    raw = candidate.get("links")
+    if not isinstance(raw, list):
+        return (), False
+    kept: list[str] = []
+    dropped = False
+    for item in raw:
+        link = _optional_str(item)
+        if link is None:
+            continue
+        if _normalizer_excerpt_present(link, cv_text):
+            kept.append(link)
+        else:
+            dropped = True
+    return tuple(kept), dropped
 
 
 def _optional_str(value: object) -> str | None:
@@ -521,25 +633,32 @@ def _optional_str(value: object) -> str | None:
 
 
 def _build_profile(
-    payload: dict[str, object], *, candidate_id: CandidateId, resume_id: ResumeId
+    payload: dict[str, object],
+    *,
+    candidate_id: CandidateId,
+    resume_id: ResumeId,
+    verification: _ProfileVerification,
 ) -> CandidateProfile:
     candidate = payload.get("candidate")
     if not isinstance(candidate, dict):
         raise PermanentError("extraction is missing the `candidate` object")
 
-    links_raw = candidate.get("links")
-    links = tuple(str(link) for link in links_raw) if isinstance(links_raw, list) else ()
+    def verified(name: str) -> str | None:
+        return verification.values.get(name)
 
+    # The required identity fields fall back to the model's value when the CV
+    # does not contain them: `CandidateProfile` cannot exist without them, and
+    # the report records that they were not verified.
     return CandidateProfile(
         candidate_id=candidate_id,
-        full_name=str(candidate.get("full_name") or "").strip(),
-        email=str(candidate.get("email") or "").strip(),
-        phone=_optional_str(candidate.get("phone")),
-        location_city=_optional_str(candidate.get("location_city")),
-        location_country=_optional_str(candidate.get("location_country")),
-        headline=_optional_str(candidate.get("headline")),
-        summary=_optional_str(candidate.get("summary")),
-        links=links,
+        full_name=verified("full_name") or str(candidate.get("full_name") or "").strip(),
+        email=verified("email") or str(candidate.get("email") or "").strip(),
+        phone=verified("phone"),
+        location_city=verified("location_city"),
+        location_country=verified("location_country"),
+        headline=verified("headline"),
+        summary=verified("summary"),
+        links=verification.links,
         original_resume_id=resume_id,
         extracted_at=datetime.now(UTC),
     )

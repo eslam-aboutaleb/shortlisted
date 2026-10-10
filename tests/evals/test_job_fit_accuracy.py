@@ -1,4 +1,4 @@
-"""Job-fit accuracy: Plan 05's deterministic requirement evaluation.
+"""Job-fit accuracy: the deterministic requirement evaluation.
 
 `JobRequirements.evaluate` is the check every posting passes before
 an embedding or a token is spent, so its reading of a posting is

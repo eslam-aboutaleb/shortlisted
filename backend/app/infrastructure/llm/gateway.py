@@ -275,7 +275,7 @@ class LiteLLMGateway:
 
         Every production construction site - `create_app` and the worker runtime
         - passes no recorder, so without this the `recorder` hook the gateway has
-        carried since Plan 07 was dead code and `llm_call_log` was always empty.
+        always carried would be dead code and `llm_call_log` would be empty.
         Attaching it here rather than at each call site means the table is
         written by default and an injected recorder still wins.
 

@@ -1,5 +1,5 @@
 /**
- * SSE reconnect and backoff (sub-plan 1.5.4).
+ * SSE reconnect and backoff.
  *
  * A dropped stream is normal operation, so the hook must reconnect on its own
  * and surface the fact that data is stale rather than silently showing nothing.

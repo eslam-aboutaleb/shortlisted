@@ -12,12 +12,10 @@ this module calls that builder rather than copying it. Two composition roots in
 two processes is unavoidable — a `Request` does not cross a queue — but two
 *implementations* of the same wiring would be a defect.
 
-Sources, the FX provider and the scoring hook are constructor arguments rather
-than guesses. `interfaces/api/app.py` sets no `sources` on `app.state` and
-`routers/discovery.get_sources` answers an empty tuple for that reason, so the
-worker starts in the same honest state: no configured sources discovers nothing
-and records an empty cycle, rather than reaching for a site on its own. A
-deployment supplies the adapters through `build_runtime`.
+Explicit source, FX and scoring adapters take precedence. If they are omitted,
+the worker builds the same opt-in SerpAPI source as the API, the configured FX
+provider, and a scorer when an LLM key is present. With no configured source it
+still records an empty cycle; it does not reach for an unconfigured site.
 """
 
 from __future__ import annotations
@@ -34,6 +32,7 @@ from urllib.parse import urlparse
 from app.config.settings import Settings, get_settings
 from app.domain.common.clock import Clock, IdGenerator, SystemClock, UuidGenerator
 from app.domain.common.errors import PermanentError
+from app.domain.common.ids import DEFAULT_CANDIDATE_ID
 from app.domain.job.events import JobScorer
 from app.domain.ports import EventBus, FXRateProvider, JobSource
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -69,8 +68,8 @@ class WorkerRuntime:
     def run_writer(self, uow: SqlAlchemyUnitOfWork) -> WorkflowRunWriter:
         """The run log bound to one transaction.
 
-        Built here rather than in a task so the checkpoint store is Plan 09's SQL
-        implementation and never a worker's private mapping.
+        Built here rather than in a task so the checkpoint store is the browser
+        layer's SQL implementation and never a worker's private mapping.
         """
         from app.infrastructure.browser.checkpoint_store import SqlSessionCheckpointStore
 
@@ -105,13 +104,45 @@ class WorkerRuntime:
 def build_runtime(
     settings: Settings | None = None,
     *,
-    sources: tuple[JobSource, ...] = (),
+    sources: tuple[JobSource, ...] | None = None,
     fx_provider: FXRateProvider | None = None,
     scorer: JobScorer | None = None,
     events: EventBus | None = None,
 ) -> WorkerRuntime:
-    """Wire a worker runtime from settings plus the adapters supplied."""
+    """Wire the worker from injected adapters or the deployment's providers.
+
+    The API process already builds its configured SerpAPI source. The worker
+    used by Celery Beat must make the same choice: otherwise a scheduled
+    discovery task can report success while searching zero sources. Explicit
+    adapter arguments still take precedence, which keeps host deployments and
+    tests in control of their providers.
+    """
     resolved = settings or get_settings()
+    if sources is None:
+        from app.infrastructure.composition import build_serpapi_source, build_source_registry
+
+        source = build_serpapi_source(resolved)
+        registry = build_source_registry(
+            resolved,
+            job_sources=(source,) if source is not None else (),
+        )
+        sources = tuple(registry.job_sources())
+    if fx_provider is None:
+        from app.infrastructure.composition import build_fx_provider
+
+        fx_provider = build_fx_provider(resolved)
+    if scorer is None and resolved.llm.api_key.strip():
+        from app.infrastructure.composition import build_embeddings, build_job_scorer
+        from app.infrastructure.llm.gateway import LiteLLMGateway
+
+        scorer = build_job_scorer(
+            resolved,
+            llm=LiteLLMGateway(resolved),
+            embeddings=build_embeddings(resolved),
+            uow_factory=SqlAlchemyUnitOfWork,
+            candidate_id=DEFAULT_CANDIDATE_ID,
+            clock=SystemClock(),
+        )
     return WorkerRuntime(
         settings=resolved,
         uow_factory=SqlAlchemyUnitOfWork,

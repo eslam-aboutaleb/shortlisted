@@ -42,7 +42,10 @@ export function useJob(jobId: string | null) {
 }
 
 /** The request path one page of the list is read at. */
-export function jobListRequest(filters: JobFilters, cursor: string | null): Record<string, string> {
+export function jobListRequest(
+  filters: JobFilters,
+  cursor: string | null,
+): Record<string, string> {
   const params = jobQueryParams(filters);
   if (cursor !== null) params.cursor = cursor;
   return params;
@@ -191,6 +194,33 @@ export function usePrepareApplication() {
       }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["applications"] });
+    },
+  });
+}
+
+/**
+ * Let the browser fill a job application and stop at its review screen.
+ * The mode permits a later, explicit submission by the candidate; this
+ * mutation itself never calls the submit endpoint.
+ */
+export function useAutoFillApplication() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (job: JobSummary) => {
+      const prepared = await api.prepareApplication({
+        job_id: job.id,
+        url: job.apply_url ?? job.url,
+        mode: "REVIEW_AND_SUBMIT",
+        idempotency_key: `auto-fill:${job.id}`,
+      });
+      return api.startApplication(prepared.application_id);
+    },
+    onSuccess: (application) => {
+      void client.invalidateQueries({ queryKey: ["applications"] });
+      void client.invalidateQueries({
+        queryKey: ["application", application.application_id],
+      });
+      void client.invalidateQueries({ queryKey: ["dashboard-summary"] });
     },
   });
 }

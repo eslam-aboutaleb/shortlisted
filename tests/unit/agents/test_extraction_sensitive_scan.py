@@ -1,4 +1,4 @@
-"""Post-extraction sensitive-data assertion (sub-plan 2.2.6).
+"""Post-extraction sensitive-data assertion: a demographic claim is dropped.
 
 The schema forbids demographic *keys*; this guards the
 other direction - a demographic attribute hidden in the

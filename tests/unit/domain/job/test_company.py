@@ -91,6 +91,48 @@ SUFFIX_CASES = [
     ("Acme SASU", "Acme"),
 ]
 
+#: A token that names an employer rather than a category. It is not in
+#: any token list, so every generated name carries the brand token the
+#: stripping rule requires.
+_BRAND = "Zyxwv"
+
+#: Category words, i.e. every word that cannot be the distinctive half
+#: of a key on its own (`_GENERIC_HEAD_WORDS` in the module).
+_HEAD_WORDS = (
+    "Data",
+    "Tech",
+    "Digital",
+    "Cloud",
+    "Cyber",
+    "AI",
+    "Analytics",
+    "Insights",
+    "Systems",
+    "Media",
+    "Global",
+    "IT",
+    "Network",
+    "Security",
+)
+
+#: Business descriptors, i.e. every word that is only dropped from a
+#: name that already names an employer (`_DESCRIPTOR_TOKENS`).
+_DESCRIPTORS = (
+    "Technologies",
+    "Enterprises",
+    "Industries",
+    "Consulting",
+    "Solutions",
+    "Services",
+    "Ventures",
+    "Partners",
+    "Capital",
+    "Holdings",
+    "Software",
+    "Group",
+    "Labs",
+)
+
 
 @pytest.mark.parametrize(("variant", "expected"), SUFFIX_CASES)
 def test_legal_suffixes_are_stripped(variant: str, expected: str) -> None:
@@ -126,6 +168,67 @@ def test_distinct_companies_keep_distinct_keys() -> None:
     assert company_key("Apple") != company_key("Apple Store")
 
 
+def test_a_generically_named_company_is_not_merged_into_its_head_word() -> None:
+    """A descriptor is often the distinctive half of a name (spec §9).
+
+    Stripping every trailing business word collapsed "Data Services",
+    "Data Group" and "Data" onto one key, so three different employers
+    shared a fingerprint and a company-level exclude of one hit all
+    three. A descriptor is only dropped when a real name token remains.
+    """
+    assert company_key("Data Services") != company_key("Data Group")
+    assert company_key("Data Services") != company_key("Data")
+    assert company_key("Data Group") != company_key("Data")
+    assert company_key("Tech Solutions") != company_key("Tech Group")
+    assert company_key("Data Services") != company_key("Data Science")
+
+
+def test_a_generic_name_keeps_a_key_that_is_not_a_bare_generic_word() -> None:
+    """The key is never reduced to one generic word on its own."""
+    for name in ("Data Services", "Data Group", "Tech Solutions", "Services Group"):
+        key = company_key(name)
+        assert key != ""
+        assert key != name.split()[-1].lower(), name
+        assert key != name.split()[0].lower(), name
+
+
+def test_a_legal_form_still_drops_from_a_generic_name() -> None:
+    """ "Data Services Inc" and "Data Services" are one employer."""
+    assert company_key("Data Services Inc") == company_key("Data Services")
+    assert company_key("Data Services LLC") == company_key("Data Services")
+    assert company_key("Data") == company_key("Data Inc")
+
+
+def test_a_real_name_still_strips_its_business_words() -> None:
+    """ "Acme Services" and "Acme" are one employer, as they always were."""
+    assert company_key("Acme Services") == company_key("Acme")
+    assert company_key("Acme Solutions") == company_key("Acme")
+    assert company_key("Acme Group") == company_key("Acme")
+    assert company_key("Acme Technologies Holdings") == company_key("Acme")
+    assert company_key("Data Services") != company_key("Acme Services")
+
+
+@pytest.mark.parametrize("head", _HEAD_WORDS)
+@pytest.mark.parametrize("descriptor", _DESCRIPTORS)
+def test_a_generic_name_keeps_every_word(head: str, descriptor: str) -> None:
+    """A name with no brand token keeps all of its words (spec §9).
+
+    Nothing may be stripped from a name that names a category rather
+    than an employer, and the key may not be reduced to its head word.
+    This is the negative half of
+    `test_suffix_stripping_is_stable_property`: without it, every pair
+    in this table collapsed onto `head.lower()` and a company-level
+    exclude of one hit all of them.
+    """
+    key = company_key(f"{head} {descriptor}")
+    assert key != ""
+    assert key == f"{head.lower()}{descriptor.lower()}"
+    assert key != head.lower()
+    assert key != descriptor.lower()
+    # The whole name, not just the head, is what survives the projection.
+    assert company_key(f"{head} {descriptor} Inc") == key
+
+
 def test_normalize_is_idempotent() -> None:
     normalizer = CompanyNormalizer()
     once = normalizer.normalize("Acme, Inc.")
@@ -149,9 +252,19 @@ def test_company_key_is_idempotent_property(name: str) -> None:
 )
 @hyp_settings(max_examples=200, deadline=None)
 def test_suffix_stripping_is_stable_property(name: str, suffix: str) -> None:
-    """A name with a suffix always reduces to the bare name's key."""
-    with_suffix = f"{name} {suffix}"
-    assert company_key(with_suffix) == company_key(name)
+    """A name with a suffix always reduces to the bare name's key.
+
+    The "bare name" carries a brand token, because that is the
+    precondition of the law since `company_key` stopped over-stripping
+    (`_BRAND`): a corporate token must survive below a business
+    descriptor before the descriptor is dropped. The unconditional
+    form of this property was the over-merge itself - it asserted that
+    "Data Services" and "Data" reduce to one key. The negative law, for
+    names with no brand token at all, is pinned by
+    `test_a_generic_name_keeps_every_word`.
+    """
+    bare = f"{name} {_BRAND}".strip()
+    assert company_key(f"{bare} {suffix}") == company_key(bare)
 
 
 def test_exact_mode_requires_identical_strings() -> None:

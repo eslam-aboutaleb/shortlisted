@@ -23,16 +23,15 @@
  *    because the two are independent.
  */
 
-import { useState } from "react";
+import { useRef } from "react";
 import { Link } from "@tanstack/react-router";
 
 import { PageHeader } from "@/components/layout/AppShell";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { ApiProblem } from "@/lib/api";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiProblem, api } from "@/lib/api";
 
 import { fitScoreLabel, funnelStageView, sentenceCase } from "@/features/jobs/state";
 import { dashboardCards, type DashboardCardView } from "@/features/jobs/types";
@@ -75,13 +74,63 @@ export function DashboardPage({ now = new Date() }: DashboardPageProps = {}) {
 
       <p className="mb-4 text-sm text-secondary">{greetingAt(now)}.</p>
 
+      <section
+        aria-label="How your job search works"
+        className="mb-8 grid gap-4 lg:grid-cols-2"
+      >
+        <div className="rounded-2xl border border-border bg-raised p-5 shadow-sm sm:p-6">
+          <p className="text-xs font-semibold uppercase tracking-wide text-accent">
+            Monitor
+          </p>
+          <h2 className="mt-2 text-lg font-semibold">Find new roles on a schedule</h2>
+          <p className="mt-2 text-sm leading-6 text-secondary">
+            Start a search here, or run the background worker and scheduler for recurring
+            discovery. The schedule is set by your deployment; it defaults to every 30
+            minutes.
+          </p>
+          <Link
+            to="/settings"
+            className="mt-4 inline-flex text-sm font-medium text-primary underline-offset-4 hover:underline"
+          >
+            Review search preferences{" "}
+            <span aria-hidden="true" className="ml-1">
+              →
+            </span>
+          </Link>
+        </div>
+        <div className="rounded-2xl border border-border bg-raised p-5 shadow-sm sm:p-6">
+          <p className="text-xs font-semibold uppercase tracking-wide text-accent">
+            Apply
+          </p>
+          <h2 className="mt-2 text-lg font-semibold">Choose how much help you want</h2>
+          <p className="mt-2 text-sm leading-6 text-secondary">
+            Prepare an application for review, or let the agent fill the form and bring it
+            back to you. You review every answer and explicitly approve each submission.
+          </p>
+          <Link
+            to="/jobs"
+            className="mt-4 inline-flex text-sm font-medium text-primary underline-offset-4 hover:underline"
+          >
+            Browse matching jobs{" "}
+            <span aria-hidden="true" className="ml-1">
+              →
+            </span>
+          </Link>
+        </div>
+      </section>
+
       {summary.isPending ? <LoadingState label="Loading dashboard" /> : null}
       {summary.error ? <ErrorState error={summary.error} /> : null}
 
       {startSearch.error ? <SearchRefusal error={startSearch.error} /> : null}
-      {startSearch.isSuccess ? (
-        <p role="status" className="mb-4 rounded-md border border-status-action bg-status-action-surface p-3 text-sm">
-          Discovery run queued. New matches will appear on the jobs page.
+      {startSearch.data ? (
+        <p
+          role="status"
+          className="mb-4 rounded-md border border-status-action bg-status-action-surface p-3 text-sm"
+        >
+          Search{" "}
+          {startSearch.data.replayed ? "is already in progress or complete" : "started"}.
+          We’ll show its result in Search activity below.
         </p>
       ) : null}
 
@@ -101,11 +150,128 @@ export function DashboardPage({ now = new Date() }: DashboardPageProps = {}) {
           </section>
 
           <RecommendedJobs recommendations={summary.data.recommendations} />
+          <SearchActivity />
           <PipelineFunnel />
         </>
       ) : null}
     </>
   );
+}
+
+/** The latest scheduled and manually started discovery cycles. */
+function SearchActivity() {
+  const runs = useQuery({
+    queryKey: ["discovery-runs"],
+    queryFn: () => api.listDiscoveryRuns(),
+    staleTime: 5_000,
+    refetchInterval: (query) =>
+      query.state.data?.items.some((run) => run.in_progress) ? 5_000 : 30_000,
+  });
+
+  return (
+    <section aria-labelledby="search-activity-heading" className="mt-8">
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h2 id="search-activity-heading" className="text-lg font-semibold">
+            Search activity
+          </h2>
+          <p className="mt-1 text-sm text-secondary">
+            Recent manual and scheduled discovery runs.
+          </p>
+        </div>
+        <Link
+          to="/jobs"
+          className="text-sm font-medium underline-offset-4 hover:underline"
+        >
+          View jobs
+        </Link>
+      </div>
+
+      {runs.isPending ? <LoadingState label="Loading search activity" /> : null}
+      {runs.error ? <DiscoveryActivityError error={runs.error} /> : null}
+      {runs.data && runs.data.items.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-border p-5 text-sm text-secondary">
+          No searches yet. Start one above to fetch jobs that match your preferences.
+        </p>
+      ) : null}
+      {runs.data && runs.data.items.length > 0 ? (
+        <ul className="grid gap-3 md:grid-cols-2">
+          {runs.data.items.slice(0, 4).map((run) => (
+            <li
+              key={run.run_id}
+              className="rounded-xl border border-border bg-raised p-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="font-medium">
+                    {discoveryStatusLabel(run.status, run.in_progress)}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-safe">
+                    {run.created_at
+                      ? formatTimestamp(run.created_at)
+                      : "Time unavailable"}
+                  </p>
+                </div>
+                {run.jobs_discovered !== null ? (
+                  <span className="rounded-full bg-accent-subtle px-2.5 py-1 text-xs font-medium">
+                    {run.jobs_discovered} found
+                  </span>
+                ) : null}
+              </div>
+              {run.error ? (
+                <p className="mt-3 text-sm text-status-danger">{run.error}</p>
+              ) : run.in_progress ? (
+                <p className="mt-3 text-sm text-secondary">
+                  Checking sources and applying your filters…
+                </p>
+              ) : run.jobs_scored !== null ? (
+                <p className="mt-3 text-sm text-secondary">
+                  {run.jobs_scored} {run.jobs_scored === 1 ? "match" : "matches"} scored
+                </p>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+function DiscoveryActivityError({ error }: { error: unknown }) {
+  const problem = error instanceof ApiProblem ? error : null;
+  return (
+    <div
+      role="alert"
+      className="rounded-lg border border-status-danger bg-status-danger-surface p-4 text-sm"
+    >
+      <p className="font-semibold">Search activity could not be loaded</p>
+      <p className="mt-1">
+        {problem?.message ??
+          (error instanceof Error ? error.message : "Unknown failure.")}
+      </p>
+      {problem?.traceId ? (
+        <p className="mt-1 text-xs text-muted-safe">
+          Trace: <code>{problem.traceId}</code>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function discoveryStatusLabel(status: string, inProgress: boolean): string {
+  if (inProgress || status === "RUNNING") return "Search in progress";
+  if (status === "COMPLETED") return "Search complete";
+  if (status === "FAILED") return "Search failed";
+  return sentenceCase(status);
+}
+
+function formatTimestamp(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Time unavailable";
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
 }
 
 /**
@@ -168,7 +334,8 @@ function RecommendedJobs({
 
       {recommendations.length === 0 ? (
         <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-secondary">
-          No recommendations yet. Start a job search and the strongest matches appear here.
+          No recommendations yet. Start a job search and the strongest matches appear
+          here.
         </p>
       ) : (
         <ul className="flex flex-col gap-3">
@@ -196,14 +363,20 @@ function RecommendedJobs({
                 </div>
               </div>
               {job.strengths.length > 0 ? (
-                <ul aria-label="Strengths" className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                <ul
+                  aria-label="Strengths"
+                  className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm"
+                >
                   {job.strengths.map((strength) => (
                     <li key={strength}>✓ Strength: {strength}</li>
                   ))}
                 </ul>
               ) : null}
               {job.gaps.length > 0 ? (
-                <ul aria-label="Potential gaps" className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                <ul
+                  aria-label="Potential gaps"
+                  className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm"
+                >
                   {job.gaps.map((gap) => (
                     <li key={gap}>⚠ Gap: {gap}</li>
                   ))}
@@ -249,7 +422,8 @@ function PipelineFunnel() {
         <div className="overflow-x-auto rounded-lg border border-border-subtle">
           <table className="w-full text-sm">
             <caption className="sr-only">
-              Pipeline funnel: one row per stage, with the count and the statuses behind it
+              Pipeline funnel: one row per stage, with the count and the statuses behind
+              it
             </caption>
             <thead>
               <tr>
@@ -318,7 +492,8 @@ function FunnelRefusal({ error }: { error: unknown }) {
     >
       <p className="font-semibold">The funnel could not be counted</p>
       <p className="mt-1">
-        {problem?.message ?? (error instanceof Error ? error.message : "Unknown failure.")}
+        {problem?.message ??
+          (error instanceof Error ? error.message : "Unknown failure.")}
       </p>
       {problem?.traceId ? (
         <p className="mt-1 text-xs text-muted-safe">
@@ -343,10 +518,26 @@ function FunnelRefusal({ error }: { error: unknown }) {
  * backend's contract for `POST /api/search`, not a guess.
  */
 function useSearchMutation() {
-  const [key] = useState(() => `search:${Date.now().toString(36)}`);
+  const client = useQueryClient();
+  const key = useRef<string | null>(null);
   return useMutation({
-    mutationFn: () => api.startSearch({ idempotency_key: key }),
+    mutationFn: () => {
+      // Keep the key if the response is lost so retrying joins the same run;
+      // mint a fresh one after success so a later click really starts a search.
+      key.current ??= `search:${createSearchKey()}`;
+      return api.startSearch({ idempotency_key: key.current });
+    },
+    onSuccess: () => {
+      key.current = null;
+      void client.invalidateQueries({ queryKey: ["discovery-runs"] });
+      void client.invalidateQueries({ queryKey: ["jobs"] });
+      void client.invalidateQueries({ queryKey: ["dashboard-summary"] });
+    },
   });
+}
+
+function createSearchKey(): string {
+  return globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36);
 }
 
 /** A refusal to start a search, with the rule that refused it. */

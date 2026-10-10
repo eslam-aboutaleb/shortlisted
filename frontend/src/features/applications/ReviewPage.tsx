@@ -83,6 +83,7 @@ import {
   type TransitionAvailability,
   type TransitionNotice,
 } from "./types";
+import { fitScoreLabel, salaryIsStale, salaryLabel } from "@/features/jobs/state";
 
 /**
  * The EEO and legal dispositions the submit call records.
@@ -113,6 +114,11 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
   const [eeoLegal, setEeoLegal] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [viewError, setViewError] = useState<string | null>(null);
+  // What the last "Save draft" produced. The button used to fire the
+  // write and say nothing either way, so a candidate could not tell a
+  // saved draft from a refused one — and the refusal surfaced as an
+  // unhandled rejection nobody saw.
+  const [draftNotice, setDraftNotice] = useState<DraftNotice | null>(null);
   // The transition the candidate asked for by hand, and how the backend
   // answered it. Kept apart from `outcome`, which is the *submit*
   // outcome: a skipped application and a submitted one are different
@@ -144,9 +150,13 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
 
   const selectedResume = resumeId ?? plan?.resume_id ?? null;
 
+  // The checklist reads the resume the submit call will actually
+  // attach, which is `resumeId ?? plan.resume_id` — the selection, not
+  // the plan's own preference. A check computed from the plan would
+  // refuse a resume the send path is perfectly willing to send.
   const checks = useMemo(
-    () => (plan ? readinessChecks(plan, stored) : []),
-    [plan, stored],
+    () => (plan ? readinessChecks(plan, stored, selectedResume) : []),
+    [plan, stored, selectedResume],
   );
   const eeoChosen = eeoLegal !== null;
   const ready = isReady(checks) && eeoChosen;
@@ -205,9 +215,7 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
       // justification, and a retry says only that the candidate wants
       // another go. Both endpoints accept `{}`.
       const response =
-        event === "skip"
-          ? await skip.mutateAsync({})
-          : await retry.mutateAsync({});
+        event === "skip" ? await skip.mutateAsync({}) : await retry.mutateAsync({});
       setTransition(transitionNotice(response));
     } catch (error) {
       // The 422's own detail names the status or the mode it refused
@@ -271,6 +279,58 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
               {job.data?.title ?? "The job this application targets"}
             </p>
             <p className="text-sm">{job.data?.company ?? "—"}</p>
+            {/*
+              The rest of what a candidate approves *on*: what the job
+              pays, where it is, and how well it fits. All of it was
+              already fetched for this screen and then thrown away,
+              which left the review screen unable to answer the two
+              questions a salary and a commute decide.
+
+              Every value comes from the shared helpers, so "absent"
+              stays absent rather than becoming a zero: no stated
+              salary is "Salary not stated", and a posting nothing has
+              scored is "Not scored yet".
+            */}
+            {job.data ? (
+              <>
+                <dl className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <dt className="text-secondary">Salary</dt>
+                    <dd>{salaryLabel(job.data.salary)}</dd>
+                    {salaryIsStale(job.data.salary) ? (
+                      <StatusBadge status="uncertain">
+                        Salary may be out of date
+                      </StatusBadge>
+                    ) : null}
+                  </div>
+                  <div className="flex gap-2">
+                    <dt className="text-secondary">Location</dt>
+                    <dd>{locationLabel(job.data.location)}</dd>
+                  </div>
+                  <div className="flex gap-2">
+                    <dt className="text-secondary">Fit</dt>
+                    <dd>{fitScoreLabel(job.data.fit_score)}</dd>
+                  </div>
+                </dl>
+                {job.data.strengths.length > 0 ? (
+                  <ul aria-label="Strengths" className="mt-2 flex flex-col gap-1 text-sm">
+                    {job.data.strengths.map((strength) => (
+                      <li key={strength}>✓ Strength: {strength}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                {job.data.gaps.length > 0 ? (
+                  <ul
+                    aria-label="Potential gaps"
+                    className="mt-2 flex flex-col gap-1 text-sm"
+                  >
+                    {job.data.gaps.map((gap) => (
+                      <li key={gap}>⚠ Gap: {gap}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </>
+            ) : null}
             <div className="mt-2 flex flex-wrap gap-2 text-xs">
               <StatusBadge status={statusTone(detail.data?.status ?? "")}>
                 {formatStatus(detail.data?.status ?? "")}
@@ -281,8 +341,8 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
             </div>
             {job.isError ? (
               <p className="mt-2 text-xs text-secondary">
-                The job record could not be loaded, so the company and title above are not
-                shown.
+                The job record could not be loaded, so the company, title, salary,
+                location and fit above are not shown.
               </p>
             ) : null}
           </section>
@@ -296,6 +356,12 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
 
           {editing ? (
             <AnswerEditor
+              // Keyed by the field, so opening another row remounts the
+              // editor instead of reusing the previous field's text.
+              // The editor seeds its value once from the field it is
+              // given, so an unkeyed instance kept A's text under B's
+              // heading and then PATCHed it to B's answer id.
+              key={editing.field_id}
               field={editing}
               persisted={stored.get(editing.field_id) ?? null}
               facts={factIndex}
@@ -411,17 +477,38 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
 
           <OutcomeBanner outcome={outcome} />
 
+          {draftNotice?.kind === "saved" ? (
+            <p
+              role="status"
+              className="rounded-lg border border-status-action bg-status-action-surface p-4 text-sm"
+            >
+              Draft saved. Nothing has been submitted — the answers are stored for you to
+              finish here.
+            </p>
+          ) : null}
+          {draftNotice?.kind === "failed" ? (
+            <DraftSaveFailure error={draftNotice.error} />
+          ) : null}
+
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => {
                 setOutcome(null);
-                void put.mutateAsync(draftAnswers);
+                setDraftNotice(null);
+                // Both outcomes are reported: a saved draft and a
+                // refused one are different facts, and a save the
+                // candidate cannot see the result of is a save they
+                // will make again.
+                put.mutate(draftAnswers, {
+                  onSuccess: () => setDraftNotice({ kind: "saved" }),
+                  onError: (error) => setDraftNotice({ kind: "failed", error }),
+                });
               }}
               disabled={put.isPending}
               className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-hover disabled:opacity-50"
             >
-              Save draft
+              {put.isPending ? "Saving" : "Save draft"}
             </button>
             <Link
               to="/applications"
@@ -461,22 +548,22 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
 
           {hiddenReasons(affordances, detail.data?.status ?? "", detail.data?.mode ?? "")
             .length > 0 ? (
-              <section
-                aria-label="Other actions"
-                className="rounded-lg border border-border-subtle p-4 text-sm text-secondary"
-              >
-                <h2 className="text-sm font-semibold">Other actions</h2>
-                {hiddenReasons(
-                  affordances,
-                  detail.data?.status ?? "",
-                  detail.data?.mode ?? "",
-                ).map((line) => (
-                  <p key={line} role="status" className="mt-1">
-                    {line}
-                  </p>
-                ))}
-              </section>
-            ) : null}
+            <section
+              aria-label="Other actions"
+              className="rounded-lg border border-border-subtle p-4 text-sm text-secondary"
+            >
+              <h2 className="text-sm font-semibold">Other actions</h2>
+              {hiddenReasons(
+                affordances,
+                detail.data?.status ?? "",
+                detail.data?.mode ?? "",
+              ).map((line) => (
+                <p key={line} role="status" className="mt-1">
+                  {line}
+                </p>
+              ))}
+            </section>
+          ) : null}
           {affordances.retry === "unchanged" ? (
             <p className="mt-1 text-xs text-secondary">
               Retrying now would change nothing: the application is already{" "}
@@ -536,6 +623,56 @@ type Outcome =
   | { kind: "submitted" }
   | { kind: "uncertain"; status: string }
   | { kind: "refused"; error: unknown };
+
+/** What the last "Save draft" produced, in the backend's own terms. */
+type DraftNotice = { kind: "saved" } | { kind: "failed"; error: unknown };
+
+/**
+ * Where the job is, or the fact that the posting never said.
+ *
+ * A posting may list no location, and a list of blank strings is the
+ * same disclosure as none. "Location not stated" is an honest absent;
+ * an empty `<dd>` reads as a rendering fault rather than as a fact
+ * about the posting.
+ */
+function locationLabel(locations: readonly string[]): string {
+  const stated = locations.filter((place) => place.trim().length > 0);
+  return stated.length > 0 ? stated.join(", ") : "Location not stated";
+}
+
+/**
+ * A refused save-draft, with everything the server chose to disclose.
+ *
+ * The `detail` is the reason, the `rule` is the policy that refused it
+ * and the `trace_id` is what makes the failure findable afterwards;
+ * dropping any of the three would leave the candidate with a failure
+ * they can neither act on nor report.
+ */
+function DraftSaveFailure({ error }: { error: unknown }) {
+  const problem = error instanceof ApiProblem ? error : null;
+  return (
+    <div
+      role="alert"
+      className="rounded-lg border border-status-danger bg-status-danger-surface p-4 text-sm"
+    >
+      <p className="font-semibold">The draft could not be saved</p>
+      <p className="mt-1">
+        {problem?.message ??
+          (error instanceof Error ? error.message : "An unexpected error occurred.")}
+      </p>
+      {problem?.rule ? (
+        <p className="mt-1 text-xs text-muted-safe">
+          Rule: <code>{problem.rule}</code>
+        </p>
+      ) : null}
+      {problem?.traceId ? (
+        <p className="mt-1 text-xs text-muted-safe">
+          Trace: <code>{problem.traceId}</code>
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 /**
  * What the submission produced, in the backend's own terms. An
@@ -656,7 +793,10 @@ function ResumeSelector({
           <Label htmlFor="review-resume" className="text-sm">
             Resume
           </Label>
-          <Select value={value ?? undefined} onValueChange={onChange}>
+          {/* Always controlled: `value ?? undefined` handed Radix an
+              uncontrolled component, so the trigger could show a
+              selection the application is not about to send. */}
+          <Select value={value ?? ""} onValueChange={onChange}>
             <SelectTrigger id="review-resume">
               <SelectValue placeholder="No resume selected" />
             </SelectTrigger>
@@ -692,5 +832,7 @@ function ResumeSelector({
  * router's params itself.
  */
 export function ReviewRoute() {
-  return <ReviewPage applicationId={useApplicationId("/shell/applications/$id/review")} />;
+  return (
+    <ReviewPage applicationId={useApplicationId("/shell/applications/$id/review")} />
+  );
 }

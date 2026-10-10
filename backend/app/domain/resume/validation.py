@@ -1,4 +1,4 @@
-"""Claim-level truthfulness validation (master plan §2.4.7).
+"""Claim-level truthfulness validation.
 
 Every numeric claim in a tailored CV - a number, a
 percentage, an amount of money, a duration, a year -

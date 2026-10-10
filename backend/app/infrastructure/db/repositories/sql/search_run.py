@@ -68,6 +68,13 @@ def _to_model(run: Mapping[str, Any]) -> SearchRunModel:
         jobs_deduplicated=int(run.get("jobs_deduplicated", 0)),
         jobs_filtered_out=int(run.get("jobs_filtered_out", 0)),
         error=run.get("error"),
+        # The audit counters the funnel computes and a replay reads back:
+        # `jobs_shortlisted` is the cap the live run applied (the funnel
+        # arithmetic cannot recover a capped count) and
+        # `salary_unverified` counts the postings kept because their
+        # cross-currency floor could not be evaluated.
+        jobs_shortlisted=int(run.get("jobs_shortlisted", 0)),
+        salary_unverified=int(run.get("salary_unverified", 0)),
     )
 
 
@@ -84,6 +91,8 @@ def _to_mapping(row: SearchRunModel) -> dict[str, Any]:
         "jobs_deduplicated": row.jobs_deduplicated,
         "jobs_filtered_out": row.jobs_filtered_out,
         "error": row.error,
+        "jobs_shortlisted": row.jobs_shortlisted,
+        "salary_unverified": row.salary_unverified,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     }
