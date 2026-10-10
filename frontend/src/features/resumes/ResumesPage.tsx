@@ -98,6 +98,7 @@ function ResumeRow({
   const client = useQueryClient();
   const [label, setLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const errorId = `version-label-${resume.id}-error`;
   const version = useMutation({
     mutationFn: () => api.createResumeVersion(resume.id, label.trim()),
     onSuccess: (created) => {
@@ -107,8 +108,14 @@ function ResumeRow({
       void client.invalidateQueries({ queryKey: ["resumes"] });
     },
     onError: (cause) => {
+      // A 422 that names the field brings its own message with it, and
+      // that message belongs beside the input it is about: the client
+      // check's own sentence is a fallback, not a replacement.
+      const problem = cause instanceof ApiProblem ? cause : null;
       setError(
-        cause instanceof ApiProblem ? cause.message : "The version could not be created.",
+        problem?.fieldErrors["label"] ??
+          problem?.message ??
+          "The version could not be created.",
       );
     },
   });
@@ -191,6 +198,11 @@ function ResumeRow({
               value={label}
               onChange={(event) => setLabel(event.target.value)}
               aria-invalid={error !== null}
+              // The message is reachable from the control it is about,
+              // so a screen reader announces it while the input is
+              // focused rather than leaving it as a paragraph the
+              // candidate has to find.
+              aria-describedby={error !== null ? errorId : undefined}
               className="mt-1 rounded-md border border-input bg-input px-2 py-1 text-sm"
             />
           </div>
@@ -204,7 +216,7 @@ function ResumeRow({
         </form>
       )}
       {error !== null ? (
-        <p role="alert" className="mt-2 text-sm text-status-danger">
+        <p id={errorId} role="alert" className="mt-2 text-sm text-status-danger">
           {error}
         </p>
       ) : null}

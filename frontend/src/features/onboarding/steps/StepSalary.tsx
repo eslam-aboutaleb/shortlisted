@@ -1,5 +1,5 @@
 /**
- * Wizard step 4 — salary expectations (sub-plan 2.6.3).
+ * Wizard step 4 — salary expectations.
  *
  * Expectations are entered in EGP and USD, each with its
  * own period. The EGP figure is previewed in USD live,

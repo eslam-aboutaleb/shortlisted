@@ -1,7 +1,7 @@
 """Persisting domain events (spec §59).
 
-Plan 12 wrote `workflow_events` as the *index* a worker run writes its own steps
-into, and left general event persistence to this module. The two are kept
+`workflow_events` started life as the *index* a worker run writes its own steps
+into, and general event persistence was left to this module. The two are kept
 apart on purpose:
 
 * `app.workers.checkpoints.SqlWorkflowRunStore` writes a run's own progress -

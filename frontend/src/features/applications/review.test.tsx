@@ -12,7 +12,7 @@
 import { describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http } from "msw";
+import { http, HttpResponse } from "msw";
 
 import { server } from "@/test/server";
 
@@ -21,6 +21,7 @@ import {
   answersResponse,
   applicationDetail,
   field,
+  job,
   plan,
   problem,
   reviewHandlers,
@@ -78,6 +79,101 @@ describe("application review screen", () => {
       within(screen.getByRole("region", { name: /^job$/i })).getByText(
         /ready for review/i,
       ),
+    ).toBeInTheDocument();
+  });
+
+  /**
+   * The rest of the human-review-gate contract (spec §41): what the job
+   * pays, where it is, and how well it fits. All three were fetched for
+   * this screen and then discarded, which left the one screen a
+   * candidate approves on unable to answer the questions a salary, a
+   * commute and a match decide.
+   */
+  it("shows the salary, the location and the fit the decision is made on", async () => {
+    // The API reports fit as a whole percentage; the fixture's 0.87 is
+    // the weighted score, so the score is pinned here rather than read
+    // from a value the label would round to 1%.
+    server.use(
+      http.get("/api/jobs/:id", () => HttpResponse.json(job({ fit_score: 87 }))),
+      ...readyHandlers(),
+    );
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    const summary = screen.getByRole("region", { name: /^job$/i });
+    // The range the posting stated, rendered through the shared helper:
+    // one decimal string per end, exactly as the API sent it.
+    expect(
+      within(summary).getByText("180,000 – 240,000 EGP per year"),
+    ).toBeInTheDocument();
+    expect(within(summary).getByText("Cairo, Egypt")).toBeInTheDocument();
+    expect(within(summary).getByText("87% fit")).toBeInTheDocument();
+    // The analysis, both halves of it: what matched and what did not.
+    expect(within(summary).getByRole("list", { name: /strengths/i })).toHaveTextContent(
+      "Python/FastAPI experience",
+    );
+    expect(
+      within(summary).getByRole("list", { name: /potential gaps/i }),
+    ).toHaveTextContent("Kubernetes");
+  });
+
+  it("never renders an absent salary, location or fit score as a zero", async () => {
+    // A posting that disclosed nothing: no state's worth of figures, and
+    // nothing has scored it. "Not stated" and "Not scored yet" are
+    // facts about the posting; "0" would be a claim about the world.
+    const bare = job({
+      salary: null,
+      fit_score: null,
+      location: [],
+      strengths: [],
+      gaps: [],
+    });
+    server.use(
+      http.get("/api/jobs/:id", () => HttpResponse.json(bare)),
+      ...readyHandlers(),
+    );
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    const summary = screen.getByRole("region", { name: /^job$/i });
+    expect(within(summary).getByText("Salary not stated")).toBeInTheDocument();
+    expect(within(summary).getByText("Location not stated")).toBeInTheDocument();
+    expect(within(summary).getByText("Not scored yet")).toBeInTheDocument();
+    expect(within(summary).queryByText(/0% fit/)).toBeNull();
+  });
+
+  it("marks a salary the pipeline itself no longer trusts as possibly stale", async () => {
+    // A stale figure rendered as fresh is the expensive kind of wrong on
+    // the screen where a candidate decides what to accept, so the
+    // salary's own lifecycle state is surfaced beside the number.
+    const stale = job({
+      salary: {
+        original: {
+          min: { amount: "180000", currency: "EGP" },
+          max: { amount: "240000", currency: "EGP" },
+          currency: "EGP",
+          period: "YEARLY",
+          raw_text: "180k–240k EGP per year",
+        },
+        normalized: { annual: null, monthly: null },
+        converted: { egp: null, usd: null },
+        bonus: null,
+        equity_raw: null,
+        state: "SALARY_STALE",
+      },
+    });
+    server.use(
+      http.get("/api/jobs/:id", () => HttpResponse.json(stale)),
+      ...readyHandlers(),
+    );
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    const summary = screen.getByRole("region", { name: /^job$/i });
+    expect(within(summary).getByText("Salary may be out of date")).toBeInTheDocument();
+    // Still quoted: a stale salary is readable and marked, not hidden.
+    expect(
+      within(summary).getByText("180,000 – 240,000 EGP per year"),
     ).toBeInTheDocument();
   });
 
@@ -396,6 +492,104 @@ describe("application review screen", () => {
     expect(recorded.some((call) => call.path.endsWith("/submit"))).toBe(false);
   });
 
+  it("says a draft was saved, and never claims it was submitted", async () => {
+    const recorded: RecordedRequest[] = [];
+    server.use(...readyHandlers(recorded));
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    await user.click(screen.getByRole("button", { name: /save draft/i }));
+
+    // The confirmation is a status, not an alert: a saved draft is a
+    // success, and dressing it as a failure would be the wrong
+    // announcement for a screen reader to interrupt with.
+    const confirmation = await screen.findByText(/draft saved/i);
+    expect(confirmation.closest("[role='status']")).not.toBeNull();
+    expect(confirmation).toHaveTextContent(/nothing has been submitted/i);
+    expect(recorded.some((call) => call.path.endsWith("/submit"))).toBe(false);
+    expect(recorded.some((call) => call.path.endsWith("/approve"))).toBe(false);
+  });
+
+  it("shows the backend's own reason when a draft cannot be saved", async () => {
+    // The write used to be fired with no handler at all, so a refusal
+    // arrived as an unhandled rejection on the most important screen in
+    // the product and the candidate saw nothing.
+    server.use(
+      http.put("/api/applications/:id/answers", () =>
+        HttpResponse.json(
+          {
+            type: "about:blank",
+            title: "One answer was refused",
+            status: 422,
+            code: "validation_failed",
+            detail: "the answer for f-why is locked by the vendor",
+            rule: "answers.locked",
+            trace_id: "trace-draft-1",
+            errors: [
+              { field: "f-why", message: "This answer is locked.", type: "locked" },
+            ],
+          },
+          { status: 422 },
+        ),
+      ),
+      ...readyHandlers(),
+    );
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    await user.click(screen.getByRole("button", { name: /save draft/i }));
+
+    const refusal = (await screen.findByText(/the draft could not be saved/i)).closest(
+      "[role='alert']",
+    )!;
+    expect(refusal).toHaveTextContent(/the answer for f-why is locked by the vendor/i);
+    // The rule and the trace id are what make a refusal actionable and
+    // findable; dropping either would leave an apology.
+    expect(refusal).toHaveTextContent("answers.locked");
+    expect(refusal).toHaveTextContent("trace-draft-1");
+    // And nothing claims the draft was saved.
+    expect(screen.queryByText(/draft saved/i)).toBeNull();
+  });
+
+  it("lets a resume chosen by hand satisfy the checklist the plan left empty", async () => {
+    // The check used to read `plan.resume_id` while the send path reads
+    // `resumeId ?? plan.resume_id`, so selecting a document - or the
+    // plan having selected none at all - left the panel insisting no
+    // resume was selected above a Submit button waiting on exactly
+    // that check.
+    server.use(
+      ...reviewHandlers({
+        detail: applicationDetail({
+          plan: reviewPlan({ resume_id: null }),
+        }),
+        answers: CANDIDATE_ANSWERS,
+      }),
+    );
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    const panel = screen.getByRole("region", { name: /application readiness/i });
+    expect(within(panel).getByText(/no resume is selected/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /submit application/i })).toBeDisabled();
+
+    await user.click(screen.getByRole("combobox", { name: /resume/i }));
+    await user.click(await screen.findByRole("option", { name: /original cv/i }));
+
+    // The selection is what the submit call attaches, so it is the
+    // selection the checklist must credit.
+    await waitFor(() => {
+      const settled = screen.getByRole("region", { name: /application readiness/i });
+      expect(within(settled).queryByText(/no resume is selected/i)).toBeNull();
+      const resumeCheck = within(settled).getByText("Resume uploaded").closest("li")!;
+      expect(within(resumeCheck).getByText("Met")).toBeInTheDocument();
+    });
+    await confirmEeo(user);
+    expect(screen.getByRole("button", { name: /submit application/i })).toBeEnabled();
+  });
+
   it("names the reason the application could not be loaded", async () => {
     server.use(
       http.get("/api/applications/:id", () =>
@@ -596,7 +790,9 @@ describe("skip and retry on the review screen", () => {
     expect(outcome()).toHaveTextContent(/nothing was written/i);
     // Not dressed as a refusal: that banner is reserved for a request
     // the backend actually turned down.
-    expect(screen.queryByText(/the server refused that request/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/the server refused that request/i),
+    ).not.toBeInTheDocument();
     expect(within(outcome()).queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -721,9 +917,9 @@ describe("skip and retry on the review screen", () => {
       await screen.findByRole("button", { name: /skip this application/i }),
     );
 
-    const alert = (
-      await screen.findByText(/the server refused that request/i)
-    ).closest("[role='alert']")!;
+    const alert = (await screen.findByText(/the server refused that request/i)).closest(
+      "[role='alert']",
+    )!;
     expect(alert).toHaveTextContent(
       "illegal transition for application: cannot apply skip while in SUBMITTING",
     );

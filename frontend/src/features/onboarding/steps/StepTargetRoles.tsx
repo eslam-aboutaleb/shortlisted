@@ -1,5 +1,5 @@
 /**
- * Wizard step 2 — target roles (sub-plan 2.6.3).
+ * Wizard step 2 — target roles.
  *
  * Roles are free-form strings; each role carries generated
  * alias suggestions that the candidate can override. The

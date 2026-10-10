@@ -1,0 +1,10 @@
+# Dependency build-script approvals (pnpm 11+ fails installs with
+# ERR_PNPM_IGNORED_BUILDS when an undeclared build script is skipped).
+# Both packages are trusted transitive deps of the toolchain:
+#   esbuild - binary is installed via its optional platform packages; its
+#             install script only verifies/links it, and vite cannot build
+#             without a working binary.
+#   msw     - generates its service worker copy into public/ on install.
+allowBuilds:
+  esbuild: true
+  msw: true

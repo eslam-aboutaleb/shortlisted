@@ -239,7 +239,9 @@ export function applicationPhase(status: string): ApplicationPhase | null {
   return APPLICATION_STATUS_PHASES[status] ?? null;
 }
 
-const APPLICATION_PHASE_STATES: Readonly<Record<ApplicationPhase, ApplicationPhaseState>> = {
+const APPLICATION_PHASE_STATES: Readonly<
+  Record<ApplicationPhase, ApplicationPhaseState>
+> = {
   DRAFT: { kind: "DRAFT", label: "Draft", tone: "neutral", needsCandidate: false },
   PREPARING: {
     kind: "PREPARING",
@@ -304,7 +306,11 @@ export interface UnrecognisedStatus {
 }
 
 export function describeUnrecognisedStatus(status: string): UnrecognisedStatus {
-  return { label: sentenceCase(status), tone: "neutral", actions: ["VIEW", "OPEN_POSTING"] };
+  return {
+    label: sentenceCase(status),
+    tone: "neutral",
+    actions: ["VIEW", "OPEN_POSTING"],
+  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -333,10 +339,17 @@ export function fitScoreLabel(score: number | null): string {
  *    stated, only the shape of the field;
  *  - `state` is `SALARY_UNKNOWN` — the pipeline read no salary text.
  *
+ * Either end alone is a disclosure: a stated maximum with no minimum
+ * is an open-ended range, and reporting it as "Salary not stated"
+ * under-reports what the posting said. So every branch below returns
+ * the range as soon as *one* end is present, and the open end stays
+ * null for the label to quote honestly.
+ *
  * The figures are preferred from `original` (what the posting said),
- * falling back to the annual projection. `converted` is never used as
- * a display range: it is absent whenever no rate was available, and a
- * converted figure is not what the posting stated.
+ * falling back to the annual projection and then the monthly one.
+ * `converted` is never used as a display range: it is absent whenever
+ * no rate was available, and a converted figure is not what the
+ * posting stated.
  */
 export function salaryRange(salary: JobSalary | null): SalaryRange | null {
   if (salary === null) return null;
@@ -346,32 +359,47 @@ export function salaryRange(salary: JobSalary | null): SalaryRange | null {
     return {
       min: original.min,
       max: original.max,
-      currency: original.min?.currency ?? original.max?.currency ?? original.currency ?? "",
+      currency:
+        original.min?.currency ?? original.max?.currency ?? original.currency ?? "",
       period: original.period,
       state: salary.state,
     };
   }
   const annual = salary.normalized.annual;
-  if (annual?.min !== null && annual?.min !== undefined) {
+  if (annual !== null && (annual.min !== null || annual.max !== null)) {
     return {
       min: annual.min,
       max: annual.max,
-      currency: annual.min?.currency ?? "",
+      currency: annual.min?.currency ?? annual.max?.currency ?? "",
       period: "YEAR",
       state: salary.state,
     };
   }
   const monthly = salary.normalized.monthly;
-  if (monthly?.min !== null && monthly?.min !== undefined) {
+  if (monthly !== null && (monthly.min !== null || monthly.max !== null)) {
     return {
       min: monthly.min,
       max: monthly.max,
-      currency: monthly.min?.currency ?? "",
+      currency: monthly.min?.currency ?? monthly.max?.currency ?? "",
       period: "MONTH",
       state: salary.state,
     };
   }
   return null;
+}
+
+/**
+ * Whether the salary's own lifecycle says the figure has aged out.
+ *
+ * `SALARY_STALE` is the pipeline reporting that it read a figure it no
+ * longer trusts — the posting was re-read and the number moved, or the
+ * normalization is older than the posting. A stale figure rendered as
+ * though it were fresh is the most expensive kind of wrong on this
+ * screen, so the state is surfaced rather than inferred from the age
+ * of a timestamp the client cannot see.
+ */
+export function salaryIsStale(salary: JobSalary | null): boolean {
+  return salary !== null && salary.state === "SALARY_STALE";
 }
 
 /** One quoted range: either end may be absent, because a range may be open. */
@@ -530,5 +558,9 @@ export function formatDate(iso: string | null): string {
   if (iso === null) return "Not stated";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "Not stated";
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
 }

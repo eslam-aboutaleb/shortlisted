@@ -1,6 +1,6 @@
 """Hybrid retrieval over the evidence store.
 
-Sub-plan 2.3.4. Three arms, fused with Reciprocal Rank
+Three arms, fused with Reciprocal Rank
 Fusion:
 
 * **Structured** - exact attribute filters

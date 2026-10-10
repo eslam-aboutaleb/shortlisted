@@ -32,7 +32,11 @@ const ROUTES = [
   },
   { path: "/profile", heading: "Profile", content: /no profile yet|profile/i },
   { path: "/resumes", heading: "Resumes", content: /no resumes|resumes/i },
-  { path: "/answer-bank", heading: "Answer Bank", content: /no saved answers|answer bank/i },
+  {
+    path: "/answer-bank",
+    heading: "Answer Bank",
+    content: /no saved answers|answer bank/i,
+  },
   {
     path: "/settings",
     heading: "Settings",
@@ -44,7 +48,11 @@ const ROUTES = [
   { path: "/onboarding/4", heading: "Onboarding", content: /salary/i },
   { path: "/onboarding/5", heading: "Onboarding", content: /per-cycle limits|discover/i },
   { path: "/onboarding/6", heading: "Onboarding", content: /exclude/i },
-  { path: "/onboarding/7", heading: "Onboarding", content: /advanced filters|freshness/i },
+  {
+    path: "/onboarding/7",
+    heading: "Onboarding",
+    content: /advanced filters|freshness/i,
+  },
   { path: "/onboarding/8", heading: "Onboarding", content: /review your preferences/i },
 ] as const;
 
@@ -83,9 +91,10 @@ test.describe("shell", () => {
     for (const heading of PRIMARY_NAV) {
       await nav.getByRole("link", { name: heading }).first().click();
       await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
-      await expect(
-        nav.getByRole("link", { name: heading }).first(),
-      ).toHaveAttribute("aria-current", "page");
+      await expect(nav.getByRole("link", { name: heading }).first()).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
     }
   });
 
@@ -161,8 +170,8 @@ test.describe("api surface", () => {
   });
 
   test("a scaffold route returns 501 with a stable problem body", async ({ request }) => {
-    // `/api/jobs` is deliberately not here: Plan 06 replaced that scaffold
-    // with a real router, and the test below asserts it is gone.
+    // `/api/jobs` is deliberately not here: that scaffold was replaced
+    // by a real router, and the test below asserts it is gone.
     const response = await request.get(`${API_BASE}/api/answer-bank`);
     expect(response.status()).toBe(501);
     const body = (await response.json()) as { code: string; type: string };

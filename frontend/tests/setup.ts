@@ -2,6 +2,185 @@ import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
 
+// ---------------------------------------------------------------------------
+// XMLHttpRequest
+// ---------------------------------------------------------------------------
+
+/**
+ * jsdom's own `XMLHttpRequest` is what the upload actually reaches: MSW's node
+ * server patches the XHR surface for Node's own `http`, which is not the one
+ * jsdom installs, so the upload escapes the mock server and dials a port
+ * nothing is listening on. It then stalls with no progress and no response
+ * until the environment tears the test down — which is exactly the state the
+ * two CV-upload tests used to fail in.
+ *
+ * This stub closes that boundary the way a test double should: it answers the
+ * one upload call the wizard makes and drives the same events a real browser
+ * drives, so `upload.onprogress` and the response body the client parses are
+ * both genuinely exercised. The e2e journey (`e2e/onboarding.spec.ts`) stays
+ * the real-browser check for the same invariant.
+ */
+
+/** One scripted answer to an `XMLHttpRequest`. */
+interface XhrStub {
+  readonly status: number;
+  /** Serialised for the client's own `JSON.parse` to read back. */
+  readonly body?: unknown;
+  /** `loaded`/`total` pairs reported to `upload.onprogress`, in order. */
+  readonly progress?: readonly { readonly loaded: number; readonly total: number }[];
+}
+
+/** One progress event a stubbed upload reported. */
+export interface XhrProgressEvent {
+  readonly url: string;
+  readonly loaded: number;
+  readonly total: number;
+}
+
+/** Every progress event reported since the last reset, oldest first. */
+export const xhrProgressLog: XhrProgressEvent[] = [];
+
+const XHR_STUBS = new Map<string, XhrStub>();
+
+// The wizard's upload endpoint, answered exactly as `POST /api/resumes` does:
+// the resume row the parse poll then waits on.
+XHR_STUBS.set("POST /api/resumes", {
+  status: 201,
+  body: {
+    id: "resume-1",
+    filename: "cv.pdf",
+    content_type: "application/pdf",
+    content_hash: "hash-1",
+    size_bytes: 1024,
+    is_scanned: false,
+    page_count: 1,
+    warnings: [],
+    already_stored: false,
+  },
+  progress: [
+    { loaded: 50, total: 100 },
+    { loaded: 100, total: 100 },
+  ],
+});
+
+/**
+ * The path half of a URL, so a stub can be addressed the same way whether the
+ * client wrote `/api/resumes` or an absolute origin. `.invalid` is reserved and
+ * can never be a real host, so the base is a placeholder and never contacted.
+ */
+function pathOf(url: string): string {
+  try {
+    return new URL(url, "http://stub.invalid/").pathname;
+  } catch {
+    return url;
+  }
+}
+
+type ProgressHandler = (event: ProgressEvent) => void;
+type SimpleHandler = () => void;
+
+/** The `XMLHttpRequestUpload` half: progress, never the response. */
+class FakeXhrUpload {
+  onprogress: ProgressHandler | null = null;
+}
+
+class FakeXMLHttpRequest {
+  static readonly UNSENT = 0;
+  static readonly OPENED = 1;
+  static readonly HEADERS_RECEIVED = 2;
+  static readonly LOADING = 3;
+  static readonly DONE = 4;
+
+  readonly upload = new FakeXhrUpload();
+  readyState = 0;
+  status = 0;
+  statusText = "";
+  responseText = "";
+  onreadystatechange: SimpleHandler | null = null;
+  onload: SimpleHandler | null = null;
+  onerror: SimpleHandler | null = null;
+  onabort: SimpleHandler | null = null;
+
+  private method = "GET";
+  private url = "";
+  private answered = false;
+
+  open(method: string, url: string): void {
+    this.method = method;
+    this.url = url;
+    this.readyState = 1;
+    this.onreadystatechange?.();
+  }
+
+  setRequestHeader(): void {}
+
+  send(): void {
+    if (this.answered) return;
+    this.answered = true;
+    const stub = XHR_STUBS.get(`${this.method.toUpperCase()} ${pathOf(this.url)}`);
+    if (stub) {
+      this.respond(stub);
+      return;
+    }
+    // Unscripted requests must fail loudly rather than hang: a silent stall
+    // reads as a slow server, and the test would time out instead of naming
+    // the request nobody anticipated.
+    console.error(
+      `stubbed XMLHttpRequest: no scripted response for ${this.method} ${this.url}`,
+    );
+    this.fail();
+  }
+
+  abort(): void {
+    if (this.answered) return;
+    this.answered = true;
+    this.status = 0;
+    this.readyState = 4;
+    setTimeout(() => this.onabort?.(), 0);
+  }
+
+  private respond(stub: XhrStub): void {
+    // One macrotask per step, in order, so each state change is its own turn
+    // of the event loop — which is what lets React render between them.
+    const script: SimpleHandler[] = [
+      () => {
+        this.status = stub.status;
+        this.readyState = 2;
+        this.onreadystatechange?.();
+      },
+      () => {
+        this.readyState = 3;
+        this.onreadystatechange?.();
+      },
+    ];
+    for (const step of stub.progress ?? []) {
+      script.push(() => {
+        const url = pathOf(this.url);
+        xhrProgressLog.push({ url, loaded: step.loaded, total: step.total });
+        this.upload.onprogress?.({
+          type: "progress",
+          lengthComputable: true,
+          loaded: step.loaded,
+          total: step.total,
+        } as ProgressEvent);
+      });
+    }
+    script.push(() => {
+      this.readyState = 4;
+      this.responseText = stub.body === undefined ? "" : JSON.stringify(stub.body);
+      this.onreadystatechange?.();
+      this.onload?.();
+    });
+    for (const step of script) setTimeout(step, 0);
+  }
+
+  private fail(): void {
+    this.status = 0;
+    this.readyState = 4;
+    setTimeout(() => this.onerror?.(), 0);
+  }
+}
+
 // jsdom implements neither of these, and Radix primitives call both.
 beforeEach(() => {
   if (!window.matchMedia) {
@@ -23,6 +202,8 @@ beforeEach(() => {
       disconnect() {}
     };
   }
+  xhrProgressLog.length = 0;
+  vi.stubGlobal("XMLHttpRequest", FakeXMLHttpRequest);
 });
 
 afterEach(() => {

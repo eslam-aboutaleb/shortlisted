@@ -33,6 +33,8 @@ import {
   jobPhase,
   jobPhaseState,
   salaryLabel,
+  salaryIsStale,
+  salaryRange,
 } from "./state";
 
 describe("job phases (spec §74)", () => {
@@ -244,6 +246,84 @@ describe("an absent value is never zero", () => {
       ),
     ).toBe("360,000 – 480,000 EGP per year");
   });
+
+  it("quotes a projection with only a maximum, rather than dropping it", () => {
+    // A stated ceiling with no floor is an open-ended range, not an
+    // absence. Reporting it as "Salary not stated" under-reports what
+    // the posting disclosed, which is the same class of error as
+    // rendering a null as a zero.
+    expect(
+      salaryLabel(
+        salary({
+          min: null,
+          max: null,
+          normalized: {
+            annual: { min: null, max: money("480000", "EGP") },
+            monthly: null,
+          },
+        }),
+      ),
+    ).toBe("Up to 480,000 EGP per year");
+
+    expect(
+      salaryLabel(
+        salary({
+          min: null,
+          max: null,
+          normalized: {
+            annual: null,
+            monthly: { min: null, max: money("20000", "EGP") },
+          },
+        }),
+      ),
+    ).toBe("Up to 20,000 EGP per month");
+  });
+
+  it("quotes a projection with only a minimum", () => {
+    expect(
+      salaryLabel(
+        salary({
+          min: null,
+          max: null,
+          normalized: {
+            annual: { min: money("360000", "EGP"), max: null },
+            monthly: null,
+          },
+        }),
+      ),
+    ).toBe("From 360,000 EGP per year");
+
+    expect(
+      salaryLabel(
+        salary({
+          min: null,
+          max: null,
+          normalized: {
+            annual: null,
+            monthly: { min: money("15000", "EGP"), max: null },
+          },
+        }),
+      ),
+    ).toBe("From 15,000 EGP per month");
+  });
+
+  it("surfaces a stale salary, and only a stale one", () => {
+    // A stale figure rendered as fresh is the expensive kind of wrong:
+    // the candidate reads a number the pipeline itself no longer
+    // trusts. `null` is never stale - it is an absence, which is a
+    // different fact.
+    expect(salaryIsStale(salary({ state: "SALARY_STALE" }))).toBe(true);
+    expect(salaryIsStale(salary({ state: "SALARY_KNOWN" }))).toBe(false);
+    expect(salaryIsStale(salary({ state: "SALARY_UNKNOWN" }))).toBe(false);
+    expect(salaryIsStale(null)).toBe(false);
+  });
+
+  it("still quotes a stale salary, so the figure is readable and marked", () => {
+    expect(salaryLabel(salary({ state: "SALARY_STALE" }))).toBe(
+      "90,000 – 110,000 USD per year",
+    );
+    expect(salaryRange(salary({ state: "SALARY_STALE" }))?.state).toBe("SALARY_STALE");
+  });
 });
 
 describe("funnel stages (spec §55)", () => {
@@ -301,12 +381,14 @@ function money(amount: string, currency = "USD") {
  * are about; the payload is the real nested shape, so a fixture can
  * never be a shape the server does not send.
  */
-function salary(overrides: {
-  min?: string | null;
-  max?: string | null;
-  state?: string;
-  normalized?: JobSalary["normalized"];
-} = {}): JobSalary {
+function salary(
+  overrides: {
+    min?: string | null;
+    max?: string | null;
+    state?: string;
+    normalized?: JobSalary["normalized"];
+  } = {},
+): JobSalary {
   const min = overrides.min === undefined ? "90000" : overrides.min;
   const max = overrides.max === undefined ? "110000" : overrides.max;
   return {

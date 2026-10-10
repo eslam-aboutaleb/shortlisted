@@ -10,8 +10,8 @@ run list shows.
 **The request does not block, and that is temporary.** Discovery is expensive
 - it searches every source with every query of the expanded matrix - so the
 endpoint hands the cycle to an `asyncio` task and answers immediately, and
-progress travels over the existing SSE stream instead. A queue (plan 12) is
-where this belongs: when the worker exists it takes the task, the run survives
+progress travels over the existing SSE stream instead. A queue is
+where this belongs: the worker takes the task, the run survives
 an API restart, and nothing in this module has to change to say so, because
 the run's identity is `search_runs.run_key` and its progress is read from the
 database.
@@ -33,13 +33,16 @@ Three properties the shape has to keep while that is true:
   candidate's run is not merely filtered out of the response; it is never
   selected.
 
-Two ports have no production adapter in the tree yet, and both are optional
-by design rather than stubbed with a guess: `get_scorer` reads the plan 05
-cascade off `app.state` and is `None` until the composition root builds one
+Two ports are optional rather than stubbed with a guess,
+because a stub would answer a question nothing asked: `get_scorer` reads the
+fit-scoring cascade off `app.state` and is `None` until the composition root
+builds one
 (the pipeline stops at the shortlist without it, and `job.scored` is then
 simply not published), and `get_fx_provider` answers "no rate" for every pair
 until a real provider is wired, which the salary policy turns into
-`SALARY_UNKNOWN` rather than a fabricated conversion.
+`SALARY_UNKNOWN` rather than a fabricated conversion. A provider is built from
+`FXSettings.default_provider` — Frankfurter, when that is the name — by the
+worker runtime; this process is left with the honest "no rate" answer.
 """
 
 from __future__ import annotations
@@ -185,7 +188,8 @@ class _UnavailableFXRateProvider:
     `None` is the port's honest answer for a pair this process cannot quote, and
     the salary policy turns it into `SALARY_UNKNOWN`. A rate written here would
     be a hard-coded exchange rate, which spec §56 forbids and no test could
-    disprove; the real providers are plan 12's to wire.
+    disprove; the real providers are built by the worker runtime's own
+    composition.
     """
 
     name = "unavailable"
@@ -249,7 +253,7 @@ class DiscoveryRunPayload(BaseModel):
 
     The counters are the run's funnel. `jobs_scored` is the one the
     `search_runs` row cannot hold - the schema has no column for it - so it is
-    zero for a run this process did not execute.
+    unknown for a run this process did not execute.
     """
 
     run_id: str
@@ -259,7 +263,7 @@ class DiscoveryRunPayload(BaseModel):
     jobs_discovered: int
     jobs_deduplicated: int
     jobs_filtered_out: int
-    jobs_scored: int
+    jobs_scored: int | None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     error: str | None = None
@@ -518,7 +522,7 @@ def _payload(
     discovered: int,
     deduplicated: int,
     filtered_out: int,
-    scored: int,
+    scored: int | None,
     created_at: datetime | None,
     updated_at: datetime | None,
     error: str | None,
@@ -547,8 +551,9 @@ def _from_row(row: SearchRunModel, live: _LiveRun | None) -> DiscoveryRunPayload
         discovered=int(row.jobs_discovered),
         deduplicated=int(row.jobs_deduplicated),
         filtered_out=int(row.jobs_filtered_out),
-        # The row has no scored column; the count is what this process saw.
-        scored=(live.jobs_scored if live is not None else 0),
+        # The row has no scored column. A zero here would claim this run
+        # scored nothing when it may have run in another process.
+        scored=(live.jobs_scored if live is not None else None),
         created_at=cast(datetime, row.created_at),
         updated_at=cast(datetime, row.updated_at),
         error=row.error,

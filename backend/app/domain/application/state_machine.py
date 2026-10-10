@@ -1,6 +1,6 @@
 """Application lifecycle: the state machine and the transition table.
 
-This is the load-bearing invariant of the whole system (master plan §2.4).
+This is the load-bearing invariant of the whole system.
 LangGraph checkpoints and `applications.status` could disagree, and when they
 do the user gets a double submission or a silently lost application. So:
 
@@ -51,11 +51,27 @@ class ApplicationEvent(StrEnum):
 
 #: ``TRANSITIONS[current][event] -> next``.
 #:
-#: Read it as the whole lifecycle. Note that `SUBMITTED` is reachable *only*
-#: from `SUBMITTING` via `SUBMISSION_CONFIRMED`, which the submission use case
-#: raises only after confirming a confirmation artefact. `SUBMISSION_UNCERTAIN`
-#: is the honest outcome when confirmation cannot be verified - never `SUBMITTED`
-#: inferred from a click.
+#: Read it as the whole lifecycle. `SUBMITTED` is a state only an *artefact*
+#: reaches, from two places: `SUBMITTING` when the submission controller has
+#: verified the vendor's confirmation, and `SUBMISSION_UNCERTAIN` when the
+#: candidate has supplied one themselves. Both carry proof -
+#: `compare_and_set_submitted` writes `SUBMITTED` and its evidence in one
+#: statement - and neither is ever assumed. That is what makes the edge safe
+#: to run in `PREPARE_ONLY`: the status alone forbids the click, and every
+#: route into `SUBMITTING` passes the mode gate.
+#:
+#: `SUBMISSION_UNCERTAIN` is not a dead end, and it is not a resolution
+#: either: it is the question "what actually happened?", with exactly three
+#: edges out of it, all of them the candidate's:
+#:
+#: * `SUBMISSION_CONFIRMED` - the candidate's own confirmation artefact,
+#:   what the vendor told them - to `SUBMITTED`;
+#: * `RETRY` - to `READY_FOR_REVIEW`, for a *fresh review cycle* rather
+#:   than a second attempt at the same click, and never automatic;
+#: * `REJECT` - "it actually failed", to `REJECTED`.
+#:
+#: Nothing else is legal from that status: `FAIL` would answer the
+#: uncertainty, and `SKIP` would call it resolved.
 TRANSITIONS: Final[dict[ApplicationStatus, dict[ApplicationEvent, ApplicationStatus]]] = {
     ApplicationStatus.DISCOVERED: {
         ApplicationEvent.START_PLANNING: ApplicationStatus.PLANNING,
@@ -128,7 +144,16 @@ TRANSITIONS: Final[dict[ApplicationStatus, dict[ApplicationEvent, ApplicationSta
     # --- terminal states: present in the table, with no outgoing edges ------
     ApplicationStatus.SUBMITTED: {},
     ApplicationStatus.SUBMISSION_UNCERTAIN: {
-        # The user may confirm by hand; the app never assumes success.
+        # Candidate-supplied confirmation, never an inference from the page:
+        # the browser already said it could not confirm, which is why the
+        # application is here. The artefact is what the vendor told the
+        # candidate, carried in on the request that applies this edge.
+        ApplicationEvent.SUBMISSION_CONFIRMED: ApplicationStatus.SUBMITTED,
+        # A fresh review cycle: the run walks the form again from a status
+        # the submit gate still guards, rather than a second attempt at the
+        # same click. Nothing applies this on its own.
+        ApplicationEvent.RETRY: ApplicationStatus.READY_FOR_REVIEW,
+        # The "it actually failed" path.
         ApplicationEvent.REJECT: ApplicationStatus.REJECTED,
     },
     ApplicationStatus.REJECTED: {},

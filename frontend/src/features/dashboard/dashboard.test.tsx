@@ -17,7 +17,7 @@
  * loading state would fail it; a test that only waited for the data
  * would pass against such a page and prove nothing about it.
  *
- * The funnel test is the one about an absent value. Plan 06's funnel
+ * The funnel test is the one about an absent value. The funnel
  * cannot measure the `filtered` stage — nothing persists a
  * filtered-out posting — so it arrives with `count: null` and
  * `supported: false`. Rendering a 0 there would claim a measurement
@@ -69,8 +69,20 @@ const SUMMARY = {
 
 const FUNNEL = funnelAnalytics({
   stages: [
-    { stage: "discovered", entity: "jobs", statuses: ["DISCOVERED"], count: 12, supported: true },
-    { stage: "normalized", entity: "jobs", statuses: ["NORMALIZED"], count: 9, supported: true },
+    {
+      stage: "discovered",
+      entity: "jobs",
+      statuses: ["DISCOVERED"],
+      count: 12,
+      supported: true,
+    },
+    {
+      stage: "normalized",
+      entity: "jobs",
+      statuses: ["NORMALIZED"],
+      count: 9,
+      supported: true,
+    },
     {
       stage: "filtered",
       entity: "jobs",
@@ -80,9 +92,27 @@ const FUNNEL = funnelAnalytics({
       note: "no row holds a filtered-out posting, so this is unmeasured, not zero.",
     },
     { stage: "scored", entity: "jobs", statuses: ["SCORED"], count: 7, supported: true },
-    { stage: "shortlisted", entity: "jobs", statuses: ["SHORTLISTED"], count: 3, supported: true },
-    { stage: "ready", entity: "applications", statuses: ["READY_FOR_REVIEW"], count: 1, supported: true },
-    { stage: "applied", entity: "applications", statuses: ["SUBMITTED"], count: 4, supported: true },
+    {
+      stage: "shortlisted",
+      entity: "jobs",
+      statuses: ["SHORTLISTED"],
+      count: 3,
+      supported: true,
+    },
+    {
+      stage: "ready",
+      entity: "applications",
+      statuses: ["READY_FOR_REVIEW"],
+      count: 1,
+      supported: true,
+    },
+    {
+      stage: "applied",
+      entity: "applications",
+      statuses: ["SUBMITTED"],
+      count: 4,
+      supported: true,
+    },
   ],
 });
 
@@ -106,7 +136,9 @@ describe("the greeting", () => {
     server.use(...dashboardHandlers({ summary: SUMMARY }));
     renderAt("/");
     await waitForRoute("Dashboard");
-    expect(await screen.findByText(/Good (morning|afternoon|evening)/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Good (morning|afternoon|evening)/),
+    ).toBeInTheDocument();
   });
 });
 
@@ -165,7 +197,9 @@ describe("dashboard — the five cards", () => {
     // "Needs your input" means *a person is waiting*, not *the run
     // failed*. The statuses are published so the number is not a
     // mystery.
-    expect(within(needsYou).getByText(/blocked, submission uncertain/i)).toBeInTheDocument();
+    expect(
+      within(needsYou).getByText(/blocked, submission uncertain/i),
+    ).toBeInTheDocument();
   });
 
   it("says 'not stated' rather than implying a card counts nothing", async () => {
@@ -179,7 +213,9 @@ describe("dashboard — the five cards", () => {
 
   it("renders a measured zero as a zero", async () => {
     server.use(
-      ...dashboardHandlers({ summary: { ...SUMMARY, new_matches: 0, recommendations: [] } }),
+      ...dashboardHandlers({
+        summary: { ...SUMMARY, new_matches: 0, recommendations: [] },
+      }),
     );
     renderAt("/");
     await waitForRoute("Dashboard");
@@ -196,7 +232,9 @@ describe("dashboard — recommended jobs", () => {
     await waitForRoute("Dashboard");
 
     const section = await screen.findByRole("region", { name: /recommended jobs/i });
-    expect(within(section).getByRole("heading", { name: "Senior Backend Engineer" })).toBeInTheDocument();
+    expect(
+      within(section).getByRole("heading", { name: "Senior Backend Engineer" }),
+    ).toBeInTheDocument();
     expect(within(section).getByText("Example Labs")).toBeInTheDocument();
     expect(within(section).getByText("82% fit")).toBeInTheDocument();
     expect(within(section).getByText("✓ Strength: Python")).toBeInTheDocument();
@@ -209,10 +247,9 @@ describe("dashboard — recommended jobs", () => {
     await waitForRoute("Dashboard");
 
     const section = await screen.findByRole("region", { name: /recommended jobs/i });
-    expect(within(section).getByRole("link", { name: "View example-job" })).toHaveAttribute(
-      "href",
-      "/jobs/example-job",
-    );
+    expect(
+      within(section).getByRole("link", { name: "View example-job" }),
+    ).toHaveAttribute("href", "/jobs/example-job");
   });
 
   it("says there is nothing to recommend rather than rendering an empty list", async () => {
@@ -233,7 +270,13 @@ describe("dashboard — the funnel", () => {
           ...FUNNEL,
           stages: [
             ...FUNNEL.stages,
-            { stage: "withdrawn", entity: "jobs", statuses: ["WITHDRAWN"], count: 0, supported: true },
+            {
+              stage: "withdrawn",
+              entity: "jobs",
+              statuses: ["WITHDRAWN"],
+              count: 0,
+              supported: true,
+            },
           ],
         },
       }),
@@ -281,7 +324,9 @@ describe("dashboard — the funnel", () => {
     // failure.
     expect(await screen.findByText("New matches")).toBeInTheDocument();
     const funnel = screen.getByRole("region", { name: /pipeline funnel/i });
-    expect(within(funnel).getByText("The funnel could not be counted.")).toBeInTheDocument();
+    expect(
+      within(funnel).getByText("The funnel could not be counted."),
+    ).toBeInTheDocument();
     expect(within(funnel).getByText("trace-funnel-500")).toBeInTheDocument();
   });
 });
@@ -358,7 +403,12 @@ describe("dashboard — failures and health", () => {
     // The key is stable per page, so a retried click joins the same run
     // instead of starting a second one.
     expect(calls[0]?.idempotency_key).toMatch(/^search:/);
-    expect(await screen.findByText(/discovery run queued/i)).toBeInTheDocument();
+    // A run the backend accepted is reported as started, and the page
+    // says where its result will appear.
+    expect(await screen.findByText(/search started/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/show its result in search activity below/i),
+    ).toBeInTheDocument();
   });
 
   it("names a refusal to start a search rather than reporting it as started", async () => {
@@ -376,9 +426,15 @@ describe("dashboard — failures and health", () => {
 
     await user.click(await screen.findByRole("button", { name: /start job search/i }));
 
-    const alert = await screen.findByRole("alert");
+    // The page carries more than one alert region: the search activity
+    // panel reports its own read failure in an alert of its own. The
+    // refusal is found by what it says — and it must still be announced
+    // as an alert, and never as a started run.
+    const refusal = await screen.findByText(/a discovery run is already in progress/i);
+    const alert = refusal.closest('[role="alert"]');
+    expect(alert).not.toBeNull();
     expect(alert).toHaveTextContent("A discovery run is already in progress.");
     expect(alert).toHaveTextContent("search.already_running");
-    expect(screen.queryByText(/discovery run queued/i)).toBeNull();
+    expect(screen.queryByText(/search started/i)).toBeNull();
   });
 });

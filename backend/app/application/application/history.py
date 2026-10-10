@@ -259,6 +259,25 @@ def salary_snapshot(answers: Sequence[AnswerSnapshot]) -> SalarySnapshot:
     `question_type = SALARY` is the only signal that a value was *entered*.
     A salary-looking question typed as `TEXT` is still the candidate's own
     words, so it is used as a fallback and the `source` says which row it was.
+
+    **Why both branches stay.** This pair was called dead
+    and a deletion was prepared: `question_type` is written from the
+    planner's `FieldKind`, which has no `SALARY` member, so the planner
+    cannot produce a SALARY-typed row and the primary branch cannot be
+    reached through it. The deletion was reverted on evidence. The ATS check
+    constraint permits the value, the persistence layer will store a row
+    typed with it, and the interview-intelligence suite seeds exactly such a
+    row to document what the payload reports for one - so the branch is live
+    wherever that layer is, and deleting it silently stopped reporting
+    those rows. The alternative propping it up with a `FieldKind.SALARY`
+    member is not this module's to take either: the enum is shared with the
+    planner and the field kinds, and a member nothing classifies with is
+    the same dead code one level down.
+
+    What the branch is *not* is an inference. The value is whatever the row
+    carries - the answers payload in the same snapshot carries the `origin`
+    that produced it, `INFERRED` included - and nothing here reads the
+    posting: a function handed the answers and nothing else has no way to.
     """
     stated = [answer for answer in answers if answer.question_type == SALARY_QUESTION_TYPE]
     if not stated:

@@ -6,6 +6,14 @@ when the page carries it, `<title>` and `og:site_name`
 when it does not — and preserves the raw HTML for
 auditability. It has no search endpoint: a generic
 page is one URL, not a corpus.
+
+The fetch is egress-policed. The URL is pasted by the
+candidate, so it is not subject to a per-run allow-list
+the way a browser navigation is; what is refused is the
+network an application must never reach - the cloud
+metadata address, loopback, RFC1918 and link-local -
+including through a redirect, which is a server-side
+instruction the candidate never gave.
 """
 
 from __future__ import annotations
@@ -14,11 +22,13 @@ import json
 import re
 from datetime import datetime
 from typing import Any
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
-from app.domain.common.errors import PermanentError, TransientError
+from app.domain.common.errors import BlockedError, PermanentError, TransientError
 from app.domain.ports import JobQuery, RawJob
+from app.infrastructure.browser.routes import _classify_host
 from app.infrastructure.sources.client import build_source_client
 
 #: JSON-LD blocks: `<script type="application/ld+json">…</script>`.
@@ -34,6 +44,16 @@ _OG_SITE_PATTERN = re.compile(
     r"""<meta[^>]*property=["']og:site_name["'][^>]*content=["'](.*?)["']""",
     re.IGNORECASE,
 )
+
+#: Host names that mean loopback, refused by name because the address they
+#: resolve to is. A name that is not here and is not an IP is a name, and the
+#: browser's egress policy is what decides about those.
+_LOOPBACK_NAMES = frozenset({"localhost", "ip6-localhost", "ip6-loopback"})
+
+#: A redirect chain is a server's instruction, so it is followed at most this
+#: far. One extravagant `Location` chain must not turn into an open-ended
+#: fetch loop.
+_MAX_REDIRECTS = 5
 
 
 class GenericSource:
@@ -67,11 +87,6 @@ class GenericSource:
 
     async def get_job(self, job_url: str) -> RawJob:
         """Fetch one job page and extract its metadata."""
-        if not _is_http_url(job_url):
-            raise PermanentError(
-                "unsupported job URL: only http(s) pages can be fetched",
-                details={"url": job_url},
-            )
         html = await self._fetch(job_url)
         return _job_from_page(html, job_url)
 
@@ -86,33 +101,108 @@ class GenericSource:
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None:
-            self._client = build_source_client()
+            # Redirects are left to `_fetch`, so that every hop is checked
+            # before it is requested rather than after it has arrived.
+            self._client = build_source_client(follow_redirects=False)
             self._owns_client = True
         return self._client
 
     async def _fetch(self, job_url: str) -> str:
+        url = job_url
+        for _attempt in range(_MAX_REDIRECTS + 1):
+            _require_public_egress(url)
+            response = await self._request(url)
+            target = _redirect_target(response, url)
+            if target is None:
+                # An injected client told to follow redirects itself has
+                # already made the hops by now, so the chain it followed is
+                # re-checked on the way out rather than trusted.
+                _require_public_egress(str(response.url))
+                return self._body(response, url)
+            url = target
+        raise PermanentError(
+            f"job page redirected more than {_MAX_REDIRECTS} times",
+            details={"url": job_url},
+        )
+
+    async def _request(self, url: str) -> httpx.Response:
         try:
-            response = await self._http().get(job_url)
+            return await self._http().get(url)
         except httpx.TransportError as exc:
             raise TransientError(
                 f"job page request failed: {exc}",
-                details={"url": job_url},
+                details={"url": url},
             ) from exc
+
+    def _body(self, response: httpx.Response, url: str) -> str:
         if response.status_code >= 500:
             raise TransientError(
                 f"job page returned {response.status_code}",
-                details={"url": job_url, "status": response.status_code},
+                details={"url": url, "status": response.status_code},
             )
         if response.status_code >= 400:
             raise PermanentError(
                 f"job page returned {response.status_code}",
-                details={"url": job_url, "status": response.status_code},
+                details={"url": url, "status": response.status_code},
             )
         return response.text
 
 
-def _is_http_url(url: str) -> bool:
-    return url.startswith("http://") or url.startswith("https://")
+def _require_public_egress(url: str) -> None:
+    """Refuse a URL the browser's egress policy would refuse.
+
+    The generic source is defence-in-depth rather than the consent model: the
+    candidate pasted the URL, so there is no allow-list to consult. What is
+    still refused is the network this application itself lives in - the cloud
+    metadata address that hands out credentials, loopback where Postgres and
+    Redis run, RFC1918 and link-local space - because a job posting is a
+    remote page and nothing a job page needs is on any of those.
+    """
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+    except ValueError as exc:
+        raise PermanentError(
+            "unsupported job URL: the host could not be read",
+            details={"url": url},
+        ) from exc
+
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in {"http", "https"}:
+        raise PermanentError(
+            "unsupported job URL: only http(s) pages can be fetched",
+            details={"url": url},
+        )
+    if not host:
+        raise PermanentError(
+            "unsupported job URL: the URL has no host",
+            details={"url": url},
+        )
+    if host in _LOOPBACK_NAMES:
+        raise BlockedError(
+            f"refused by egress policy: {host} is a loopback host",
+            details={"url": url, "host": host},
+            rule="egress_loopback",
+        )
+    reason, detail = _classify_host(host)
+    if reason is not None:
+        raise BlockedError(
+            f"refused by egress policy: {detail}",
+            details={"url": url, "host": host},
+            rule=f"egress_{reason.value}",
+        )
+
+
+def _redirect_target(response: httpx.Response, current: str) -> str | None:
+    """The next URL in a redirect chain, or None when the page is final.
+
+    A `Location` is resolved against the URL it came from, so a relative
+    redirect stays on the host that sent it.
+    """
+    if not response.is_redirect:
+        return None
+    location = response.headers.get("location")
+    return None if not location else urljoin(current, location)
 
 
 def _job_from_page(html: str, job_url: str) -> RawJob:

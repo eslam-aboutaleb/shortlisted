@@ -27,7 +27,7 @@ from typing import Any
 import pytest
 
 from app.config.settings import BrowserSettings
-from app.domain.common.errors import PermanentError
+from app.domain.common.errors import PermanentError, TransientError
 from app.domain.common.ids import CandidateId, ResumeId, SessionId
 from app.domain.ports import (
     ApplicationField,
@@ -57,13 +57,21 @@ class _FakeLocator:
 
     async def set_input_files(self, path: str) -> None:
         self._page.uploaded_paths.append(path)
+        if self._page.reject_uploads:
+            raise TransientError("the vendor's form refused the file")
+        # Read the file *inside* the call, not after it: the whole point of the
+        # scratch file is that it is gone by the time `upload_resume` returns,
+        # so the assertion about its contents can only be made here.
+        self._page.uploaded_bytes.append(Path(path).read_bytes())  # noqa: ASYNC240
 
 
 class _FakePage:
     def __init__(self) -> None:
         self.url = "https://boards.example.test/jobs/1/apply"
         self.uploaded_paths: list[str] = []
+        self.uploaded_bytes: list[bytes] = []
         self.screenshots: list[tuple[str, bool]] = []
+        self.reject_uploads = False
 
     def locator(self, _selector: str) -> _FakeLocator:
         return _FakeLocator(self)
@@ -343,11 +351,32 @@ class TestUploadResume:
 
         uploaded = manager.page.uploaded_paths
         assert len(uploaded) == 1
-        scratch = Path(uploaded[0])
-        assert scratch.parent == tmp_path / "profile" / "scratch"
-        # Reading the uploaded file back IS the assertion here, so the
-        # blocking call is the point rather than an oversight.
-        assert scratch.read_bytes() == b"%PDF-1.7 resume bytes"  # noqa: ASYNC240
+        assert Path(uploaded[0]).parent == tmp_path / "profile" / "scratch"
+        assert manager.page.uploaded_bytes == [b"%PDF-1.7 resume bytes"]
+
+    async def test_the_decrypted_resume_does_not_outlive_the_upload(self, tmp_path: Path) -> None:
+        """A CV is decrypted to reach the vendor's file control, so it must not
+        remain on disk unencrypted once the control holds it."""
+        session, manager, *_ = _session(tmp_path)
+        await manager.launch(target_host="boards.example.test")
+
+        await session.upload_resume(resume_id=ResumeId("resume-1"))
+
+        scratch = tmp_path / "profile" / "scratch"
+        assert list(scratch.glob("*")) == [], "the scratch file was left behind"
+        assert list((tmp_path / "profile").rglob("resume-1*")) == []
+
+    async def test_a_refused_upload_still_leaves_nothing_behind(self, tmp_path: Path) -> None:
+        """The cleanup is a `finally`, not the last line: a vendor form that
+        rejects the file is exactly when a plaintext resume would be stranded."""
+        session, manager, *_ = _session(tmp_path)
+        await manager.launch(target_host="boards.example.test")
+        manager.page.reject_uploads = True
+
+        with pytest.raises(TransientError):
+            await session.upload_resume(resume_id=ResumeId("resume-1"))
+
+        assert list((tmp_path / "profile").rglob("resume-1*")) == []
 
 
 class TestCaptureState:
@@ -369,6 +398,31 @@ class TestCaptureState:
         await session.capture_state(label="review")
 
         assert manager.page.screenshots[0][1] is True
+
+    async def test_the_screenshot_does_not_outlive_the_capture(self, tmp_path: Path) -> None:
+        """A screenshot of an application form is candidate data: it is stored
+        through `Storage`, which encrypts it, and never left in the clear."""
+        session, manager, _, storage, _ = _session(tmp_path)
+        await manager.launch(target_host="boards.example.test")
+
+        await session.capture_state(label="review")
+
+        assert list((tmp_path / "profile").rglob("screenshot-review*")) == []
+        assert storage.put_calls[0]["size"] == len(b"PNG-BYTES")
+
+    async def test_a_capture_label_cannot_escape_the_scratch_directory(
+        self, tmp_path: Path
+    ) -> None:
+        """The label reaches a filename, so a crafted or careless one must not
+        point the scratch file outside the profile directory."""
+        session, manager, *_ = _session(tmp_path)
+        await manager.launch(target_host="boards.example.test")
+
+        await session.capture_state(label="../../etc/passwd")
+
+        (path, _full_page) = manager.page.screenshots[0]
+        assert Path(path).parent == tmp_path / "profile" / "scratch"
+        assert list((tmp_path / "profile").rglob("*passwd*")) == []
 
 
 class TestUserInteraction:

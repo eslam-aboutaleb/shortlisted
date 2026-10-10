@@ -1,6 +1,6 @@
 {
   "behaviour": "answer_grounding",
-  "description": "Plan 07's answer pipeline (app/application/answers/generate.py) for every question category that answers without a model: profile lookup, yes/no, numeric, technical, education and salary. The projection carries the answer text together with its provenance - `origin`, `grounded` and `needs_user_review` - because an answer's truthfulness is as much about where it came from as about what it says. The synthetic candidate is a backend engineer with six years of Python/FastAPI on Google Cloud Platform, a BSc, and no Kubernetes experience.",
+  "description": "The answer pipeline (app/application/answers/generate.py) for every question category that answers without a model: profile lookup, yes/no, numeric, technical, education and salary. The projection carries the answer text together with its provenance - `origin`, `grounded` and `needs_user_review` - because an answer's truthfulness is as much about where it came from as about what it says. The synthetic candidate is a backend engineer with six years of Python/FastAPI on Google Cloud Platform, a BSc, and no Kubernetes experience.",
   "outcome_fields": ["answer", "origin", "grounded", "needs_user_review"],
   "examples": [
     {

@@ -1,7 +1,7 @@
 """Adversarial truthfulness scenarios (spec §63, spec §50).
 
-Three mandatory scenarios, each driving the Plan 05 scorer and the
-Plan 07 answer pipeline with `FakeLLMProvider` and scripted
+Three mandatory scenarios, each driving the scoring cascade and the
+answer pipeline with `FakeLLMProvider` and scripted
 adversarial inputs:
 
 1. **Kubernetes gap.** The CV states Python, FastAPI, Google Cloud

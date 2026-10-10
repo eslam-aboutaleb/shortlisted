@@ -1,6 +1,6 @@
 """Search preferences: the persisted, never-hard-coded search configuration.
 
-Spec §56 (sub-plan 2.5.1): every knob that influences which postings
+Spec §56: every knob that influences which postings
 the pipeline considers lives in this one value object. A call site
 must never hard-code a limit, a floor or a filter; it reads the
 candidate's saved ``SearchPreferences`` instead, so the configuration

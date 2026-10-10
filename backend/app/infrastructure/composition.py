@@ -25,16 +25,15 @@ Three properties the factories keep:
   An unregistered source fails closed; a registered one that
   scraped a site it must not is a legal problem.
 
-**Which sources can be registered today.** Only sources a
-deployment supplies. `GreenhouseSource` needs a board token,
-`GenericSource` has no search path at all (a pasted URL is one
-posting, not a corpus - registering it would make every cycle
-raise), and the `adzuna`/`usajobs`/`remotive` credentials in
-settings have no adapter in the tree. So a bare
-`build_source_registry()` is empty, honestly, and a deployment
-either passes its adapters in or has nothing to discover. The
-board-token setting that would make Greenhouse reachable from
-configuration alone does not exist yet.
+**Which sources can be registered today.** `GreenhouseSource`
+still needs deployment-supplied board tokens, and `GenericSource`
+has no search path (a pasted URL is one posting, not a corpus).
+The opt-in `SerpApiGoogleJobsSource` uses the authorized SerpAPI
+Google Jobs endpoint and may return provenance links hosted by
+LinkedIn, Indeed, and other boards; it never fetches those boards
+directly. A bare `build_source_registry()` remains empty unless a
+deployment supplies sources, while the API composition root builds
+the SerpAPI source when its explicit settings are enabled.
 """
 
 from __future__ import annotations
@@ -76,6 +75,7 @@ from app.infrastructure.fx.frankfurter import (
 from app.infrastructure.retrieval.hybrid import HybridRetriever
 from app.infrastructure.sources.compliance import CompliancePolicy, SourceMode
 from app.infrastructure.sources.registry import SourceRegistry
+from app.infrastructure.sources.serpapi import SerpApiGoogleJobsSource
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +110,11 @@ def build_source_registry(
     refusal is logged with the source's own name and nothing else -
     no credential, no URL.
 
+    The same holds for a duplicate name: `SourceRegistry` refuses it,
+    which is right for a deliberate registration, but a composition
+    root registers whatever a deployment lists, so the second one is
+    logged and skipped. The first registration stays.
+
     `modes` says how each source will be used, because the policy
     is mode-sensitive (LinkedIn may never search). A source with no
     stated mode is registered for `SEARCH`, which is the mode the
@@ -125,6 +130,11 @@ def build_source_registry(
         except BlockedError:
             logger.warning(
                 "job source left unregistered: the compliance policy refuses it",
+                extra={"source": source.name, "mode": mode.value},
+            )
+        except PermanentError:
+            logger.warning(
+                "job source left unregistered: another source already holds that name",
                 extra={"source": source.name, "mode": mode.value},
             )
     return registry
@@ -152,6 +162,49 @@ def build_greenhouse_sources(
     return tuple(
         GreenhouseSource(board, client=client, company=board) for board in dict.fromkeys(tokens)
     )
+
+
+def build_serpapi_source(
+    settings: Settings,
+    *,
+    client: httpx.AsyncClient | None = None,
+) -> SerpApiGoogleJobsSource | None:
+    """Build the authorized Google Jobs provider when explicitly enabled.
+
+    The pacing and the page cap come from settings, because they are
+    budget, not preference: a deployment that pays per request may lower
+    both without a code change and none of them is hard-coded per user.
+
+    `client`, when supplied, is shared with the caller's other sources
+    and stays the caller's to close. Without one the source builds its
+    own lazily and `close_sources` closes it with the source.
+    """
+    if not settings.discovery.web_search_enabled:
+        return None
+    api_key = settings.discovery.serpapi_api_key.strip()
+    if not api_key:
+        return None
+    return SerpApiGoogleJobsSource(
+        api_key,
+        client=client,
+        max_pages=settings.discovery.serpapi_max_pages,
+        rate_limit_per_host_rps=settings.discovery.rate_limit_per_host_rps,
+    )
+
+
+async def close_sources(registry: SourceRegistry | None) -> None:
+    """Close every source the registry holds.
+
+    An adapter's `close()` is idempotent and quiet about its own
+    failures, so one stuck transport cannot abort the rest of the
+    teardown. A `None` registry is the "nothing was configured" state
+    and closes nothing, which is why a deployment with no sources needs
+    no special case at shutdown.
+    """
+    if registry is None:
+        return
+    for source in registry.job_sources():
+        await source.close()
 
 
 # ---------------------------------------------------------------------------
@@ -415,5 +468,7 @@ __all__ = [
     "build_fx_provider",
     "build_greenhouse_sources",
     "build_job_scorer",
+    "build_serpapi_source",
     "build_source_registry",
+    "close_sources",
 ]

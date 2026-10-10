@@ -3,7 +3,7 @@
 The properties under test:
 
 * a paused run records its position in `browser_sessions.checkpoint` *through*
-  Plan 09's `SessionCheckpointStore`, and the run log records which session that
+  `SessionCheckpointStore`, and the run log records which session that
   position belongs to;
 * resuming reads the position back out of that column, so a resume continues
   from the page the run stopped on;
@@ -250,7 +250,7 @@ def test_a_run_with_no_checkpoint_event_has_nothing_to_resume_from() -> None:
 
 
 async def test_resuming_a_run_reads_the_position_back_from_the_checkpoint_column() -> None:
-    """The event log is an index; the column Plan 09 writes is the truth."""
+    """The event log is an index; the column the store writes is the truth."""
     checkpoints = InMemorySessionCheckpointStore()
     position = _checkpoint(step_index=1, phase=ExecutionPhase.FILLED, url="https://ats.test/step-1")
     await checkpoints.save(position)

@@ -1,7 +1,7 @@
 """Career facts and the evidence that backs them.
 
-This module carries the single most important rule in the system (master plan
-§2.5, spec §16/§18): **the candidate's CV is the only source of truth.** A fact
+This module carries the single most important rule in the system (spec
+§16/§18): **the candidate's CV is the only source of truth.** A fact
 is not a string, it is a string *plus* the exact passage it came from. An answer
 that cannot be traced to a passage cannot be used in an application.
 

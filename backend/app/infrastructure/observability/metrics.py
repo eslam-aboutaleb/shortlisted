@@ -7,9 +7,18 @@ time it is most needed: the early run.
 
 Names follow the discovery funnel so the numbers compose:
 `discovered -> normalized -> filtered -> scored -> shortlisted -> applied`.
+
+**Every label is a bounded vocabulary.** A label is a series, so a label whose
+value comes from the target - a host, a URL, a job id - multiplies the series
+count by whatever the agent is pointed at. `host_bucket` is the one place a
+host is reduced to something countable; the host itself belongs in a log line
+or a span, where it costs one value instead of one series.
 """
 
 from __future__ import annotations
+
+import re
+from typing import Final
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
 from prometheus_client.openmetrics.exposition import CONTENT_TYPE_LATEST as _OM_CONTENT_TYPE
@@ -151,16 +160,103 @@ TASK_CRASHES = _counter(
 
 # --- compliance and sources --------------------------------------------------
 
+#: The label used for a host that is not a site: an IP literal, an unnamed
+#: target, a host nobody has an allow-list entry for. One value, so it cannot
+#: grow the series count.
+OTHER_DOMAIN: Final[str] = "other"
+
+#: Two-label suffixes that are not a registrable domain on their own. Without
+#: this set, `jobs.example.co.uk` would bucket as `co.uk` and every second-level
+#: registry in the world would share one series.
+MULTI_LABEL_SUFFIXES: Final[frozenset[str]] = frozenset(
+    {
+        "co.uk",
+        "org.uk",
+        "ac.uk",
+        "gov.uk",
+        "com.au",
+        "net.au",
+        "org.au",
+        "co.nz",
+        "co.za",
+        "com.br",
+        "com.mx",
+        "com.tr",
+        "com.eg",
+        "com.sa",
+        "com.ae",
+        "co.il",
+        "co.in",
+        "co.jp",
+        "or.jp",
+        "ne.jp",
+        "com.cn",
+        "com.ar",
+        "com.sg",
+    }
+)
+
+#: Single-label hosts that are recognised as themselves. An allow-list rather
+#: than a rule, because anything unrecognised is safer as one shared `other`
+#: series than as a series per name.
+ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"localhost"})
+
+#: A dotted-quad IPv4 literal. One host is not one site, and `1.1` is not a
+#: domain, so an address gets the shared bucket instead.
+_IPV4 = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
+
+#: A note for whoever owns the dashboards: these two counters carried a raw
+#: `host` label and now carry `domain`, so their series identity changed. Not a
+#: breaking change for Prometheus - a new label name is a new series, and a
+#: query selecting `host=` returns nothing rather than erroring - but a panel
+#: grouped by host has to be rewritten to `domain`.
 SOURCE_COMPLIANCE_DECISIONS = _counter(
     "jobagent_compliance_decisions_total",
-    "Compliance verdicts per host.",
-    ("host", "verdict"),
+    "Compliance verdicts per registrable domain - a bounded bucket, not a host.",
+    ("domain", "verdict"),
 )
 COMPLIANCE_OVERRIDES = _counter(
     "jobagent_compliance_overrides_total",
-    "User-owned compliance overrides recorded.",
-    ("host",),
+    "User-owned compliance overrides recorded, per registrable domain.",
+    ("domain",),
 )
+
+
+def host_bucket(host: str) -> str:
+    """The registrable domain of `host`, as a bounded metric label.
+
+    A host is target-influenced: this agent fetches URLs a candidate pasted, so
+    the set of hosts is as large as the web. A label carrying one is an
+    unbounded series count, which is how a registry's memory dies and a
+    dashboard's query times out. The registrable domain is the coarsest label
+    that still answers "which site is refusing us", and the full host stays in
+    the log line and the span, where it is one value rather than one series.
+
+    This is an approximation of the public suffix list, not the list itself:
+    `example.co.uk` keeps three labels through `MULTI_LABEL_SUFFIXES`, and an
+    unknown long suffix buckets one label coarser than the truth. Coarser is
+    the safe direction - it can only merge series, never multiply them.
+    """
+    candidate = _bare_host(host)
+    labels = candidate.split(".")
+    if not candidate or not all(labels):
+        return OTHER_DOMAIN
+    if len(labels) < 2:
+        return candidate if candidate in ALLOWED_HOSTS else OTHER_DOMAIN
+    if _IPV4.fullmatch(candidate):
+        return OTHER_DOMAIN
+    if len(labels) > 2 and ".".join(labels[-2:]) in MULTI_LABEL_SUFFIXES:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+
+def _bare_host(host: str) -> str:
+    """`host` lower-cased, without a port, a trailing dot or IPv6 brackets."""
+    candidate = host.strip().lower().rstrip(".")
+    if candidate.startswith("["):  # a bracketed IPv6 literal, with or without a port
+        return candidate[1:].split("]", 1)[0]
+    return candidate.rsplit(":", 1)[0] if candidate.count(":") == 1 else candidate
+
 
 # --- gauges ------------------------------------------------------------------
 
@@ -187,6 +283,7 @@ def render_metrics() -> tuple[bytes, str]:
 
 __all__ = [
     "ACTIVE_APPLICATIONS",
+    "ALLOWED_HOSTS",
     "ANSWER_REGENERATIONS",
     "APPLICATIONS_CREATED",
     "APPLICATIONS_DOUBLESUBMIT_BLOCKED",
@@ -211,6 +308,8 @@ __all__ = [
     "LLM_LATENCY",
     "LLM_SCHEMA_INVALID",
     "LLM_TOKENS",
+    "MULTI_LABEL_SUFFIXES",
+    "OTHER_DOMAIN",
     "REGISTRY",
     "SOURCE_COMPLIANCE_DECISIONS",
     "TASK_CRASHES",
@@ -219,5 +318,6 @@ __all__ = [
     "WORKFLOW_OUTCOMES",
     "WORKFLOW_RETRIES",
     "WORKFLOW_STARTS",
+    "host_bucket",
     "render_metrics",
 ]

@@ -15,8 +15,11 @@ from hypothesis import given
 from hypothesis import settings as hyp_settings
 from hypothesis import strategies as st
 
+from app.domain.common.text_norm import DEFAULT_NORMALIZER, TextNormalizer
 from app.domain.job.fingerprint import (
     JobFingerprint,
+    _location_key,
+    _title_key,
     canonicalize_url,
 )
 
@@ -312,6 +315,67 @@ def test_utm_noise_never_changes_the_fingerprint(
         title=title,
         posted_at=posted + timedelta(hours=11),
     )
+
+
+def test_title_key_uses_the_canonical_normalizer() -> None:
+    """One normalizer for every identity key (spec §3.4).
+
+    A title arriving composed (`Café`) and the same title decomposed
+    (`Cafe` + U+0301) are the same title, so they must produce the same
+    key. Raw `casefold()` + `isalnum()` keeps the combining mark out of
+    the alphanumerics but leaves the two spellings different, which
+    under-merges the same posting across two sources.
+    """
+    assert _title_key("Café") == _title_key("Café")
+    assert _title_key("Café") == DEFAULT_NORMALIZER.normalize_key("Café")
+    # Full-width Latin is a compatibility form of the same letters, so
+    # NFKC folds it onto the ASCII spelling.
+    fullwidth = "".join(chr(ord(ch) + 0xFEE0) if " " <= ch <= "~" else ch for ch in "Senior AI")
+    assert _title_key(f"{fullwidth} Engineer") == _title_key("Senior AI Engineer")
+    # Invisible marks carry no identity and cannot split a word.
+    assert _title_key("Sen\u200bior AI Engineer") == _title_key("Senior AI Engineer")
+    assert _title_key("\u202eSenior AI Engineer") == _title_key("Senior AI Engineer")
+
+
+def test_location_key_uses_the_canonical_normalizer() -> None:
+    assert _location_key("Café") == _location_key("Café")
+    assert _location_key("Berlin") == DEFAULT_NORMALIZER.normalize_key("Berlin")
+    assert _location_key(None) == ""
+    assert _location_key("   ") == ""
+
+
+def test_an_invisible_mark_does_not_split_a_fingerprint() -> None:
+    """A zero-width joiner is not identity, so it cannot change one.
+
+    Left in place, an obfuscated title ("Sen\u200bior") computes a
+    different fingerprint from the clean one and the same posting
+    posted twice never dedups.
+    """
+    clean = JobFingerprint.primary(
+        company="Acme", title="Senior AI Engineer", url="https://acme.com/jobs/1"
+    )
+    obfuscated = JobFingerprint.primary(
+        company="Acme", title="Sen\u200bior AI Engineer", url="https://acme.com/jobs/1"
+    )
+    assert clean == obfuscated
+
+
+def test_composed_and_decomposed_titles_share_one_fingerprint() -> None:
+    base = JobFingerprint.primary(
+        company="Acme", title="Café Engineer", url="https://acme.com/jobs/1"
+    )
+    decomposed = JobFingerprint.primary(
+        company="Acme", title="Café Engineer", url="https://acme.com/jobs/1"
+    )
+    assert base == decomposed
+
+
+@given(text=st.text(alphabet=st.characters(blacklist_categories=("Cs",)), min_size=1, max_size=30))
+@hyp_settings(max_examples=100, deadline=None)
+def test_title_and_location_keys_agree_with_the_normalizer(text: str) -> None:
+    """Whatever the text, the key is the normalizer's key."""
+    assert _title_key(text) == TextNormalizer().normalize_key(text)
+    assert _location_key(text) == TextNormalizer().normalize_key(text)
 
 
 def test_distinct_corpus_never_collides() -> None:

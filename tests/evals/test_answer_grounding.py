@@ -1,4 +1,4 @@
-"""Answer grounding: Plan 07's category strategies.
+"""Answer grounding: answering from the candidate's own facts.
 
 Every category that can answer without a model is pinned here, and
 the projection carries provenance (`origin`, `grounded`,

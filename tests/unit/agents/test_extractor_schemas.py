@@ -1,6 +1,6 @@
 """Strict extraction schemas.
 
-Sub-plan 2.2.1: the extraction agent's output is validated
+The extraction agent's output is validated
 against strict Pydantic schemas. `extra='forbid'` means a
 model that invents a demographic field (race, gender, age)
 is rejected rather than stored. There is deliberately no

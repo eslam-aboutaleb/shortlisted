@@ -24,15 +24,16 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.application.answers.generate import AnswerGenerationService
 from app.application.answers.validate import TruthfulnessValidator
@@ -54,6 +55,7 @@ from app.application.application.interrupts import (
     Pause,
     PauseKind,
     ResumeInput,
+    SpentResumeTokens,
     TokenSigner,
     mint_resume_token,
 )
@@ -85,7 +87,7 @@ from app.domain.common.clock import (
     SystemClock,
     UuidGenerator,
 )
-from app.domain.common.errors import PermanentError
+from app.domain.common.errors import NeedsUserActionError, PermanentError
 from app.domain.common.ids import (
     ApplicationId,
     CandidateId,
@@ -109,6 +111,12 @@ from app.domain.ports import (
 from app.domain.resume import to_selection_resume
 from app.domain.resume.resume import Resume
 from app.domain.resume.selection import GeneralStrategy
+from app.domain.workflow.tools import (
+    ToolCapability,
+    WorkflowContext,
+    capabilities,
+    choose_next_tool,
+)
 from app.infrastructure.application.state_machine import (
     ApplicationStateMachineAdapter,
 )
@@ -144,6 +152,8 @@ if TYPE_CHECKING:
     from app.infrastructure.db.uow import _RepositoryBag
 
 router = APIRouter(prefix="/applications", tags=["applications"])
+
+logger = logging.getLogger(__name__)
 
 #: How long a screenshot link stays valid.
 SCREENSHOT_TTL = timedelta(minutes=5)
@@ -198,6 +208,22 @@ def get_run_registry(request: Request) -> RunRegistry:
     return cast(RunRegistry, request.app.state.run_registry)
 
 
+def get_spent_tokens(request: Request) -> SpentResumeTokens:
+    """FastAPI dependency: this process's already-honoured resume tokens.
+
+    Made on first use and held on `app.state`, which is where the run
+    registry these tokens guard also lives. It is deliberately not a table:
+    a resume token belongs to a run this process is holding, and a restart
+    that loses the set costs a re-pause rather than a replay, because the
+    pause a pre-restart token names no longer exists here either.
+    """
+    spent = getattr(request.app.state, "spent_resume_tokens", None)
+    if spent is None:
+        spent = SpentResumeTokens()
+        request.app.state.spent_resume_tokens = spent
+    return spent
+
+
 def get_ats() -> ATSResolver:
     """FastAPI dependency: the adapter registry.
 
@@ -229,6 +255,8 @@ Depends_clock = Depends(get_clock)
 Depends_ids = Depends(get_ids)
 Depends_signer = Depends(get_signer)
 Depends_run_registry = Depends(get_run_registry)
+
+Depends_spent_tokens = Depends(get_spent_tokens)
 Depends_storage = Depends(get_storage)
 
 
@@ -243,7 +271,10 @@ class PrepareRequest(BaseModel):
     job_id: str
     url: str = ""
     mode: OperationMode = OperationMode.PREPARE_ONLY
-    idempotency_key: str
+    #: Bounded like the `Idempotency-Key` header the other two guarded
+    #: operations carry: this key is stored in a column, so a key of
+    #: unbounded length would be a row of unbounded width.
+    idempotency_key: str = Field(min_length=1, max_length=255)
     user_answers: dict[str, str] = Field(default_factory=dict)
 
 
@@ -433,6 +464,27 @@ class SubmitResponse(BaseModel):
     confirmation: ConfirmationPayload | None = None
 
 
+class ConfirmSubmissionRequest(BaseModel):
+    """The candidate's own confirmation that the application went out.
+
+    The artefact is the candidate's words about what the vendor told them -
+    the text the confirmation carried, the URL it landed on, and when it
+    says it arrived. It is written here rather than read from the page
+    because that is the whole difference between this endpoint and the
+    one that refused to guess: the browser already said it could not
+    confirm, which is why the application is `SUBMISSION_UNCERTAIN`. A
+    confirmation inferred from the page would be the guess the status
+    declined to make.
+    """
+
+    artefact: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=4000),
+    ]
+    url: str | None = Field(default=None, max_length=2000)
+    confirmed_at: datetime | None = None
+
+
 class ScreenshotResponse(BaseModel):
     """A time-limited, signed link to the run's latest screenshot, and when it stops working.
 
@@ -465,6 +517,26 @@ class ApplicationListResponse(BaseModel):
     items: list[ApplicationSummary] = Field(default_factory=list)
     next_cursor: str | None = None
     has_more: bool = False
+
+
+class ToolCapabilityPayload(BaseModel):
+    """A tool the orchestration layer may expose to a model."""
+
+    name: str
+    description: str
+    requires_browser: bool
+    requires_user_confirmation: bool
+
+
+class NextToolResponse(BaseModel):
+    """The server-authorized next action for one application."""
+
+    application_id: str
+    status: str
+    mode: str
+    next_tool: ToolCapabilityPayload
+    reason: str
+    available_tools: list[ToolCapabilityPayload] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -825,6 +897,16 @@ def _host_of(url: str) -> str:
     return urlparse(url or "").hostname or ""
 
 
+def _utc(moment: datetime) -> datetime:
+    """The instant as UTC, so a timestamp without a zone is still one.
+
+    A naive `confirmed_at` would be dropped by the evidence reader - it
+    refuses a timestamp it cannot place - and an honest gap is worse here
+    than a placement the candidate's own submission implied.
+    """
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
 def _start_response(record: ApplicationRecord, entry: RunEntry | None) -> StartResponse:
     """The run's state, as the start endpoint returns it."""
     outcome = entry.outcome if entry is not None else None
@@ -1021,17 +1103,94 @@ class _CheckpointStore:
 
 
 async def _close_quietly(run: StartedRun | None) -> None:
-    """Close a browser this request opened and is about to abandon.
+    """Close a browser this request is finished with, and say so if it fights.
 
     The shutdown sweep only runs when the process exits, and a session the
-    engine opened *during* a request is not in the registry yet - so if the
-    request fails after that point, nothing else will ever close it and the
-    Chromium process outlives the call that leaked it.
+    engine opened *during* a request is not in the registry until the
+    request has answered - so a request that fails after that point, or
+    a submit whose browser is no longer needed, must close it here or
+    the Chromium outlives the call that leaked it.
+
+    `BrowserManager.close()` raises rather than swallowing when it
+    cannot shut a browser down cleanly, and that signal is deliberately
+    left alone at its source. It is suppressed *here*, at the call site,
+    where the answer this request owes its caller is the submission's
+    own and not the shutdown's - and logged, because a browser nothing
+    could close is a Chromium nothing else will ever close.
     """
     if run is None:
         return
-    with contextlib.suppress(Exception):
+    try:
         await run.session.close()
+    except Exception:
+        logger.warning(
+            "a browser session could not be closed and was abandoned",
+            exc_info=True,
+        )
+
+
+async def _release_the_run(
+    registry: RunRegistry, application_id: ApplicationId, entry: RunEntry
+) -> None:
+    """End this application's hold on its browser.
+
+    Called after the commit has decided, never before: a failure raised
+    between here and the commit would roll back a row the row's status
+    already contradicts. An entry that is not in the registry any more -
+    another request took this one's submit and released it - is closed
+    again, which is a no-op rather than a leak.
+    """
+    registry.remove(application_id)
+    await _close_quietly(entry.run)
+
+
+def _refuse_unless_the_run_may_submit(entry: RunEntry) -> None:
+    """The live run is at review, unpaused, and in a mode that may submit.
+
+    A held run is the only thing that can click, so the run's own state
+    is asked here rather than inferred from the row: `FillOutcome.can_submit`
+    is the outcome's verdict on itself - not paused, at the review page,
+    mode permits submitting - and the API's own pause is checked beside
+    it, because `/pause` mints a pause the engine's outcome has not read.
+
+    Anything else is a question for the candidate rather than a refusal.
+    The browser is waiting on them, and "answer what it is asking and
+    resume" is both truer and more useful than a 422 for a form that has
+    simply not been filled in yet - and it is what keeps the browser open,
+    because the form they have to answer is in it.
+    """
+    outcome = entry.outcome
+    assert outcome is not None  # every caller checks before it calls this
+    if entry.pause is not None or not outcome.can_submit:
+        raise NeedsUserActionError(
+            "this run is not at a review page ready to submit",
+            prompt=(
+                "The browser is waiting on you: answer what it is asking, "
+                "resume the run, and submit again."
+            ),
+            details={
+                "status": outcome.status.value,
+                "paused": entry.pause is not None,
+            },
+        )
+
+
+def _duplicate_submission(record: ApplicationRecord) -> SubmitResponse:
+    """The answer for an application the employer already has.
+
+    A submit that arrives after the row says `SUBMITTED` is a replay of
+    something that already happened - the middleware answers the ones it
+    recognises, and this covers the rest, so the response carries the same
+    `duplicate` the use case reports rather than a complaint about a form
+    that is no longer there.
+    """
+    return SubmitResponse(
+        application_id=str(record.id),
+        status=ApplicationStatus.SUBMITTED.value,
+        submitted=True,
+        duplicate=True,
+        confirmation=None,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1341,6 +1500,65 @@ def _summary(record: ApplicationRecord) -> ApplicationSummary:
     )
 
 
+def _tool_payload(capability: ToolCapability) -> ToolCapabilityPayload:
+    """Serialize a domain capability without exposing implementation objects."""
+    return ToolCapabilityPayload(
+        name=capability.name.value,
+        description=capability.description,
+        requires_browser=capability.requires_browser,
+        requires_user_confirmation=capability.requires_user_confirmation,
+    )
+
+
+@router.get(
+    "/{application_id}/next-tool",
+    response_model=NextToolResponse,
+    summary="Get the server-authorized next orchestration tool",
+    responses={status.HTTP_404_NOT_FOUND: {"description": "No such application"}},
+)
+async def next_application_tool(
+    application_id: str,
+    *,
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+    registry: RunRegistry = Depends_run_registry,
+) -> NextToolResponse | JSONResponse:
+    """Return bounded tool guidance for an LLM or worker.
+
+    Approval is read from the process-owned run, never from a model request.
+    The route is advisory; every mutating endpoint repeats its own state,
+    mode, checklist, and approval checks.
+    """
+    candidate_id = _candidate(principal)
+    async with uow:
+        record = await _record(uow, candidate_id, application_id)
+        if record is None:
+            return _no_application(request, application_id)
+        entry = registry.get(record.id)
+        approved = bool(
+            entry is not None and entry.approval is not None and entry.approval.approved
+        )
+        needs_user_input = bool(entry is not None and entry.pause is not None)
+        decision = choose_next_tool(
+            WorkflowContext(
+                mode=record.mode,
+                status=record.status,
+                needs_user_input=needs_user_input,
+                approved=approved,
+            )
+        )
+        await uow.commit()
+    return NextToolResponse(
+        application_id=str(record.id),
+        status=record.status.value,
+        mode=record.mode.value,
+        next_tool=_tool_payload(decision.capability),
+        reason=decision.reason,
+        available_tools=[_tool_payload(capability) for capability in capabilities()],
+    )
+
+
 @router.get(
     "/{application_id}",
     response_model=StartResponse,
@@ -1546,6 +1764,7 @@ async def resume_application(
     uow: SqlAlchemyUnitOfWork = Depends_uow,
     ids: IdGenerator = Depends_ids,
     registry: RunRegistry = Depends_run_registry,
+    spent: SpentResumeTokens = Depends_spent_tokens,
 ) -> StartResponse | JSONResponse:
     """Continue a paused run from its checkpoint.
 
@@ -1553,6 +1772,12 @@ async def resume_application(
     answers travel by field id. The run continues from the
     checkpoint - never from the first page - so a resumed
     step cannot re-fill what it already filled.
+
+    A token authorises one resume. The spent set refuses a replay - the
+    code it carried was typed once, and a second resume would type it
+    again - and the pause the resume consumed is cleared from the run, so
+    the next `/pause` issues a fresh token for wherever the run stands now
+    rather than handing out one already honoured.
     """
     candidate_id = _candidate(principal)
     async with uow:
@@ -1565,6 +1790,7 @@ async def resume_application(
                 "the application has no open run to resume",
                 details={"application_id": application_id},
             )
+        spent.guard(body.token)
         job = await _job(uow, candidate_id, str(record.job_id))
         engine = await _engine(
             uow=uow,
@@ -1594,8 +1820,13 @@ async def resume_application(
         entry.outcome = filled
         # The pause this resume answered is spent: a later resume must be
         # authorised by whatever pause the run has stopped at *now*, not by a
-        # token for a wall the candidate already cleared.
+        # token for a wall the candidate already cleared. The token goes into
+        # the spent set, and the run's own reference to the pause goes away -
+        # otherwise `_pause_of` would keep answering from a pause nobody is
+        # waiting on any more, spent token and all.
         entry.pause = None
+        entry.run = replace(entry.run, pause=None)
+        spent.spend(body.token)
         await _persist_plan(uow, record=record, plan=filled.plan, ids=ids)
         await uow.commit()
         return _start_response(record, entry)
@@ -2024,7 +2255,7 @@ async def fail_application(
 @router.post(
     "/{application_id}/retry",
     response_model=TransitionResponse,
-    summary="Put a failed or blocked application back in the queue",
+    summary="Put a failed, blocked or uncertain application back in the queue",
     responses={
         status.HTTP_404_NOT_FOUND: {"description": "No such application"},
         HTTP_422: {"description": "Retrying is not legal from this status or mode"},
@@ -2045,10 +2276,19 @@ async def retry_application(
 
     The table's `RETRY` edges decide where: `FAILED`, `BLOCKED`, `SKIPPED` and
     `USER_DECLINED` go back to `DISCOVERED`, and a `SUBMITTING` application whose
-    submit crashed goes back to `READY_FOR_REVIEW` - never straight to
+    submit crashed - or a `SUBMISSION_UNCERTAIN` one whose outcome nobody
+    knows - goes back to `READY_FOR_REVIEW`. Neither goes straight to
     `SUBMITTING`, because a retry must not be able to re-enter the one status
     that leads to submission without passing review again. Every other status,
     `SUBMITTED` and `EXPIRED` included, is refused with the status it is in.
+
+    From `SUBMISSION_UNCERTAIN` this is the *fresh review cycle*, and it is
+    the candidate's: nothing in this system retries a submission on its own,
+    which is a stronger claim than it sounds. The two statuses a retry can
+    leave are the two where the run already went out once, and "nobody knows
+    what happened" is exactly the state in which an automatic second attempt
+    would be at best a guess and at worst a second form at the employer. The
+    candidate asks for the cycle; the endpoint applies it.
 
     **A retry preserves everything that is already known.** The attempt count
     travels through the transition untouched, and the persisted answers are never
@@ -2086,6 +2326,138 @@ async def retry_application(
         return applied
 
 
+#: Why the audit trail says a submission moved to `SUBMITTED` here.
+#:
+#: The artefact itself is durable evidence and lives in
+# `confirmation_evidence` on the row; the event carries the fact that the
+# candidate supplied it, which is the part that makes the transition
+# meaningful - and it keeps their prose out of the bus, where the pause
+# routes already keep one-time codes out.
+CONFIRMED_BY_CANDIDATE: str = "the candidate supplied a confirmation artefact"
+
+
+@router.post(
+    "/{application_id}/confirm-submission",
+    response_model=SubmitResponse,
+    summary="Record the candidate's own confirmation of an uncertain submission",
+    responses={
+        status.HTTP_404_NOT_FOUND: {"description": "No such application"},
+        HTTP_422: {"description": "Confirming is not legal from this status or mode"},
+    },
+)
+async def confirm_submission(
+    application_id: str,
+    body: ConfirmSubmissionRequest,
+    *,
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+    event_bus: EventBus = Depends_event_bus,
+    clock: Clock = Depends_clock,
+) -> SubmitResponse | JSONResponse:
+    """Turn `SUBMISSION_UNCERTAIN` into `SUBMITTED`, on the candidate's word.
+
+    This is the recovery path for the honest status the submission use case
+    leaves behind when the vendor's confirmation could not be verified. It is
+    deliberately *not* an inference: the browser already said it could not
+    confirm, which is why the application is here, so this endpoint will not
+    look at the page at all. What it records is what the candidate carries
+    in - the artefact the request body requires - and the write goes through
+    the same compare-and-set the submission controller uses, so `SUBMITTED`
+    lands together with its proof or not at all.
+
+    The complementary edge is `/retry`, which returns the application to
+    review instead: two questions, asked by the candidate's own request -
+    "I know it went out" or "let me look again" - and no third answer that
+    claims one of them happened on its own.
+    """
+    candidate_id = _candidate(principal)
+    async with uow:
+        record = await _record(uow, candidate_id, application_id)
+        if record is None:
+            return _no_application(request, application_id)
+        if record.status is ApplicationStatus.SUBMITTED:
+            # Already confirmed, whichever way it got there: a second call is
+            # a replay of something that already happened, answered the way
+            # `/submit` answers its replay.
+            return _duplicate_submission(record)
+        previous = record.status
+        if previous is not ApplicationStatus.SUBMISSION_UNCERTAIN:
+            # Exactly one status may be confirmed, and it is the one the
+            # engine left when it refused to guess. From `SUBMITTING` the
+            # answer is still in flight, and from `READY_FOR_REVIEW` nothing
+            # has gone out at all: confirming either would be the inference
+            # this endpoint exists to refuse.
+            raise PermanentError(
+                "submission confirmation is only possible while an application is "
+                f"SUBMISSION_UNCERTAIN; this one is {previous.value}",
+                details={"application_id": application_id, "current_status": previous.value},
+            )
+        assert_mode_allows_submission(record.mode)
+        # `next_status` is the only place a transition is computed, so it is
+        # what names the destination this edge leads to.
+        target = next_status(previous, ApplicationEvent.SUBMISSION_CONFIRMED)
+        confirmed_at = _utc(body.confirmed_at or clock.now())
+        evidence = {
+            # Provenance is the candidate, on the request, always. Nothing
+            # here was read from the page: that read already failed, and a
+            # value inferred from it after the fact would be the guess
+            # `SUBMISSION_UNCERTAIN` exists to refuse.
+            "provenance": "user-provided",
+            "text": body.artefact,
+            "url": (body.url or "").strip(),
+            "captured_at": confirmed_at.isoformat(),
+            "screenshot": "",
+        }
+        won = await _repositories(uow).applications.compare_and_set_submitted(
+            record.id,
+            expected_status=previous,
+            submission_token=record.submission_token,
+            confirmation=evidence,
+        )
+        if not won:
+            latest = await _record(uow, candidate_id, application_id)
+            if latest is not None and latest.status is ApplicationStatus.SUBMITTED:
+                return _duplicate_submission(latest)
+            raise PermanentError(
+                "the application is no longer awaiting a submission confirmation",
+                details={
+                    "application_id": application_id,
+                    "status": None if latest is None else latest.status.value,
+                },
+            )
+        await event_bus.publish(
+            DomainEvent(
+                name=APPLICATION_STATUS_CHANGED,
+                occurred_at=clock.now(),
+                candidate_id=candidate_id,
+                payload={
+                    "application_id": str(record.id),
+                    "event": ApplicationEvent.SUBMISSION_CONFIRMED.value,
+                    "previous": previous.value,
+                    "current": target.value,
+                    "mode": record.mode.value,
+                    "reason": CONFIRMED_BY_CANDIDATE,
+                },
+                trace_id=trace_id_of(request),
+                application_id=record.id,
+            )
+        )
+        await uow.commit()
+        return SubmitResponse(
+            application_id=str(record.id),
+            status=ApplicationStatus.SUBMITTED.value,
+            submitted=True,
+            duplicate=False,
+            confirmation=ConfirmationPayload(
+                url=evidence["url"],
+                captured_at=confirmed_at,
+                text=evidence["text"],
+                screenshot="",
+            ),
+        )
+
+
 def _reason_of(body: TransitionRequest | None) -> str:
     """The reason a transition carries, trimmed, or an empty one.
 
@@ -2117,18 +2489,41 @@ async def submit_application(
 ) -> SubmitResponse | JSONResponse:
     """Submit the reviewed application (spec §53, §54).
 
-    The mode gate, the checklist and the explicit approval
-    all refuse before the browser is touched, and the
-    status change itself is a compare-and-set on the
-    submission token: a second submit - concurrent or
-    replayed - updates zero rows and is reported as a
-    duplicate, never as a second submission.
+    Three things stand between this endpoint and a double submit, and
+    all three are needed:
+
+    * the request carries its own approval decision, so an approval
+      recorded by an earlier call authorises nothing;
+    * the click is serialised per application (`RunRegistry.submit_guard`)
+      and held across the commit, so a second submit that arrives while
+      the first is still clicking waits and then reports `duplicate`
+      instead of clicking beside it;
+    * the status change itself is a compare-and-set on the submission
+      token, which is the second line of defence: a second submit -
+      concurrent or replayed - updates zero rows.
+
+    The key is `Idempotency-Key`, required by the middleware, so a
+    replay answers the recorded result rather than reaching here at all.
+
+    The browser is released *after* the commit decides. A close that
+    raises - `BrowserManager.close` refuses an incomplete shutdown - is
+    suppressed and logged, because letting it escape here would roll
+    back a row the employer already holds and turn a submitted
+    application into a 503.
     """
     candidate_id = _candidate(principal)
     async with uow:
         record = await _record(uow, candidate_id, application_id)
         if record is None:
             return _no_application(request, application_id)
+        if record.status is ApplicationStatus.SUBMITTED:
+            # The browser that submitted it is gone, so a second submit
+            # has nothing left to click. The answer the use case gives
+            # for the same state - `duplicate` - is the answer here, so
+            # a caller pressing Submit again is told the application is
+            # already with the employer instead of being told there is
+            # no form.
+            return _duplicate_submission(record)
         # The mode ladder first, so a prepare-only or fill-only run is told
         # exactly what it may not do rather than that it has nothing to submit.
         assert_mode_allows_submission(record.mode)
@@ -2138,6 +2533,10 @@ async def submit_application(
                 "the application has no filled form to submit",
                 details={"application_id": application_id},
             )
+        # The live run, not the row, is asked next. The row says what the
+        # application may become; the run says what the browser can do right
+        # now, and a submit is a click through whichever browser that is.
+        _refuse_unless_the_run_may_submit(entry)
         job = await _job(uow, candidate_id, str(record.job_id))
         approval = _approval_of(body)
         applications = _repositories(uow).applications
@@ -2147,24 +2546,56 @@ async def submit_application(
             events=event_bus,
             clock=clock,
         )
-        outcome = await use_case.execute(
-            SubmissionRequest(
-                application_id=record.id,
-                candidate_id=candidate_id,
-                job_id=record.job_id,
-                mode=record.mode,
-                job=job,
-                outcome=entry.outcome,
-                run=entry.run,
-                approval=approval,
-                resume_id=(ResumeId(body.resume_id) if body.resume_id is not None else None),
-                trace_id=trace_id_of(request),
-            )
-        )
-        if outcome.submitted:
-            registry.remove(record.id)
-            await entry.run.session.close()
-        await uow.commit()
+        guard = registry.submit_guard(record.id)
+        # The guard is taken here, one level outside the click, and held
+        # across the commit. Inside it a second submit reads the row *after*
+        # the first one finished and answers `duplicate`; outside it only the
+        # middleware's replay would catch a request that arrived while the
+        # first was still clicking.
+        async with guard:
+            try:
+                outcome = await use_case.execute(
+                    SubmissionRequest(
+                        application_id=record.id,
+                        candidate_id=candidate_id,
+                        job_id=record.job_id,
+                        mode=record.mode,
+                        job=job,
+                        outcome=entry.outcome,
+                        run=entry.run,
+                        approval=approval,
+                        resume_id=(
+                            ResumeId(body.resume_id) if body.resume_id is not None else None
+                        ),
+                        trace_id=trace_id_of(request),
+                        submit_guard=guard,
+                    )
+                )
+            except NeedsUserActionError:
+                # The candidate still has a question to answer, so the run
+                # stays open: the form they have to fill in is in its browser,
+                # and closing it would take away the only way to answer.
+                await uow.commit()
+                raise
+            except BaseException:
+                # Anything else has already been recorded on the row - a
+                # vendor-side failure lands in `FAILED` with its evidence
+                # (spec §44) - and the commit is what makes that record real.
+                # Without it the transaction is rolled back on the way out and
+                # the application stays reviewable for something that never
+                # reached the employer.
+                await uow.commit()
+                await _release_the_run(registry, record.id, entry)
+                raise
+            # Success, uncertainty and a duplicate are all answers, and all
+            # three are the end of this run. The commit decides *first*: a
+            # close that raises must not roll back a row the employer already
+            # holds, and the close is suppressed and logged rather than
+            # allowed to turn a submission into a 503.
+            try:
+                await uow.commit()
+            finally:
+                await _release_the_run(registry, record.id, entry)
         return SubmitResponse(
             application_id=str(record.id),
             status=outcome.status.value,

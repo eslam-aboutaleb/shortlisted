@@ -1,4 +1,4 @@
-"""Use case: create a labelled resume variant (master plan §2.4.2).
+"""Use case: create a labelled resume variant.
 
 A variant is a labelled, one-level derivation of the
 original upload. Only an original may be derived from,

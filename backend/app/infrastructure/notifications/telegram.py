@@ -11,6 +11,16 @@ asking for patience.
 
 The token travels in the URL path, which is how the Bot API authenticates, so
 the URL is never logged, never recorded in an error, and never persisted.
+
+**Delivery is at-least-once, and the duplicate is visible rather than silent.**
+The Bot API has no idempotency key: a retry is a second message, full stop.
+What this module does instead of pretending otherwise is narrow the window and
+name it. A read timeout *after* the request was written is classified apart
+from a pre-send failure (`DeliveryUncertainError`), so the dispatcher stops
+rather than re-sends a `READY_FOR_REVIEW` that was probably delivered; and
+every delivery is logged against a stable `application_id/notification_type`
+reference (see `dispatch.idempotency_reference`), so two lines that share one
+are recognisably the same notification rather than two notifications.
 """
 
 from __future__ import annotations
@@ -36,6 +46,23 @@ TRANSIENT_STATUS: Final[frozenset[int]] = frozenset({408, 425, 429, 500, 502, 50
 
 #: Nothing above 100 characters is needed to identify a message in a log.
 MAX_DESCRIPTION: Final[int] = 100
+
+
+class DeliveryUncertainError(TransientError):
+    """Sent, maybe: the API may have taken the message and lost the answer.
+
+    A read timeout is not the same failure as a connection refused. The
+    request was written, the server was reached, and the reply never arrived -
+    which is exactly the shape of a message that *was* delivered. Retrying it
+    blind is how one `READY_FOR_REVIEW` becomes two.
+
+    Still a `TransientError` - the channel is healthy - but it carries
+    `delivery_uncertain`, which the dispatcher reads before it sends anything
+    a second time.
+    """
+
+    def __init__(self, message: str = "the telegram channel did not confirm delivery") -> None:
+        super().__init__(message, details={"delivery_uncertain": True})
 
 
 class TelegramProvider:
@@ -66,20 +93,50 @@ class TelegramProvider:
             raise PermanentError("telegram notifications are not enabled")
         if not channel.telegram_bot_token or not recipient:
             raise PermanentError("telegram notifications are enabled but unaddressed")
-        client = self._client or httpx.AsyncClient(timeout=channel.http_timeout_seconds)
+        client = self._shared_client()
         try:
             response = await client.post(
                 self._endpoint(recipient),
                 json={"text": f"{subject}\n\n{body}"},
             )
+        except httpx.TimeoutException as exc:
+            # The request was already on the wire when the clock ran out, so
+            # the Bot API may have delivered the message and lost the answer.
+            # A pre-send failure cannot have delivered anything; this one can.
+            raise DeliveryUncertainError() from exc
         except httpx.HTTPError as exc:
             # An `httpx` transport failure carries the URL in its message, and
             # the URL carries the token. Classify it and drop the text.
             raise TransientError("the telegram channel is unreachable") from exc
-        finally:
-            if self._owns_client:
-                await client.aclose()
         _raise_for_status(response.status_code, response.text)
+
+    def _shared_client(self) -> httpx.AsyncClient:
+        """This provider's client, created once and reused.
+
+        An `AsyncClient` holds a connection pool, so one per send pays the TCP
+        and TLS handshake for every notification and abandons the previous
+        pool's sockets to the garbage collector. An injected client is never
+        replaced: the caller owns its lifetime, not this provider.
+        """
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                timeout=self._settings.notifications.http_timeout_seconds
+            )
+        return self._client
+
+    async def aclose(self) -> None:
+        """Close the client this provider owns; an injected one is left open.
+
+        Idempotent, and safe on a provider that never sent anything. A client
+        this provider built is dropped, so a later `send` gets a fresh working
+        one rather than a closed one; an injected client is the caller's, so it
+        is neither closed nor dropped.
+        """
+        client = self._client
+        if client is None or not self._owns_client:
+            return
+        self._client = None
+        await client.aclose()
 
     def _endpoint(self, chat_id: str) -> str:
         channel = self._settings.notifications
@@ -126,4 +183,10 @@ def is_retryable(error: DomainError) -> bool:
     return should_retry(error, attempt=1, max_attempts=2)
 
 
-__all__ = ["MAX_DESCRIPTION", "TRANSIENT_STATUS", "TelegramProvider", "is_retryable"]
+__all__ = [
+    "MAX_DESCRIPTION",
+    "TRANSIENT_STATUS",
+    "DeliveryUncertainError",
+    "TelegramProvider",
+    "is_retryable",
+]

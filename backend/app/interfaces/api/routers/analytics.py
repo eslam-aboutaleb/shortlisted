@@ -429,7 +429,7 @@ async def funnel(
 
 
 # ---------------------------------------------------------------------------
-# Outcome analytics (Plan 14, spec §55)
+# Outcome analytics (spec §55)
 # ---------------------------------------------------------------------------
 
 #: `responses`, `interviews` and `offers` have no row set, and the reason is

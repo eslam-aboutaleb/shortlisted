@@ -24,6 +24,18 @@ The rules that make it safe to hand a floor to:
   is `TransientError` (retry it), a 4xx or a malformed body is
   `PermanentError` (retrying cannot succeed). Neither is turned
   into a rate.
+
+**Currency coverage - and the ordering rule it implies.** Frankfurter
+publishes ECB reference rates, so `supports` answers from the same
+`/currencies` list the API serves rather than from a local table: an
+EGP-targeted floor is answerable only if that list contains EGP, and
+today it does not, because the ECB does not publish a reference rate
+for the Egyptian pound. When a deployment's floors are in EGP, a
+provider that can quote EGP must be registered *ahead of* this one in
+`build_fx_provider`, so it is asked first and this provider's `None`
+is only ever the last word. Registering Frankfurter alone is not an
+error - it is a deployment whose EGP floors silently evaluate to
+`SALARY_UNKNOWN` and skip the salary comparison.
 """
 
 from __future__ import annotations

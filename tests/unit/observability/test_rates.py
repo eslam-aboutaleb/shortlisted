@@ -171,7 +171,7 @@ def test_salaries_are_grouped_per_currency_and_never_converted() -> None:
     """No conversion: averaging across currencies needs a rate nobody looked up."""
     from app.domain.job.salary import SalaryInfo
 
-    def _job(currency: str, annual: str) -> JobRecord:
+    def _job(currency: str, annual: str):
         payload = {
             "original": {
                 "min": {"amount": annual, "currency": currency},
@@ -229,8 +229,12 @@ def test_an_unreadable_posting_is_not_a_zero_salary_posting() -> None:
 
 def test_the_timeline_buckets_by_iso_week() -> None:
     applications = (
-        _application(status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 3, 2, tzinfo=UTC)),
-        _application(status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 3, 9, tzinfo=UTC)),
+        _application(
+            status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 3, 2, tzinfo=UTC)
+        ),
+        _application(
+            status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 3, 9, tzinfo=UTC)
+        ),
     )
     weeks = _timeline(applications)
     assert [week.week for week in weeks] == ["2026-W10", "2026-W11"]
@@ -260,9 +264,15 @@ def test_a_week_names_which_of_its_rates_cannot_be_measured() -> None:
 
 def test_the_timeline_is_ordered_oldest_first_across_weeks() -> None:
     applications = (
-        _application(status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 6, 2, tzinfo=UTC)),
-        _application(status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 1, 6, tzinfo=UTC)),
-        _application(status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 3, 3, tzinfo=UTC)),
+        _application(
+            status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 6, 2, tzinfo=UTC)
+        ),
+        _application(
+            status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 1, 6, tzinfo=UTC)
+        ),
+        _application(
+            status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 3, 3, tzinfo=UTC)
+        ),
     )
     assert [week.week for week in _timeline(applications)] == [
         "2026-W02",

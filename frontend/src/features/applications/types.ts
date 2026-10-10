@@ -158,6 +158,14 @@ export const PROTECTED_CATEGORIES: ReadonlySet<string> = new Set([
  *  3. every answer is grounded (an accountable origin, not a guess);
  *  4. no required field is left to the candidate;
  *  5. salary, EEO, legal and checkbox answers are the candidate's own.
+ *
+ * The resume is the one the *send path* uses, passed in by the caller
+ * (`resumeId ?? plan.resume_id` on the review screen). Computing it
+ * from `plan.resume_id` instead would describe a resume the submit
+ * call will not attach: a candidate who picks a different document —
+ * or picks any document at all when the plan has none — would be told
+ * "No resume is selected" beside a Submit button waiting on exactly
+ * that check.
  */
 export interface ReadinessCheck {
   id: string;
@@ -169,6 +177,7 @@ export interface ReadinessCheck {
 export function readinessChecks(
   plan: PlanPayload,
   persisted: Map<string, AnswerPayload>,
+  selectedResume: string | null,
 ): ReadinessCheck[] {
   const fields = plan.fields;
   const withOrigin = fields.map((field) => ({
@@ -209,10 +218,10 @@ export function readinessChecks(
     {
       id: "resume-selected",
       label: "Resume uploaded",
-      passed: plan.resume_id !== null,
+      passed: selectedResume !== null,
       detail:
-        plan.resume_id !== null
-          ? "The plan selected a resume to attach."
+        selectedResume !== null
+          ? "A resume is selected to attach to this application."
           : "No resume is selected for this application.",
     },
     {
@@ -418,10 +427,7 @@ const SKIP_FROM: ReadonlySet<string> = new Set([
 ]);
 
 /** `TRANSITIONS[status]` contains `FAIL`. */
-const FAIL_FROM: ReadonlySet<string> = new Set([
-  ...SKIP_FROM,
-  "SUBMITTING",
-]);
+const FAIL_FROM: ReadonlySet<string> = new Set([...SKIP_FROM, "SUBMITTING"]);
 
 /** `TRANSITIONS[status]` contains `RETRY`. */
 const RETRY_FROM: ReadonlySet<string> = new Set([
@@ -602,9 +608,9 @@ export function transitionNotice(response: TransitionResponse): TransitionNotice
       changed: false,
       status: response.status,
       title: already[response.event],
-      detail: `The request was answered and nothing was written, because ${because[
-        response.event
-      ]}.${echo}`,
+      detail: `The request was answered and nothing was written, because ${
+        because[response.event]
+      }.${echo}`,
       reason,
     };
   }

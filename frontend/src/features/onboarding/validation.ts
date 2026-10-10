@@ -1,5 +1,5 @@
 /**
- * Per-step validation for the onboarding wizard (sub-plan 2.6.4).
+ * Per-step validation for the onboarding wizard.
  *
  * Pure functions: given a step and the draft, they return the
  * field errors keyed by the id of the offending control. The

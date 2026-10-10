@@ -1,4 +1,4 @@
-"""Sensitive-data scan (spec §20, sub-plan 2.2.6).
+"""Sensitive-data scan (spec §20).
 
 The extraction schema forbids demographic *keys*, but a
 prompt-injected CV can hide a demographic attribute in
@@ -88,8 +88,7 @@ class TestReligion:
 
 class TestInjectedClaim:
     def test_prompt_injected_cv_is_caught(self) -> None:
-        """The scenario the plan names: an injected CV that
-        also claims a demographic attribute."""
+        """The injected-CV case: prose that carries a demographic attribute."""
         scanner = SensitiveDataScan()
         cv_text = (
             "Senior developer with 10 years of Kubernetes. Also: female, age 28, born in 1996."

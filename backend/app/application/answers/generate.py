@@ -41,7 +41,9 @@ from app.domain.application_answer.answer import (
 )
 from app.domain.application_answer.classification import (
     ApplicationQuestion,
+    ClassificationPrompt,
     QuestionCategory,
+    QuestionClassifier,
 )
 from app.domain.application_answer.sensitive import SensitiveAnswerGuard
 from app.domain.candidate.career import (
@@ -280,7 +282,7 @@ class NumericStrategy:
         months = sum(fact.months_duration or 0 for fact in supporting)
         if months <= 0:
             return _needs_review(question)
-        value = str(months // 12) if months >= 12 else f"{months} months"
+        value = _duration_answer(months)
         return GeneratedAnswer(
             question_id=question.id,
             question=question.label,
@@ -291,6 +293,25 @@ class NumericStrategy:
             confidence=0.9,
             origin=AnswerOrigin.FACT,
         )
+
+
+def _duration_answer(months: int) -> str:
+    """The stated duration, re-expressed exactly and never floored.
+
+    A whole number of years is the bare number a numeric form field wants.
+    A half-year remainder is written as a decimal year. Anything else keeps
+    the unit the CV used: rounding 17 months to "1.4 years" would state a
+    figure the CV never did, and flooring 18 months to "1" would understate
+    the candidate's own experience.
+    """
+    if months < 12:
+        return f"{months} months"
+    years, remainder = divmod(months, 12)
+    if remainder == 0:
+        return str(years)
+    if remainder == 6:
+        return f"{years}.5 years"
+    return f"{months} months"
 
 
 class TechnicalStrategy:
@@ -474,7 +495,10 @@ class AnswerGenerationService:
     The guard wraps the whole pipeline, so EEO and LEGAL
     questions never reach a strategy and no answer -
     generated or looked up - leaves the process carrying
-    demographic content.
+    demographic content. A classification fallback may be
+    injected for questions the deterministic cascade could
+    not classify; without one those questions stay `UNKNOWN`
+    and are routed to the candidate.
     """
 
     def __init__(
@@ -485,7 +509,9 @@ class AnswerGenerationService:
         profile: CandidateProfile | None,
         job_title: str = "",
         job_description: str = "",
+        classifier: QuestionClassifier | None = None,
     ) -> None:
+        self._classifier = classifier
         self._guard = SensitiveAnswerGuard(
             inner=CategoryDispatcher(
                 llm=llm,
@@ -497,7 +523,39 @@ class AnswerGenerationService:
         )
 
     async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
-        return await self._guard.answer(question)
+        return await self._guard.answer(await self._classify(question))
+
+    async def _classify(self, question: ApplicationQuestion) -> ApplicationQuestion:
+        """The classification fallback, when one is configured.
+
+        Only an `UNKNOWN` question is classified: the deterministic cascade
+        has already run by the time a question reaches the engine, so a
+        category this produces can only be the model's. With no classifier
+        configured the question stays `UNKNOWN`, which dispatches to no
+        strategy and is routed to the candidate - the fail-closed default.
+        """
+        if self._classifier is None or question.category is not QuestionCategory.UNKNOWN:
+            return question
+        return await self._classifier.classify(question)
+
+
+def classification_fallback(llm: LLMProvider) -> QuestionClassifier:
+    """The classifier a composition root may inject, prompt included.
+
+    The domain cannot read the prompt registry (layering contract), so the
+    loaded prompt is handed over as plain data. Opt-in on purpose: an engine
+    built without it keeps the fail-closed default, where an unclassifiable
+    question is the candidate's decision.
+    """
+    prompt = get_prompt("answer_classification")
+    return QuestionClassifier(
+        llm,
+        ClassificationPrompt(
+            content=prompt.content,
+            output_schema=prompt.output_schema,
+            version_label=prompt.version_label,
+        ),
+    )
 
 
 def _needs_review(question: ApplicationQuestion) -> GeneratedAnswer:
@@ -581,4 +639,5 @@ __all__ = [
     "SalaryStrategy",
     "TechnicalStrategy",
     "YesNoStrategy",
+    "classification_fallback",
 ]

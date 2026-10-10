@@ -1,5 +1,5 @@
 /**
- * Onboarding wizard types (spec §38 steps 1–8, sub-plan 2.6).
+ * Onboarding wizard types (spec §38 steps 1–8).
  *
  * Every shape the wizard renders or persists is declared here so the
  * draft, the API client and the step components share one contract.

@@ -436,6 +436,10 @@ class DiscoverySettings(_Group):
     google_cse_api_key: str = ""
     google_cse_cx: str = ""
     serpapi_api_key: str = ""
+    #: How many pages of Google Jobs one query may pull. Each page is a
+    #: billed request, so the ceiling is a budget a deployment can lower;
+    #: it is never a per-candidate preference.
+    serpapi_max_pages: int = Field(default=5, ge=1)
 
     @model_validator(mode="after")
     def _web_search_credentials(self) -> DiscoverySettings:
@@ -490,7 +494,12 @@ class ComplianceSettings(_Group):
     search, scraping or browser automation.
     """
 
-    allowed_sources: tuple[str, ...] = ("greenhouse", "generic", "linkedin")
+    allowed_sources: tuple[str, ...] = (
+        "greenhouse",
+        "generic",
+        "linkedin",
+        "serpapi_google_jobs",
+    )
 
 
 class Settings(BaseSettings):

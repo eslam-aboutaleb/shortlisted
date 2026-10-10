@@ -35,6 +35,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -44,12 +45,14 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.application.application.interrupts import HmacTokenSigner, PauseKind
 from app.config.settings import Settings
 from app.domain.application.state_machine import TRANSITIONS, ApplicationEvent
 from app.domain.common.clock import FrozenClock
+from app.domain.common.errors import TransientError
 from app.domain.common.ids import ApplicationId, CandidateId, JobId, ResumeId, SessionId
 from app.domain.ports import (
     ApplicationField,
@@ -144,6 +147,27 @@ def _seed_job(settings: Settings, record: JobRecord) -> None:
     asyncio.run(_run())
 
 
+def _reset_idempotency_keys(settings: Settings) -> None:
+    """Empty `idempotency_keys` before a test that records a submission.
+
+    `owner_of` falls back to the one local single user, so a row a previous
+    run recorded is visible to the next one - and its fingerprint carries
+    the application id, which is fresh every run. The same reset
+    `test_idempotency.py` makes, for the same reason.
+    """
+
+    async def _run() -> None:
+        engine = build_engine(settings)
+        try:
+            async with SqlAlchemyUnitOfWork(engine=engine) as uow:
+                await uow.session.execute(text("DELETE FROM idempotency_keys"))
+                await uow.commit()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_run())
+
+
 def _count_applications(settings: Settings, candidate: CandidateId) -> int:
     """How many application rows the candidate owns."""
 
@@ -188,8 +212,10 @@ class _RecordingSession:
         storage: Storage,
         owner: CandidateId,
         png: bytes,
+        close_refuses: bool = False,
     ) -> None:
         self._session_id = session_id
+        self._close_refuses = close_refuses
         self._storage = storage
         self._owner = owner
         self._png = png
@@ -251,6 +277,11 @@ class _RecordingSession:
 
     async def close(self) -> None:
         self.closed = True
+        if self._close_refuses:
+            # What `BrowserManager.close()` really does when a browser
+            # cannot be shut down cleanly, and what the submit path must
+            # not let roll the submitted row back.
+            raise TransientError("the browser could not be shut down")
 
 
 class _RecordingFactory:
@@ -270,9 +301,18 @@ class _RecordingAdapter:
     host_patterns = ("example.test",)
     capabilities = frozenset({"fill", "next", "submit", "confirm"})
 
-    def __init__(self, form: ApplicationForm) -> None:
+    def __init__(
+        self,
+        form: ApplicationForm,
+        *,
+        confirms: bool = True,
+        submits: bool = True,
+    ) -> None:
         self._form = form
+        self._confirms = confirms
+        self._submits = submits
         self.filled: list[tuple[str, str]] = []
+        self.submit_calls = 0
 
     def can_handle(self, url: str) -> bool:
         return True
@@ -296,13 +336,14 @@ class _RecordingAdapter:
         return False
 
     async def submit(self, page: Any) -> bool:
-        return True
+        self.submit_calls += 1
+        return self._submits
 
     async def confirmation_text(self, page: Any) -> str:
         return "We received your application."
 
     async def detect_submission(self, page: Any) -> bool:
-        return True
+        return self._confirms
 
 
 class _RecordingResolver:
@@ -355,6 +396,10 @@ class Harness:
     job: JobRecord
     png: bytes
     sessions: list[_RecordingSession] = field(default_factory=list)
+    #: Set before a run is opened, so the session the run opens refuses
+    #: to close - which is the shutdown `BrowserManager` really performs
+    #: when a browser cannot be shut down.
+    close_refuses: bool = False
 
     @property
     def registry(self) -> Any:
@@ -363,6 +408,20 @@ class Harness:
     @property
     def opened(self) -> list[_RecordingSession]:
         return self.sessions
+
+    def submit(
+        self,
+        application_id: str,
+        *,
+        key: str,
+        body: dict[str, Any] | None = None,
+    ) -> Any:
+        """POST to the one endpoint whose key the middleware requires."""
+        return self.client.post(
+            f"/api/applications/{application_id}/submit",
+            json=body if body is not None else {"approval": {"approved": True}},
+            headers={"Idempotency-Key": key},
+        )
 
     def prepare(
         self,
@@ -407,6 +466,7 @@ def harness(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[Harness]:
     """The applications router on the real factory, over a real database."""
+    _reset_idempotency_keys(settings)
     candidate = CandidateId(f"app-api-{uuid.uuid4().hex[:12]}")
     png = b"\x89PNG\r\n\x1a\n" + str(candidate).encode()
     storage = LocalStorage(
@@ -445,6 +505,7 @@ def harness(
             storage=storage,
             owner=candidate,
             png=png,
+            close_refuses=state.close_refuses,
         )
         state.sessions.append(session)
         return session
@@ -781,6 +842,71 @@ def test_a_pause_without_an_open_run_is_refused(harness: Harness) -> None:
     assert response.status_code == 422
 
 
+def test_a_replayed_resume_token_is_refused(harness: Harness) -> None:
+    """A token authorises one resume, and the second is a question.
+
+    The engine verifies the token against the pause and says nothing about
+    one it has already honoured, so the router keeps the spent set. What is
+    pinned here is the refusal's shape: 409 - the candidate's own browser
+    is still waiting on them - rather than a re-typed one-time code or a
+    second walk down a form the candidate already filled.
+    """
+    prepared = harness.prepare(mode=OperationMode.FILL_ONLY, idempotency_key="resume-replay")
+    application_id = prepared["application_id"]
+    stored = harness.client.put(
+        f"/api/applications/{application_id}/answers",
+        json={"answers": CANDIDATE_ANSWERS},
+    )
+    assert stored.status_code == 200, stored.text
+    pause = harness.client.post(f"/api/applications/{application_id}/pause").json()
+    first = harness.client.post(
+        f"/api/applications/{application_id}/resume",
+        json={"token": pause["resume_token"]},
+    )
+    assert first.status_code == 200, first.text
+
+    replayed = harness.client.post(
+        f"/api/applications/{application_id}/resume",
+        json={"token": pause["resume_token"]},
+    )
+
+    assert replayed.status_code == 409
+    assert replayed.json()["code"] == "needs_user_action"
+    assert _summary(harness, application_id)["status"] == "READY_FOR_REVIEW"
+
+
+def test_a_pause_after_a_spent_resume_issues_a_fresh_token(harness: Harness) -> None:
+    """The consumed pause is gone from the run, so the next one is new.
+
+    `StartedRun` carries the pause it was stopped at, and a resume that does
+    not clear it keeps answering from a wall nobody is waiting on any more -
+    spent token and all. A fresh `/pause` therefore mints a different token,
+    and the fresh one is accepted.
+    """
+    prepared = harness.prepare(mode=OperationMode.FILL_ONLY, idempotency_key="resume-fresh")
+    application_id = prepared["application_id"]
+    stored = harness.client.put(
+        f"/api/applications/{application_id}/answers",
+        json={"answers": CANDIDATE_ANSWERS},
+    )
+    assert stored.status_code == 200, stored.text
+    spent = harness.client.post(f"/api/applications/{application_id}/pause").json()
+    first = harness.client.post(
+        f"/api/applications/{application_id}/resume",
+        json={"token": spent["resume_token"]},
+    )
+    assert first.status_code == 200, first.text
+
+    fresh = harness.client.post(f"/api/applications/{application_id}/pause").json()
+    second = harness.client.post(
+        f"/api/applications/{application_id}/resume",
+        json={"token": fresh["resume_token"]},
+    )
+
+    assert fresh["resume_token"] != spent["resume_token"]
+    assert second.status_code == 200, second.text
+
+
 # ---------------------------------------------------------------------------
 # The human gate (spec §30, §53)
 # ---------------------------------------------------------------------------
@@ -798,12 +924,26 @@ def _approved_but_not_carried(harness: Harness, key: str) -> dict[str, Any]:
     return prepared
 
 
+def _submitted(
+    harness: Harness,
+    key: str,
+    *,
+    mode: OperationMode = OperationMode.REVIEW_AND_SUBMIT,
+) -> str:
+    """A filled application that has really been submitted, and its key."""
+    prepared = harness.prepare(mode=mode, idempotency_key=f"{key}-prepare")
+    application_id = prepared["application_id"]
+    harness.fill_to_review(application_id)
+    response = harness.submit(application_id, key=f"{key}-submit")
+    assert response.status_code == 200, response.text
+    assert response.json()["submitted"] is True
+    return application_id
+
+
 def test_an_approval_does_not_authorise_a_submit_that_carries_none(harness: Harness) -> None:
     prepared = _approved_but_not_carried(harness, "gate-approved")
 
-    response = harness.client.post(
-        f"/api/applications/{prepared['application_id']}/submit", json={}
-    )
+    response = harness.submit(prepared["application_id"], key="gate-approved-key", body={})
 
     assert response.status_code == 409
     assert "approval" in response.json()["detail"]
@@ -815,9 +955,10 @@ def test_an_approval_does_not_authorise_a_submit_that_carries_none(harness: Harn
 def test_a_submit_that_carries_its_own_approval_is_accepted(harness: Harness) -> None:
     prepared = _approved_but_not_carried(harness, "gate-carried")
 
-    response = harness.client.post(
-        f"/api/applications/{prepared['application_id']}/submit",
-        json={"approval": {"approved": True, "eeo_legal": "skipped"}},
+    response = harness.submit(
+        prepared["application_id"],
+        key="gate-carried-key",
+        body={"approval": {"approved": True, "eeo_legal": "skipped"}},
     )
 
     assert response.status_code == 200, response.text
@@ -829,9 +970,10 @@ def test_a_submit_that_carries_its_own_approval_is_accepted(harness: Harness) ->
 def test_a_submit_that_carries_a_refusal_is_refused(harness: Harness) -> None:
     prepared = _approved_but_not_carried(harness, "gate-refused")
 
-    response = harness.client.post(
-        f"/api/applications/{prepared['application_id']}/submit",
-        json={"approval": {"approved": False}},
+    response = harness.submit(
+        prepared["application_id"],
+        key="gate-refused-key",
+        body={"approval": {"approved": False}},
     )
 
     assert response.status_code == 409
@@ -842,13 +984,259 @@ def test_fill_only_can_never_submit(harness: Harness) -> None:
     application_id = prepared["application_id"]
     harness.fill_to_review(application_id)
 
+    response = harness.submit(application_id, key="gate-mode-key")
+
+    assert response.status_code == 422
+    assert "REVIEW_AND_SUBMIT" in response.json()["detail"]
+
+
+def test_prepare_only_can_never_submit(harness: Harness) -> None:
+    """The bottom rung of the mode ladder, refused by name and before a click.
+
+    A prepare-only run opens no browser at all, so the mode gate is not
+    the only thing standing in the way - but it is the one that names
+    itself, and it refuses before the absence of a form would have to be
+    explained. The vendor is never contacted, and nothing is registered
+    for a form that was never filled.
+    """
+    prepared = harness.prepare(mode=OperationMode.PREPARE_ONLY, idempotency_key="gate-prepare")
+    assert prepared["opened_browser"] is False
+
+    response = harness.submit(prepared["application_id"], key="gate-prepare-key")
+
+    assert response.status_code == 422
+    assert "REVIEW_AND_SUBMIT" in response.json()["detail"]
+    assert harness.adapter.submit_calls == 0
+    assert harness.registry.get(ApplicationId(prepared["application_id"])) is None
+
+
+# ---------------------------------------------------------------------------
+# Submit safety: one click, whichever of the three ways it is asked twice
+# ---------------------------------------------------------------------------
+#
+# Three ways a submit reaches an employer twice, and one gate for each:
+# the middleware answers the request it recognises, the per-application
+# guard answers the one that arrives beside it, and the compare-and-set
+# answers anything that got past both. What is pinned here is that a
+# browser is released only after the row has decided, and that the live
+# run - not the row - is asked whether it may be submitted.
+
+
+def test_a_submit_without_an_idempotency_key_is_refused_by_name(harness: Harness) -> None:
+    """The one operation whose key is required, not merely honoured (spec §45).
+
+    Nothing identifies a submit without it, so nothing can answer a replay
+    of one. The refusal names the header as a field, which is what the
+    client already knows how to read off a 422, rather than as prose.
+    """
+    application_id = _submitted(harness, "key-required")
+
     response = harness.client.post(
         f"/api/applications/{application_id}/submit",
         json={"approval": {"approved": True}},
     )
 
     assert response.status_code == 422
-    assert "REVIEW_AND_SUBMIT" in response.json()["detail"]
+    body = response.json()
+    assert body["code"] == "idempotency_key_required"
+    assert body["errors"][0]["field"] == "Idempotency-Key"
+
+
+def test_a_second_submit_clicks_once_and_reports_a_duplicate(harness: Harness) -> None:
+    """The replayed submit, and the vendor sees one form either way."""
+    application_id = _submitted(harness, "dupe")
+
+    second = harness.submit(application_id, key="dupe-again")
+
+    assert second.status_code == 200
+    assert second.json()["duplicate"] is True
+    # The application is with the employer once, not twice.
+    assert harness.adapter.submit_calls == 1
+    fetched = harness.client.get(f"/api/applications/{application_id}")
+    assert fetched.json()["status"] == "SUBMITTED"
+
+
+def test_a_submitted_row_is_a_duplicate_even_with_a_key_the_middleware_has_not_seen(
+    harness: Harness,
+) -> None:
+    """A key that belongs to a different attempt is still the same application.
+
+    The middleware only answers what its own table holds; the row is what
+    knows the application was already submitted, and it says so rather
+    than complaining that the browser is gone.
+    """
+    application_id = _submitted(harness, "late")
+
+    response = harness.submit(application_id, key="late-fresh-key")
+
+    assert response.status_code == 200
+    assert response.json()["duplicate"] is True
+    assert harness.adapter.submit_calls == 1
+
+
+def test_a_browser_that_refuses_to_close_does_not_undo_a_submitted_row(
+    harness: Harness,
+) -> None:
+    """The commit decides first: a shutdown failure is not a submission failure.
+
+    `BrowserManager.close()` raises rather than swallowing when it cannot
+    shut a browser down cleanly, and that signal is left alone at its
+    source. Suppressed and logged here instead, so the answer to the
+    candidate is the submission's own - and the row keeps what the
+    employer already holds.
+    """
+    harness.close_refuses = True
+    prepared = harness.prepare(mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="close-raises")
+    application_id = prepared["application_id"]
+    harness.fill_to_review(application_id)
+
+    response = harness.submit(application_id, key="close-raises-key")
+
+    # A 503 would say the submission failed. It did not.
+    assert response.status_code == 200, response.text
+    assert response.json()["submitted"] is True
+    fetched = harness.client.get(f"/api/applications/{application_id}")
+    assert fetched.json()["status"] == "SUBMITTED"
+    assert harness.registry.get(ApplicationId(application_id)) is None
+
+
+def test_the_run_is_released_when_the_submission_is_uncertain(harness: Harness) -> None:
+    """An unconfirmed submission is the end of the run, not a leak.
+
+    Nothing came back from the vendor, so the application is at rest and
+    the browser it was driven through is closed with the rest - a
+    Chromium the registry still holds is a Chromium nothing else will
+    ever close.
+    """
+    harness.adapter._confirms = False
+    prepared = harness.prepare(
+        mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="uncertain-close"
+    )
+    application_id = prepared["application_id"]
+    harness.fill_to_review(application_id)
+
+    response = harness.submit(application_id, key="uncertain-close-key")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["submitted"] is False
+    assert harness.registry.get(ApplicationId(application_id)) is None
+    assert harness.opened[0].closed is True
+
+
+def test_a_browser_that_refuses_to_close_on_an_uncertain_submit_is_still_released(
+    harness: Harness,
+) -> None:
+    """The same commitment on the uncertain path, where nothing came back.
+
+    An unconfirmed submission is the end of the run either way, and the
+    teardown happens in a `finally`: what the shutdown does after the row
+    has decided cannot un-decide it.
+    """
+    harness.close_refuses = True
+    harness.adapter._confirms = False
+    prepared = harness.prepare(
+        mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="uncertain-raises"
+    )
+    application_id = prepared["application_id"]
+    harness.fill_to_review(application_id)
+
+    response = harness.submit(application_id, key="uncertain-raises-key")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["submitted"] is False
+    assert harness.registry.get(ApplicationId(application_id)) is None
+    assert harness.opened[0].closed is True
+
+
+def test_a_run_the_candidate_paused_is_asked_before_it_is_clicked(harness: Harness) -> None:
+    """The live run is asked, not the row (spec §31).
+
+    A paused run is waiting on the candidate, so a submit through it is a
+    question rather than a refusal: the browser stays open, because the
+    form they have to answer is in it.
+    """
+    prepared = harness.prepare(
+        mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="paused-submit"
+    )
+    application_id = prepared["application_id"]
+    harness.fill_to_review(application_id)
+    paused = harness.client.post(f"/api/applications/{application_id}/pause")
+    assert paused.status_code == 200, paused.text
+
+    response = harness.submit(application_id, key="paused-submit-key")
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "needs_user_action"
+    # The run is still held, so the candidate can answer and resume.
+    assert harness.registry.get(ApplicationId(application_id)) is not None
+    assert harness.adapter.submit_calls == 0
+    fetched = harness.client.get(f"/api/applications/{application_id}")
+    assert fetched.json()["status"] == "READY_FOR_REVIEW"
+
+
+def test_a_vendor_side_failure_is_recorded_on_the_row_and_releases_the_run(
+    harness: Harness,
+) -> None:
+    """A page with no submit control is a failure the row has to carry (spec §44).
+
+    The commit is what makes the recorded failure real: without one the
+    transaction is rolled back on the way out and the application stays
+    reviewable for something that never reached the vendor.
+    """
+    harness.adapter._submits = False
+    prepared = harness.prepare(mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="failure-row")
+    application_id = prepared["application_id"]
+    harness.fill_to_review(application_id)
+
+    response = harness.submit(application_id, key="failure-row-key")
+
+    assert response.status_code == 422
+    fetched = harness.client.get(f"/api/applications/{application_id}")
+    assert fetched.json()["status"] == "FAILED"
+    assert harness.registry.get(ApplicationId(application_id)) is None
+    assert harness.opened[0].closed is True
+
+
+def test_two_submits_that_arrive_together_click_the_vendor_once(harness: Harness) -> None:
+    """Two submits, two keys, one form at the employer.
+
+    The middleware answers a request that carries the *same* key, and the
+    row answers one that arrives after the first is finished. This is the
+    case neither can see: a second key sent from a second tab while the
+    first submit is still clicking. What stops it is the per-application
+    guard - the second request waits for it, re-reads the row the first
+    one committed, and reports `duplicate` without touching the vendor's
+    control.
+
+    The keys are different on purpose. One key for both would be the
+    replay, and the middleware would answer it before the router ever
+    ran; the guard is what is under test here. Either request may finish
+    first, so the two answers are ordered by their `duplicate` rather
+    than by which thread produced which.
+    """
+    prepared = harness.prepare(mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="concurrent")
+    application_id = prepared["application_id"]
+    harness.fill_to_review(application_id)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(harness.submit, application_id, key="concurrent-one")
+        second = pool.submit(harness.submit, application_id, key="concurrent-two")
+        responses = [first.result(), second.result()]
+
+    assert [response.status_code for response in responses] == [200, 200], [
+        response.text for response in responses
+    ]
+    answered = sorted(
+        (response.json() for response in responses), key=lambda body: body["duplicate"]
+    )
+    assert answered[0]["submitted"] is True
+    assert answered[0]["duplicate"] is False
+    assert answered[1]["submitted"] is True
+    assert answered[1]["duplicate"] is True
+    assert harness.adapter.submit_calls == 1, "the vendor received one form"
+    fetched = harness.client.get(f"/api/applications/{application_id}")
+    assert fetched.json()["status"] == "SUBMITTED"
+    assert harness.registry.get(ApplicationId(application_id)) is None
 
 
 # ---------------------------------------------------------------------------
@@ -1365,8 +1753,177 @@ class TestTheGateSurvivesEveryTransition:
         )
 
 
+class TestRecoveringAnUncertainSubmission:
+    """The two edges out of `SUBMISSION_UNCERTAIN` (spec §29, §53).
+
+    The engine refuses to guess when the vendor's confirmation never
+    arrives - which is correct - and then stranded the candidate in a status
+    nothing could move out of. What is pinned here is the shape of the
+    recovery: the candidate's own artefact confirms, never the page's
+    silence; a retry is the candidate's own request and never the system's;
+    and a mode that can never submit is refused by name at both edges.
+    """
+
+    def _confirm(self, harness: Harness, application_id: str, **body: Any) -> Any:
+        return harness.client.post(
+            f"/api/applications/{application_id}/confirm-submission", json=body
+        )
+
+    def test_the_candidates_artefact_confirms_an_uncertain_submission(
+        self, harness: Harness
+    ) -> None:
+        application_id = _at(harness, "SUBMISSION_UNCERTAIN")
+        bus = _recording_bus(harness.app)
+
+        response = self._confirm(
+            harness,
+            application_id,
+            artefact="Greenhouse emailed me: your application was received.",
+            url="https://boards.example.test/jobs/1/confirmation",
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["status"] == "SUBMITTED"
+        assert body["submitted"] is True
+        assert body["duplicate"] is False
+        artefact = "Greenhouse emailed me: your application was received."
+        assert body["confirmation"]["text"] == artefact
+        assert body["confirmation"]["url"] == "https://boards.example.test/jobs/1/confirmation"
+        # The artefact is durable, and it says the candidate supplied it.
+        submission = _submission_view(harness, application_id)
+        assert submission["confirmed"] is True
+        evidence = submission["confirmation_evidence"]
+        assert evidence["provenance"] == "user-provided"
+        assert evidence["text"] == artefact
+        # The audit trail carries the table's own edge.
+        assert len(bus.published) == 1
+        assert bus.published[0].payload["event"] == "submission_confirmed"
+        assert bus.published[0].payload["previous"] == "SUBMISSION_UNCERTAIN"
+        assert bus.published[0].payload["current"] == "SUBMITTED"
+        # Nothing was ever clicked: the confirmation is the candidate's word,
+        # recorded, not a form the system filled in again.
+        assert harness.adapter.submit_calls == 0
+
+    def test_a_confirmation_without_an_artefact_is_refused(self, harness: Harness) -> None:
+        """No artefact, no confirmation: the body is the whole input."""
+        application_id = _at(harness, "SUBMISSION_UNCERTAIN")
+
+        missing = self._confirm(harness, application_id)
+        blank = self._confirm(harness, application_id, artefact="   ")
+
+        assert missing.status_code == 422
+        assert blank.status_code == 422
+        assert _summary(harness, application_id)["status"] == "SUBMISSION_UNCERTAIN"
+
+    @pytest.mark.parametrize("status", ["READY_FOR_REVIEW", "SUBMITTING"])
+    def test_a_status_that_is_not_uncertain_cannot_be_confirmed(
+        self, harness: Harness, status: str
+    ) -> None:
+        """Confirming is the answer to "what happened?", not to "send this"."""
+        application_id = _at(harness, status)
+
+        response = self._confirm(harness, application_id, artefact="the vendor emailed me")
+
+        assert response.status_code == 422
+        assert status in response.json()["detail"]
+        assert _summary(harness, application_id)["status"] == status
+        assert harness.adapter.submit_calls == 0
+
+    def test_an_already_confirmed_submission_answers_as_a_duplicate(self, harness: Harness) -> None:
+        application_id = _at(harness, "SUBMISSION_UNCERTAIN")
+        first = self._confirm(harness, application_id, artefact="the vendor emailed me")
+        assert first.status_code == 200, first.text
+
+        second = self._confirm(harness, application_id, artefact="the vendor emailed me")
+
+        assert second.status_code == 200
+        assert second.json()["duplicate"] is True
+        assert second.json()["status"] == "SUBMITTED"
+        assert _summary(harness, application_id)["status"] == "SUBMITTED"
+
+    @pytest.mark.parametrize("mode", [OperationMode.PREPARE_ONLY, OperationMode.FILL_ONLY])
+    def test_only_review_and_submit_may_confirm(
+        self, harness: Harness, mode: OperationMode
+    ) -> None:
+        """Confirming is submitting: the mode gate that guards one guards both.
+
+        An uncertain submission only exists in `REVIEW_AND_SUBMIT` in the
+        first place. The gate is here so a row driven to that status by hand
+        - as these fixtures do - is still refused by name rather than
+        confirmed into a send the mode forbids.
+        """
+        application_id = _at(
+            harness, "SUBMISSION_UNCERTAIN", mode=mode, key=f"confirm-mode-{mode.value}"
+        )
+
+        response = self._confirm(harness, application_id, artefact="the vendor emailed me")
+
+        assert response.status_code == 422
+        assert "REVIEW_AND_SUBMIT" in response.json()["detail"]
+        assert _summary(harness, application_id)["status"] == "SUBMISSION_UNCERTAIN"
+
+    def test_retry_from_an_uncertain_submission_opens_a_fresh_review_cycle(
+        self, harness: Harness
+    ) -> None:
+        """The second edge, and the reason it is not automatic.
+
+        A retry returns the application to review - the one status the
+        submit gate still guards - and it is applied only because the
+        candidate asked. Nothing here submits: the vendor is not contacted,
+        the attempt count stands, and a submission through the fresh cycle
+        still needs an approval carried on its own request.
+        """
+        prepared = harness.prepare(
+            mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="uncertain-cycle"
+        )
+        application_id = prepared["application_id"]
+        harness.fill_to_review(application_id)
+        _walk_to(harness.settings, application_id, ApplicationStatus.SUBMISSION_UNCERTAIN)
+        attempt_before = _row(harness, application_id)["attempt"]
+
+        response = _transition(harness, application_id, "retry", reason="let me look again")
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["status"] == "READY_FOR_REVIEW"
+        assert body["previous_status"] == "SUBMISSION_UNCERTAIN"
+        assert body["attempt"] == attempt_before
+        assert harness.adapter.submit_calls == 0
+        submitted = harness.submit(application_id, key="cycle-then-submit", body={})
+
+        assert submitted.status_code == 409
+        assert "approval" in submitted.json()["detail"]
+        assert _summary(harness, application_id)["status"] == "READY_FOR_REVIEW"
+
+    @pytest.mark.parametrize("status", ["SUBMITTING", "SUBMITTED", "SUBMISSION_UNCERTAIN"])
+    def test_the_next_tool_route_answers_for_a_submission_outcome(
+        self, harness: Harness, status: str
+    ) -> None:
+        """An advisory route answers with a decision, never with a 422.
+
+        `SUBMITTING` and `SUBMITTED` used to raise a `PermanentError` out of
+        `choose_next_tool`, which turned "what should I do next?" into a
+        request validation failure. The policy answers instead: wait for the
+        result, and ask the candidate to resolve the uncertainty.
+        """
+        application_id = _at(harness, status)
+
+        response = harness.client.get(f"/api/applications/{application_id}/next-tool")
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["status"] == status
+        if status == "SUBMISSION_UNCERTAIN":
+            assert body["next_tool"]["name"] == "request_user_input"
+            assert "confirm" in body["reason"].lower()
+        else:
+            assert body["next_tool"]["name"] == "wait"
+            assert not body["next_tool"]["requires_browser"]
+
+
 class TestTransitionsAreOutsideTheIdempotencyGuard:
-    """Plan 12 guards submit only, and these three are not that endpoint.
+    """The idempotency guard covers submit only, and these three are not that endpoint.
 
     A repeated `Idempotency-Key` header on a transition is therefore harmless:
     the request is answered, not replayed and not refused with 409. The key
@@ -1400,7 +1957,7 @@ class TestTransitionsAreOutsideTheIdempotencyGuard:
         assert response.json()["reason"] == ""
 
     def test_the_guard_still_names_only_the_submit_path(self) -> None:
-        """The decision Plan 12 made, read from the middleware that makes it.
+        """The guard's decision, read from the middleware that makes it.
 
         `search`, `prepare` and `submit` are the three replay-guarded operations,
         because each of them can create or send something irreversible. A status
@@ -1419,6 +1976,13 @@ def _summary(harness: Harness, application_id: str) -> dict[str, Any]:
     response = harness.client.get(f"/api/applications/{application_id}")
     assert response.status_code == 200, response.text
     return dict(response.json())
+
+
+def _submission_view(harness: Harness, application_id: str) -> dict[str, Any]:
+    """The submission half of the §35 snapshot, where confirmation evidence lives."""
+    response = harness.client.get(f"/api/applications/{application_id}/snapshot")
+    assert response.status_code == 200, response.text
+    return dict(response.json()["submission"])
 
 
 def _row(harness: Harness, application_id: str) -> dict[str, Any]:

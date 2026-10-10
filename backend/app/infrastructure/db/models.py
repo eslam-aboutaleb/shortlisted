@@ -287,6 +287,14 @@ class SearchRun(_Stamped):
     jobs_discovered: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     jobs_deduplicated: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     jobs_filtered_out: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    #: The shortlist the run actually stored, after the cap: the funnel
+    #: arithmetic cannot recover a capped count, so a replay reads it.
+    jobs_shortlisted: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    #: Postings kept because their cross-currency floor could not be
+    #: evaluated (no rate, a stale rate, no provider wired). Not
+    #: rejections — the posting stays — and never silently dropped
+    #: either, or an unwired process looks identical to an enforced one.
+    salary_unverified: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     error: Mapped[str | None] = mapped_column(Text)
 
 

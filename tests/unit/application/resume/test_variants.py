@@ -1,4 +1,4 @@
-"""Resume variant creation (master plan §2.4.2).
+"""Resume variant creation.
 
 A variant is a labelled, one-level derivation of the
 original upload. The original itself never changes: it is

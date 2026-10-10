@@ -88,11 +88,18 @@ precommit: ## Run the pre-commit gate over every file
 precommit-install: ## Install the git hook (run once after cloning)
 	@$(BIN)/pre-commit install --install-hooks
 
+# Fixtures that must hold a *real-shaped* credential: the redactor's tests
+# only mean something if the key looks like a key. These two files are the
+# allow-list, by path, so nothing else is exempt from the scan below.
+SECRET_FIXTURES := \
+  --exclude=tests/unit/infrastructure/test_logging_redaction.py \
+  --exclude=tests/integration/test_observability.py
+
 .PHONY: secrets
 secrets: ## Fail if anything secret-looking is tracked
 	@! git ls-files -z | xargs -0 grep -lEI \
 	  '(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[baprs]-[A-Za-z0-9-]{10,})' \
-	  --exclude-dir=node_modules --exclude-dir=.venv || \
+	  --exclude-dir=node_modules --exclude-dir=.venv $(SECRET_FIXTURES) || \
 	  (echo "possible secret in a tracked file (see above); rotate it and gitignore the source" && false)
 	@echo "no secrets in tracked files"
 
@@ -142,7 +149,7 @@ evals: ## Scoring eval suites
 # --- Dev servers -------------------------------------------------------------
 
 .PHONY: dev
-dev: ## Run API, worker and frontend together
+dev: ## Run API, worker, scheduled discovery and frontend together
 	@bash scripts/dev.sh
 
 .PHONY: dev-api

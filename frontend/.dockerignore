@@ -1,0 +1,18 @@
+# Keep the build context minimal and reproducible: the image installs its own
+# dependencies and builds its own bundle, so neither may leak in from the host.
+
+# Host dependency tree and build output - must never overwrite the image's.
+node_modules
+dist
+
+# Test/e2e artefacts; the typecheck reads e2e sources but never these.
+test-results
+playwright-report
+coverage
+.vite
+
+# Local secrets/settings: the frontend build takes no env at build time.
+.env
+.env.*
+
+.DS_Store

@@ -1,4 +1,4 @@
-"""LiteLLM embeddings (sub-plan 2.3.3).
+"""LiteLLM embeddings: the production provider.
 
 The production `EmbeddingProvider`. Three properties are
 pinned down:

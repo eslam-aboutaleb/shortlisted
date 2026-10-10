@@ -22,6 +22,8 @@ import { http, HttpResponse } from "msw";
 import { createAppRouter } from "@/router";
 import { server } from "@/test/server";
 
+import { xhrProgressLog } from "../../../tests/setup";
+
 import { clearDraft } from "./draft";
 import {
   ANY_AGE_DAYS,
@@ -399,6 +401,21 @@ describe("step 1 — CV upload", () => {
     expect(await screen.findByTestId("extraction-review")).toBeInTheDocument();
     expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
     expect(screen.getByText("ada@example.com")).toBeInTheDocument();
+    // The upload reported progress, so the UI could show a real percentage
+    // rather than an indeterminate spinner, and it reached the whole file.
+    expect(xhrProgressLog.length).toBeGreaterThan(1);
+    expect(xhrProgressLog[0]).toMatchObject({
+      url: "/api/resumes",
+      loaded: 50,
+      total: 100,
+    });
+    expect(xhrProgressLog.at(-1)).toMatchObject({ loaded: 100, total: 100 });
+    // The resolved upload response drives the draft, not just the request.
+    const draft = JSON.parse(
+      window.sessionStorage.getItem(DRAFT_KEY) ?? "{}",
+    ) as OnboardingDraft;
+    expect(draft.resumeId).toBe("resume-1");
+    expect(draft.resumeFilename).toBe("cv.pdf");
   });
 
   it("uploads through drag and drop", async () => {
@@ -412,6 +429,9 @@ describe("step 1 — CV upload", () => {
     const { fireEvent } = await import("@testing-library/react");
     fireEvent.drop(zone, { dataTransfer: { files: [file] } });
     expect(await screen.findByTestId("extraction-review")).toBeInTheDocument();
+    // The drop reaches the same upload path as the browse control, so the
+    // progress events above were reported for this upload too.
+    expect(xhrProgressLog.at(-1)).toMatchObject({ loaded: 100, total: 100 });
   });
 
   it("refuses an unsupported extension before uploading", async () => {
@@ -842,7 +862,10 @@ describe("step 6 — excluded companies", () => {
     const user = userEvent.setup();
     await renderAt("/onboarding/6");
 
-    await user.selectOptions(screen.getByLabelText(/how company names are matched/i), "regex");
+    await user.selectOptions(
+      screen.getByLabelText(/how company names are matched/i),
+      "regex",
+    );
     await user.type(screen.getByLabelText("Excluded company"), "Acme (Unclosed");
     await user.click(screen.getByRole("button", { name: "Add excluded company" }));
     await user.click(screen.getByRole("button", { name: "Continue" }));
@@ -856,7 +879,9 @@ describe("step 6 — excluded companies", () => {
 describe("step 7 — advanced filters", () => {
   it("defaults every filter to the permissive answer", async () => {
     await renderAt("/onboarding/7");
-    expect(await screen.findByText(/anything you leave alone will not filter postings out/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/anything you leave alone will not filter postings out/i),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText("Only easy-apply postings")).not.toBeChecked();
     expect(screen.getByLabelText("Only postings that state a salary")).not.toBeChecked();
     expect(screen.getByText("No required technologies.")).toBeInTheDocument();
@@ -865,7 +890,9 @@ describe("step 7 — advanced filters", () => {
   it("offers the freshness windows the plan names, and says what 'any' is stored as", async () => {
     await renderAt("/onboarding/7");
     const freshness = await screen.findByLabelText("Job freshness");
-    const options = Array.from((freshness as HTMLSelectElement).options).map((o) => o.textContent);
+    const options = Array.from((freshness as HTMLSelectElement).options).map(
+      (o) => o.textContent,
+    );
     expect(options).toEqual([
       "Past 24 hours",
       "Past 3 days",
@@ -899,9 +926,9 @@ describe("step 7 — advanced filters", () => {
     // Seeded before the wizard loads, because the draft is read once on
     // mount and re-seeding afterwards would only prove nothing.
     seedDraft({
-      ...JSON.parse(
+      ...(JSON.parse(
         window.sessionStorage.getItem(DRAFT_KEY) ?? "{}",
-      ) as Partial<OnboardingDraft>,
+      ) as Partial<OnboardingDraft>),
       maxAgeDays: "0",
     });
     await renderAt("/onboarding/7");
@@ -952,7 +979,9 @@ describe("step 8 — review and start", () => {
     await renderAt("/onboarding/8");
     await user.click(screen.getByRole("button", { name: "Start job search" }));
 
-    expect(await screen.findByRole("heading", { name: "Onboarding complete" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Onboarding complete" }),
+    ).toBeInTheDocument();
     // The run must be searching with what the candidate just reviewed,
     // so the write has to happen first.
     expect(settingsPuts).toHaveLength(1);
@@ -968,7 +997,9 @@ describe("step 8 — review and start", () => {
 
     const button = await screen.findByRole("button", { name: "Start job search" });
     expect(button).toBeDisabled();
-    expect((await screen.findAllByText(/add at least one target role/i)).length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByText(/add at least one target role/i)).length,
+    ).toBeGreaterThan(0);
     // Nothing was written and nothing was started.
     expect(settingsPuts).toHaveLength(0);
     expect(searchPosts).toHaveLength(0);
@@ -1027,7 +1058,9 @@ describe("step 8 — review and start", () => {
     await renderAt("/onboarding/8");
     await user.click(screen.getByRole("button", { name: "Start job search" }));
 
-    expect(await screen.findByRole("heading", { name: "Onboarding complete" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Onboarding complete" }),
+    ).toBeInTheDocument();
     expect(settingsPuts[0]).toMatchObject({
       excluded_companies: { names: ["Quiet Harbor"], mode: "exact" },
       preferred_companies: { names: ["Example Labs"], mode: "exact" },
@@ -1047,7 +1080,9 @@ describe("step 8 — review and start", () => {
     await renderAt("/onboarding/8");
     await user.click(screen.getByRole("button", { name: "Start job search" }));
 
-    expect(await screen.findByRole("heading", { name: "Onboarding complete" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Onboarding complete" }),
+    ).toBeInTheDocument();
     // `max_age_days` is validated to be at least 1, so there is no
     // "ignore age" flag: "any" is a hundred-year window, not a 0.
     expect(settingsPuts[0]).toMatchObject({ max_age_days: ANY_AGE_DAYS });
@@ -1058,7 +1093,9 @@ describe("step 8 — review and start", () => {
 describe("the wizard has eight steps", () => {
   it("offers all of them in the indicator", async () => {
     await renderAt("/onboarding/8");
-    const progress = await screen.findByRole("navigation", { name: "Onboarding progress" });
+    const progress = await screen.findByRole("navigation", {
+      name: "Onboarding progress",
+    });
     const items = within(progress).getAllByRole("listitem");
     expect(items).toHaveLength(8);
     expect(within(progress).getByText("Review")).toBeInTheDocument();

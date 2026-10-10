@@ -1,4 +1,4 @@
-"""Resume selection strategies (master plan §2.4.3).
+"""Resume selection strategies.
 
 Three deterministic strategies, in decreasing order of sophistication:
 

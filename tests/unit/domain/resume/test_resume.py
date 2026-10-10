@@ -1,4 +1,4 @@
-"""Resume entity invariants (master plan §2.4.1).
+"""Resume entity invariants.
 
 The original upload is immutable forever; every other resume
 is a one-level derivation of it. These tests pin the

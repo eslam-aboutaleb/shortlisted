@@ -199,9 +199,9 @@ def _otp_page(error: str = "") -> str:
 
 #: An account wall (spec §22): the vendor will not show the form to an
 #: anonymous candidate. The system never fills this page itself - the
-#: account is the candidate's to create, which is why the run pauses with a
-#: plan. `POST /account/created` is the only way past it, and once it
-#: succeeds the wall is gone for good.
+#: account is the candidate's to create, which is why the run pauses and asks
+#: the candidate for it. `POST /account/created` is the only way past it, and
+#: once it succeeds the wall is gone for good.
 _PAGE_ACCOUNT = """<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Create your account</title></head>

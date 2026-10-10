@@ -27,10 +27,10 @@ import sys
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from itertools import count
 from decimal import Decimal
+from itertools import count
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import pytest
 from fastapi import FastAPI
@@ -39,7 +39,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import Settings
-from app.domain.common.ids import DEFAULT_CANDIDATE_ID, ApplicationId, CandidateId, JobId
+from app.domain.common.ids import DEFAULT_CANDIDATE_ID, ApplicationId, CandidateId
 from app.domain.ports import DomainEvent, LLMUsage
 from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
 from app.infrastructure.db.engine import build_engine
@@ -68,7 +68,7 @@ from app.infrastructure.observability.otel import (
     current_trace_id,
     sse_trace_fields,
 )
-from app.interfaces.api.app import API_PREFIX, create_app
+from app.interfaces.api.app import create_app
 
 pytestmark = [pytest.mark.integration]
 
@@ -329,9 +329,7 @@ async def test_a_malformed_id_in_the_metadata_does_not_cost_the_row(
     assert row.trace_id == "b" * 32
 
 
-async def test_a_call_with_no_usage_is_still_recorded(
-    settings: Settings, migrated_db: str
-) -> None:
+async def test_a_call_with_no_usage_is_still_recorded(settings: Settings, migrated_db: str) -> None:
     """A failed call has no token counts; the row must exist anyway."""
     row = await _record_call(settings, prompt_version=f"pv-no-usage-{uuid.uuid4().hex}", usage=None)
     assert row.prompt_tokens == 0
@@ -405,10 +403,14 @@ async def _record_event(
             run_id = recorded.workflow_id
         async with SqlAlchemyUnitOfWork(engine=engine) as uow:
             rows = (
-                await _session_of(uow).execute(
-                    select(WorkflowEventModel).where(WorkflowEventModel.workflow_id == run_id)
+                (
+                    await _session_of(uow).execute(
+                        select(WorkflowEventModel).where(WorkflowEventModel.workflow_id == run_id)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             return recorded, [_PersistedEvent(row) for row in rows]
     finally:
         await engine.dispose()
@@ -443,9 +445,7 @@ async def test_two_different_events_on_one_run_are_both_kept(
     """Deduplication must not collapse genuinely distinct facts."""
     run_id = await _run_for(settings, _event())
     await _record_event(settings, _event("application.ready_for_review"), workflow_id=run_id)
-    _, rows = await _record_event(
-        settings, _event("application.submitted"), workflow_id=run_id
-    )
+    _, rows = await _record_event(settings, _event("application.submitted"), workflow_id=run_id)
     assert len(rows) == 2
     assert {row.name for row in rows} == {
         "application.ready_for_review",
@@ -517,9 +517,7 @@ def test_an_idempotency_key_is_stable_for_the_same_event() -> None:
 def test_an_idempotency_key_differs_when_the_event_differs() -> None:
     base = idempotency_key_for(_event(occurred_at=NOW, candidate_id=_KEY_CANDIDATE))
     assert (
-        idempotency_key_for(
-            _event(occurred_at=NOW, candidate_id=_KEY_CANDIDATE, trace_id="d" * 32)
-        )
+        idempotency_key_for(_event(occurred_at=NOW, candidate_id=_KEY_CANDIDATE, trace_id="d" * 32))
         != base
     )
     assert (
@@ -530,9 +528,7 @@ def test_an_idempotency_key_differs_when_the_event_differs() -> None:
     )
     assert (
         idempotency_key_for(
-            _event(
-                occurred_at=datetime(2026, 3, 2, tzinfo=UTC), candidate_id=_KEY_CANDIDATE
-            )
+            _event(occurred_at=datetime(2026, 3, 2, tzinfo=UTC), candidate_id=_KEY_CANDIDATE)
         )
         != base
     )
@@ -631,8 +627,8 @@ def test_an_sse_frame_publishes_the_trace_id_of_the_event_it_carries() -> None:
     app = type("_App", (), {"state": type("_State", (), {"event_bus": bus})()})()
 
     class _Request:
-        headers: dict[str, str] = {}
-        query_params = {"events": "notification.sent"}
+        headers: ClassVar[dict[str, str]] = {}
+        query_params: ClassVar[dict[str, str]] = {"events": "notification.sent"}
 
         async def is_disconnected(self) -> bool:
             return False
@@ -746,7 +742,7 @@ def test_a_telegram_bot_token_is_not_matched_by_the_default_patterns() -> None:
     therefore structural rather than textual - `TelegramProvider` never puts the
     token in a message, an error, or a log line, and the URL that carries it is
     never recorded. Reporting this rather than adding a pattern to a shared list
-    another plan owns.
+    this suite does not own.
     """
     assert Redactor().text("123456:SUPERSECRETTOKEN") == "123456:SUPERSECRETTOKEN"
 

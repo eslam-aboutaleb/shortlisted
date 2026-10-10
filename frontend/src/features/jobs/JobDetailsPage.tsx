@@ -47,7 +47,7 @@ import {
   sentenceCase,
 } from "./state";
 import { jobPhase, jobPhaseState } from "./state";
-import { usePrepareApplication, useSkippedJobs } from "./queries";
+import { useAutoFillApplication, usePrepareApplication, useSkippedJobs } from "./queries";
 
 export function JobDetailsPage() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -60,6 +60,7 @@ export function JobDetailsPage() {
   });
   const application = useApplicationFor(jobId);
   const prepare = usePrepareApplication();
+  const autoFill = useAutoFillApplication();
   const [excluding, setExcluding] = useState(false);
   const [skippedNotice, setSkippedNotice] = useState<string | null>(null);
   const skipped = useSkippedJobs();
@@ -76,10 +77,19 @@ export function JobDetailsPage() {
   }
 
   const posting = job.data;
+  const canCreateApplication =
+    !application.isPending &&
+    application.error === null &&
+    application.data === null &&
+    !prepare.isSuccess &&
+    !autoFill.isSuccess;
 
   return (
     <>
-      <PageHeader title="Job details" description="One posting, its fit analysis, and what you can do about it." />
+      <PageHeader
+        title="Job details"
+        description="One posting, its fit analysis, and what you can do about it."
+      />
       <ReadinessNotice />
 
       {job.isPending ? <LoadingState label="Loading job details" /> : null}
@@ -88,7 +98,19 @@ export function JobDetailsPage() {
       {posting ? (
         <>
           <PostingHeader job={posting} />
-          <ApplicationStatusSection jobId={posting.id} application={application.data ?? null} />
+          <ApplicationStatusSection
+            jobId={posting.id}
+            application={application.data ?? null}
+          />
+          {application.error ? (
+            <p
+              role="alert"
+              className="mt-3 rounded-md border border-status-danger p-3 text-sm"
+            >
+              Application history could not be loaded, so creating another application is
+              temporarily disabled. Try reloading this page.
+            </p>
+          ) : null}
           <AnalysisSection
             explanations={posting.explanations}
             strengths={posting.strengths}
@@ -130,20 +152,89 @@ export function JobDetailsPage() {
               role="status"
               className="mt-6 rounded-md border border-status-action bg-status-action-surface p-3 text-sm"
             >
-              Prepared an application in prepare-only mode for this posting. Nothing is
-              submitted until you approve it on the review screen.
+              Prepared an application for this posting. Nothing is submitted until you
+              approve it on the review screen.{" "}
+              <Link
+                to={`/applications/${prepare.data.application_id}/review` as never}
+                className="font-medium underline-offset-4 hover:underline"
+              >
+                Review it now <span aria-hidden="true">→</span>
+              </Link>
             </p>
           ) : null}
 
-          <div className="mt-6 flex flex-wrap gap-2 border-t border-border-subtle pt-4">
-            <button
-              type="button"
-              disabled={prepare.isPending}
-              onClick={() => prepare.mutate(posting)}
-              className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:opacity-50"
+          {autoFill.error ? (
+            <div
+              role="alert"
+              className="mt-4 rounded-lg border border-status-danger bg-status-danger-surface p-4 text-sm"
             >
-              {prepare.isPending ? "Preparing…" : "Prepare application"}
-            </button>
+              <p className="font-semibold">The form could not be filled</p>
+              <p className="mt-1">
+                {autoFill.error instanceof ApiProblem
+                  ? autoFill.error.message
+                  : autoFill.error instanceof Error
+                    ? autoFill.error.message
+                    : "The application could not be filled."}
+              </p>
+              {autoFill.error instanceof ApiProblem && autoFill.error.rule ? (
+                <p className="mt-1 text-xs text-muted-safe">
+                  Rule: <code>{autoFill.error.rule}</code>
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {autoFill.data ? (
+            <div
+              role="status"
+              className="mt-4 rounded-lg border border-status-action bg-status-action-surface p-4 text-sm"
+            >
+              <p className="font-semibold">
+                {autoFill.data.pause
+                  ? "The site needs your help"
+                  : autoFill.data.status === "READY_FOR_REVIEW"
+                    ? "The form is ready for your review"
+                    : "The application needs your attention"}
+              </p>
+              <p className="mt-1">
+                {autoFill.data.pause?.prompt ??
+                  "The agent stopped before submission. Review the answers and approve the application yourself."}
+              </p>
+              <Link
+                to={
+                  `/applications/${autoFill.data.application_id}/${autoFill.data.pause ? "browser" : "review"}` as never
+                }
+                className="mt-3 inline-flex font-medium underline-offset-4 hover:underline"
+              >
+                {autoFill.data.pause ? "Continue in browser" : "Review application"}{" "}
+                <span aria-hidden="true" className="ml-1">
+                  →
+                </span>
+              </Link>
+            </div>
+          ) : null}
+
+          <div className="mt-6 flex flex-wrap gap-2 border-t border-border-subtle pt-4">
+            {canCreateApplication ? (
+              <>
+                <button
+                  type="button"
+                  disabled={prepare.isPending || autoFill.isPending}
+                  onClick={() => prepare.mutate(posting)}
+                  className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:opacity-50"
+                >
+                  {prepare.isPending ? "Preparing…" : "Prepare application"}
+                </button>
+                <button
+                  type="button"
+                  disabled={prepare.isPending || autoFill.isPending}
+                  onClick={() => autoFill.mutate(posting)}
+                  aria-describedby="auto-fill-help"
+                  className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken disabled:opacity-50"
+                >
+                  {autoFill.isPending ? "Filling application…" : "Auto-fill to review"}
+                </button>
+              </>
+            ) : null}
             <button
               type="button"
               onClick={() => {
@@ -179,6 +270,12 @@ export function JobDetailsPage() {
               Exclude company
             </button>
           </div>
+          {canCreateApplication ? (
+            <p id="auto-fill-help" className="mt-2 text-xs leading-5 text-muted-safe">
+              Auto-fill completes the form where it can. It never submits; you review
+              every answer and approve each application.
+            </p>
+          ) : null}
 
           <ExcludeCompanyDialog
             open={excluding}
@@ -198,7 +295,9 @@ function parseJobId(pathname: string): string | null {
   return match?.[1] ? decodeURIComponent(match[1]) : null;
 }
 
-type Posting = NonNullable<ReturnType<typeof api.getJob> extends Promise<infer T> ? T : never>;
+type Posting = NonNullable<
+  ReturnType<typeof api.getJob> extends Promise<infer T> ? T : never
+>;
 
 function PostingHeader({ job }: { job: Posting }) {
   const phase = jobPhase(job.status);
@@ -206,7 +305,10 @@ function PostingHeader({ job }: { job: Posting }) {
   const location = job.location.filter((entry) => entry.trim().length > 0).join(", ");
 
   return (
-    <section aria-labelledby="job-title" className="rounded-lg border border-border bg-raised p-4">
+    <section
+      aria-labelledby="job-title"
+      className="rounded-lg border border-border bg-raised p-4"
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 id="job-title" className="text-xl font-semibold">
@@ -259,6 +361,8 @@ function useApplicationFor(jobId: string | null) {
     staleTime: 30_000,
   });
   return {
+    isPending: list.isPending,
+    error: list.error,
     data:
       summary === null
         ? null
@@ -303,8 +407,8 @@ function ApplicationStatusSection({
       </h2>
       {application === null ? (
         <p className="mt-2 text-sm text-secondary">
-          No application for this posting yet. Preparing one creates a plan for you to review;
-          it never submits.
+          No application for this posting yet. Preparing one creates a plan for you to
+          review; it never submits.
         </p>
       ) : (
         <div className="mt-2 flex flex-col gap-2">
@@ -362,8 +466,8 @@ function AnalysisSection({
       </h2>
       {!analysed ? (
         <p className="mt-2 text-sm text-secondary">
-          No fit analysis stored for this posting yet. Nothing below is a judgement about the
-          match.
+          No fit analysis stored for this posting yet. Nothing below is a judgement about
+          the match.
         </p>
       ) : null}
       {explanations.length > 0 ? (
@@ -482,7 +586,9 @@ function DescriptionSection({ text }: { text: string }) {
         Full job description
       </h2>
       {text.trim() === "" ? (
-        <p className="mt-1 text-sm text-secondary">No description was captured for this posting.</p>
+        <p className="mt-1 text-sm text-secondary">
+          No description was captured for this posting.
+        </p>
       ) : (
         // Rendered as text: a job description is untrusted content and
         // must never become markup.

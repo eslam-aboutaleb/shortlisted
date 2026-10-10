@@ -104,18 +104,20 @@ describe("app shell", () => {
     expect(document.activeElement).toHaveTextContent(/skip to main content/i);
   });
 
-  it("keeps the pause control a real, labelled, toggleable button", async () => {
-    const user = userEvent.setup();
+  it("never announces a pause the system did not act on", () => {
+    // The control used to flip to "Resume agent" and announce "Pause
+    // requested" while nothing anywhere paused anything — a claim the
+    // system had not earned. Until the real queue flags exist, the shell
+    // must not offer a live pause control: any control it does offer has
+    // to be disabled and say why, and nothing on the page may report a
+    // pause nothing acted on.
     renderAt("/");
-    const pause = await screen.findByRole("button", { name: /pause agent/i });
-    expect(pause).toHaveAttribute("aria-pressed", "false");
-    await user.click(pause);
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /resume agent/i })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      ),
-    );
+    const pause = screen.queryByRole("button", { name: /pause agent/i });
+    if (pause !== null) {
+      expect(pause).toBeDisabled();
+      expect(pause.getAttribute("title")).toMatch(/not wired up yet/i);
+    }
+    expect(screen.queryByText(/pause requested/i)).toBeNull();
   });
 
   it("conveys agent status as text, not colour alone", async () => {
@@ -198,7 +200,9 @@ describe("page states", () => {
       ),
     );
     renderAt("/");
-    expect(await screen.findByText(/api is not healthy/i, undefined, { timeout: 5_000 })).toBeInTheDocument();
+    expect(
+      await screen.findByText(/api is not healthy/i, undefined, { timeout: 5_000 }),
+    ).toBeInTheDocument();
     expect(screen.getByText(/the object store is not reachable/i)).toBeInTheDocument();
     expect(screen.getByText("New matches")).toBeInTheDocument();
   });

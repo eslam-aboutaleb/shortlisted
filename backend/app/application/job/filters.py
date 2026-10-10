@@ -26,7 +26,7 @@ from datetime import timedelta
 from enum import StrEnum
 from typing import Final
 
-from app.domain.common.clock import Clock
+from app.domain.common.clock import Clock, ensure_utc
 from app.domain.common.text_norm import Seniority, TextNormalizer
 from app.domain.job.company import (
     CompanyRegistry,
@@ -53,6 +53,7 @@ class FilterReason(StrEnum):
     """Machine-readable rejection codes (spec §67)."""
 
     STALE_POSTING = "stale_posting"
+    FUTURE_POSTING = "future_posting"
     EXCLUDED_COMPANY = "excluded_company"
     EMPLOYMENT_TYPE_MISMATCH = "employment_type_mismatch"
     LOCATION_OUT_OF_SCOPE = "location_out_of_scope"
@@ -62,6 +63,12 @@ class FilterReason(StrEnum):
     COMPLEXITY_ABOVE_CEILING = "complexity_above_ceiling"
 
 
+#: How far ahead of the clock a posting may be dated and still count as
+#: fresh. Clock skew between a source and this process is seconds or
+#: minutes; a lead larger than this is a mis-parsed or re-used date.
+FUTURE_TOLERANCE: Final[timedelta] = timedelta(days=1)
+
+
 class Specification(ABC):
     """A composable predicate over the `Job` entity."""
 
@@ -69,6 +76,16 @@ class Specification(ABC):
     @abstractmethod
     def reason(self) -> str:
         """The machine-readable code carried by a rejection."""
+
+    def reason_for(self, job: Job) -> str:
+        """The code carried by *this* job's rejection.
+
+        The static `reason` by default; a filter that can tell two
+        failures apart — freshness tells a stale posting from a
+        future-dated one — narrows it here.
+        """
+        del job
+        return self.reason
 
     @abstractmethod
     def is_satisfied_by(self, job: Job) -> bool:
@@ -81,7 +98,18 @@ class FreshnessFilter(Specification):
 
     A posting without a `posted_at` cannot be verified
     fresh, so it is rejected — an unknown age is not a
-    young age.
+    young age. A naive date (a JSON-LD `datePosted` such
+    as "2024-05-30") is coerced to UTC rather than
+    subtracted: the coercion assumption — that a naive
+    date is already UTC — is what every source's
+    `datePosted` means, and letting a `TypeError` escape
+    here would abort the whole cycle over one malformed
+    posting.
+
+    A posting dated well ahead of the clock is refused
+    too: the only innocent explanation is clock skew, so
+    a small lead is tolerated as freshness and a large
+    one is reported rather than accepted blindly.
     """
 
     max_age_days: int
@@ -91,10 +119,20 @@ class FreshnessFilter(Specification):
     def reason(self) -> str:
         return FilterReason.STALE_POSTING
 
+    def reason_for(self, job: Job) -> str:
+        if job.posted_at is None:
+            return self.reason
+        age = self.clock.now() - ensure_utc(job.posted_at)
+        if age < -FUTURE_TOLERANCE:
+            return FilterReason.FUTURE_POSTING
+        return self.reason
+
     def is_satisfied_by(self, job: Job) -> bool:
         if job.posted_at is None:
             return False
-        age = self.clock.now() - job.posted_at
+        age = self.clock.now() - ensure_utc(job.posted_at)
+        if age < -FUTURE_TOLERANCE:
+            return False
         return age <= timedelta(days=self.max_age_days)
 
 
@@ -225,6 +263,15 @@ class LocationFilter(Specification):
             return True
         if job.remote_type is RemoteType.UNKNOWN:
             return False
+        if self.remote_scope is RemoteScope.SITE_ONLY and job.remote_type in (
+            RemoteType.REMOTE,
+            RemoteType.HYBRID,
+        ):
+            # An on-site-only preference is not answered by remote work,
+            # whatever the posting's location says. Checked before the
+            # location matcher, which would otherwise let a worldwide
+            # remote posting through on its location alone.
+            return False
         if job.remote_type is RemoteType.REMOTE:
             return self._remote_in_scope(job.location)
         if not self.locations:
@@ -290,9 +337,12 @@ _MONTHS_PATTERN: Final[re.Pattern[str]] = re.compile(
 class ExperienceFilter(Specification):
     """The minimum years of experience a posting must require.
 
-    A posting that states no requirement cannot be verified
-    against the floor, so it is rejected whenever the floor
-    is positive.
+    A posting that *states* a requirement below the floor is rejected.
+    A posting that states nothing cannot be judged against the floor,
+    and a floor that cannot be checked must not silently reject the
+    posting: a listing with no description at all would otherwise be
+    filtered out by a preference it never contradicted. Silence is a
+    gap to surface, not a veto.
     """
 
     min_experience_years: int
@@ -304,7 +354,10 @@ class ExperienceFilter(Specification):
     def is_satisfied_by(self, job: Job) -> bool:
         if self.min_experience_years <= 0:
             return True
-        return _stated_minimum_years(job) >= self.min_experience_years
+        stated = _stated_minimum_years(job)
+        if stated <= 0:
+            return True
+        return stated >= self.min_experience_years
 
 
 #: The normalizer is stateless, so one instance is shared.
@@ -319,6 +372,12 @@ class TechnologyFilter(Specification):
     does not match "JavaScript" — a false positive would
     let an unqualified posting through. Multi-word
     technologies match a contiguous token sequence.
+
+    The corpus is the description plus the skills and
+    requirement lines: a board that returns a bare
+    description carries its technologies there, and an
+    empty corpus would reject a posting for a technology
+    it names.
     """
 
     technologies: tuple[str, ...]
@@ -429,7 +488,7 @@ class HardFilterChain:
         rejected: list[Rejection] = []
         for job in jobs:
             reasons = tuple(
-                specification.reason
+                specification.reason_for(job)
                 for specification in specifications
                 if not specification.is_satisfied_by(job)
             )
@@ -488,7 +547,13 @@ def _location_matches(
 
 
 def _stated_minimum_years(job: Job) -> int:
-    """The strongest stated experience requirement, in years."""
+    """The strongest stated experience requirement, in years.
+
+    `0` means nothing was stated anywhere — the title, the description
+    and the requirement lines are all silent — which the experience
+    filter treats as an unverifiable requirement rather than as a
+    requirement of zero years.
+    """
     text = " ".join((job.title, job.description, *job.requirements))
     years = [int(match.group(1)) for match in _YEARS_PATTERN.finditer(text)]
     years.extend(int(match.group(1)) // 12 for match in _MONTHS_PATTERN.finditer(text))
@@ -497,7 +562,7 @@ def _stated_minimum_years(job: Job) -> int:
 
 def _technology_corpus(job: Job) -> tuple[str, ...]:
     """The posting's technology tokens, normalized."""
-    text = " ".join((*job.skills, *job.requirements, *job.preferred_requirements))
+    text = " ".join((job.description, *job.skills, *job.requirements, *job.preferred_requirements))
     return tuple(_NORMALIZER.tokens(text))
 
 

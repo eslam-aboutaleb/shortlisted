@@ -144,6 +144,34 @@ async def test_the_freshness_filter_uses_the_injected_clock() -> None:
     assert rejected[0][1] == (FilterReason.STALE_POSTING,)
 
 
+async def test_a_naive_posted_at_is_coerced_not_raised() -> None:
+    """A JSON-LD `datePosted` is naive: "2024-05-30", no offset.
+
+    Subtracting it from the clock's aware instant raises `TypeError`,
+    which aborts the whole cycle over one malformed posting. The
+    coercion assumes a naive date is already UTC, which is what every
+    source's `datePosted` means, so the posting is judged on its age.
+    """
+    old = _job(posted_at=(NOW - timedelta(days=200)).replace(tzinfo=None))
+    recent = _job(posted_at=(NOW - timedelta(days=2)).replace(tzinfo=None))
+    kept, rejected = _apply([old, recent], _prefs())
+    assert kept == (recent,)
+    assert rejected[0][1] == (FilterReason.STALE_POSTING,)
+
+
+async def test_a_posting_dated_in_the_future_is_not_accepted_blindly() -> None:
+    """A posting dated well ahead of the clock is not a fresh posting.
+
+    The only innocent explanation is clock skew, so a small lead is
+    tolerated as freshness and a large one is refused.
+    """
+    skewed = _job(posted_at=NOW + timedelta(hours=2))
+    far_future = _job(posted_at=NOW + timedelta(days=30))
+    kept, rejected = _apply([skewed, far_future], _prefs())
+    assert kept == (skewed,)
+    assert rejected == ((far_future, (FilterReason.FUTURE_POSTING,)),)
+
+
 # ---------------------------------------------------------------------------
 # Company exclusion
 # ---------------------------------------------------------------------------
@@ -372,6 +400,55 @@ async def test_site_only_requires_an_exact_location_match() -> None:
     assert rejected == ((fuzzy, (FilterReason.LOCATION_OUT_OF_SCOPE,)),)
 
 
+async def test_site_only_rejects_a_remote_posting() -> None:
+    """A worldwide remote posting is not an on-site one.
+
+    The candidate asked for on-site work, so a remote posting is out of
+    scope whatever its location says — an on-site-only preference must
+    not be answered with a remote job.
+    """
+    prefs = _prefs(locations=("Cairo",), remote_scope=RemoteScope.SITE_ONLY)
+    worldwide = _job(remote_type=RemoteType.REMOTE, location=())
+    in_cairo = _job(remote_type=RemoteType.REMOTE, location=("Cairo",))
+    kept, rejected = _apply([worldwide, in_cairo], prefs)
+    assert kept == ()
+    assert rejected == (
+        (worldwide, (FilterReason.LOCATION_OUT_OF_SCOPE,)),
+        (in_cairo, (FilterReason.LOCATION_OUT_OF_SCOPE,)),
+    )
+
+
+async def test_site_only_rejects_a_hybrid_posting() -> None:
+    prefs = _prefs(locations=("Cairo",), remote_scope=RemoteScope.SITE_ONLY)
+    job = _job(remote_type=RemoteType.HYBRID, location=("Cairo",))
+    kept, rejected = _apply([job], prefs)
+    assert kept == ()
+    assert rejected[0][1] == (FilterReason.LOCATION_OUT_OF_SCOPE,)
+
+
+async def test_other_scopes_keep_hybrid_and_remote_matching() -> None:
+    for scope in (RemoteScope.GLOBAL, RemoteScope.COUNTRY, RemoteScope.REGION, RemoteScope.UNKNOWN):
+        prefs = _prefs(locations=("Cairo",), remote_scope=scope)
+        hybrid = _job(remote_type=RemoteType.HYBRID, location=("Cairo",))
+        kept, rejected = _apply([hybrid], prefs)
+        assert kept == (hybrid,), scope
+        assert rejected == ()
+
+    # A remote posting naming a geography is country-scoped work, so it
+    # matches a geography-aware scope and not a worldwide-only one.
+    for scope in (RemoteScope.COUNTRY, RemoteScope.REGION, RemoteScope.UNKNOWN):
+        prefs = _prefs(locations=("Cairo",), remote_scope=scope)
+        remote = _job(remote_type=RemoteType.REMOTE, location=("Cairo",))
+        kept, _ = _apply([remote], prefs)
+        assert kept == (remote,), scope
+
+    worldwide = _prefs(locations=("Cairo",), remote_scope=RemoteScope.GLOBAL)
+    restricted = _job(remote_type=RemoteType.REMOTE, location=("Cairo",))
+    kept, rejected = _apply([restricted], worldwide)
+    assert kept == ()
+    assert rejected[0][1] == (FilterReason.LOCATION_OUT_OF_SCOPE,)
+
+
 async def test_no_locations_and_unknown_scope_means_no_constraint() -> None:
     prefs = _prefs()
     job = _job(remote_type=RemoteType.ONSITE, location=("Antarctica",))
@@ -472,6 +549,30 @@ async def test_a_job_below_the_experience_floor_is_rejected() -> None:
     assert rejected[0][1] == (FilterReason.EXPERIENCE_BELOW_MINIMUM,)
 
 
+async def test_a_job_that_states_no_experience_requirement_is_kept() -> None:
+    """Nothing stated is not the same thing as a requirement unmet.
+
+    A listing that says nothing about years — a single-company board
+    often carries no description at all — cannot be judged against
+    the floor, and a floor that cannot be checked must not silently
+    reject the posting. The stated requirement is what the filter
+    enforces; silence is a gap to flag, not a veto.
+    """
+    prefs = _prefs(min_experience_years=5)
+    silent = _job(requirements=(), description="", skills=("Python",))
+    kept, rejected = _apply([silent], prefs)
+    assert kept == (silent,)
+    assert rejected == ()
+
+
+async def test_an_experience_requirement_stated_in_the_description_is_enforced() -> None:
+    prefs = _prefs(min_experience_years=6)
+    job = _job(requirements=(), description="5+ years of Python required.")
+    kept, rejected = _apply([job], prefs)
+    assert kept == ()
+    assert rejected[0][1] == (FilterReason.EXPERIENCE_BELOW_MINIMUM,)
+
+
 async def test_the_strongest_stated_requirement_governs() -> None:
     prefs = _prefs(min_experience_years=3)
     job = _job(requirements=("2+ years Python", "5+ years backend"))
@@ -487,12 +588,12 @@ async def test_the_strongest_requirement_below_the_floor_is_rejected() -> None:
     assert rejected[0][1] == (FilterReason.EXPERIENCE_BELOW_MINIMUM,)
 
 
-async def test_a_job_stating_no_requirement_cannot_be_verified() -> None:
+async def test_a_job_stating_no_requirement_cannot_be_verified_and_is_kept() -> None:
     prefs = _prefs(min_experience_years=1)
     job = _job(requirements=())
     kept, rejected = _apply([job], prefs)
-    assert kept == ()
-    assert rejected[0][1] == (FilterReason.EXPERIENCE_BELOW_MINIMUM,)
+    assert kept == (job,)
+    assert rejected == ()
 
 
 async def test_months_are_converted_to_years() -> None:
@@ -556,6 +657,34 @@ async def test_technologies_are_matched_in_requirements_too() -> None:
     job = _job(skills=(), requirements=("Kubernetes experience",))
     kept, _ = _apply([job], prefs)
     assert kept == (job,)
+
+
+async def test_a_description_only_posting_matches_its_technologies() -> None:
+    """A listing with no tags and no requirement lines still matches.
+
+    Boards that return a bare description ("Python, Django, Postgres")
+    carry every required technology in that description, so the corpus
+    reads it instead of returning an empty set and rejecting the
+    posting for a technology it names.
+    """
+    prefs = _prefs(technologies=("Python",))
+    job = _job(
+        skills=(),
+        requirements=(),
+        preferred_requirements=(),
+        description="You will build Python services.",
+    )
+    kept, _ = _apply([job], prefs)
+    assert kept == (job,)
+
+
+async def test_the_description_corpus_stays_token_scoped() -> None:
+    """A description widens the corpus, not into substring matching."""
+    prefs = _prefs(technologies=("Java",))
+    job = _job(skills=(), requirements=(), description="JavaScript experience required.")
+    kept, rejected = _apply([job], prefs)
+    assert kept == ()
+    assert rejected[0][1] == (FilterReason.MISSING_TECHNOLOGY,)
 
 
 async def test_no_technologies_means_no_constraint() -> None:

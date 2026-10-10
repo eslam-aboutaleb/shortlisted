@@ -299,6 +299,71 @@ export interface FunnelAnalytics {
   top: number;
 }
 
+export interface MeasuredCount {
+  key: string;
+  count: number | null;
+  supported: boolean;
+  statuses: string[];
+  note?: string | null;
+}
+
+export interface MeasuredAverage {
+  column: string;
+  value: number | null;
+  sample_size: number;
+  supported: boolean;
+  note?: string | null;
+}
+
+export interface MeasuredRate {
+  name: string;
+  value: number | null;
+  numerator: number | null;
+  denominator: number;
+  supported: boolean;
+  note?: string | null;
+}
+
+export interface OutcomeCounts {
+  applications: MeasuredCount;
+  responses: MeasuredCount;
+  interviews: MeasuredCount;
+  rejections: MeasuredCount;
+  offers: MeasuredCount;
+}
+
+export interface CurrencyAverage {
+  currency: string;
+  postings: number;
+  average_min_annual?: string | null;
+  average_max_annual?: string | null;
+}
+
+export interface SalaryAverages {
+  by_currency: CurrencyAverage[];
+  sample_size: number;
+  note?: string | null;
+}
+
+export interface WeeklyOutcome {
+  week: string;
+  week_start: string;
+  applications: number;
+  rejections: number;
+  response_rate: number | null;
+  interview_rate: number | null;
+  rejection_rate: number | null;
+  unmeasured_rates: string[];
+}
+
+export interface ResponseAnalytics {
+  outcomes: OutcomeCounts;
+  rates: MeasuredRate[];
+  average_fit_score: MeasuredAverage;
+  average_salary: SalaryAverages;
+  timeline: WeeklyOutcome[];
+}
+
 export interface SearchRunResponse {
   run_id: string;
   run_key: string;
@@ -399,8 +464,11 @@ export const api = {
     }),
   listDiscoveryRuns: () => request<DiscoveryRunListResponse>("/discovery/runs"),
   analyticsFunnel: () => request<FunnelAnalytics>("/analytics/funnel"),
+  analyticsResponses: () => request<ResponseAnalytics>("/analytics/responses"),
   listApplications: (params?: Record<string, string>) =>
     request<ApplicationListResponse>(`/applications${query(params)}`),
+  nextApplicationTool: (applicationId: string) =>
+    request<NextToolResponse>(`/applications/${applicationId}/next-tool`),
   prepareApplication: (body: PrepareRequest) =>
     request<PrepareResponse>("/applications/prepare", {
       method: "POST",
@@ -438,25 +506,47 @@ export const api = {
       method: "POST",
       body: JSON.stringify(decision),
     }),
-  submitApplication: (applicationId: string, body: SubmitRequest) =>
+  submitApplication: (
+    applicationId: string,
+    body: SubmitRequest,
+    idempotencyKey: string,
+  ) =>
     request<SubmitResponse>(`/applications/${applicationId}/submit`, {
       method: "POST",
+      // The API refuses a submit with no key: a replay of one is a second
+      // application sent to an employer, and nothing can answer it back
+      // unless the key identifies the attempt. A key the client mints once
+      // per review also survives a retry, so a dropped response re-reads
+      // the recorded answer instead of pressing Submit twice.
+      headers: { "Idempotency-Key": idempotencyKey },
       body: JSON.stringify(body),
     }),
   skipApplication: (applicationId: string, body?: TransitionRequest) =>
-    request<TransitionResponse>(`/applications/${applicationId}/skip`, transitionInit(body)),
+    request<TransitionResponse>(
+      `/applications/${applicationId}/skip`,
+      transitionInit(body),
+    ),
   failApplication: (applicationId: string, body?: TransitionRequest) =>
-    request<TransitionResponse>(`/applications/${applicationId}/fail`, transitionInit(body)),
+    request<TransitionResponse>(
+      `/applications/${applicationId}/fail`,
+      transitionInit(body),
+    ),
   retryApplication: (applicationId: string, body?: TransitionRequest) =>
-    request<TransitionResponse>(`/applications/${applicationId}/retry`, transitionInit(body)),
+    request<TransitionResponse>(
+      `/applications/${applicationId}/retry`,
+      transitionInit(body),
+    ),
   getScreenshot: (applicationId: string) =>
     request<ScreenshotResponse>(`/applications/${applicationId}/screenshot`),
   dashboardSummary: () => request<DashboardSummary>("/dashboard/summary"),
   getSettings: () => request<SettingsResponse>("/settings"),
   patchSettings: (payload: SettingsPayload) =>
-    request<SettingsResponse>("/settings", { method: "PATCH", body: JSON.stringify(payload) }),
-  updateSettings: (body: unknown) =>
-    request<unknown>("/settings", { method: "PUT", body: JSON.stringify(body) }),
+    request<SettingsResponse>("/settings", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  updateSettings: (body: SettingsPayload) =>
+    request<SettingsResponse>("/settings", { method: "PUT", body: JSON.stringify(body) }),
   getProfile: () => request<CandidateProfile>("/profile"),
   listCareerFacts: () => request<CareerFact[]>("/profile/facts"),
   listResumes: () => request<ResumeSummary[]>("/resumes"),
@@ -468,7 +558,7 @@ export const api = {
   renderResumePdf: (resumeId: string) =>
     request<Blob>(`/resumes/${resumeId}/pdf`, { method: "POST" }),
   getAnswerBank: () => request<AnswerBankResponse>("/answer-bank"),
-  patchAnswerBankAnswer: (answerId: string, body: unknown) =>
+  patchAnswerBankAnswer: (answerId: string, body: AnswerBankAnswerUpdate) =>
     request<unknown>(`/answer-bank/${answerId}`, {
       method: "PATCH",
       body: JSON.stringify(body),
@@ -519,7 +609,7 @@ export interface ReadinessResponse {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Applications (Plan 09)                                                     */
+/* Applications                                                                    */
 /* -------------------------------------------------------------------------- */
 
 /**
@@ -600,6 +690,22 @@ export interface ApplicationListResponse {
   items: ApplicationSummary[];
   next_cursor: string | null;
   has_more: boolean;
+}
+
+export interface ToolCapability {
+  name: string;
+  description: string;
+  requires_browser: boolean;
+  requires_user_confirmation: boolean;
+}
+
+export interface NextToolResponse {
+  application_id: string;
+  status: string;
+  mode: string;
+  next_tool: ToolCapability;
+  reason: string;
+  available_tools: ToolCapability[];
 }
 
 /** A run stopped for the candidate, with everything needed to resume. */
@@ -819,4 +925,18 @@ export interface BankedAnswer {
 
 export interface AnswerBankResponse {
   answers: BankedAnswer[];
+}
+
+/**
+ * The fields one banked answer may be updated with.
+ *
+ * Every member is optional because `PATCH` is a partial update: an
+ * approval is its own act (spec §32 — nothing becomes reusable without
+ * the candidate saying so), so an edit to the text does not silently
+ * approve the answer it is written into.
+ */
+export interface AnswerBankAnswerUpdate {
+  answer?: string;
+  approved?: boolean;
+  needs_adaptation?: boolean;
 }

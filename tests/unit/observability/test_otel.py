@@ -59,11 +59,11 @@ def _no_provider_escapes_this_file() -> Iterator[None]:
     """
     from opentelemetry import trace
 
-    previous = trace._TRACER_PROVIDER  # noqa: SLF001 - the only way to install one
+    previous = trace._TRACER_PROVIDER
     try:
         yield
     finally:
-        trace._TRACER_PROVIDER = previous  # noqa: SLF001
+        trace._TRACER_PROVIDER = previous
 
 
 # ---------------------------------------------------------------------------
@@ -93,8 +93,9 @@ def test_tracing_is_off_by_default() -> None:
 
 def test_configuring_with_tracing_off_leaves_no_tracer_provider_behind() -> None:
     """The gate is behavioural: no provider, so no spans can be exported."""
-    from app.config.settings import load_settings
     from opentelemetry import trace
+
+    from app.config.settings import load_settings
 
     settings = load_settings(
         _env_file=None,
@@ -189,7 +190,7 @@ def tracing() -> Any:
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     previous = trace.get_tracer_provider()
-    trace._TRACER_PROVIDER = provider  # noqa: SLF001 - the only way to install one
+    trace._TRACER_PROVIDER = provider
     from app.infrastructure.observability.otel import TelemetryHandle
 
     handle = TelemetryHandle(
@@ -203,7 +204,7 @@ def tracing() -> Any:
         yield handle
     finally:
         handle.shutdown()
-        trace._TRACER_PROVIDER = previous  # noqa: SLF001
+        trace._TRACER_PROVIDER = previous
 
 
 def _attributes(handle: Any, **kwargs: Any) -> dict[str, Any]:
@@ -220,17 +221,13 @@ def test_a_span_is_named_after_the_operation(tracing: Any) -> None:
     )
     assert attributes[ATTR_OPERATION] == "answer_generation"
     # The span *name* is a property of the span, not one of its attributes.
-    with llm_span(
-        tracing, purpose="answer_generation", model="gpt-x", prompt_version="pv-1"
-    ):
+    with llm_span(tracing, purpose="answer_generation", model="gpt-x", prompt_version="pv-1"):
         pass
     assert tracing.finished_spans()[-1].name == LLM_SPAN_NAME
 
 
 def test_a_span_records_the_model_and_prompt_version(tracing: Any) -> None:
-    attributes = _attributes(
-        tracing, purpose="extraction", model="gpt-x", prompt_version="pv-7"
-    )
+    attributes = _attributes(tracing, purpose="extraction", model="gpt-x", prompt_version="pv-7")
     assert attributes["llm.model"] == "gpt-x"
     assert attributes[ATTR_PROMPT_VERSION] == "pv-7"
 
@@ -273,24 +270,108 @@ def test_a_span_carries_a_duration(tracing: Any) -> None:
 
 
 def test_a_span_reports_success(tracing: Any) -> None:
-    assert _attributes(tracing, purpose="extraction", model="m", prompt_version="p")[
-        ATTR_STATUS
-    ] == "ok"
+    assert (
+        _attributes(tracing, purpose="extraction", model="m", prompt_version="p")[ATTR_STATUS]
+        == "ok"
+    )
 
 
 def test_a_span_reports_a_failure_without_swallowing_the_exception(tracing: Any) -> None:
-    with pytest.raises(RuntimeError, match="boom"):
-        with llm_span(
+    with (
+        pytest.raises(RuntimeError, match="boom"),
+        llm_span(
             tracing,
             purpose="extraction",
             model="m",
             prompt_version="p",
             error_code="unknown",
-        ):
-            raise RuntimeError("boom")
+        ),
+    ):
+        raise RuntimeError("boom")
     span = tracing.finished_spans()[0]
     assert span.attributes[ATTR_STATUS] == "error"
     assert span.attributes[ATTR_ERROR_CODE] == "unknown"
+
+
+def _exception_events(handle: Any) -> list[tuple[Any, Any]]:
+    """Every `(exception.type, exception.message)` the span recorded.
+
+    The span's own context manager records the propagating exception too, so a
+    re-raised failure legitimately appears twice. What matters is the set: the
+    real exception is in it, and a fabricated placeholder is not.
+    """
+    span = handle.finished_spans()[-1]
+    recorded: list[tuple[Any, Any]] = []
+    for event in span.events:
+        if event.name != "exception" or event.attributes is None:
+            continue
+        attributes = dict(event.attributes)
+        recorded.append((attributes.get("exception.type"), attributes.get("exception.message")))
+    return recorded
+
+
+def test_a_span_records_the_exception_the_call_site_actually_raised(tracing: Any) -> None:
+    """The defect: `type(Exception).__name__` is the string `"type"`.
+
+    A span built that way records a fabricated `Exception("type")`, so the
+    collector holds a placeholder instead of the failure and the root cause
+    never reaches it. What has to be on the span is the exception that was
+    raised - its own type and its own message.
+    """
+    with (
+        pytest.raises(ValueError, match="provider rejected the payload"),
+        llm_span(tracing, purpose="extraction", model="m", prompt_version="p"),
+    ):
+        raise ValueError("provider rejected the payload")
+
+    assert set(_exception_events(tracing)) == {
+        ("ValueError", "provider rejected the payload"),
+    }
+
+
+def test_the_error_code_falls_back_to_the_exception_type_and_never_to_a_placeholder(
+    tracing: Any,
+) -> None:
+    """No code from the call site: the type names the failure, honestly."""
+    with (
+        pytest.raises(TimeoutError),
+        llm_span(tracing, purpose="extraction", model="m", prompt_version="p"),
+    ):
+        raise TimeoutError("read timed out")
+
+    span = tracing.finished_spans()[-1]
+    assert span.attributes[ATTR_ERROR_CODE] == "TimeoutError"
+    assert span.attributes[ATTR_ERROR_CODE] != "unrecorded"
+    assert span.attributes[ATTR_ERROR_CODE] != "type"
+    assert set(_exception_events(tracing)) == {("TimeoutError", "read timed out")}
+
+
+def test_an_error_code_from_the_call_site_still_wins_over_the_exception_type(
+    tracing: Any,
+) -> None:
+    """A classified code is the taxonomy's vocabulary; the type is the fallback."""
+    with (
+        pytest.raises(RuntimeError),
+        llm_span(
+            tracing,
+            purpose="extraction",
+            model="m",
+            prompt_version="p",
+            error_code="transient",
+        ),
+    ):
+        raise RuntimeError("provider said try again")
+
+    span = tracing.finished_spans()[-1]
+    assert span.attributes[ATTR_ERROR_CODE] == "transient"
+    assert set(_exception_events(tracing)) == {("RuntimeError", "provider said try again")}
+
+
+def test_a_span_that_succeeds_records_no_exception(tracing: Any) -> None:
+    """No exception means no exception event: the absence is the evidence."""
+    with llm_span(tracing, purpose="extraction", model="m", prompt_version="p"):
+        pass
+    assert _exception_events(tracing) == []
 
 
 # ---------------------------------------------------------------------------
@@ -359,9 +440,7 @@ def test_record_llm_span_writes_the_same_attributes_without_a_context_manager(
 
 
 def test_the_recorded_span_has_a_duration_when_duration_is_supplied(tracing: Any) -> None:
-    record_llm_span(
-        tracing, purpose="extraction", model="m", prompt_version="p", duration_ms=5
-    )
+    record_llm_span(tracing, purpose="extraction", model="m", prompt_version="p", duration_ms=5)
     span = tracing.finished_spans()[0]
     assert span.end_time is not None
     assert span.attributes[ATTR_DURATION_PRESENT] is True

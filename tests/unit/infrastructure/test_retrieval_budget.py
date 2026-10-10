@@ -1,6 +1,6 @@
 """Retrieval budget and the minimality gate.
 
-Sub-plan 2.3.5. Two properties are pinned down:
+The budget and the minimality gate are pinned down here:
 
 * **The budget is a hard cap.** Facts are walked in
   descending score order and included whole while they

@@ -48,6 +48,9 @@ logs/
 /*.rtf
 /*.odt
 
+# Documentation (scratch/working docs; keep local, never commit)
+docs/
+
 # OS / editor
 .DS_Store
 .idea/

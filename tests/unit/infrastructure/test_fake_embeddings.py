@@ -1,4 +1,4 @@
-"""Deterministic fake embeddings (sub-plan 2.3.3).
+"""Deterministic fake embeddings.
 
 The fake is the test double every non-`llm` test uses. Two
 properties are pinned down:

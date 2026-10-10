@@ -13,8 +13,12 @@ import re
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from app.domain.common.errors import PermanentError
+
+if TYPE_CHECKING:
+    from app.domain.job.salary import PeriodAssumptions
 
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 _RATE_PAIR_RE = re.compile(r"^([A-Z]{3})/([A-Z]{3})$")
@@ -29,22 +33,6 @@ class SalaryPeriod(StrEnum):
     MONTH = "MONTH"
     YEAR = "YEAR"
     UNKNOWN = "UNKNOWN"
-
-    @property
-    def hours_per_year(self) -> Decimal | None:
-        """Approximate annual hours, used to compare cadences.
-
-        2080 h/year (40h x 52w). Day = 8h, week = 40h, month = 173.33h.
-        Deliberately approximate: it exists only to order offers, and a
-        converted figure is always labelled as a conversion.
-        """
-        return {
-            SalaryPeriod.HOUR: Decimal("2080"),
-            SalaryPeriod.DAY: Decimal("2080") / Decimal("260"),
-            SalaryPeriod.WEEK: Decimal("2080") / Decimal("52"),
-            SalaryPeriod.MONTH: Decimal("2080") / Decimal("12"),
-            SalaryPeriod.YEAR: Decimal("1"),
-        }.get(self)
 
 
 class SalaryKind(StrEnum):
@@ -117,21 +105,35 @@ class Money:
             currency=validate_currency(target_currency),
         )
 
-    def annualize(self, period: SalaryPeriod) -> Money:
-        """Project a periodic amount onto a year.
+    def annualize(
+        self, period: SalaryPeriod, *, assumptions: PeriodAssumptions | None = None
+    ) -> Money:
+        """Project a periodic amount onto a year (spec §3.5.2).
 
-        `UNKNOWN` has no defensible projection, so it raises rather than
-        guessing: an unknown cadence must surface as unknown.
+        The multiplier is a **count of periods per year** - twelve
+        months, fifty-two weeks, 260 working days, 2,080 hours - read
+        from `PeriodAssumptions`, the one place cadence arithmetic
+        lives. It is deliberately not an hours ratio: "hours per
+        period" made a 1,000/month posting project to 173,333.33 a
+        year, because a month was 173.33 hours and each hour was
+        already an annual figure.
+
+        `assumptions` defaults to the documented full-time schedule;
+        passing a deployment's own schedule keeps this projection on
+        the same axis as the salary projection built by
+        `SalaryInfo.from_parsed`.
+
+        `UNKNOWN` has no defensible projection, so it raises rather
+        than guessing: an unknown cadence must surface as unknown.
         """
-        hours = period.hours_per_year
-        if hours is None:
-            raise PermanentError(
-                f"cannot annualize a {period.value} salary; the cadence is unknown"
-            )
+        from app.domain.job.salary import DEFAULT_PERIOD_ASSUMPTIONS
+
+        schedule = assumptions if assumptions is not None else DEFAULT_PERIOD_ASSUMPTIONS
+        multiplier = schedule.annual_multiplier(period)
         if period is SalaryPeriod.YEAR:
             return self
         return Money(
-            amount=(self.amount * hours).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+            amount=(self.amount * multiplier).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
             currency=self.currency,
         )
 

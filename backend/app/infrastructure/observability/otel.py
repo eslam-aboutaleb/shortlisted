@@ -368,6 +368,12 @@ def llm_span(
     it silently would be worse than refusing; but a message can quote a prompt,
     a posting or a provider response, so only `error_code` reaches the span.
 
+    What `record_exception` does put on the span is the exception the call site
+    actually raised - its type, its message and its stack. That is the root
+    cause, and a span without it says only that something failed. A call site
+    that is holding candidate content when it raises is the reason the gateway
+    classifies before it raises: the taxonomy's own message, not the provider's.
+
     Yields the live span, or `None` when tracing is off. A `None` yield is what
     lets the call site stay a single `with` block instead of branching.
     """
@@ -397,13 +403,15 @@ def llm_span(
             span.set_attribute(key, value)
         try:
             yield span
-        except Exception:
+        except Exception as exc:
             # The status was set to `error` by the caller's `error_code`; when
             # the call site had no code, the exception type is the honest
             # label and its message still is not recorded.
             span.set_attribute(ATTR_STATUS, "error")
-            span.set_attribute(ATTR_ERROR_CODE, error_code or "unrecorded")
-            span.record_exception(Exception(type(Exception).__name__))
+            span.set_attribute(ATTR_ERROR_CODE, error_code or type(exc).__name__)
+            # The real exception, so the collector holds the root cause: a
+            # fabricated one records only that *something* failed.
+            span.record_exception(exc)
             raise
 
 
