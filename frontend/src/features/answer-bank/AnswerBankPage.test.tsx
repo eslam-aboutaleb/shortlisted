@@ -24,7 +24,12 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { server } from "@/test/server";
-import type { AnswerBankResponse, BankedAnswer } from "@/lib/api";
+import type {
+  AnswerBankResponse,
+  BankedAnswer,
+  TriageListResponse,
+  TriageEntry,
+} from "@/lib/api";
 
 import { renderAt, waitForRoute } from "@/features/applications/test-render";
 
@@ -48,6 +53,30 @@ function bankedAnswer(overrides: Partial<BankedAnswer> = {}): BankedAnswer {
 
 function bank(answers: BankedAnswer[]): AnswerBankResponse {
   return { answers };
+}
+
+function triageEntry(overrides: Partial<TriageEntry> = {}): TriageEntry {
+  return {
+    id: "triage-notice",
+    question: "What is your notice period?",
+    category: "open_ended",
+    field_type: "TEXTAREA",
+    application_id: "11111111-1111-1111-1111-111111111111",
+    created_at: "2026-08-01T09:00:00Z",
+    ...overrides,
+  };
+}
+
+function queue(entries: TriageEntry[]): TriageListResponse {
+  return { entries };
+}
+
+/** The two reads the page makes on every render. */
+function useReads(answers: BankedAnswer[], entries: TriageEntry[]) {
+  server.use(
+    http.get("/api/answer-bank", () => HttpResponse.json(bank(answers))),
+    http.get("/api/answer-bank/triage", () => HttpResponse.json(queue(entries))),
+  );
 }
 
 describe("answer bank writes", () => {
@@ -158,5 +187,227 @@ describe("answer bank writes", () => {
     expect(refusal).toHaveTextContent(/still referenced by an application/i);
     expect(refusal).toHaveTextContent("trace-bank-1");
     expect(screen.getByRole("button", { name: /save answer/i })).toBeInTheDocument();
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* The triage queue (plan 27)                                                 */
+/* -------------------------------------------------------------------------- */
+
+describe("unanswered question triage", () => {
+  it("lists the questions no answer covered, with their shape", async () => {
+    useReads(
+      [],
+      [
+        triageEntry(),
+        triageEntry({
+          id: "triage-salary",
+          question: "What are your compensation expectations?",
+          category: "salary",
+          field_type: "TEXT",
+        }),
+      ],
+    );
+    renderAt("/answer-bank");
+    await waitForRoute("Answer Bank");
+
+    const region = screen.getByRole("region", { name: "Unanswered questions" });
+    expect(within(region).getByText("What is your notice period?")).toBeInTheDocument();
+    // The question's own category and control, so the candidate can see
+    // what they are answering without opening anything.
+    expect(within(region).getByText("Salary")).toBeInTheDocument();
+    expect(within(region).getByText("Asked as a Text field.")).toBeInTheDocument();
+    expect(within(region).getByText("Asked as a Textarea field.")).toBeInTheDocument();
+  });
+
+  it("banks a written answer and the entry leaves the queue", async () => {
+    const bodies: unknown[] = [];
+    const paths: string[] = [];
+    let queueReads = 0;
+    let bankReads = 0;
+    let entries: TriageEntry[] = [triageEntry()];
+    server.use(
+      http.get("/api/answer-bank", () => {
+        bankReads += 1;
+        // After banking, the answer is in the bank: the write is
+        // visible, not merely acknowledged.
+        const answers =
+          bankReads > 1
+            ? [
+                bankedAnswer({
+                  id: "bank-notice",
+                  canonical_question: "What is your notice period?",
+                  category: "open_ended",
+                  answer: "One calendar month.",
+                  approved: true,
+                }),
+              ]
+            : [];
+        return HttpResponse.json(bank(answers));
+      }),
+      http.get("/api/answer-bank/triage", () => {
+        queueReads += 1;
+        return HttpResponse.json(queue(entries));
+      }),
+      http.post("/api/answer-bank/triage/:id/bank", async ({ request, params }) => {
+        paths.push(String(params.id));
+        bodies.push(await request.json());
+        entries = [];
+        return HttpResponse.json({
+          answer: {
+            id: "bank-notice",
+            canonical_question: "What is your notice period?",
+            category: "open_ended",
+            answer: "One calendar month.",
+            approved: true,
+            needs_adaptation: false,
+            source_application_id: null,
+            company: null,
+            variants: [],
+          },
+          entry: triageEntry(),
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    renderAt("/answer-bank");
+    await waitForRoute("Answer Bank");
+
+    const region = screen.getByRole("region", { name: "Unanswered questions" });
+    await user.click(within(region).getByRole("button", { name: /add to bank/i }));
+
+    const box = within(region).getByRole("textbox", { name: /your answer/i });
+    await user.type(box, "One calendar month.");
+    await user.click(within(region).getByRole("button", { name: /save to the bank/i }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    // The declared path, and the one field the body carries: the answer
+    // is the candidate's own words, and the question is the queue's.
+    expect(paths).toEqual(["triage-notice"]);
+    expect(bodies[0]).toEqual({ answer: "One calendar month." });
+
+    // The entry leaves the queue - both lists were re-read, not guessed.
+    await waitFor(() =>
+      expect(screen.getByText("No unanswered questions right now.")).toBeInTheDocument(),
+    );
+    expect(queueReads).toBeGreaterThan(1);
+    // And the answer arrived, approved, in the bank.
+    expect(screen.getByText("One calendar month.")).toBeInTheDocument();
+    expect(bankReads).toBeGreaterThan(1);
+  });
+
+  it("shows the API's refusal when the bank will not take the answer", async () => {
+    // An EEO question is not this screen's to override: the backend's
+    // reason is shown, and the entry stays in the queue.
+    server.use(
+      http.get("/api/answer-bank", () => HttpResponse.json(bank([]))),
+      http.get("/api/answer-bank/triage", () =>
+        HttpResponse.json(
+          queue([
+            triageEntry({
+              question: "Which racial group do you identify with?",
+              category: "eeo",
+            }),
+          ]),
+        ),
+      ),
+      http.post("/api/answer-bank/triage/:id/bank", () =>
+        HttpResponse.json(
+          {
+            type: "about:blank",
+            title: "Request cannot be processed",
+            status: 422,
+            code: "permanent",
+            detail: "EEO and LEGAL answers are never banked",
+            trace_id: "trace-triage-1",
+          },
+          { status: 422 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderAt("/answer-bank");
+    await waitForRoute("Answer Bank");
+
+    const region = screen.getByRole("region", { name: "Unanswered questions" });
+    await user.click(within(region).getByRole("button", { name: /add to bank/i }));
+    await user.type(
+      within(region).getByRole("textbox", { name: /your answer/i }),
+      "Prefer not to answer",
+    );
+    await user.click(within(region).getByRole("button", { name: /save to the bank/i }));
+
+    const refusal = (
+      await screen.findByText(/EEO and LEGAL answers are never banked/i)
+    ).closest("[role='alert']") as HTMLElement;
+    expect(refusal).toHaveTextContent("trace-triage-1");
+    // The question is still here: a refusal is a reason to try again.
+    expect(
+      screen.getByText("Which racial group do you identify with?"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("No unanswered questions right now."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("refuses an empty answer rather than banking nothing", async () => {
+    let banked = 0;
+    server.use(
+      http.get("/api/answer-bank", () => HttpResponse.json(bank([]))),
+      http.get("/api/answer-bank/triage", () =>
+        HttpResponse.json(queue([triageEntry()])),
+      ),
+      http.post("/api/answer-bank/triage/:id/bank", () => {
+        banked += 1;
+        return HttpResponse.json({});
+      }),
+    );
+    const user = userEvent.setup();
+    renderAt("/answer-bank");
+    await waitForRoute("Answer Bank");
+
+    const region = screen.getByRole("region", { name: "Unanswered questions" });
+    await user.click(within(region).getByRole("button", { name: /add to bank/i }));
+
+    // The button is not merely disabled after the fact: with no answer
+    // written there is nothing to send, so it cannot be pressed.
+    expect(
+      within(region).getByRole("button", { name: /save to the bank/i }),
+    ).toBeDisabled();
+    expect(banked).toBe(0);
+  });
+
+  it("says so when there are no unanswered questions", async () => {
+    useReads([], []);
+    renderAt("/answer-bank");
+    await waitForRoute("Answer Bank");
+
+    expect(screen.getByText("No unanswered questions right now.")).toBeInTheDocument();
+  });
+
+  it("hides the queue entirely when the API does not serve it", async () => {
+    // A 501 there is not a failure worth a screen: a deployment without
+    // the queue has no failure log, which is the same as none to triage.
+    server.use(
+      http.get("/api/answer-bank", () => HttpResponse.json(bank([]))),
+      http.get("/api/answer-bank/triage", () =>
+        HttpResponse.json(
+          {
+            type: "about:blank",
+            title: "Not implemented",
+            status: 501,
+            code: "not_implemented",
+            detail: "the API declares this endpoint but does not implement it yet",
+          },
+          { status: 501 },
+        ),
+      ),
+    );
+    renderAt("/answer-bank");
+    await waitForRoute("Answer Bank");
+
+    expect(
+      screen.queryByRole("region", { name: "Unanswered questions" }),
+    ).not.toBeInTheDocument();
   });
 });

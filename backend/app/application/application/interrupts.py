@@ -33,6 +33,10 @@ The shape of the decision is the whole design:
 * **Banking an answer is a user decision.** `save_banked_answers` refuses
   anything the candidate did not approve, and leaves EEO/LEGAL answers
   alone, because those are not reusable text (spec §32).
+* **An unanswered question is a lesson.** `detect_unresolved_questions`
+  writes every question that pauses a run into the triage queue,
+  deduplicated by the answer bank's own normalizer, so the answers worth
+  writing next are a list rather than a pile of logs (plan 27).
 """
 
 from __future__ import annotations
@@ -49,6 +53,10 @@ from app.application.application.complexity import ATSSignals
 from app.application.application.planner import ApplicationPlan
 from app.domain.application_answer.answer_bank import AnswerBank
 from app.domain.application_answer.classification import QuestionCategory
+from app.domain.application_answer.unmatched import (
+    UnmatchedQuestion,
+    UnmatchedQuestionStore,
+)
 from app.domain.common.clock import Clock, IdGenerator
 from app.domain.common.errors import NeedsUserActionError, PermanentError
 from app.domain.common.ids import ApplicationId, CandidateId, JobId, SessionId
@@ -343,13 +351,21 @@ def mint_resume_token(
 
 @dataclass(frozen=True, slots=True)
 class UserQuestion:
-    """A question the run refuses to answer on the candidate's behalf."""
+    """A question the run refuses to answer on the candidate's behalf.
+
+    `field_type` is the control the extractor saw, carried so the
+    triage queue can record the question's shape alongside its
+    category: a `SELECT` and a `TEXTAREA` are different lessons to
+    bank an answer for, and the shape is the part of the question
+    a candidate re-typing it would otherwise have to describe.
+    """
 
     field_id: str
     label: str
     category: QuestionCategory
     required: bool
     options: tuple[str, ...] = ()
+    field_type: FieldKind = FieldKind.UNKNOWN
 
 
 @dataclass(frozen=True, slots=True)
@@ -523,13 +539,14 @@ def detect_page_interrupt(
     return _generic_pause(reason, form, context, ids, signer)
 
 
-def detect_unresolved_questions(
+async def detect_unresolved_questions(
     plan: ApplicationPlan,
     form: ApplicationForm,
     *,
     context: InterruptContext,
     ids: IdGenerator,
     signer: TokenSigner,
+    unmatched: UnmatchedQuestionStore | None = None,
 ) -> Pause | None:
     """Pause when a *required* question is the candidate's to answer.
 
@@ -537,6 +554,15 @@ def detect_unresolved_questions(
     could not ground is left empty and named in the plan's warnings: an
     empty optional field is a smaller problem than a run that can never
     finish because of a question the vendor did not insist on.
+
+    Every question here also becomes a row in the triage queue, when a
+    store is supplied - one `UnmatchedQuestion` per question, deduplicated
+    by the store on `(candidate_id, normalized question text)`, so the
+    same vendor asking the same question on the next application adds
+    nothing. The pause and the queue are written from the same list on
+    purpose: a question that pauses a run is exactly a question worth
+    tallying, and a queue entry that no run ever paused on would be a
+    lesson with no failure behind it.
     """
     unanswered = [
         planned for planned in plan.fields if planned.is_required_unanswered and planned.needs_user
@@ -551,9 +577,23 @@ def detect_unresolved_questions(
             category=planned.category,
             required=planned.required,
             options=planned.options or options_by_id.get(planned.field_id, ()),
+            field_type=planned.kind,
         )
         for planned in unanswered
     )
+    if unmatched is not None:
+        for question in questions:
+            await unmatched.record(
+                UnmatchedQuestion(
+                    id=ids.new_id(),
+                    candidate_id=context.candidate_id,
+                    application_id=context.application_id,
+                    question_text=question.label,
+                    field_type=question.field_type,
+                    category=question.category,
+                    created_at=context.clock.now(),
+                )
+            )
     return Pause(
         kind=PauseKind.NEEDS_INPUT,
         reason=InterruptReason.UNKNOWN_QUESTION,

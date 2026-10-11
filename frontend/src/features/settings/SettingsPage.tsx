@@ -34,10 +34,13 @@ import { ErrorState, LoadingState } from "@/components/ui/page-states";
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
 import {
   ApiProblem,
+  NetworkError,
+  type ProblemBody,
   type SearchSettings,
   type SettingsPayload,
   type SettingsResponse,
 } from "@/lib/api";
+import { API_BASE, jsonHeaders } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -66,6 +69,54 @@ const LIMIT_MAXIMA: Record<BudgetKey, number> = {
   prepare: 100,
   submit: 50,
 };
+
+/**
+ * The live stop state, as `GET /api/settings/system` reports it.
+ *
+ * `stopped` is the one answer the switch cares about, and `trigger` says
+ * which switch is responsible: `"stop_file"` is the deployment's own file
+ * and `"settings"` is this page's toggle. They are named apart because
+ * turning this page's switch off cannot remove someone else's file.
+ */
+export interface SystemStopState {
+  stopped: boolean;
+  trigger: string | null;
+  stop_file: string;
+  stop_state_file: string;
+}
+
+/**
+ * The two stop reads and writes, over the app's own primitives.
+ *
+ * They live here rather than in `lib/api.ts` only because this plan does
+ * not own that file: the settings feature is the endpoint's natural
+ * home, and the dashboard imports these two functions rather than
+ * carrying its own copy of the headers and the problem mapping. Nothing
+ * about the stop is a preference-document field, which is why it is not
+ * entered through `useSaveSettings` - the toggle is not saved, it is
+ * switched, and a save would conflate the two.
+ */
+export async function readSystemStop(): Promise<SystemStopState> {
+  return stopRequest(`${API_BASE}/settings/system`);
+}
+
+export async function writeSystemStop(stopped: boolean): Promise<SystemStopState> {
+  return stopRequest(`${API_BASE}/settings/system`, {
+    method: "PATCH",
+    body: JSON.stringify({ stopped }),
+  });
+}
+
+async function stopRequest(path: string, init?: RequestInit): Promise<SystemStopState> {
+  let response: Response;
+  try {
+    response = await fetch(path, { ...init, headers: jsonHeaders() });
+  } catch (cause) {
+    throw new NetworkError(undefined, { cause });
+  }
+  if (!response.ok) throw new ApiProblem((await response.json()) as ProblemBody);
+  return (await response.json()) as SystemStopState;
+}
 
 /**
  * The discovery overfetch multiplier's bounds, as `SearchLimits`
@@ -213,6 +264,8 @@ export function SettingsPage() {
         description="Search preferences, salary floors, exclusions, and per-cycle limits. Nothing is submitted without you."
       />
       <ReadinessNotice />
+
+      <SystemStopPanel />
 
       {query.isPending ? <LoadingState label="Loading your preferences" /> : null}
       {query.error ? <ErrorState error={query.error} /> : null}
@@ -747,6 +800,113 @@ function CheckboxGroup({
         })}
       </div>
     </fieldset>
+  );
+}
+
+/**
+ * The instant kill switch's control.
+ *
+ * The switch is a *separate* control from the preferences form, and
+ * deliberately not a field of it: a stop is not a preference saved with
+ * the rest, it is a switch that answers "may anything be submitted at
+ * all", and it must be flippable while an edit of the document is still
+ * unsaved. Turning it on takes effect on the next attempt rather than the
+ * next save, which is the whole point of the feature.
+ *
+ * The state is read once on mount and after every write rather than
+ * polled or subscribed: it is small, it changes when this page or the
+ * deployment changes it, and a poll would be a second source of truth.
+ * The turn-off is disabled while the write is in flight, so a stuck
+ * request cannot leave the switch claiming a state the server has not
+ * confirmed.
+ */
+function SystemStopPanel() {
+  const [state, setState] = useState<SystemStopState | null>(null);
+  const [pending, setPending] = useState(false);
+  const [failure, setFailure] = useState<Error | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    readSystemStop()
+      .then((next) => {
+        if (live) setState(next);
+      })
+      .catch((cause: unknown) => {
+        if (live) {
+          setFailure(
+            cause instanceof Error
+              ? cause
+              : new Error("The stop state could not be read."),
+          );
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const toggle = async (next: boolean) => {
+    setPending(true);
+    setFailure(null);
+    try {
+      setState(await writeSystemStop(next));
+    } catch (cause) {
+      setFailure(
+        cause instanceof Error
+          ? cause
+          : new Error("The stop state could not be changed."),
+      );
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const stopped = state?.stopped ?? false;
+  const byOperator = state?.trigger === "stop_file";
+
+  return (
+    <section aria-labelledby="system-stop-heading" className="mb-6">
+      <h2 id="system-stop-heading" className="text-base font-semibold">
+        Instant stop
+      </h2>
+      <div className="mt-2 flex items-center gap-3">
+        <Switch
+          id="system-stop"
+          checked={stopped}
+          disabled={pending || state === null}
+          onCheckedChange={(value) => void toggle(value)}
+        />
+        <label htmlFor="system-stop" className="text-sm">
+          Stop every application attempt
+        </label>
+      </div>
+      <p className="mt-1 text-xs text-muted-safe">
+        A stop is checked fresh before every attempt: a new application, a queued run and
+        a submit each ask before they act. Nothing is submitted while it is on.
+      </p>
+      {stopped ? (
+        <div
+          role="alert"
+          className="mt-3 rounded-lg border border-status-danger bg-status-danger-surface p-4 text-sm"
+        >
+          <p className="font-semibold">Applications are stopped</p>
+          <p className="mt-1">
+            {byOperator
+              ? "Your deployment's stop file is in place, so only removing that file clears this one. Turning this switch off does not remove it."
+              : "You turned this on, so nothing will be submitted until you turn it off. Every attempt is refused with the reason recorded."}
+          </p>
+        </div>
+      ) : null}
+      {failure ? (
+        <div
+          role="alert"
+          className="mt-3 rounded-lg border border-status-danger bg-status-danger-surface p-4 text-sm"
+        >
+          <p className="font-semibold">The stop state could not be changed</p>
+          <p className="mt-1">{failure.message}</p>
+        </div>
+      ) : null}
+    </section>
   );
 }
 

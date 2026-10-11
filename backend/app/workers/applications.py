@@ -21,6 +21,13 @@ browser opens and returned when the run never got that far.
 **The resume is a return, not a restart.** The engine's own rule applies: a
 carried checkpoint navigates to its URL only when the browser is elsewhere, so a
 pause on step 2 never sends the candidate back to step 1.
+
+**The stop check comes before every one of those.** A delivery is refused
+*before* it takes a browser slot and *before* it spends a quota slot, because
+a stopped system must not consume anything: the two triggers (an operator's
+STOP file, or the settings-page toggle) are read fresh from the filesystem on
+every delivery, so a stop that lands while this queue is backed up stops the
+next attempt rather than the next deploy.
 """
 
 from __future__ import annotations
@@ -30,7 +37,7 @@ import contextlib
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from app.application.application.execute import (
     ExecutionRequest,
@@ -38,12 +45,14 @@ from app.application.application.execute import (
     StartApplicationUseCase,
 )
 from app.application.application.interrupts import ResumeInput
+from app.application.system.stop_policy import StopPolicy
 from app.config.settings import Settings
 from app.domain.common.clock import Clock, IdGenerator
 from app.domain.common.errors import NeedsUserActionError
 from app.domain.common.ids import ApplicationId, CandidateId, SessionId
 from app.domain.ports import BrowserSession
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.infrastructure.observability.metrics import SYSTEM_STOPS
 from app.infrastructure.queue.celery_app import celery_app
 from app.workers.checkpoints import (
     STATUS_PAUSED,
@@ -54,6 +63,9 @@ from app.workers.checkpoints import (
 from app.workers.limits import BrowserSessionLimiter, DailyApplicationQuota
 from app.workers.names import APPLICATIONS_QUEUE, APPLICATIONS_TASK
 from app.workers.runtime import WorkerRuntime, get_runtime
+
+if TYPE_CHECKING:
+    from app.domain.ports import EventBus
 
 TASK_NAME = APPLICATIONS_TASK
 QUEUE = APPLICATIONS_QUEUE
@@ -209,6 +221,10 @@ class ApplicationDeps:
     ids: IdGenerator
     browsers: BrowserSessionLimiter | None = None
     quota: DailyApplicationQuota | None = None
+    #: Where a refused attempt is published. The stop refusal is audited even
+    #: though nothing ran, and the event stream is where a candidate finds out
+    #: why their queued application never moved.
+    events: EventBus | None = None
 
     @classmethod
     def of(cls, runtime: WorkerRuntime) -> ApplicationDeps:
@@ -224,6 +240,7 @@ class ApplicationDeps:
             ids=runtime.ids,
             browsers=runtime.browser_limiter(),
             quota=runtime.daily_quota(),
+            events=runtime.events,
         )
 
     @property
@@ -239,6 +256,20 @@ async def execute_application(
     run_id: str,
 ) -> ApplicationResult:
     """Fill one application to the review page, or to the pause that stopped it."""
+    # The stop check comes before the slot and before the quota: a stopped
+    # system spends nothing and opens nothing, so a blocked delivery is
+    # indistinguishable from a delivery that never happened - except on the
+    # event stream, which records the refusal with its trigger. The policy
+    # stats the filesystem on every call, so a STOP file dropped while this
+    # task was sitting in the queue stops it now, not at its next deploy.
+    await StopPolicy.from_settings(deps.settings).refuse_if_stopped(
+        candidate_id=request.candidate_id,
+        clock=deps.clock,
+        events=deps.events,
+        counter=SYSTEM_STOPS,
+        trace_id=request.trace_id,
+        application_id=request.application_id,
+    )
     # The mode ladder first: a prepare-only run is told exactly what it may not
     # do, before a quota slot is spent and before a browser is opened.
     async with _hold(deps.browsers) as _:

@@ -103,6 +103,10 @@ CARD_STATUSES: Final[dict[str, tuple[str, ...]]] = {
     "needs_your_input": (
         ApplicationStatus.BLOCKED.value,
         ApplicationStatus.SUBMISSION_UNCERTAIN.value,
+        # A dry run stopped exactly where the candidate would decide, so it
+        # waits on them the same way a blocked application does: not submittable
+        # from here, one retry away from the real run.
+        ApplicationStatus.DRY_RUN_COMPLETED.value,
     ),
 }
 
@@ -345,10 +349,14 @@ async def dashboard_summary(
             uow, candidate_id, (ApplicationStatus.READY_FOR_REVIEW,)
         )
         applied = await _count_applications(uow, candidate_id, (ApplicationStatus.SUBMITTED,))
+        # The card declares what it counts and the count obeys: reading the
+        # statuses back out of `CARD_STATUSES` is what stops the two from
+        # drifting, which is exactly how a newly actionable status used to sit
+        # on the card while the number underneath it stayed at zero.
         needs_your_input = await _count_applications(
             uow,
             candidate_id,
-            (ApplicationStatus.BLOCKED, ApplicationStatus.SUBMISSION_UNCERTAIN),
+            tuple(ApplicationStatus(status) for status in CARD_STATUSES["needs_your_input"]),
         )
         recommendations = await _recommendations(uow, candidate_id, limit=wanted)
         await uow.commit()

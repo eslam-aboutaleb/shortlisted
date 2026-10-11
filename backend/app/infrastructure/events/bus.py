@@ -37,6 +37,7 @@ class EventName:
     APPLICATION_SUBMITTED = "application.submitted"
     APPLICATION_SUBMISSION_UNCERTAIN = "application.submission_uncertain"
     APPLICATION_BLOCKED = "application.blocked"
+    SYSTEM_STOPPED = "system.stopped"
     DISCOVERY_RUN_STARTED = "discovery.run_started"
     DISCOVERY_RUN_COMPLETED = "discovery.run_completed"
     WORKFLOW_PAUSED = "workflow.paused"

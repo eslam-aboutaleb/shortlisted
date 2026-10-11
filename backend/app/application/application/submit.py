@@ -16,6 +16,15 @@ fills and gated three times over:
   it, because "the model handled the demographic questions" is not
   a decision a human ever made.
 
+**And the stop gate, which outranks all three at the moment of the
+click.** A human's approval was given against the system as it was
+when they read the review screen; the switch that now says stop was
+thrown after that. So `execute` asks the live question - a STOP file
+or the settings toggle, read fresh from the filesystem - immediately
+before `_submit_once`, and a stopped system refuses with
+`BlockedError(rule="system_stopped")` and a `system.stopped` event
+rather than clicking (spec §43, `constraint.submission_approval_freshness`).
+
 The final status change is the one transition that does not go
 through `ApplicationStateMachine.transition()`: it goes through the
 repository's compare-and-set on the submission token, because that
@@ -73,6 +82,8 @@ from app.application.application.execute import (
     StartedRun,
 )
 from app.application.application.planner import ApplicationPlan, FieldOrigin, PlannedField
+from app.application.system.stop_policy import StopPolicy
+from app.config.settings import Settings, get_settings
 from app.domain.application.state_machine import (
     SUBMITTABLE_STATES,
     ApplicationEvent,
@@ -259,8 +270,8 @@ class SubmissionOutcome:
 class SubmitApplicationUseCase:
     """Submit a reviewed application, once, with proof.
 
-    The order is the contract: mode gate, the row's own status,
-    human decision, checklist, idempotent approval, click,
+    The order is the contract: mode gate, the row's own status, the
+    stop gate, human decision, checklist, idempotent approval, click,
     confirmation, compare-and-set. Each stage refuses before the next
     one does any work, so a refused submission never touches a
     vendor's form.
@@ -270,6 +281,16 @@ class SubmitApplicationUseCase:
     waited for another one must not act on the status it read before
     it waited: the row it finds under the guard is the one that
     counts.
+
+    The stop gate is asked *here*, inside `execute` and immediately
+    before `_submit_once`, because a stop is only worth what it is
+    worth at the instant it is checked. The approval the request
+    carries was given by a human minutes ago against a system that may
+    have been stopped since, so the gate re-asks the live question
+    instead of trusting that earlier decision (spec §43,
+    `constraint.submission_approval_freshness`). A caller that wires
+    no policy gets the configured one, which means the gate can never
+    be quietly omitted.
     """
 
     def __init__(
@@ -279,11 +300,13 @@ class SubmitApplicationUseCase:
         state_machine: ApplicationStateMachine,
         events: EventBus,
         clock: Clock,
+        stop: StopPolicy | None = None,
     ) -> None:
         self._repository = repository
         self._machine = state_machine
         self._events = events
         self._clock = clock
+        self._stop = stop
 
     async def execute(self, request: SubmissionRequest) -> SubmissionOutcome:
         """Submit the application the request names, or refuse it."""
@@ -311,6 +334,21 @@ class SubmitApplicationUseCase:
                     "status": record.status.value,
                 },
             )
+        # The stop gate: a live read of both triggers, taken between the
+        # row's answers and the click, so a STOP file created while this
+        # request was being reviewed still stops this submission. The
+        # refusal is published as `system.stopped` before it is raised,
+        # because an audit trail of a thing that did not happen is
+        # exactly what a stop switch has to leave behind.
+        stop = self._stop if self._stop is not None else StopPolicy.from_settings(_settings())
+        await stop.refuse_if_stopped(
+            candidate_id=request.candidate_id,
+            clock=self._clock,
+            events=self._events,
+            trace_id=request.trace_id,
+            application_id=request.application_id,
+            job_id=request.job_id,
+        )
         async with _guard_of(request):
             return await self._submit_once(request)
 
@@ -812,6 +850,18 @@ def _named(failures: tuple[ChecklistFailure, ...]) -> str:
 def _expected(status: ApplicationStatus, event: ApplicationEvent) -> ApplicationStatus:
     """The table's answer for one event from one status."""
     return next_status(status, event)
+
+
+def _settings() -> Settings:
+    """The process settings the configured stop policy is read from.
+
+    Only the stop gate uses this. It has to: a gate a caller can leave
+    unwired is a gate that gets left unwired, and this is the gate in
+    front of the one irreversible act. The *decision* is still computed
+    per call against the filesystem, never cached - these settings only
+    say which files to stat.
+    """
+    return get_settings()
 
 
 async def _best_effort[T](produced: Coroutine[Any, Any, T]) -> T | None:

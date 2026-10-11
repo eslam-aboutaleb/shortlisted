@@ -191,8 +191,15 @@ def test_scaffold_routes_exist_and_return_501(api: TestClient) -> None:
     # `/api/applications` is deliberately absent: it now has a real router,
     # covered by test_applications_api.py. `/api/jobs` and
     # `/api/dashboard/summary` did the same, which test_jobs_api.py and
-    # test_dashboard_api.py cover.
-    for path in ("/api/answer-bank",):
+    # test_dashboard_api.py cover. `/api/answer-bank` and
+    # `/api/answer-bank/{answer_id}` did too, with plan 27's router: its
+    # GET/POST `/api/answer-bank`, PATCH/DELETE `/api/answer-bank/{answer_id}`
+    # and the two `/api/answer-bank/triage` routes are served for real and
+    # covered end to end in test_answer_bank_api.py. The profile router
+    # serves `GET /api/profile/facts`; the `POST` it still declares as a
+    # scaffold is below the path loop's reach, so the loop asserts the GET
+    # scaffold the resumes prefix still carries.
+    for path in ("/api/resumes/resume_id/versions",):
         response = api.get(path)
         assert response.status_code == 501, path
         body = response.json()
@@ -217,6 +224,10 @@ def test_plan_06_endpoints_are_no_longer_scaffolds(api: TestClient) -> None:
         "/api/discovery/runs",
         "/api/dashboard/summary",
         "/api/analytics/funnel",
+        # Plan 27's answer-bank router replaced these, so they must be gone
+        # from the scaffold set rather than merely outranked by it.
+        "/api/answer-bank",
+        "/api/answer-bank/{answer_id}",
     ):
         assert path not in scaffolds, f"{path} is still a 501 scaffold"
 

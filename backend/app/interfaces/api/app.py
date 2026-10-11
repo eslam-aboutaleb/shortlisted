@@ -52,6 +52,7 @@ from app.interfaces.api.middleware.trace import TraceIdMiddleware
 from app.interfaces.api.routers import (
     agentic,
     analytics,
+    answer_bank,
     applications,
     auth,
     dashboard,
@@ -246,6 +247,7 @@ def _include_routers(app: FastAPI) -> None:
     app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(profile.router, prefix=API_PREFIX)
     app.include_router(resumes.router, prefix=API_PREFIX)
+    app.include_router(answer_bank.router, prefix=API_PREFIX)
     app.include_router(settings_router.router, prefix=API_PREFIX)
     app.include_router(applications.router, prefix=API_PREFIX)
     app.include_router(jobs.router, prefix=API_PREFIX)
@@ -333,10 +335,12 @@ def _build_scaffold_router() -> APIRouter:
     `/api/profile` `PUT`, and `/api/profile/facts/{fact_id}` `PATCH`/`DELETE`,
     left it when the profile router began serving them, and
     `/api/analytics/responses` when the analytics router began serving both
-    analytics paths. A path is removed from this tuple
-    rather than left to be shadowed: the OpenAPI document is the contract, and
-    a scaffold that is merely outranked by a real route is still a 501 in the
-    spec a client generates from.
+    analytics paths. `/api/answer-bank` and `/api/answer-bank/{answer_id}`
+    left it with the answer bank and unanswered-question triage phase, whose
+    router also serves the two `/api/answer-bank/triage` routes. A path is removed
+    from this tuple rather than left to be shadowed: the OpenAPI document is the
+    contract, and a scaffold that is merely outranked by a real route is still a
+    501 in the spec a client generates from.
     """
     router = APIRouter(tags=["scaffold"])
     specs: tuple[tuple[str, tuple[str, ...], str], ...] = (
@@ -344,8 +348,6 @@ def _build_scaffold_router() -> APIRouter:
         ("/resumes", ("GET",), "Uploaded resumes"),
         ("/resumes/{resume_id}/versions", ("GET", "POST"), "Tailored resume versions"),
         ("/resumes/{resume_id}/pdf", ("POST",), "Render a tailored resume to PDF"),
-        ("/answer-bank", ("GET", "POST"), "Reusable answers"),
-        ("/answer-bank/{answer_id}", ("PATCH", "DELETE"), "One reusable answer"),
         ("/sources", ("GET", "POST"), "Job sources"),
         ("/sources/{source_name}/compliance", ("GET", "POST"), "Compliance decision and override"),
     )
