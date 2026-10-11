@@ -16,7 +16,9 @@
 #   runtime - the app package, alembic's config and the tests/ tree, laid out
 #             exactly as they are on the host. CMD runs the offline gate:
 #             ruff, format, mypy, import contracts and the `not llm and not
-#             eval` suite. Override CMD to run any subset.
+#             eval and not browser` suite, plus one further exclusion that is
+#             this image's own and explained where it is made. Override CMD to
+#             run any subset.
 #   browser - the same tree plus a real Chromium, for the `browser`-marked
 #             suites that drive a page end to end. It reuses the dependency
 #             layers above, so it costs a browser download rather than a
@@ -108,21 +110,65 @@ ENV PATH=/app/backend/.venv/bin:/usr/local/bin:$PATH \
 
 WORKDIR /app/backend
 
-# The gate, exactly as the Makefile runs it, with one omission that is this
-# image's own: the `browser`-marked tests are excluded here because Chromium
-# only exists in the browser stage below, and a gate that fails for want of a
-# browser it never installed is a gate that reports nothing. `make
-# docker-test-browser` is that half. Everything else is chained with && so the
+# The gate, exactly as the Makefile runs it, with two omissions that are this
+# image's own. The `browser`-marked tests are excluded because Chromium only
+# exists in the browser stage below, and a gate that fails for want of a
+# browser it never installed is a gate that reports nothing; `make
+# docker-test-browser` is that half.
+#
+# The `integration` marker is excluded on measured evidence, not on prose. The
+# suite was run in this image anyway:
+#
+#   docker run --rm job-agent-test pytest -c pyproject.toml ../tests/integration \
+#       -m integration -q
+#   -> 25 failed, 141 passed, 19 skipped, 361 errors, exit 1
+#
+# What those numbers are, class by class, because "it needs Postgres" is only
+# part of it:
+#
+#   * 322 of the 361 errors are the `migrated_db` fixture's
+#     `AssertionError: alembic upgrade failed on attempt 1`, whose captured
+#     stderr ends in `ConnectionRefusedError: [Errno 111] Connect call failed
+#     ('127.0.0.1', 5432)`. Not the test DSN: the fixture shells out to
+#     `python -m alembic upgrade head` with `cwd=backend`, so that subprocess
+#     reads `/app/.env` - this image's `.env.example` - and follows the *app*
+#     `APP_DATABASE__URL`, which is port 5432.
+#   * the remaining ~39 errors, and 22 of the 25 failures, are that same
+#     refusal against `127.0.0.1:5433`, the test `settings` fixture's DSN, raised
+#     by the suites that talk to the app factory directly.
+#   * 3 of the 25 failures were neither: `playwright._impl._errors.Error:
+#     Executable doesn't exist at .../chrome-headless-shell`, from the three
+#     tests that render through Playwright while carrying only
+#     `integration, api` and not `browser`. Those modules have since moved to
+#     `tests/browser/` under the `browser` marker ("Two modules move to the
+#     suite that has the browser they need"), so a later run of this image no
+#     longer produces those three; the marker exclusion below is what would
+#     have kept them out of here in the meantime, and the refusals above are
+#     what still does.
+#   * the 19 skips are the testcontainers fixtures, which do skip cleanly: there
+#     is no `docker` CLI on PATH and no `/var/run/docker.sock` in here, so
+#     `_docker_available()` is False.
+#
+# Inside a container `127.0.0.1` is the container's own loopback, so both
+# refusals are facts about the environment rather than about the suite. The
+# host's services would be reachable at `host.docker.internal:5433` on Docker
+# Desktop, but the configured DSN says `127.0.0.1:5433` and no Makefile target
+# overrides it; wiring that up to turn the image green would be a green about
+# a sidecar this gate does not have.
+#
+# So the integration half is not run here. `make test-integration` is it, and
+# it runs where the services run. What is left is the offline gate the
+# Makefile names: unit and contract. Everything is chained with && so the
 # first failure stops the rest and names itself; `--config pyproject.toml
-# ../backend ../tests` is the same pair `make lint` passes, which is what keeps
-# this image honest about the tests tree too and not just the app tree.
+# ../backend ../tests` is the same pair `make lint` passes, which is what
+# keeps this image honest about the tests tree too and not just the app tree.
 CMD ["bash", "-c", "\
     set -e && \
     echo '== ruff check ==' && ruff check --config pyproject.toml ../backend ../tests && \
     echo '== ruff format ==' && ruff format --check --config pyproject.toml ../backend ../tests && \
     echo '== mypy ==' && mypy . && \
     echo '== import contracts ==' && lint-imports && \
-    echo '== pytest (offline gate) ==' && pytest -c pyproject.toml -m 'not llm and not eval and not browser'"]
+    echo '== pytest (offline gate) ==' && pytest -c pyproject.toml -m 'not llm and not eval and not browser and not integration'"]
 
 # --- browser ----------------------------------------------------------------
 FROM runtime AS browser
@@ -149,6 +195,33 @@ USER app
 # `eval`, so the default filter would deselect every one of them. Chromium was
 # installed in the build above, so there is nothing to fetch at run time - a
 # gate that needs the network to start is a gate that cannot run offline.
+#
+# It runs under an X server this image starts itself, because the suite is not
+# all headless: the promotion tests launch a *headed* window on purpose, to
+# prove a paused run can be made visible for the candidate to finish it
+# themselves, and a container has no display of its own. Measured: with no
+# display, `test_interrupt_promotes_to_a_visible_window` and
+# `test_promotion_keeps_the_allow_list` fail in `browser/manager.py`'s launch,
+# so a browser stage without an X server is a browser stage that reports
+# nothing about promotion. Xvfb comes from `--with-deps` above.
+#
+# Xvfb is started directly rather than through `xvfb-run`, because that
+# wrapper waits for Xvfb's readiness SIGUSR1 and a signal is a liveness
+# guarantee with a race in it: this gate was once found hung behind a server
+# that had been ready for the whole half hour, the signal having been taken by
+# the wrapper's own trap before its `wait` had started. Waiting for the
+# display's socket instead is the same guarantee with no signal in it, and the
+# loop's cap turns a server that never comes up into an error, not a hang.
 CMD ["bash", "-c", "\
     set -e && \
-    echo '== browser suite ==' && pytest -c pyproject.toml ../tests/browser -m ''"]
+    echo '== browser suite ==' && \
+    Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp -ac & \
+    XVFB_PID=$!; \
+    trap 'kill $XVFB_PID 2>/dev/null || true' EXIT; \
+    tries=0; \
+    until [ -S /tmp/.X11-unix/X99 ]; do \
+        tries=$((tries + 1)); \
+        if [ $tries -gt 100 ]; then echo 'Xvfb never created display :99'; exit 1; fi; \
+        sleep 0.1; \
+    done; \
+    DISPLAY=:99 pytest -c pyproject.toml ../tests/browser -m ''"]
