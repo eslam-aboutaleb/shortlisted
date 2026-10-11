@@ -19,7 +19,11 @@ repeated.
 **A fit score is read or it is absent.** `job_matches` is the only
 source of a score, and a posting no analysis has been written for is
 listed with a null score. Zero is a real fit score; inventing one for a
-posting nobody analysed would put a false number on a dashboard.
+posting nobody analysed would put a false number on a dashboard. The
+five-dimension rubric behind the score is read the same way: it comes
+back from `components` exactly as the ranking projection stored it, and
+an analysis that carried none returns an empty list rather than five
+dimensions nobody scored.
 
 **A shortlist is a state change whose refusals name themselves.** The
 statuses a shortlist may start from, and the terminal ones it may not,
@@ -33,6 +37,7 @@ per job, so naming one here would be inventing it.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final
 
@@ -45,6 +50,7 @@ from app.domain.common.ids import CandidateId, JobId
 from app.domain.common.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Cursor, clamp_page_size
 from app.domain.common.text_norm import JobStatus
 from app.domain.job.salary import MoneyRange, NormalizedSalary, SalaryInfo
+from app.domain.matching.fit_score import DimensionScore
 from app.domain.matching.ports import JobMatchRecord
 from app.domain.ports import JobRecord
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -52,6 +58,7 @@ from app.interfaces.api.middleware.errors import PROBLEM_TYPE, problem, trace_id
 from app.interfaces.api.routers.deps import Depends_principal
 from app.interfaces.api.schemas.jobs import (
     ConvertedSalaryPayload,
+    FitDimension,
     FitExplanation,
     JobDetail,
     JobListResponse,
@@ -278,7 +285,8 @@ def _job_fields(record: JobRecord, match: JobMatchRecord | None) -> dict[str, An
 
     The fit numbers are absent rather than zero when no analysis is stored:
     `fit_score` is `None` for a posting nobody analysed, which is a
-    different statement from "a fit of zero".
+    different statement from "a fit of zero", and the rubric is an empty
+    list rather than five dimensions nobody scored.
     """
     return {
         "id": str(record.id),
@@ -300,9 +308,44 @@ def _job_fields(record: JobRecord, match: JobMatchRecord | None) -> dict[str, An
         "salary": _salary(record.salary),
         "fit_score": (match.score if match is not None else None),
         "fit_weighted_score": (match.weighted_score if match is not None else None),
+        "fit_dimension_scores": _dimensions(match),
         "strengths": (list(match.strengths) if match is not None else []),
         "gaps": (list(match.gaps) if match is not None else []),
     }
+
+
+def _dimensions(match: JobMatchRecord | None) -> list[FitDimension]:
+    """The stored five-dimension rubric, as the analysis reported it.
+
+    Read from `components`, where the ranking projection put it, and
+    never derived here: a v1 analysis carries no rubric and an entry
+    that is not one of the five the rubric names is dropped rather
+    than served, because `DimensionScore`'s own invariants are the
+    boundary of what may be called a dimension.
+    """
+    if match is None:
+        return []
+    stored = match.components.get("dimension_scores")
+    if not isinstance(stored, list):
+        return []
+    dimensions: list[FitDimension] = []
+    for entry in stored:
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            dimension = DimensionScore.from_dict(entry)
+        except PermanentError:
+            continue
+        dimensions.append(
+            FitDimension(
+                dimension=dimension.dimension,
+                score=dimension.score,
+                evidence_tier=dimension.evidence_tier,
+                evidence=list(dimension.evidence),
+                gaps=list(dimension.gaps),
+            )
+        )
+    return dimensions
 
 
 def _explanations(match: JobMatchRecord | None) -> list[FitExplanation]:
