@@ -1,10 +1,13 @@
 """Job fingerprints (spec §13, §3.4).
 
-The primary fingerprint is a hash over the normalized company,
-the normalized title and the canonical URL. Canonicalization
-removes everything that is not identity: tracking parameters,
-fragment, trailing slashes, host case. Two postings that differ
-only in tracking or case are the same job.
+The primary fingerprint is the canonical job key (Plan 26): a
+hash over the canonical company key (suffix-stripped,
+alias-resolved), the canonical title key (folded, capped at 80
+characters) and the canonical URL. Canonicalization removes
+everything that is not identity: tracking parameters, fragment,
+trailing slashes, host case, legal wrappers and employer
+aliases. Two postings that differ only in tracking, case or
+spelling are the same job.
 
 When a posting has no URL, weaker fallbacks apply: the
 external id, then the day the posting was published. Fallbacks
@@ -15,66 +18,24 @@ of them.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Final
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from app.domain.common.text_norm import DEFAULT_NORMALIZER, stable_hash
-from app.domain.job.company import company_key
-
-#: Query parameters that carry no identity: tracking and session ids.
-TRACKING_PARAMS: Final[frozenset[str]] = frozenset(
-    {
-        "utm_source",
-        "utm_medium",
-        "utm_campaign",
-        "utm_term",
-        "utm_content",
-        "utm_id",
-        "fbclid",
-        "gclid",
-        "gclsrc",
-        "ref",
-        "source",
-        "mc_cid",
-        "mc_eid",
-    }
+from app.domain.job.canonical_keys import (
+    TRACKING_PARAMS,
+    canonical_url_key,
+    job_key,
 )
+from app.domain.job.company import company_key
 
 
 def canonicalize_url(url: str) -> str:
     """The identity form of a URL.
 
-    Tracking parameters are dropped, the remaining query is
-    sorted, the host and scheme are lower-cased, trailing
-    slashes and the fragment are removed. A URL without a
-    scheme is treated as HTTPS.
+    Delegates to `canonical_keys.canonical_url_key`, which owns
+    the canonicalization rules; kept here so existing imports
+    keep working.
     """
-    # Strip only ASCII whitespace: the default `str.strip()`
-    # also removes Unicode whitespace (e.g. U+0085 NEL,
-    # NBSP), and a URL may legitimately end in such a
-    # character. Stripping it would change the URL's identity
-    # - the clean URL would lose its last path character
-    # while the same URL with tracking parameters appended
-    # (ending in a non-whitespace character) would keep it,
-    # breaking the "tracking params never matter" property.
-    text = url.strip(" \t\n\r\v\f")
-    if "://" not in text:
-        text = f"https://{text}"
-    parsed = urlsplit(text)
-    params = sorted(
-        (key, value)
-        for key, value in parse_qsl(parsed.query, keep_blank_values=True)
-        if key.lower() not in TRACKING_PARAMS
-    )
-    return urlunsplit(
-        (
-            parsed.scheme.lower(),
-            (parsed.netloc or "").lower(),
-            parsed.path.rstrip("/"),
-            urlencode(params),
-            "",
-        )
-    )
+    return canonical_url_key(url)
 
 
 def _title_key(title: str) -> str:
@@ -112,12 +73,13 @@ class JobFingerprint:
 
     @classmethod
     def primary(cls, *, company: str, title: str, url: str) -> str:
-        """sha256 over normalized company, title and canonical URL."""
-        return stable_hash(
-            company_key(company),
-            _title_key(title),
-            canonicalize_url(url),
-        )
+        """The canonical job key (Plan 26).
+
+        SHA-256 over the canonical company key (suffix-stripped,
+        alias-resolved), the canonical title key (folded, capped
+        at 80 characters) and the canonical URL.
+        """
+        return job_key(company=company, title=title, url=url)
 
     @classmethod
     def by_external_id(

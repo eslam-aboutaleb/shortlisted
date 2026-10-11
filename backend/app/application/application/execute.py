@@ -41,6 +41,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Final, Protocol, runtime_checkable
+from urllib.parse import urlparse
 
 from app.application.application.complexity import ATSSignals, ComplexityEstimate
 from app.application.application.interrupts import (
@@ -68,7 +69,7 @@ from app.domain.application.state_machine import (
     next_status,
 )
 from app.domain.common.clock import Clock, IdGenerator
-from app.domain.common.errors import NeedsUserActionError, PermanentError
+from app.domain.common.errors import BlockedError, NeedsUserActionError, PermanentError
 from app.domain.common.ids import ApplicationId, CandidateId, JobId, ResumeId, SessionId
 from app.domain.job.job import Job
 from app.domain.ports import (
@@ -135,7 +136,12 @@ READY_FOR_REVIEW_EVENT: Final[ApplicationEvent] = ApplicationEvent.READY_FOR_REV
 #: generated answer - filled in its own phase, after the deterministic ones -
 #: or the candidate's business.
 _DETERMINISTIC_ORIGINS: Final[frozenset[FieldOrigin]] = frozenset(
-    {FieldOrigin.PROFILE, FieldOrigin.CV_FACT, FieldOrigin.USER_PROVIDED}
+    {
+        FieldOrigin.PROFILE,
+        FieldOrigin.CV_FACT,
+        FieldOrigin.USER_PROVIDED,
+        FieldOrigin.PREVIOUS_ANSWER,
+    }
 )
 
 #: The single generated origin, kept apart so that the run's own order makes
@@ -464,6 +470,18 @@ class _ExecutionEngine:
                 "SEARCH_ONLY discovers jobs and creates no application",
                 details={"mode": request.mode.value, "job_id": str(request.job_id)},
             )
+        if request.mode in BROWSER_MODES:
+            host = (urlparse(request.url).hostname or "").lower().rstrip(".")
+            if host in {"linkedin.com", "linkedin.cn"} or host.endswith(
+                (".linkedin.com", ".linkedin.cn")
+            ):
+                raise BlockedError(
+                    "LinkedIn does not permit third-party browser automation. Open the job on "
+                    "LinkedIn and apply there manually; this agent can still prepare CV-grounded "
+                    "answers for supported external application sites.",
+                    rule="linkedin_automation_prohibited",
+                    details={"host": host, "manual_handoff": True},
+                )
         state = _RunState.from_request(request)
         await self._advance_planning(state)
         if request.mode is OperationMode.PREPARE_ONLY:
@@ -566,7 +584,8 @@ class _ExecutionEngine:
             if finished is not None:
                 return finished
             if checkpoint.phase is ExecutionPhase.AT_REVIEW:
-                await self._transition(walk.state, READY_FOR_REVIEW_EVENT)
+                if walk.state.status is not ApplicationStatus.READY_FOR_REVIEW:
+                    await self._transition(walk.state, READY_FOR_REVIEW_EVENT)
                 return self._outcome(walk, checkpoint)
         raise PermanentError(
             "the application flow never reached a review page",

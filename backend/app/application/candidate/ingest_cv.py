@@ -118,9 +118,16 @@ async def extract_profile(
     llm: LLMProvider,
     candidate_id: CandidateId,
     resume_id: ResumeId,
+    user_id: str | None = None,
     id_factory: object | None = None,
 ) -> ExtractProfileResult:
-    """Extract a profile and verified facts from a stored CV."""
+    """Extract a profile and verified facts from a stored CV.
+
+    `user_id` is the accounts-mode principal's account id. It is written to the
+    profile row as its owner, so a profile belongs to the account that
+    extracted it and `local_single_user` runs - which have no account - leave
+    the column `NULL` by passing nothing.
+    """
     resume = await uow.repositories.resumes.get(resume_id, candidate_id=candidate_id)
     if resume is None:
         raise PermanentError(
@@ -143,6 +150,11 @@ async def extract_profile(
         candidate_id=candidate_id, resume_id=resume_id
     )
     await uow.repositories.candidate_profiles.upsert(extraction.profile)
+    if user_id is not None:
+        # The accounts store writes the owner link: the profile's identity is
+        # its `candidate_id`, and the account that created it lives on the row
+        # rather than in the domain aggregate.
+        await uow.repositories.users.link_profile(candidate_id=str(candidate_id), user_id=user_id)
     await uow.repositories.career_facts.add_many(list(extraction.facts))
     await uow.commit()
     return ExtractProfileResult(

@@ -7,49 +7,21 @@
  * tree, the lazy chunk boundary and the query cache exactly
  * as a user does.
  *
- * jsdom implements neither `EventSource` nor `matchMedia`;
- * the browser view's stream hook needs the former, so it is
- * stubbed here the same way the app shell's tests stub it.
+ * jsdom implements neither `matchMedia` nor `EventSource`, and
+ * the stream hook opens its connection with `fetch` because
+ * `EventSource` cannot send the credential header - so the
+ * shared double stubs `fetch` here, after the MSW server has
+ * started, so a page's REST calls still reach the mock server.
  */
 
 import { render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
-import { afterEach, beforeAll, vi } from "vitest";
+import { afterEach, beforeAll } from "vitest";
 
 import { createAppRouter } from "@/router";
 import { server } from "@/test/server";
-
-/**
- * A stand-in for the browser's `EventSource`. Instances are
- * recorded so a test can push a frame into the stream the
- * page opened, rather than asserting on a hook in isolation.
- */
-export class FakeEventSource {
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSED = 2;
-  static readonly instances: FakeEventSource[] = [];
-  onopen: (() => void) | null = null;
-  onmessage: ((event: MessageEvent<string>) => void) | null = null;
-  onerror: (() => void) | null = null;
-  constructor(readonly url: string) {
-    FakeEventSource.instances.push(this);
-  }
-  close() {}
-  addEventListener() {}
-  removeEventListener() {}
-  /** Deliver one frame to the subscriber. */
-  emit(payload: unknown) {
-    this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(payload) }));
-  }
-  /** The newest live stream, so a test can push into it. */
-  static latest(): FakeEventSource {
-    const last = FakeEventSource.instances.at(-1);
-    if (!last) throw new Error("no EventSource was opened");
-    return last;
-  }
-}
+import { resetEventStreams, stubEventStream } from "@/test/stream";
 
 /**
  * jsdom implements neither pointer capture nor
@@ -72,12 +44,12 @@ function stubRadixPointerSupport() {
 
 beforeAll(() => {
   server.listen({ onUnhandledRequest: "bypass" });
-  vi.stubGlobal("EventSource", FakeEventSource);
+  stubEventStream();
   stubRadixPointerSupport();
 });
 
 afterEach(() => {
-  FakeEventSource.instances.length = 0;
+  resetEventStreams();
   server.resetHandlers();
 });
 
@@ -117,9 +89,13 @@ export async function waitForRoute(heading: string | RegExp) {
   // the route chunk, five MSW requests and the query settle all
   // have to happen first. A timeout here would be a flaky test
   // rather than a real failure, so the wait is given room.
-  await screen.findByRole("heading", { level: 1, name: heading }, {
-    timeout: 5_000,
-  });
+  await screen.findByRole(
+    "heading",
+    { level: 1, name: heading },
+    {
+      timeout: 5_000,
+    },
+  );
   await waitForData();
 }
 

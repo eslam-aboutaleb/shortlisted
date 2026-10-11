@@ -37,6 +37,7 @@ pytestmark = pytest.mark.unit
 class _LLMSettings:
     models: dict[str, str] = field(default_factory=dict)
     request_timeout_seconds: int = 60
+    api_key: str = ""
 
 
 @dataclass

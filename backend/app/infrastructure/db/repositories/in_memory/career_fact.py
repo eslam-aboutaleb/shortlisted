@@ -46,6 +46,44 @@ class InMemoryCareerFactRepository(MemoryRepository):
         self._session.committed[self.table] = keep
         return removed
 
+    async def update(self, fact: CareerFact, *, candidate_id: CandidateId) -> CareerFact | None:
+        """Rewrite one fact's candidate-editable columns.
+
+        The stored row keeps its `resume_id`: that column is not a domain
+        field but the source of the fact's first CV-text evidence span, so
+        losing it would orphan a fact from the CV it came from and make the
+        replace-on-reupload delete miss it.
+
+        The row is replaced in place rather than staged, so the write is
+        observable to the next read in the same way a committed column is.
+        """
+        row = await self._find(id=str(fact.id), candidate_id=str(candidate_id))
+        if row is None:
+            return None
+        updated = _to_row(fact)
+        updated["resume_id"] = row.get("resume_id")
+        await self._replace(
+            {"id": str(fact.id), "candidate_id": str(candidate_id)},
+            updated,
+        )
+        return _to_domain(updated)
+
+    async def delete(self, fact_id: FactId, *, candidate_id: CandidateId) -> int:
+        """Delete one of the candidate's own facts, and count what went.
+
+        Scoped by the same predicate the reads use, so an id belonging to
+        another candidate is simply not in the rows that match.
+        """
+        rows = self._session.committed.get(self.table, [])
+        keep = [
+            r
+            for r in rows
+            if not (r["id"] == str(fact_id) and r["candidate_id"] == str(candidate_id))
+        ]
+        removed = len(rows) - len(keep)
+        self._session.committed[self.table] = keep
+        return removed
+
 
 def _to_row(fact: CareerFact) -> dict[str, Any]:
     return {

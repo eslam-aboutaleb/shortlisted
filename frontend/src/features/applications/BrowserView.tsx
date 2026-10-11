@@ -32,7 +32,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Label } from "@/components/ui/label";
 import { useEventStream, type DomainEvent } from "@/lib/events";
 import { ApiProblem } from "@/lib/api";
-import type { PausePayload, StartResponse } from "@/lib/api";
+import type { FieldPayload, PausePayload, StartResponse } from "@/lib/api";
 
 import { useApplicationId } from "./use-application-id";
 import {
@@ -191,7 +191,9 @@ const STATE_TEXT = {
 } as const;
 
 export function BrowserRoute() {
-  return <BrowserView applicationId={useApplicationId("/shell/applications/$id/browser")} />;
+  return (
+    <BrowserView applicationId={useApplicationId("/shell/applications/$id/browser")} />
+  );
 }
 
 export function BrowserView({ applicationId }: { applicationId: string }) {
@@ -301,10 +303,10 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
     }
   };
 
-  const onResume = async (token: string) => {
+  const onResume = async (token: string, answers: Record<string, string> = {}) => {
     setControlError(null);
     try {
-      await resume.mutateAsync({ token });
+      await resume.mutateAsync({ token, answers });
       setSurfaced(false);
     } catch (error) {
       setControlError(
@@ -349,7 +351,9 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
 
       {merged.pause ? (
         <InterruptPanel
+          key={merged.pause.resume_token}
           pause={merged.pause}
+          questions={pauseQuestions(merged.pause, merged.plan.fields)}
           surfaced={surfaced}
           busy={pause.isPending || resume.isPending}
           onSurface={onSurface}
@@ -421,9 +425,7 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
                 {controlError}
               </p>
             ) : null}
-            {failRefusal !== null ? (
-              <TransitionRefusal detail={failRefusal} />
-            ) : null}
+            {failRefusal !== null ? <TransitionRefusal detail={failRefusal} /> : null}
             <TransitionOutcome notice={outcome} />
           </section>
           <RunEvidence screenshots={merged.screenshots} released={runReleased} />
@@ -444,8 +446,8 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
 function DesktopFirstNote() {
   return (
     <p className="mb-4 rounded-lg border border-border-subtle p-4 text-sm lg:hidden">
-      This view is desktop-focused. The agent keeps running without you watching
-      it; open it on a wider screen to follow along.
+      This view is desktop-focused. The agent keeps running without you watching it; open
+      it on a wider screen to follow along.
     </p>
   );
 }
@@ -490,7 +492,10 @@ function FailControl({
 
   if (affordance === "refused") {
     return (
-      <p role="status" className="mt-3 rounded-md border border-border-subtle p-3 text-xs text-secondary">
+      <p
+        role="status"
+        className="mt-3 rounded-md border border-border-subtle p-3 text-xs text-secondary"
+      >
         {refusal}
       </p>
     );
@@ -513,8 +518,8 @@ function FailControl({
           className="mt-1 w-full rounded-md border border-border bg-raised px-2 py-1 text-sm"
         />
         <p id="fail-reason-hint" className="mt-1 text-xs text-secondary">
-          Recorded on the status change, up to {REASON_MAX} characters. Nothing is sent
-          to the vendor and nothing is submitted.
+          Recorded on the status change, up to {REASON_MAX} characters. Nothing is sent to
+          the vendor and nothing is submitted.
         </p>
       </div>
       <button
@@ -587,17 +592,26 @@ function RunEvidence({
 /** Why the run stopped, and the two actions that can move it on. */
 function InterruptPanel({
   pause,
+  questions,
   surfaced,
   busy,
   onSurface,
   onResume,
 }: {
   pause: PausePayload;
+  questions: FieldPayload[];
   surfaced: boolean;
   busy: boolean;
   onSurface: () => Promise<void>;
-  onResume: (token: string) => Promise<void>;
+  onResume: (token: string, answers?: Record<string, string>) => Promise<void>;
 }) {
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const needsAnswers = pause.reason === "UNKNOWN_QUESTION" && questions.length > 0;
+  const unansweredRequired = questions.some(
+    (question) =>
+      question.required && !hasUserAnswer(question, answers[question.field_id]),
+  );
+
   return (
     <section
       aria-label="User action required"
@@ -609,11 +623,162 @@ function InterruptPanel({
         The site is asking for {reasonPhrase(pause.reason)}. The agent will not answer
         this itself: it opens the browser and waits for you.
       </p>
+      {pause.reason === "LOGIN_REQUIRED" ? (
+        <p className="mt-2 text-sm text-secondary">
+          Sign in or create an account in the opened site yourself. Do not paste passwords
+          into chat or application answers. When the form is ready, return here and
+          continue.
+        </p>
+      ) : null}
       {pause.url ? (
         <p className="mt-1 break-all text-xs text-secondary">{pause.url}</p>
       ) : null}
 
-      {surfaced ? (
+      {needsAnswers ? (
+        <div className="mt-4 space-y-3" aria-label="Questions for you">
+          <p className="text-sm font-medium">
+            The agent could not verify these answers from your CV. Answer them here to
+            continue; it will not guess.
+          </p>
+          {questions.map((question) => (
+            <div
+              key={question.field_id}
+              className="rounded-md border border-border-subtle bg-raised p-3"
+            >
+              {question.kind === "CHECKBOX" ? (
+                <fieldset>
+                  <legend className="text-sm font-medium">
+                    {question.label}
+                    {question.required ? " *" : ""}
+                  </legend>
+                  <div className="mt-2 flex gap-4">
+                    {["yes", "no"].map((value) => (
+                      <label key={value} className="flex items-center gap-2 text-sm">
+                        <input
+                          type="radio"
+                          name={`pause-${question.field_id}`}
+                          value={value}
+                          checked={answers[question.field_id] === value}
+                          onChange={() =>
+                            setAnswers((current) => ({
+                              ...current,
+                              [question.field_id]: value,
+                            }))
+                          }
+                        />
+                        {value === "yes" ? "Yes" : "No"}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              ) : question.kind === "MULTISELECT" && question.options.length > 0 ? (
+                <fieldset>
+                  <legend className="text-sm font-medium">
+                    {question.label}
+                    {question.required ? " *" : ""}
+                  </legend>
+                  <div className="mt-2 space-y-2">
+                    {question.options.map((option, index) => {
+                      const selected = selectedMultiValues(answers[question.field_id]);
+                      return (
+                        <label
+                          key={option}
+                          htmlFor={`pause-${question.field_id}-${index}`}
+                          className="flex items-center gap-2 text-sm"
+                        >
+                          <input
+                            id={`pause-${question.field_id}-${index}`}
+                            type="checkbox"
+                            checked={selected.includes(option)}
+                            onChange={(event) => {
+                              const next = event.target.checked
+                                ? [...selected, option]
+                                : selected.filter((value) => value !== option);
+                              setAnswers((current) => ({
+                                ...current,
+                                [question.field_id]: JSON.stringify(next),
+                              }));
+                            }}
+                          />
+                          {option}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              ) : question.options.length > 0 ? (
+                <>
+                  <Label htmlFor={`pause-${question.field_id}`} className="text-sm">
+                    {question.label}
+                    {question.required ? " *" : ""}
+                  </Label>
+                  <select
+                    id={`pause-${question.field_id}`}
+                    value={answers[question.field_id] ?? ""}
+                    onChange={(event) =>
+                      setAnswers((current) => ({
+                        ...current,
+                        [question.field_id]: event.target.value,
+                      }))
+                    }
+                    className="mt-1 w-full rounded-md border border-border bg-input px-3 py-2 text-sm"
+                  >
+                    <option value="">Choose an answer</option>
+                    {question.options.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : (
+                <>
+                  <Label htmlFor={`pause-${question.field_id}`} className="text-sm">
+                    {question.label}
+                    {question.required ? " *" : ""}
+                  </Label>
+                  <textarea
+                    id={`pause-${question.field_id}`}
+                    value={answers[question.field_id] ?? ""}
+                    rows={3}
+                    onChange={(event) =>
+                      setAnswers((current) => ({
+                        ...current,
+                        [question.field_id]: event.target.value,
+                      }))
+                    }
+                    className="mt-1 w-full rounded-md border border-border bg-input px-3 py-2 text-sm"
+                  />
+                </>
+              )}
+              <p className="mt-1 text-xs capitalize text-secondary">
+                {question.category.replaceAll("_", " ")}
+                {question.required ? " · required" : " · optional"}
+              </p>
+            </div>
+          ))}
+          {!surfaced ? (
+            <button
+              type="button"
+              onClick={() => void onSurface()}
+              disabled={busy}
+              className="rounded-md border border-border bg-raised px-3 py-2 text-sm font-medium hover:bg-surface-hover disabled:opacity-50"
+            >
+              Inspect the form in browser
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => void onResume(pause.resume_token, answers)}
+            disabled={busy || unansweredRequired}
+            className="rounded-md bg-accent px-3 py-2 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {busy ? "Continuing…" : "Save answers and continue"}
+          </button>
+        </div>
+      ) : null}
+
+      {!needsAnswers && surfaced ? (
         <>
           <p role="status" className="mt-3 text-sm">
             The browser window is open. Finish the step there, then continue the run
@@ -628,7 +793,7 @@ function InterruptPanel({
             I have finished — continue the run
           </button>
         </>
-      ) : (
+      ) : !needsAnswers ? (
         <button
           type="button"
           onClick={() => void onSurface()}
@@ -637,9 +802,41 @@ function InterruptPanel({
         >
           Continue in browser
         </button>
-      )}
+      ) : null}
     </section>
   );
+}
+
+/** Resolve the field IDs in the pause into the typed controls from the form. */
+function pauseQuestions(pause: PausePayload, fields: FieldPayload[]): FieldPayload[] {
+  if (pause.reason !== "UNKNOWN_QUESTION") return [];
+  const fieldIds = pause.context["field_ids"];
+  if (!Array.isArray(fieldIds)) return [];
+  const byId = new Map(fields.map((field) => [field.field_id, field]));
+  return fieldIds
+    .filter((fieldId): fieldId is string => typeof fieldId === "string")
+    .map((fieldId) => byId.get(fieldId))
+    .filter(
+      (field): field is FieldPayload =>
+        field !== undefined && field.kind !== "FILE" && field.kind !== "UNKNOWN",
+    );
+}
+
+function selectedMultiValues(raw: string | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    return Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function hasUserAnswer(question: FieldPayload, raw: string | undefined): boolean {
+  if (question.kind === "MULTISELECT") return selectedMultiValues(raw).length > 0;
+  return Boolean(raw?.trim());
 }
 
 /** The interrupt reason as a person reads it, not as an enum. */

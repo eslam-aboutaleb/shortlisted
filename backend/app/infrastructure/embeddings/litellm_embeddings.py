@@ -124,10 +124,17 @@ class LiteLLMEmbeddingProvider:
 
         model = self.model
         try:
+            # Same credential rule as the gateway's completion path: the
+            # operator configures `APP_LLM__API_KEY`, never `OPENAI_API_KEY`,
+            # so an embedding call that omits it only works when the process
+            # environment happens to carry a key the app was never given.
+            # `or None` keeps LiteLLM's own env fallback for a deployment that
+            # deliberately configures the provider that way.
             response = await litellm.aembedding(
                 model=model,
                 input=texts,
                 timeout=self._settings.llm.request_timeout_seconds,
+                api_key=self._settings.llm.api_key or None,
             )
         except (TransientError, PermanentError):
             raise

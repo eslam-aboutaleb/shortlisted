@@ -49,11 +49,14 @@ JOB_SCORED: Final[str] = "job.scored"
 DUPLICATE_FINGERPRINT: Final[str] = "duplicate_fingerprint"
 #: The salary stage's rejection reason for a below-floor posting.
 SALARY_BELOW_MINIMUM: Final[str] = "salary_below_minimum"
+#: The liveness stage's rejection reason for a closed posting.
+DEAD_POSTING: Final[str] = "dead_posting"
 
 #: Pipeline stages that emit `job.filtered`.
 STAGE_DEDUP: Final[str] = "dedup"
 STAGE_SALARY: Final[str] = "salary"
 STAGE_HARD_FILTERS: Final[str] = "hard_filters"
+STAGE_LIVENESS: Final[str] = "liveness"
 
 
 def job_discovered(
@@ -205,6 +208,7 @@ class JobScorer(Protocol):
 
 
 __all__ = [
+    "DEAD_POSTING",
     "DUPLICATE_FINGERPRINT",
     "JOB_DISCOVERED",
     "JOB_FILTERED",
@@ -212,6 +216,7 @@ __all__ = [
     "SALARY_BELOW_MINIMUM",
     "STAGE_DEDUP",
     "STAGE_HARD_FILTERS",
+    "STAGE_LIVENESS",
     "STAGE_SALARY",
     "JobScorer",
     "JobStore",

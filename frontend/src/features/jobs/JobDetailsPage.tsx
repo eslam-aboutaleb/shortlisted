@@ -45,8 +45,10 @@ import {
   formatSource,
   salaryLabel,
   sentenceCase,
+  isLinkedInApplication,
+  jobPhase,
+  jobPhaseState,
 } from "./state";
-import { jobPhase, jobPhaseState } from "./state";
 import { useAutoFillApplication, usePrepareApplication, useSkippedJobs } from "./queries";
 
 export function JobDetailsPage() {
@@ -77,6 +79,7 @@ export function JobDetailsPage() {
   }
 
   const posting = job.data;
+  const linkedInApplication = posting ? isLinkedInApplication(posting) : false;
   const canCreateApplication =
     !application.isPending &&
     application.error === null &&
@@ -215,25 +218,36 @@ export function JobDetailsPage() {
 
           <div className="mt-6 flex flex-wrap gap-2 border-t border-border-subtle pt-4">
             {canCreateApplication ? (
-              <>
-                <button
-                  type="button"
-                  disabled={prepare.isPending || autoFill.isPending}
-                  onClick={() => prepare.mutate(posting)}
-                  className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:opacity-50"
+              linkedInApplication ? (
+                <a
+                  href={posting.apply_url ?? posting.url}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover"
                 >
-                  {prepare.isPending ? "Preparing…" : "Prepare application"}
-                </button>
-                <button
-                  type="button"
-                  disabled={prepare.isPending || autoFill.isPending}
-                  onClick={() => autoFill.mutate(posting)}
-                  aria-describedby="auto-fill-help"
-                  className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken disabled:opacity-50"
-                >
-                  {autoFill.isPending ? "Filling application…" : "Auto-fill to review"}
-                </button>
-              </>
+                  Open LinkedIn to apply
+                </a>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={prepare.isPending || autoFill.isPending}
+                    onClick={() => prepare.mutate(posting)}
+                    className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:opacity-50"
+                  >
+                    {prepare.isPending ? "Preparing…" : "Prepare application"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={prepare.isPending || autoFill.isPending}
+                    onClick={() => autoFill.mutate(posting)}
+                    aria-describedby="auto-fill-help"
+                    className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken disabled:opacity-50"
+                  >
+                    {autoFill.isPending ? "Filling application…" : "Auto-fill to review"}
+                  </button>
+                </>
+              )
             ) : null}
             <button
               type="button"
@@ -254,14 +268,16 @@ export function JobDetailsPage() {
             >
               {skipped.ids.has(posting.id) ? "Put back in this list" : "Skip"}
             </button>
-            <a
-              href={posting.apply_url ?? posting.url}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken"
-            >
-              Open job
-            </a>
+            {!linkedInApplication ? (
+              <a
+                href={posting.apply_url ?? posting.url}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken"
+              >
+                Open external application
+              </a>
+            ) : null}
             <button
               type="button"
               onClick={() => setExcluding(true)}
@@ -271,10 +287,20 @@ export function JobDetailsPage() {
             </button>
           </div>
           {canCreateApplication ? (
-            <p id="auto-fill-help" className="mt-2 text-xs leading-5 text-muted-safe">
-              Auto-fill completes the form where it can. It never submits; you review
-              every answer and approve each application.
-            </p>
+            linkedInApplication ? (
+              <p className="mt-2 rounded-md border border-border-subtle bg-surface-sunken p-3 text-xs leading-5 text-secondary">
+                LinkedIn does not allow third-party tools to automate its website. Sign in
+                and complete Easy Apply on LinkedIn yourself. The agent can fill and
+                review supported external ATS forms, where it pauses for your input when
+                an answer is unclear.
+              </p>
+            ) : (
+              <p id="auto-fill-help" className="mt-2 text-xs leading-5 text-muted-safe">
+                Auto-fill completes supported fields from your CV and approved answers. It
+                pauses for questions it cannot resolve, then stops for your review; you
+                approve each application before it is sent.
+              </p>
+            )
           ) : null}
 
           <ExcludeCompanyDialog

@@ -35,7 +35,9 @@ from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, StringConstraints
 
+from app.agents.reviewer import ReviewerAgent
 from app.application.answers.generate import AnswerGenerationService
+from app.application.answers.review import ReviewLoop, ReviewOutcome
 from app.application.answers.validate import TruthfulnessValidator
 from app.application.application.execute import (
     APPLICATION_STATUS_CHANGED,
@@ -63,6 +65,7 @@ from app.application.application.planner import (
     ApplicationPlan,
     ApplicationPlanner,
     PlannedField,
+    PreviousUserAnswer,
 )
 from app.application.application.runs import (
     RunEntry,
@@ -74,6 +77,7 @@ from app.application.application.submit import (
     SubmissionRequest,
     SubmitApplicationUseCase,
 )
+from app.config.settings import get_settings
 from app.domain.application.state_machine import (
     TRANSITIONS,
     ApplicationEvent,
@@ -136,6 +140,7 @@ from app.infrastructure.db.mappers.answer import (
 )
 from app.infrastructure.db.mappers.job import record_to_job
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.infrastructure.observability import metrics
 from app.infrastructure.storage.local import LocalStorage
 from app.interfaces.api.middleware.errors import (
     HTTP_422,
@@ -620,6 +625,43 @@ async def _record(
     )
 
 
+class _AnswerRevisions:
+    """`jobagent_answer_revisions_total`, as the review loop's emitter.
+
+    The counter is declared in the observability module and owned there. This
+    adapter lives in the interfaces layer because the application layer may not
+    import infrastructure, and a loop that cannot report its outcome is a loop
+    nobody can watch failing.
+    """
+
+    def emit(self, outcome: ReviewOutcome) -> None:
+        metrics.ANSWER_REVISIONS.labels(outcome=str(outcome)).inc()
+
+
+def _review_loop(llm: Any, *, knowledge: CareerKnowledgeBase) -> ReviewLoop | None:
+    """The optional judge of an open-ended answer, or `None`.
+
+    Built here rather than in the application layer because the application
+    layer may not read settings: the flag, the counter and the loop are all
+    wired at this composition root, and the route between them is one call.
+
+    With the flag off nothing is constructed, so the default path makes the
+    same LLM calls it made before this existed - the reviewer is cost and
+    latency an operator opts into, not a step an answer silently depends on.
+    """
+    settings = get_settings()
+    if not settings.answers.reviewer_enabled:
+        return None
+    return ReviewLoop(
+        reviewer=ReviewerAgent(llm),
+        truthfulness=TruthfulnessValidator(llm, knowledge),
+        enabled=True,
+        max_revisions=settings.answers.reviewer_max_revisions,
+        score_threshold=settings.answers.reviewer_score_threshold,
+        emitter=_AnswerRevisions(),
+    )
+
+
 async def _planner(
     *,
     uow: SqlAlchemyUnitOfWork,
@@ -639,6 +681,10 @@ async def _planner(
     llm = request.app.state.llm
     profile = await repositories.candidate_profiles.get(candidate_id)
     facts = await repositories.career_facts.list_for_candidate(candidate_id=candidate_id)
+    previous_answers = await repositories.answers.list_recent_user_answers_for_company(
+        candidate_id=candidate_id,
+        company_normalized=job.company_normalized,
+    )
     knowledge = CareerKnowledgeBase(
         candidate_id=candidate_id,
         facts=tuple(facts),
@@ -651,9 +697,14 @@ async def _planner(
             profile=profile,
             job_title=job.title,
             job_description=job.description,
+            review_loop=_review_loop(llm, knowledge=knowledge),
         ),
         validator=TruthfulnessValidator(llm, knowledge),
         resume_selection=GeneralStrategy(),
+        previous_user_answers=tuple(
+            PreviousUserAnswer(question=row.question_text, answer=row.value)
+            for row in previous_answers
+        ),
     )
 
 
@@ -826,7 +877,9 @@ async def _persist_plan(
                 origin=origin_to_column(planned.origin.value),
                 confidence=planned.confidence or None,
                 needs_user_input=planned.needs_user,
-                edited_by_user=False,
+                edited_by_user=(
+                    planned.origin.value == "USER_PROVIDED" and not planned.is_attachment
+                ),
             )
         )
 

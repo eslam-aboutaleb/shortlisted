@@ -115,6 +115,11 @@ LLM_SCHEMA_INVALID = _counter(
     "Responses that failed schema validation.",
     ("purpose",),
 )
+ANSWER_REVISIONS = _counter(
+    "jobagent_answer_revisions_total",
+    "Answer revisions by outcome.",
+    ("outcome",),
+)
 ANSWER_REGENERATIONS = _counter(
     "jobagent_answer_regenerations_total",
     "Answers regenerated because validation failed.",
@@ -222,6 +227,18 @@ COMPLIANCE_OVERRIDES = _counter(
 )
 
 
+# --- auth --------------------------------------------------------------------
+
+#: Two values, fixed: a failed sign-in and a refused registration are the only
+#: outcomes the accounts provider counts. An email or a token must never
+#: become a label - that is how a metric turns into a credential dump.
+AUTH_LOGIN_FAILURES = _counter(
+    "jobagent_auth_login_failures_total",
+    "Refused authentication attempts, by bounded reason.",
+    ("reason",),
+)
+
+
 def host_bucket(host: str) -> str:
     """The registrable domain of `host`, as a bounded metric label.
 
@@ -285,11 +302,13 @@ __all__ = [
     "ACTIVE_APPLICATIONS",
     "ALLOWED_HOSTS",
     "ANSWER_REGENERATIONS",
+    "ANSWER_REVISIONS",
     "APPLICATIONS_CREATED",
     "APPLICATIONS_DOUBLESUBMIT_BLOCKED",
     "APPLICATIONS_SUBMITTED",
     "APPLICATIONS_TRANSITIONS",
     "APPLICATIONS_UNCERTAIN",
+    "AUTH_LOGIN_FAILURES",
     "BROWSER_EGRESS_BLOCKED",
     "BROWSER_FAILURES",
     "BROWSER_NAVIGATIONS",

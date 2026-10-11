@@ -9,6 +9,13 @@ ranking, and a posting with hard
 failures can still carry a high semantic score — the
 hard failures are what the cascade filters on.
 
+Since v2 the analysis also carries the career-ops
+five-dimension rubric (``cv_match``, ``target_alignment``,
+``compensation``, ``cultural_signals``, ``red_flags``),
+each scored 1-5 with an evidence tier. The 0-100
+``fit_score`` stays the primary ranking signal; the
+dimensions are the auditable breakdown behind it.
+
 Invariants enforced at construction, not at call
 sites:
 
@@ -20,6 +27,10 @@ sites:
 * ``confidence``, ``required_match`` and
   ``preferred_match`` are probabilities and must be in
   ``[0, 1]``; out-of-range is a defect, so it raises.
+* When ``dimension_scores`` is non-empty, ``confidence``
+  is derived from the dimension evidence tiers, so a v2
+  analysis can never state a confidence its own evidence
+  does not support.
 * Every collection is a tuple, so the model is frozen
   and value-comparable.
 """
@@ -28,12 +39,49 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from app.domain.common.errors import PermanentError
 
 #: The score is a percentage of fit.
 MAX_FIT_SCORE = 100
+
+#: The five scoring dimensions of the career-ops rubric.
+DIMENSION_CV_MATCH = "cv_match"
+DIMENSION_TARGET_ALIGNMENT = "target_alignment"
+DIMENSION_COMPENSATION = "compensation"
+DIMENSION_CULTURAL_SIGNALS = "cultural_signals"
+DIMENSION_RED_FLAGS = "red_flags"
+
+#: The closed set of dimension names. A dimension outside
+#: it is a fabrication, not a new category, so it raises
+#: rather than being persisted under a name no consumer
+#: knows how to read.
+SCORING_DIMENSIONS: frozenset[str] = frozenset(
+    {
+        DIMENSION_CV_MATCH,
+        DIMENSION_TARGET_ALIGNMENT,
+        DIMENSION_COMPENSATION,
+        DIMENSION_CULTURAL_SIGNALS,
+        DIMENSION_RED_FLAGS,
+    }
+)
+
+EVIDENCE_SUPPORTED = "supported"
+EVIDENCE_PARTIAL = "partial"
+EVIDENCE_UNKNOWN = "unknown"
+
+#: The closed set of evidence tiers.
+EVIDENCE_TIERS: frozenset[str] = frozenset({EVIDENCE_SUPPORTED, EVIDENCE_PARTIAL, EVIDENCE_UNKNOWN})
+
+#: Aggregate confidence mapped from the career-ops
+#: Low/Medium/High tiers. These are evidence-support
+#: levels, not probabilities of hire: High means every
+#: dimension traces to evidence, not that the candidate
+#: will be hired.
+CONFIDENCE_LOW = 0.2
+CONFIDENCE_MEDIUM = 0.5
+CONFIDENCE_HIGH = 0.9
 
 
 def _clamp_score(value: int) -> int:
@@ -79,6 +127,168 @@ def _string_tuple(value: Sequence[str] | str | None, field: str) -> tuple[str, .
 
 
 @dataclass(frozen=True, slots=True)
+class DimensionScore:
+    """One dimension of the five-dimension rubric (v2).
+
+    ``score`` is the 1-5 judgment of the dimension;
+    ``evidence_tier`` says how well the evidence supports
+    that judgment, and ``evidence`` cites the career-fact
+    ids or verbatim posting quotes the judgment traces
+    to. ``gaps`` are the concrete checks that could change
+    the score, so a reviewer knows what would move it.
+
+    The tier is the trust boundary: a dimension may only
+    be ``supported`` when its evidence is non-empty, and
+    an unchecked dimension is never ``supported`` merely
+    because no problem was found.
+    """
+
+    dimension: str
+    score: int
+    evidence_tier: Literal["supported", "partial", "unknown"]
+    evidence: tuple[str, ...] = ()
+    gaps: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.dimension not in SCORING_DIMENSIONS:
+            raise PermanentError(
+                f"dimension must be one of {sorted(SCORING_DIMENSIONS)}, got {self.dimension!r}",
+                details={"field": "dimension", "value": self.dimension},
+            )
+        if not 1 <= self.score <= 5:
+            raise PermanentError(
+                f"score must be in [1, 5], got {self.score}",
+                details={"field": "score", "value": self.score},
+            )
+        if self.evidence_tier not in EVIDENCE_TIERS:
+            raise PermanentError(
+                f"evidence_tier must be one of {sorted(EVIDENCE_TIERS)}, "
+                f"got {self.evidence_tier!r}",
+                details={"field": "evidence_tier", "value": self.evidence_tier},
+            )
+        object.__setattr__(self, "evidence", _string_tuple(self.evidence, "evidence"))
+        object.__setattr__(self, "gaps", _string_tuple(self.gaps, "gaps"))
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-safe lossless serialization."""
+        return {
+            "dimension": self.dimension,
+            "score": self.score,
+            "evidence_tier": self.evidence_tier,
+            "evidence": list(self.evidence),
+            "gaps": list(self.gaps),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> DimensionScore:
+        """Rebuild from :meth:`to_dict` output.
+
+        A missing key or a wrong type is a defect and
+        raises; an invalid dimension, score or tier is
+        caught by the constructor's own invariants.
+        """
+        if not isinstance(data, Mapping):
+            raise PermanentError(
+                "a DimensionScore payload must be a mapping",
+                details={"type": type(data).__name__},
+            )
+        try:
+            return cls(
+                dimension=data["dimension"],
+                score=int(data["score"]),
+                evidence_tier=data["evidence_tier"],
+                evidence=_string_tuple(data.get("evidence"), "evidence"),
+                gaps=_string_tuple(data.get("gaps"), "gaps"),
+            )
+        except (TypeError, ValueError, KeyError) as exc:
+            raise PermanentError(f"invalid DimensionScore payload: {exc}") from exc
+
+
+def _dimension_tuple(
+    value: Sequence[DimensionScore | Mapping[str, Any]] | DimensionScore | Mapping[str, Any] | None,
+    field: str,
+) -> tuple[DimensionScore, ...]:
+    """Coerce dimension scores to a tuple of `DimensionScore`.
+
+    A mapping entry is rebuilt through `DimensionScore.from_dict`,
+    so a payload straight from the LLM boundary constructs the
+    value object instead of persisting raw dicts. Anything else
+    is a defect: coercing it to a string would silently persist
+    a wrong shape, so it raises.
+    """
+    if value is None:
+        return ()
+    if isinstance(value, (DimensionScore, Mapping)):
+        value = (value,)
+    items: list[DimensionScore] = []
+    for item in value:
+        if isinstance(item, DimensionScore):
+            items.append(item)
+        elif isinstance(item, Mapping):
+            items.append(DimensionScore.from_dict(item))
+        else:
+            raise PermanentError(
+                f"{field} entries must be DimensionScore or mappings",
+                details={
+                    "field": field,
+                    "entry": repr(item),
+                    "type": type(item).__name__,
+                },
+            )
+    return tuple(items)
+
+
+def aggregate_confidence(dimension_scores: Sequence[DimensionScore]) -> float:
+    """Derive the aggregate confidence from dimension evidence tiers.
+
+    career-ops derives its confidence from the per-dimension
+    evidence tiers — never from a numeric probability of hire —
+    and this maps those tiers onto ``[0, 1]`` for the existing
+    ``FitScore.confidence`` field:
+
+    * ``CONFIDENCE_LOW`` — ``cv_match`` or ``target_alignment``
+      is ``unknown``, or at least two dimensions are ``unknown``.
+    * ``CONFIDENCE_MEDIUM`` — no Low condition holds, but some
+      dimension is ``partial`` or ``unknown``.
+    * ``CONFIDENCE_HIGH`` — every dimension is ``supported``.
+
+    A dimension the caller did not score is unchecked, and an
+    unchecked dimension can never be ``supported``: missing
+    dimensions count as ``unknown``. An empty input is a defect —
+    confidence cannot be derived from nothing — so it raises
+    rather than returning a number that looks like an answer.
+    """
+    if not dimension_scores:
+        raise PermanentError(
+            "confidence cannot be derived from no dimension scores",
+            details={"field": "dimension_scores"},
+        )
+    tiers: dict[str, str] = {}
+    for dimension_score in dimension_scores:
+        if dimension_score.dimension in tiers:
+            raise PermanentError(
+                "duplicate dimension score",
+                details={
+                    "field": "dimension_scores",
+                    "dimension": dimension_score.dimension,
+                },
+            )
+        tiers[dimension_score.dimension] = dimension_score.evidence_tier
+    for dimension in SCORING_DIMENSIONS:
+        tiers.setdefault(dimension, EVIDENCE_UNKNOWN)
+    unknown = sum(1 for tier in tiers.values() if tier == EVIDENCE_UNKNOWN)
+    if (
+        tiers[DIMENSION_CV_MATCH] == EVIDENCE_UNKNOWN
+        or tiers[DIMENSION_TARGET_ALIGNMENT] == EVIDENCE_UNKNOWN
+        or unknown >= 2
+    ):
+        return CONFIDENCE_LOW
+    if any(tier != EVIDENCE_SUPPORTED for tier in tiers.values()):
+        return CONFIDENCE_MEDIUM
+    return CONFIDENCE_HIGH
+
+
+@dataclass(frozen=True, slots=True)
 class FitScore:
     """The structured fit analysis of one posting (spec §15).
 
@@ -89,7 +299,11 @@ class FitScore:
     required and preferred requirements the candidate
     satisfies. ``evidence_fact_ids`` point at the career
     facts the analysis was grounded in, so a reviewer can
-    trace every claim.
+    trace every claim. ``dimension_scores`` is the v2
+    five-dimension breakdown: it defaults to empty so a
+    v1 analysis is unchanged, and when present the
+    confidence is derived from its evidence tiers (see
+    :func:`aggregate_confidence`).
     """
 
     fit_score: int = 0
@@ -101,6 +315,7 @@ class FitScore:
     preferred_match: float = 0.0
     explanations: tuple[str, ...] = ()
     evidence_fact_ids: tuple[str, ...] = ()
+    dimension_scores: tuple[DimensionScore, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "fit_score", _clamp_score(self.fit_score))
@@ -122,6 +337,13 @@ class FitScore:
             "evidence_fact_ids",
             _string_tuple(self.evidence_fact_ids, "evidence_fact_ids"),
         )
+        object.__setattr__(
+            self,
+            "dimension_scores",
+            _dimension_tuple(self.dimension_scores, "dimension_scores"),
+        )
+        if self.dimension_scores:
+            object.__setattr__(self, "confidence", aggregate_confidence(self.dimension_scores))
 
     @property
     def is_acceptable(self) -> bool:
@@ -145,6 +367,7 @@ class FitScore:
             "preferred_match": self.preferred_match,
             "explanations": list(self.explanations),
             "evidence_fact_ids": list(self.evidence_fact_ids),
+            "dimension_scores": [dimension.to_dict() for dimension in self.dimension_scores],
         }
 
     @classmethod
@@ -171,9 +394,28 @@ class FitScore:
                 preferred_match=float(data.get("preferred_match", 0.0)),
                 explanations=_string_tuple(data.get("explanations"), "explanations"),
                 evidence_fact_ids=_string_tuple(data.get("evidence_fact_ids"), "evidence_fact_ids"),
+                dimension_scores=_dimension_tuple(data.get("dimension_scores"), "dimension_scores"),
             )
         except (TypeError, ValueError) as exc:
             raise PermanentError(f"invalid FitScore payload: {exc}") from exc
 
 
-__all__ = ["MAX_FIT_SCORE", "FitScore"]
+__all__ = [
+    "CONFIDENCE_HIGH",
+    "CONFIDENCE_LOW",
+    "CONFIDENCE_MEDIUM",
+    "DIMENSION_COMPENSATION",
+    "DIMENSION_CULTURAL_SIGNALS",
+    "DIMENSION_CV_MATCH",
+    "DIMENSION_RED_FLAGS",
+    "DIMENSION_TARGET_ALIGNMENT",
+    "EVIDENCE_PARTIAL",
+    "EVIDENCE_SUPPORTED",
+    "EVIDENCE_TIERS",
+    "EVIDENCE_UNKNOWN",
+    "MAX_FIT_SCORE",
+    "SCORING_DIMENSIONS",
+    "DimensionScore",
+    "FitScore",
+    "aggregate_confidence",
+]

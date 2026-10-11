@@ -10,12 +10,13 @@
  * rather than solve the interrupt itself (spec §91).
  */
 
-import { describe, expect, it } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { server } from "@/test/server";
+import { FakeEventStream, resetEventStreams, stubEventStream } from "@/test/stream";
 import type { StartResponse } from "@/lib/api";
 
 import {
@@ -25,7 +26,7 @@ import {
   transitionResponse,
   type RecordedRequest,
 } from "./msw";
-import { FakeEventSource, renderAt, waitForRoute } from "./test-render";
+import { renderAt, waitForRoute } from "./test-render";
 
 /**
  * A run that has filled three steps and is waiting for a person.
@@ -56,6 +57,49 @@ function browserHandlers(
 function checklist() {
   return screen.getByRole("region", { name: /progress/i });
 }
+
+/**
+ * The stream the browser view opened, once it has opened it.
+ *
+ * Two streams are live on this screen: the shell's own agent status, which
+ * carries no event filter, and this page's, whose URL carries one. Selecting
+ * by the filter is what keeps a frame meant for the run off the header's
+ * status and the other way round.
+ */
+async function viewStream(): Promise<FakeEventStream> {
+  await waitFor(() =>
+    expect(FakeEventStream.opened("events=").length).toBeGreaterThan(0),
+  );
+  const stream = FakeEventStream.latestOpened("events=");
+  if (!stream) throw new Error("no filtered event stream was opened");
+  return stream;
+}
+
+/**
+ * Deliver one frame to the browser view's stream.
+ *
+ * The stream is read off the socket on a later tick than the write, so the
+ * frame is given room to be parsed before the test looks at the screen -
+ * otherwise every assertion below would be a race against the reader.
+ */
+async function emitEvent(payload: Record<string, unknown>) {
+  const stream = await viewStream();
+  await act(async () => {
+    stream.emit(payload);
+    for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
+  });
+}
+
+beforeAll(() => {
+  // The hook opens the stream with `fetch`, because `EventSource` cannot send
+  // the credential the API asks for, so the double is a streaming `Response`
+  // rather than an `EventSource` stand-in.
+  stubEventStream();
+});
+
+afterEach(() => {
+  resetEventStreams();
+});
 
 describe("browser view", () => {
   it("shows the progress checklist with each step's state in words", async () => {
@@ -279,9 +323,7 @@ describe("browser view", () => {
           body: await request.json(),
         });
         await gate;
-        return HttpResponse.json(
-          transitionResponse({ event: "fail", status: "FAILED" }),
-        );
+        return HttpResponse.json(transitionResponse({ event: "fail", status: "FAILED" }));
       }),
       ...browserHandlers({ recorded, detail: inFlight() }),
     );
@@ -306,13 +348,13 @@ describe("browser view", () => {
       "Opening the application form and filling it",
     );
 
-release!();
-await waitFor(() => expect(screen.getByText("Marked as failed")).toBeInTheDocument());
+    release!();
+    await waitFor(() => expect(screen.getByText("Marked as failed")).toBeInTheDocument());
     // The outcome carries the status the answer named, not the status
     // the button implied.
-    expect(screen.getByText("Marked as failed").closest("[role='status']")).toHaveTextContent(
-      "The application is now Failed",
-    );
+    expect(
+      screen.getByText("Marked as failed").closest("[role='status']"),
+    ).toHaveTextContent("The application is now Failed");
   });
 
   it("sends the reason the candidate typed, and nothing when they typed none", async () => {
@@ -460,9 +502,7 @@ await waitFor(() => expect(screen.getByText("Marked as failed")).toBeInTheDocume
     ).toHaveAttribute("href", "https://example.com/shot.png");
 
     await user.click(screen.getByRole("button", { name: /mark as failed/i }));
-    await waitFor(() =>
-      expect(screen.getByText("Marked as failed")).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.getByText("Marked as failed")).toBeInTheDocument());
 
     // A screenshot is minted from the run the browser is holding, and
     // failing the run closes that browser and drops the entry. A link
@@ -491,7 +531,7 @@ await waitFor(() => expect(screen.getByText("Marked as failed")).toBeInTheDocume
     // review-ready: the control appears without a reload, because the
     // affordance is derived from the merged status rather than from
     // whatever the first fetch happened to return.
-    FakeEventSource.latest().emit({
+    await emitEvent({
       name: "application.status_changed",
       occurred_at: "2026-10-03T09:00:00Z",
       candidate_id: "candidate-1",
@@ -537,7 +577,7 @@ await waitFor(() => expect(screen.getByText("Marked as failed")).toBeInTheDocume
     await waitForRoute("Browser Automation");
     await screen.findByText("Analyzing application question 2 of 14");
 
-    FakeEventSource.latest().emit({
+    await emitEvent({
       name: "application.status_changed",
       occurred_at: "2026-10-03T09:00:00Z",
       candidate_id: "candidate-1",
@@ -571,7 +611,7 @@ await waitFor(() => expect(screen.getByText("Marked as failed")).toBeInTheDocume
     await waitForRoute("Browser Automation");
     await screen.findByText("Analyzing application question 2 of 4");
 
-    FakeEventSource.latest().emit({
+    await emitEvent({
       name: "application.status_changed",
       occurred_at: "2026-10-03T09:00:00Z",
       candidate_id: "candidate-1",

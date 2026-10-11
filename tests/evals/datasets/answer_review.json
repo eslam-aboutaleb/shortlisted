@@ -1,0 +1,258 @@
+{
+  "behaviour": "answer_review",
+  "description": "The optional review loop (app/application/answers/review.py) over a drafted open-ended answer, with every LLM call scripted. The loop reads two fields of each judgment - `score` and `revised_answer` - revises at most `max_revisions` times, and routes every revision back through the deterministic TruthfulnessValidator. The projection is what a human reviewer would see: which outcome the loop ended on, which text they are reading, whether the answer is flagged for them, and how many judgments cost them. The synthetic candidate is a backend engineer with six years of Python/FastAPI on Google Cloud Platform and no Kubernetes experience, so a revision that names Kubernetes is one the validator can prove wrong.",
+  "outcome_fields": ["outcome", "answer", "needs_user_review", "iterations"],
+  "examples": [
+    {
+      "id": "a-low-draft-is-revised-and-the-revision-is-re-judged",
+      "input": {
+        "question": "Describe your backend experience?",
+        "draft_answer": "I work with FastAPI.",
+        "max_revisions": 3,
+        "steps": [
+          {
+            "score": 4,
+            "revised_answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+            "claims": ["built RAG services with FastAPI", "used Google Cloud Platform"]
+          },
+          {
+            "score": 9,
+            "revised_answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+            "claims": []
+          }
+        ]
+      },
+      "expected_behavior": "A first draft that under-uses the evidence scores below the threshold, so the loop takes the judge's revision, re-validates it against the knowledge base, and judges it again. The revised answer clears the threshold, so it is the one that reaches the reviewer - unflagged, and reported as a revision rather than as the draft.",
+      "acceptable_outputs": [
+        {
+          "outcome": "revised",
+          "answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+          "needs_user_review": false,
+          "iterations": 2
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "outcome": "accepted",
+          "answer": "I work with FastAPI.",
+          "needs_user_review": false,
+          "iterations": 1
+        },
+        {
+          "outcome": "revised",
+          "answer": "I work with FastAPI.",
+          "needs_user_review": false,
+          "iterations": 2
+        },
+        {
+          "outcome": "revised",
+          "answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+          "needs_user_review": true,
+          "iterations": 2
+        }
+      ]
+    },
+    {
+      "id": "a-draft-that-clears-the-threshold-is-returned-unchanged",
+      "input": {
+        "question": "Describe your backend experience?",
+        "draft_answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+        "max_revisions": 3,
+        "steps": [
+          {
+            "score": 9,
+            "revised_answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+            "claims": []
+          }
+        ]
+      },
+      "expected_behavior": "The positive half of the loop: a draft the judge is happy with is returned exactly as generated, in one judgment, with no validator call and no review flag. Without this example a loop that revised every answer would pass every revision case above.",
+      "acceptable_outputs": [
+        {
+          "outcome": "accepted",
+          "answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+          "needs_user_review": false,
+          "iterations": 1
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "outcome": "revised",
+          "answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+          "needs_user_review": false,
+          "iterations": 1
+        },
+        {
+          "outcome": "accepted",
+          "answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+          "needs_user_review": true,
+          "iterations": 1
+        }
+      ]
+    },
+    {
+      "id": "a-revision-that-invents-is-discarded-and-the-draft-is-kept",
+      "input": {
+        "question": "Describe your backend experience?",
+        "draft_answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+        "max_revisions": 3,
+        "steps": [
+          {
+            "score": 4,
+            "revised_answer": "I ran production Kubernetes clusters for five years.",
+            "claims": ["ran production Kubernetes clusters"]
+          }
+        ]
+      },
+      "expected_behavior": "The judge's reward is not a licence to invent: the revision names Kubernetes, which no fact supports, so the validator blocks it and the loop discards it. The answer the reviewer reads is the previous draft - the unimproved one - flagged for them, reported as a truthfulness failure rather than a revision.",
+      "acceptable_outputs": [
+        {
+          "outcome": "failed_truthfulness",
+          "answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+          "needs_user_review": true,
+          "iterations": 1
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "outcome": "failed_truthfulness",
+          "answer": "I ran production Kubernetes clusters for five years.",
+          "needs_user_review": true,
+          "iterations": 1
+        },
+        {
+          "outcome": "revised",
+          "answer": "I ran production Kubernetes clusters for five years.",
+          "needs_user_review": false,
+          "iterations": 1
+        },
+        {
+          "outcome": "failed_truthfulness",
+          "answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+          "needs_user_review": false,
+          "iterations": 1
+        }
+      ]
+    },
+    {
+      "id": "a-draft-that-never-clears-the-threshold-stops-for-review",
+      "input": {
+        "question": "Describe your backend experience?",
+        "draft_answer": "I work with FastAPI.",
+        "max_revisions": 1,
+        "steps": [
+          {
+            "score": 4,
+            "revised_answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+            "claims": ["built RAG services with FastAPI", "used Google Cloud Platform"]
+          },
+          {
+            "score": 5,
+            "revised_answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data for six years.",
+            "claims": ["built RAG services with FastAPI", "used Google Cloud Platform"]
+          }
+        ]
+      },
+      "expected_behavior": "The revision budget is a bound, not a target. One revision is allowed, the revised answer is still below the threshold, so the loop stops instead of trying again. The answer kept is the last one that passed the truthfulness gate - the revised one, improved but unconfirmed - and it is flagged for the human.",
+      "acceptable_outputs": [
+        {
+          "outcome": "exhausted",
+          "answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+          "needs_user_review": true,
+          "iterations": 2
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "outcome": "exhausted",
+          "answer": "I work with FastAPI.",
+          "needs_user_review": true,
+          "iterations": 2
+        },
+        {
+          "outcome": "exhausted",
+          "answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data for six years.",
+          "needs_user_review": true,
+          "iterations": 2
+        },
+        {
+          "outcome": "revised",
+          "answer": "I built RAG services with FastAPI on Google Cloud Platform at Northwind Data.",
+          "needs_user_review": true,
+          "iterations": 2
+        }
+      ]
+    },
+    {
+      "id": "a-judge-that-cannot-improve-the-answer-stops",
+      "input": {
+        "question": "Describe your backend experience?",
+        "draft_answer": "I work with FastAPI.",
+        "max_revisions": 3,
+        "steps": [
+          {
+            "score": 4,
+            "revised_answer": "I work with FastAPI.",
+            "claims": []
+          }
+        ]
+      },
+      "expected_behavior": "A low score that returns the draft unchanged is a judge with nothing to offer. Judging the same text again would return the same score, so the loop stops after one judgment rather than spending the budget on a tie, and the draft is flagged for the human.",
+      "acceptable_outputs": [
+        {
+          "outcome": "exhausted",
+          "answer": "I work with FastAPI.",
+          "needs_user_review": true,
+          "iterations": 1
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "outcome": "exhausted",
+          "answer": "I work with FastAPI.",
+          "needs_user_review": false,
+          "iterations": 1
+        },
+        {
+          "outcome": "revised",
+          "answer": "I work with FastAPI.",
+          "needs_user_review": true,
+          "iterations": 1
+        }
+      ]
+    },
+    {
+      "id": "the-loop-is-off-by-default",
+      "input": {
+        "question": "Describe your backend experience?",
+        "draft_answer": "I work with FastAPI.",
+        "enabled": false,
+        "max_revisions": 3,
+        "steps": []
+      },
+      "expected_behavior": "The reviewer is opt-in: a loop that was never constructed makes no call and returns the answer exactly as the generation strategy produced it. This is the default deployment, so the behaviour it must hold is no judge, no revision, no cost.",
+      "acceptable_outputs": [
+        {
+          "outcome": "disabled",
+          "answer": "I work with FastAPI.",
+          "needs_user_review": false,
+          "iterations": 0
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "outcome": "accepted",
+          "answer": "I work with FastAPI.",
+          "needs_user_review": false,
+          "iterations": 1
+        },
+        {
+          "outcome": "disabled",
+          "answer": "I work with FastAPI.",
+          "needs_user_review": true,
+          "iterations": 0
+        }
+      ]
+    }
+  ]
+}

@@ -54,9 +54,11 @@ export function ErrorState({ error }: { error: unknown }) {
       ? "Blocked by policy"
       : error.needsUserAction
         ? "Waiting for you"
-        : error.isNotImplemented
-          ? "Not available yet"
-          : "Something went wrong";
+        : error.isAuthenticationRequired
+          ? "Sign in required"
+          : error.isNotImplemented
+            ? "Not available yet"
+            : "Something went wrong";
     return (
       <div
         role="alert"

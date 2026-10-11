@@ -94,11 +94,50 @@ class _Stamped(_Base):
 
 class User(_Base):
     __tablename__ = "users"
-    __table_args__ = (UniqueConstraint("external_subject", name="uq_users_external_subject"),)
+    __table_args__ = (
+        UniqueConstraint("external_subject", name="uq_users_external_subject"),
+        UniqueConstraint("candidate_id", name="uq_users_candidate_id"),
+    )
 
     external_subject: Mapped[str] = mapped_column(Text, nullable=False)
     display_name: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    #: The argon2id digest. `NULL` for a row that has no password yet - an
+    #: external-subject row waiting for an OIDC link - and such a row can
+    # never authenticate by password. Never the password itself.
+    password_hash: Mapped[str | None] = mapped_column(Text)
+    #: The account's own `str(id)`, written at registration: the
+    #: `candidate_id` every row this user writes carries, so a profile belongs
+    #: to exactly one account. Unique, and `NULL` until a user exists to own
+    #: one.
+    candidate_id: Mapped[str | None] = mapped_column(Text)
+
+
+class AuthSession(_Base):
+    """One issued session: a token digest, an expiry, and a revocation.
+
+    The token is stored only as a digest (`auth/sessions.py`), so a dump of
+    this table is not a set of usable credentials. `revoked_at` is what a
+    logout sets; an expired row is expired by `expires_at` alone, without
+    anything having to write to it.
+    """
+
+    __tablename__ = "auth_sessions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["user_id"],
+            ["users.id"],
+            name="fk_auth_sessions_user_id_users",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("token_hash", name="uq_auth_sessions_token_hash"),
+        Index("ix_auth_sessions_user_id", "user_id"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    token_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class CandidateProfile(_Stamped):

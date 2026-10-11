@@ -23,23 +23,30 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
 
 import { PageHeader } from "@/components/layout/AppShell";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
-import type { ApiProblem } from "@/lib/api";
+import type { ApiProblem, StartResponse } from "@/lib/api";
 
 import { JobCard } from "./JobCard";
 import { JobFilterBar } from "./JobFilters";
 import {
   jobPageState,
+  useAutoFillApplication,
   useJobPages,
   usePrepareApplication,
   useShortlistJob,
   useSkippedJobs,
   useUnshortlistJob,
 } from "./queries";
-import { EMPTY_JOB_FILTERS, hasLocalFilters, passesLocalFilters, type JobFilters } from "./types";
+import {
+  EMPTY_JOB_FILTERS,
+  hasLocalFilters,
+  passesLocalFilters,
+  type JobFilters,
+} from "./types";
 
 /** How many postings one page of the list holds. */
 const PAGE_SIZE = 20;
@@ -52,6 +59,7 @@ export function JobsPage() {
   const [searchText, setSearchText] = useState("");
   const skipped = useSkippedJobs();
   const [notice, setNotice] = useState<string | null>(null);
+  const [autoFillResult, setAutoFillResult] = useState<StartResponse | null>(null);
   const [showSkipped, setShowSkipped] = useState(false);
 
   const query = useJobPages(filters, PAGE_SIZE);
@@ -59,6 +67,7 @@ export function JobsPage() {
   const shortlist = useShortlistJob();
   const unshortlist = useUnshortlistJob();
   const prepare = usePrepareApplication();
+  const autoFill = useAutoFillApplication();
 
   const visible = useMemo(
     () =>
@@ -91,9 +100,15 @@ export function JobsPage() {
   // on screen and says it is updating, rather than replacing them with
   // a spinner the candidate did not ask for.
   const firstLoad = query.isPending;
-  const busy = shortlist.isPending || unshortlist.isPending || prepare.isPending;
-  const writeError =
-    (shortlist.error ?? unshortlist.error ?? prepare.error) as ApiProblem | null;
+  const busy =
+    shortlist.isPending ||
+    unshortlist.isPending ||
+    prepare.isPending ||
+    autoFill.isPending;
+  const writeError = (shortlist.error ??
+    unshortlist.error ??
+    prepare.error ??
+    autoFill.error) as ApiProblem | null;
   const localFiltering = hasLocalFilters(filters) || skipped.ids.size > 0;
 
   return (
@@ -147,6 +162,28 @@ export function JobsPage() {
               {notice}
             </p>
           ) : null}
+          {autoFillResult ? (
+            <p
+              role="status"
+              className="mb-4 rounded-lg border border-status-action bg-status-action-surface p-4 text-sm"
+            >
+              {autoFillResult.pause
+                ? "The application needs your input before the agent can continue."
+                : "The agent filled supported fields and stopped before submission."}{" "}
+              <Link
+                to={
+                  `/applications/${autoFillResult.application_id}/${autoFillResult.pause ? "browser" : "review"}` as never
+                }
+                className="font-semibold underline-offset-4 hover:underline"
+              >
+                {autoFillResult.pause ? "Continue in browser" : "Review answers"}
+              </Link>
+              <span className="ml-2 text-xs text-secondary">
+                Every application answer is checked against CV evidence; you submit it
+                yourself.
+              </span>
+            </p>
+          ) : null}
 
           {page.items.length === 0 ? (
             <EmptyState
@@ -154,7 +191,10 @@ export function JobsPage() {
               description="Configure your search on the Settings page, then start a job search. Postings with no stated salary are kept and labelled, never hidden."
             />
           ) : visible.length === 0 ? (
-            <p role="status" className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-secondary">
+            <p
+              role="status"
+              className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-secondary"
+            >
               {skipped.ids.size > 0
                 ? "Every posting on this page was skipped. Skipped postings are filtered from this view only — they are still on your jobs page, and reloading brings them back."
                 : "No posting on this page matches these filters. Postings with no stated salary are kept, so try widening the salary floor."}
@@ -169,12 +209,20 @@ export function JobsPage() {
                     skipped={skipped.ids.has(job.id)}
                     onPrepare={(target) => {
                       setNotice(null);
+                      setAutoFillResult(null);
                       prepare.mutate(target, {
                         onSuccess: () =>
                           setNotice(
                             `Prepared an application for ${target.title} in PREPARE_ONLY mode. Nothing is submitted until you approve it.`,
                           ),
                         onError: () => setNotice(null),
+                      });
+                    }}
+                    onAutoFill={(target) => {
+                      setNotice(null);
+                      setAutoFillResult(null);
+                      autoFill.mutate(target, {
+                        onSuccess: setAutoFillResult,
                       });
                     }}
                     onShortlist={(target) => {
@@ -254,4 +302,3 @@ function writeHeading(error: ApiProblem): string {
   if (error.status === 409) return "Refused";
   return "The action could not be completed";
 }
-
