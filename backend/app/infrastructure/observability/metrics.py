@@ -94,6 +94,11 @@ APPLICATIONS_DOUBLESUBMIT_BLOCKED = _counter(
     "Compare-and-set submissions that matched zero rows.",
     ("ats",),
 )
+SYSTEM_STOPS = _counter(
+    "jobagent_system_stops_total",
+    "Application attempts refused because the system was stopped, by trigger.",
+    ("trigger",),
+)
 
 # --- LLM ---------------------------------------------------------------------
 
@@ -342,6 +347,7 @@ __all__ = [
     "REGISTRY",
     "SOURCE_COMPLIANCE_DECISIONS",
     "SPONSORSHIP_SIGNALS",
+    "SYSTEM_STOPS",
     "TASK_CRASHES",
     "USER_INTERVENTIONS",
     "WORKFLOWS_PAUSED",

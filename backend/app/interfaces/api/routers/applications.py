@@ -78,6 +78,7 @@ from app.application.application.submit import (
     SubmissionRequest,
     SubmitApplicationUseCase,
 )
+from app.application.system.stop_policy import StopPolicy
 from app.config.settings import get_settings
 from app.domain.application.state_machine import (
     TRANSITIONS,
@@ -140,6 +141,9 @@ from app.infrastructure.db.mappers.answer import (
     origin_to_column,
 )
 from app.infrastructure.db.mappers.job import record_to_job
+from app.infrastructure.db.repositories.sql.unmatched import (
+    SqlUnmatchedQuestionRepository,
+)
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.observability import metrics
 from app.infrastructure.storage.local import LocalStorage
@@ -788,6 +792,16 @@ async def _engine(
     refactor of that one. Both use cases it is handed to are typed, so
     nothing untyped is reachable from here.
     """
+    # The triage queue is the only store the engine needs that is not in the
+    # repository bag: it holds candidate data, so it is built from the
+    # request's transaction and the installation cipher exactly as the
+    # answer-bank router builds its own. Both production paths come through
+    # here - the API route and the worker's workspace - so one wiring is the
+    # whole feature. The cipher comes off `app.state`, which is the settings
+    # the app was actually built with: reading the process-wide settings here
+    # would sign with a key the deployment never configured.
+    settings = request.app.state.settings
+    cipher = AesGcmCipher(EnvMasterKeyProvider(settings.security.master_key))
     repositories = _repositories(uow)
     return build_execution_engine(
         planner=await _planner(
@@ -805,6 +819,7 @@ async def _engine(
         ids=get_ids(),
         signer=get_signer(request),
         credentials=None,
+        unmatched=SqlUnmatchedQuestionRepository(uow.session, cipher=cipher),
     )
 
 
@@ -829,11 +844,11 @@ def _execution_request(
     second would otherwise re-assert the row's status from before the first
     one planned, and ask the table for events that have already been applied.
 
-    `dry_run` travels through unchanged rather than being defaulted here: it
-    is the candidate's switch for this run, and the engine is the only code
-    that knows what to stop doing when it is set. Nothing else in the request
-    depends on it, so a caller that says nothing gets exactly the run it
-    always got.
+    `dry_run` travels through unchanged rather than being defaulted here:
+    it is the candidate's switch for this run, and the engine is the only
+    code that knows what to stop doing when it is set. Nothing else in the
+    request depends on it, so a caller that says nothing gets exactly the
+    run it always got.
     """
     return ExecutionRequest(
         application_id=record.id,
@@ -1243,6 +1258,34 @@ async def _release_the_run(
     """
     registry.remove(application_id)
     await _close_quietly(entry.run)
+
+
+def _holds_a_dry_run(entry: RunEntry | None) -> bool:
+    """Whether the held run is the artifact of a finished dry run.
+
+    A dry run leaves its outcome on the registry on purpose: the review
+    screen reads the screenshots and the status from that entry. Leaving it
+    there also means a start that arrives next would be answered with that
+    artifact instead of walking the form again, which is the difference
+    between a candidate reviewing a dry run and the same candidate asking
+    for the real one.
+    """
+    return entry is not None and entry.outcome is not None and entry.outcome.dry_run
+
+
+async def _release_the_dry_run(
+    registry: RunRegistry, application_id: ApplicationId, entry: RunEntry
+) -> None:
+    """Let go of a dry run's evidence, so a start can open a new run.
+
+    The release is the same one a skip performs - drop the entry, close the
+    session - because the browser a dry run drove has nothing left to do:
+    the screenshots it captured are stored objects the review screen can
+    still open, and the answers and the plan it filled are persisted rows.
+    Nothing else about the application is touched: a dry run that turns into
+    a real one costs one more browser, not one more form.
+    """
+    await _release_the_run(registry, application_id, entry)
 
 
 def _refuse_unless_the_run_may_submit(entry: RunEntry) -> None:
@@ -1728,6 +1771,8 @@ async def start_application(
     uow: SqlAlchemyUnitOfWork = Depends_uow,
     ids: IdGenerator = Depends_ids,
     registry: RunRegistry = Depends_run_registry,
+    event_bus: EventBus = Depends_event_bus,
+    clock: Clock = Depends_clock,
 ) -> StartResponse | JSONResponse:
     """Start the run and fill the form to the review page.
 
@@ -1748,6 +1793,25 @@ async def start_application(
     the run itself.
     """
     candidate_id = _candidate(principal)
+    # The third stop check, the one in front of the browser. A run launched
+    # here is a run no queue ever held, so it has not passed the worker's
+    # gate, and this endpoint is where a candidate's own click would
+    # otherwise open a browser on a stopped system. The question is asked
+    # before the transaction is even opened - a stopped system spends
+    # nothing and opens nothing - and it is asked live, of the same two
+    # paths the worker and the submit path stat, so this answer cannot
+    # drift from the one the dashboard banner shows. The refusal is
+    # recorded (`system.stopped`, counted under its trigger) inside
+    # `refuse_if_stopped` before it is raised, which is what keeps the
+    # check to these lines and keeps the check impossible to forget.
+    await StopPolicy.from_settings(request.app.state.settings).refuse_if_stopped(
+        candidate_id=candidate_id,
+        clock=clock,
+        events=event_bus,
+        counter=metrics.SYSTEM_STOPS,
+        trace_id=trace_id_of(request),
+        application_id=ApplicationId(application_id),
+    )
     dry_run = bool(body.dry_run) if body is not None else False
     async with uow:
         record = await _record(uow, candidate_id, application_id)
@@ -1755,15 +1819,9 @@ async def start_application(
             return _no_application(request, application_id)
         job = await _job(uow, candidate_id, str(record.job_id))
         entry = registry.get(record.id)
-        if entry is not None and entry.outcome is not None and entry.outcome.dry_run:
-            # A dry run leaves its outcome held on purpose: the review screen
-            # reads its screenshots from there. A start that arrives next is
-            # the candidate asking for the run itself, so the artifact is let
-            # go of here - the same release a skip performs - rather than
-            # answered with. Nothing else is touched: the answers and the
-            # plan the dry run filled are persisted rows, and the screenshots
-            # it captured are stored objects the review screen can still open.
-            await _release_the_run(registry, record.id, entry)
+        if _holds_a_dry_run(entry):
+            assert entry is not None  # `_holds_a_dry_run` says so only of a held run
+            await _release_the_dry_run(registry, record.id, entry)
             entry = None
         engine = await _engine(
             uow=uow,

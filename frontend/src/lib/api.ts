@@ -743,13 +743,24 @@ export const api = {
   renderResumePdf: (resumeId: string) =>
     request<Blob>(`/resumes/${resumeId}/pdf`, { method: "POST" }),
   getAnswerBank: () => request<AnswerBankResponse>("/answer-bank"),
+  createAnswerBankAnswer: (body: AnswerBankAnswerCreate) =>
+    request<BankedAnswer>("/answer-bank", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   patchAnswerBankAnswer: (answerId: string, body: AnswerBankAnswerUpdate) =>
-    request<unknown>(`/answer-bank/${answerId}`, {
+    request<BankedAnswer>(`/answer-bank/${answerId}`, {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
   deleteAnswerBankAnswer: (answerId: string) =>
     request<unknown>(`/answer-bank/${answerId}`, { method: "DELETE" }),
+  getAnswerBankTriage: () => request<TriageListResponse>("/answer-bank/triage"),
+  bankTriageEntry: (entryId: string, body: TriageBankRequest) =>
+    request<TriageBankResponse>(`/answer-bank/triage/${entryId}/bank`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };
 
 function query(params?: Record<string, string>): string {
@@ -1120,6 +1131,14 @@ export interface BankedAnswer {
   category: string;
   answer: string;
   approved: boolean;
+  /**
+   * When the candidate approved this answer, and null while it waits
+   * (spec §32). Optional because the answer-bank page does not render
+   * it: an approval is recorded once and re-approving keeps the
+   * original moment, so the API sends it for a client that needs to
+   * show the history rather than for this screen.
+   */
+  approved_at?: string | null;
   needs_adaptation: boolean;
   source_application_id: string | null;
   company: string | null;
@@ -1128,6 +1147,52 @@ export interface BankedAnswer {
 
 export interface AnswerBankResponse {
   answers: BankedAnswer[];
+}
+
+/**
+ * One question a run asked that nothing in the bank could answer
+ * (plan 27).
+ *
+ * The question is carried verbatim because that is what the
+ * candidate recognises from the form, and it arrives with the
+ * shape the extractor saw - `field_type` is the control kind and
+ * `category` is the question's subject - so answering it is
+ * filling in a known slot rather than describing it again.
+ * `application_id` is the *first* application that asked: the
+ * queue deduplicates by question, so it says where a question
+ * came from rather than where it last recurred.
+ */
+export interface TriageEntry {
+  id: string;
+  question: string;
+  category: string;
+  field_type: string;
+  application_id: string;
+  created_at: string;
+}
+
+export interface TriageListResponse {
+  entries: TriageEntry[];
+}
+
+/**
+ * The candidate's answer for one queued question.
+ *
+ * The answer text is the whole point: the question is unanswered
+ * precisely because nothing in the CV answers it, so the words are
+ * the candidate's own and the server refuses anything else. The
+ * bank's gates then run unchanged - approval, category, the
+ * demographic scan - so a refusal names its rule.
+ */
+export interface TriageBankRequest {
+  answer: string;
+  variants?: string[];
+}
+
+/** The banked answer the write produced, and the queue entry it closed. */
+export interface TriageBankResponse {
+  answer: BankedAnswer;
+  entry: TriageEntry;
 }
 
 /**
@@ -1142,4 +1207,19 @@ export interface AnswerBankAnswerUpdate {
   answer?: string;
   approved?: boolean;
   needs_adaptation?: boolean;
+}
+
+/**
+ * A new banked answer, written in one request.
+ *
+ * `approved` is required on the wire: the bank refuses an answer
+ * without an explicit approval (spec §32), so there is no default to
+ * pre-fill here and nothing to hide.
+ */
+export interface AnswerBankAnswerCreate {
+  question: string;
+  answer: string;
+  category: string;
+  variants?: string[];
+  approved: boolean;
 }

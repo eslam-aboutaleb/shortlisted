@@ -68,6 +68,7 @@ from app.domain.application.state_machine import (
     can_transition,
     next_status,
 )
+from app.domain.application_answer.unmatched import UnmatchedQuestionStore
 from app.domain.common.clock import Clock, IdGenerator
 from app.domain.common.errors import BlockedError, NeedsUserActionError, PermanentError
 from app.domain.common.ids import ApplicationId, CandidateId, JobId, ResumeId, SessionId
@@ -469,6 +470,7 @@ class _ExecutionEngine:
         ids: IdGenerator,
         signer: TokenSigner,
         credentials: CredentialStore | None = None,
+        unmatched: UnmatchedQuestionStore | None = None,
     ) -> None:
         self._planner = planner
         self._sessions = sessions
@@ -480,6 +482,11 @@ class _ExecutionEngine:
         self._ids = ids
         self._signer = signer
         self._credentials = credentials
+        #: The triage queue, when the caller wired one. None means the
+        #: questions are still detected and still pause the run exactly
+        #: the same way - only the queueing is off, which is how a
+        #: deployment that has not migrated yet behaves.
+        self._unmatched = unmatched
 
     # -- start -------------------------------------------------------------
 
@@ -638,12 +645,13 @@ class _ExecutionEngine:
         walk.state.plans.append(plan)
         answered = _candidate_answers(walk.request)
         await self._fill_candidate_answers(walk, form, plan, answered)
-        unresolved = detect_unresolved_questions(
+        unresolved = await detect_unresolved_questions(
             _plan_without(plan, answered),
             form,
             context=self._context(walk, checkpoint.step_index),
             ids=self._ids,
             signer=self._signer,
+            unmatched=self._unmatched,
         )
         if unresolved is not None:
             return checkpoint, await self._paused(walk, unresolved, checkpoint)
@@ -1231,6 +1239,7 @@ def build_execution_engine(
     ids: IdGenerator,
     signer: TokenSigner,
     credentials: CredentialStore | None = None,
+    unmatched: UnmatchedQuestionStore | None = None,
 ) -> _ExecutionEngine:
     """Wire the engine both use cases share.
 
@@ -1238,6 +1247,11 @@ def build_execution_engine(
     root cannot wire the start and the fill use cases to different
     dependencies - which is how a fill ends up running under a different mode
     gate than the start that planned it.
+
+    `unmatched` is the triage queue, and it is optional for one reason: a
+    caller without one still gets every question detected and every pause
+    raised, because a run's behaviour must not depend on whether somewhere
+    else is keeping a tally.
     """
     return _ExecutionEngine(
         planner=planner,
@@ -1250,6 +1264,7 @@ def build_execution_engine(
         ids=ids,
         signer=signer,
         credentials=credentials,
+        unmatched=unmatched,
     )
 
 

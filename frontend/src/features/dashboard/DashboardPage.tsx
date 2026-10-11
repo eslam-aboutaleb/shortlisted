@@ -23,7 +23,7 @@
  *    because the two are independent.
  */
 
-import { useRef } from "react";
+import { useRef, useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 
 import { PageHeader } from "@/components/layout/AppShell";
@@ -35,6 +35,7 @@ import { ApiProblem, api } from "@/lib/api";
 
 import { fitScoreLabel, funnelStageView, sentenceCase } from "@/features/jobs/state";
 import { dashboardCards, type DashboardCardView } from "@/features/jobs/types";
+import { readSystemStop, type SystemStopState } from "@/features/settings/SettingsPage";
 
 import { greetingAt } from "./greeting";
 
@@ -71,6 +72,8 @@ export function DashboardPage({ now = new Date() }: DashboardPageProps = {}) {
         }
       />
       <ReadinessNotice />
+
+      <SystemStopNotice />
 
       <p className="mb-4 text-sm text-secondary">{greetingAt(now)}.</p>
 
@@ -549,7 +552,11 @@ function SearchRefusal({ error }: { error: unknown }) {
       className="mb-4 rounded-lg border border-status-danger bg-status-danger-surface p-4 text-sm"
     >
       <p className="font-semibold">
-        {problem?.isBlocked ? "Blocked by policy" : "The job search could not start"}
+        {problem?.rule === "system_stopped"
+          ? "Applications are stopped"
+          : problem?.isBlocked
+            ? "Blocked by policy"
+            : "The job search could not start"}
       </p>
       <p className="mt-1">{problem?.message ?? "The job search could not start."}</p>
       {problem?.rule ? (
@@ -557,6 +564,59 @@ function SearchRefusal({ error }: { error: unknown }) {
           Rule: <code>{problem.rule}</code>
         </p>
       ) : null}
+      {problem?.rule === "system_stopped" ? (
+        <p className="mt-2">
+          <Link to="/settings" className="text-sm font-medium text-primary">
+            Open instant stop settings
+          </Link>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The stop banner, read from the same endpoint the worker consults.
+ *
+ * A stop is the one state that makes the dashboard's numbers
+ * misleading rather than merely stale: "in flight" would never move
+ * again, and "waiting on you" would sit there implying the run is
+ * stuck. So the banner names it plainly and points at the switch, and
+ * it reads the live state on mount rather than trusting a copy.
+ */
+function SystemStopNotice() {
+  const [state, setState] = useState<SystemStopState | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    readSystemStop()
+      .then((next) => {
+        if (live) setState(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  if (state?.stopped !== true) return null;
+
+  return (
+    <div
+      role="alert"
+      className="mb-4 rounded-lg border border-status-danger bg-status-danger-surface p-4 text-sm"
+    >
+      <p className="font-semibold">Applications are stopped</p>
+      <p className="mt-1">
+        {state.trigger === "stop_file"
+          ? "Your deployment's stop file is in place, so no application will be submitted until that file is removed."
+          : "Your instant stop is on, so no application will be submitted until you turn it off."}
+      </p>
+      <p className="mt-2">
+        <Link to="/settings" className="text-sm font-medium text-primary">
+          Open instant stop settings
+        </Link>
+      </p>
     </div>
   );
 }

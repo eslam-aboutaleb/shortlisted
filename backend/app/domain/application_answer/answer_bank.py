@@ -370,6 +370,7 @@ def _needs_adaptation(banked: BankedAnswer, company: str | None) -> bool:
 __all__ = [
     "AnswerBank",
     "AnswerBankRepository",
+    "AnswerId",
     "BankedAnswer",
     "BankedAnswerMatch",
     "normalize_question",
