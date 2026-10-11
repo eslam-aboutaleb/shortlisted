@@ -9,7 +9,7 @@ ranking, and a posting with hard
 failures can still carry a high semantic score — the
 hard failures are what the cascade filters on.
 
-Since v2 the analysis also carries the career-ops
+Since v2 the analysis also carries the
 five-dimension rubric (``cv_match``, ``target_alignment``,
 ``compensation``, ``cultural_signals``, ``red_flags``),
 each scored 1-5 with an evidence tier. The 0-100
@@ -47,7 +47,7 @@ from app.domain.job_search.sponsorship import SponsorshipSignal, SponsorshipTier
 #: The score is a percentage of fit.
 MAX_FIT_SCORE = 100
 
-#: The five scoring dimensions of the career-ops rubric.
+#: The five scoring dimensions of the fit rubric.
 DIMENSION_CV_MATCH = "cv_match"
 DIMENSION_TARGET_ALIGNMENT = "target_alignment"
 DIMENSION_COMPENSATION = "compensation"
@@ -75,7 +75,7 @@ EVIDENCE_UNKNOWN: Final[Literal["unknown"]] = "unknown"
 #: The closed set of evidence tiers.
 EVIDENCE_TIERS: frozenset[str] = frozenset({EVIDENCE_SUPPORTED, EVIDENCE_PARTIAL, EVIDENCE_UNKNOWN})
 
-#: Aggregate confidence mapped from the career-ops
+#: Aggregate confidence mapped from the
 #: Low/Medium/High tiers. These are evidence-support
 #: levels, not probabilities of hire: High means every
 #: dimension traces to evidence, not that the candidate
@@ -252,7 +252,7 @@ def _dimension_tuple(
 def aggregate_confidence(dimension_scores: Sequence[DimensionScore]) -> float:
     """Derive the aggregate confidence from dimension evidence tiers.
 
-    career-ops derives its confidence from the per-dimension
+    The rubric derives its confidence from the per-dimension
     evidence tiers — never from a numeric probability of hire —
     and this maps those tiers onto ``[0, 1]`` for the existing
     ``FitScore.confidence`` field:
