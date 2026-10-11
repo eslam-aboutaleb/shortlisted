@@ -76,6 +76,19 @@ class GreenhouseSource:
         self._jitter = jitter
 
     @property
+    def identity(self) -> str:
+        """The board token: which board of this kind this adapter watches.
+
+        `name` is the kind, and it is the port's identity — it is
+        what `RawJob.source` carries and what dedup, persistence
+        and the API read — so the board a registration is *about*
+        lives here instead. Two boards are two registrations of
+        one kind, never two kinds, and the token stays out of the
+        domain data.
+        """
+        return self._board_token
+
+    @property
     def requires_credentials(self) -> bool:
         return False
 

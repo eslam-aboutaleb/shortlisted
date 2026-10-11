@@ -181,6 +181,29 @@ class TestGreenhouseSourceSatisfiesTheContract(JobSourceContractTests):
         with pytest.raises(PermanentError, match="content is not a list"):
             await source.search(self.query)
 
+    async def test_one_kind_with_one_identity_per_board(self) -> None:
+        """N boards are N registrations of one kind, and the kind is the domain's.
+
+        `identity` is what the registry keys a registration on, so
+        two boards are two sources; `name` — and the `RawJob.source`
+        it stamps on every posting — stays the kind, because that is
+        the field dedup, persistence and the API read.
+        """
+        second = GreenhouseSource(
+            "beta",
+            company="Beta",
+            client=httpx.AsyncClient(transport=httpx.MockTransport(_greenhouse_handler)),
+            rate_limit_per_host_rps=0,
+        )
+
+        assert self.source.identity == BOARD_TOKEN
+        assert second.identity == "beta"
+        assert self.source.name == second.name == "greenhouse"
+
+        jobs = await second.search(self.query)
+
+        assert [job.source for job in jobs] == ["greenhouse", "greenhouse"]
+
 
 # ---------------------------------------------------------------------------
 # Generic
@@ -252,6 +275,16 @@ class TestGenericSourceSatisfiesTheContract(JobSourceContractTests):
     async def test_a_non_http_url_is_rejected(self) -> None:
         with pytest.raises(PermanentError, match="only http"):
             await self.source.get_job("javascript:alert(1)")
+
+    async def test_an_adapter_with_no_identity_still_satisfies_the_port(self) -> None:
+        """Identity is optional: the port declares `name` and nothing more.
+
+        A source that describes no board of its own registers exactly
+        as it did before per-board identity existed — the registry
+        reads an identity only where a source offers one.
+        """
+        assert getattr(self.source, "identity", "") == ""
+        assert isinstance(self.source, JobSource)
 
 
 # ---------------------------------------------------------------------------
