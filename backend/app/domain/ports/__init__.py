@@ -288,6 +288,30 @@ class JobSource(Protocol):
 
 
 @runtime_checkable
+class LivenessProbe(Protocol):
+    """Zero-token check that a posting is still open.
+
+    A probe answers one question — is this URL still a live posting? —
+    before the pipeline spends evaluation budget on it. It is
+    deliberately conservative: only a definitive dead signal (an
+    HTTP 404/410, or the wrapped source's "no such posting" error)
+    may report `False`. Every uncertain outcome reports `True`,
+    because losing a real posting to a probe error is worse than
+    spending evaluation budget on a dead one.
+    """
+
+    name: str
+
+    async def is_live(self, job_url: str) -> bool:
+        """True when the posting is open, or its state is uncertain."""
+        ...
+
+    async def is_live_batch(self, job_urls: list[str]) -> dict[str, bool]:
+        """Liveness for every URL, keyed by the URL itself."""
+        ...
+
+
+@runtime_checkable
 class WebSearchProvider(Protocol):
     """Optional discovery adapter. Default-off; `NullWebSearch` when unset."""
 
@@ -1222,6 +1246,7 @@ __all__ = [
     "LLMRequest",
     "LLMResponse",
     "LLMUsage",
+    "LivenessProbe",
     "MasterKeyProvider",
     "Money",
     "NotificationProvider",

@@ -143,3 +143,11 @@ def test_metrics_path_must_be_absolute() -> None:
 def test_unknown_env_keys_are_ignored() -> None:
     # extra="ignore" keeps a stale .env from breaking startup.
     assert build().environment in {"local", "test", "ci"}
+
+
+def test_the_compliance_allow_list_round_trips() -> None:
+    """Default-deny names the zero-auth boards, and a
+    deployment's own list survives a reload unchanged."""
+    assert "lever" in build().compliance.allowed_sources
+    configured = build(compliance={"allowed_sources": ["greenhouse", "lever"]})
+    assert configured.compliance.allowed_sources == ("greenhouse", "lever")

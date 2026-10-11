@@ -60,6 +60,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.application.job.discovery import DiscoverJobsUseCase, DiscoverySummary
+from app.config.settings import Settings
 from app.domain.common.clock import Clock, IdGenerator, SystemClock, UuidGenerator
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId
@@ -74,6 +75,7 @@ from app.domain.job_search.preferences import SearchPreferences
 from app.domain.ports import DomainEvent, EventBus, FXRate, FXRateProvider, JobSource
 from app.infrastructure.db.models import SearchRun as SearchRunModel
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.infrastructure.sources.liveness import HttpLivenessProbe
 from app.infrastructure.sources.registry import SourceRegistry
 from app.interfaces.api.routers.deps import Depends_principal
 
@@ -611,6 +613,7 @@ async def _execute_run(
     event_bus: EventBus,
     registry: _RunRegistry,
     scorer: JobScorer | None,
+    settings: Settings,
     clock: Clock,
     ids: IdGenerator,
     trace_id: str | None,
@@ -627,6 +630,14 @@ async def _execute_run(
             repositories = _repositories(uow)
             stored = await repositories.settings.get(run.candidate_id)
             preferences = stored[0] if stored is not None else SearchPreferences.defaults()
+            liveness = (
+                HttpLivenessProbe(
+                    timeout_seconds=settings.discovery.liveness_timeout_seconds,
+                    max_retries=settings.discovery.liveness_max_retries,
+                )
+                if settings.discovery.liveness_enabled
+                else None
+            )
             summary = await DiscoverJobsUseCase(
                 sources=sources,
                 fx_provider=fx_provider,
@@ -637,6 +648,7 @@ async def _execute_run(
                 clock=clock,
                 id_generator=ids,
                 scorer=scorer,
+                liveness=liveness,
             ).execute(
                 candidate_id=run.candidate_id,
                 preferences=preferences,
@@ -771,6 +783,7 @@ async def start_search(
             event_bus=events,
             registry=registry,
             scorer=scorer,
+            settings=request.app.state.settings,
             clock=clock,
             ids=ids,
             trace_id=getattr(request.state, "trace_id", None),
