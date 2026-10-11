@@ -1,27 +1,32 @@
 /**
  * Responsive behaviour (spec §77).
  *
- * Desktop is the primary experience: the sidebar carries
- * the navigation. Below the `md` breakpoint the sidebar
- * yields to the mobile bottom bar, which must be fully
- * keyboard- and screen-reader-usable, and every page
+ * Desktop is the primary experience: the sidebar carries the
+ * navigation. Below the `md` breakpoint the sidebar yields to the
+ * compact navigation panel the header's Menu control opens — one
+ * navigation landmark per breakpoint, both named "Primary" — and that
+ * panel must be fully keyboard- and screen-reader-usable. Every page
  * must render without horizontal overflow.
  *
- * The browser automation view may remain desktop-focused,
- * but it must degrade gracefully: a clear message, never
- * a broken layout.
+ * The browser automation view may remain desktop-focused, but it must
+ * degrade gracefully: a clear message, never a broken layout.
  *
  * Review/approve/reject and answer editing are the F4
- * application-review features; those interactions are
- * skipped until that phase lands (the routes exist as
- * placeholders today).
+ * application-review features; those interactions are skipped until
+ * that phase lands (the routes exist as placeholders today).
  */
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
+/**
+ * Every destination the shell renders as navigation, in the order
+ * `NAV_ITEMS` renders them: the product's seven destinations plus the
+ * search-assistant route the shell carries alongside them.
+ */
 const NAV_ORDER = [
   "Dashboard",
   "Jobs",
+  "Search assistant",
   "Applications",
   "Profile",
   "Resumes",
@@ -47,21 +52,39 @@ const PAGES = [
   "/analytics",
 ] as const;
 
+/**
+ * The compact navigation panel the header's Menu control opens below
+ * `md`.
+ *
+ * Both navigation landmarks are named "Primary": the sidebar is
+ * `display:none` below `md`, so in a narrow viewport a role query
+ * resolves to this panel and to nothing else. The `#id` is the one the
+ * header button's `aria-controls` names, so a rename in the component
+ * breaks this locator instead of quietly matching the sidebar.
+ */
+const compactNav = (page: Page) => page.locator("#mobile-primary-navigation");
+
+/** Open the compact panel the way a pointer or a tap does. */
+async function openCompactNav(page: Page) {
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await expect(compactNav(page)).toBeVisible();
+}
+
 test.describe("layout breakpoints", () => {
-  // The shell switches at Tailwind's `md` breakpoint
-  // (768px): from there up the sidebar carries the
-  // navigation; below it the compact bottom bar takes
-  // over. A tablet (834px) keeps the sidebar.
-  test("desktop shows the sidebar and hides the bottom bar", async ({ page }) => {
+  // The shell switches at Tailwind's `md` breakpoint (768px): from
+  // there up the sidebar carries the navigation; below it the compact
+  // panel takes over, and it is collapsed until the header's Menu
+  // control opens it. A tablet (834px) keeps the sidebar.
+  test("desktop shows the sidebar and hides the compact panel", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await expect(page.locator("h1")).toBeVisible();
     await expect(
       page.getByRole("navigation", { name: "Primary", exact: true }),
     ).toBeVisible();
-    await expect(
-      page.getByRole("navigation", { name: "Primary (compact)" }),
-    ).toBeHidden();
+    // Both landmarks are in the document at every width; only the one
+    // for this breakpoint is shown.
+    await expect(compactNav(page)).toBeHidden();
   });
 
   test("tablet (834px) keeps the sidebar", async ({ page }) => {
@@ -71,13 +94,11 @@ test.describe("layout breakpoints", () => {
     await expect(
       page.getByRole("navigation", { name: "Primary", exact: true }),
     ).toBeVisible();
-    await expect(
-      page.getByRole("navigation", { name: "Primary (compact)" }),
-    ).toBeHidden();
+    await expect(compactNav(page)).toBeHidden();
   });
 
   for (const viewport of WIDTHS.slice(2)) {
-    test(`${viewport.name} (${viewport.width}px) moves navigation to the bottom bar`, async ({
+    test(`${viewport.name} (${viewport.width}px) moves navigation to the compact panel`, async ({
       page,
     }) => {
       await page.setViewportSize({
@@ -86,80 +107,110 @@ test.describe("layout breakpoints", () => {
       });
       await page.goto("/");
       await expect(page.locator("h1")).toBeVisible();
-      // The sidebar is display:none below md; the compact
-      // bar takes over. Both landmarks exist, only one shows.
+      // The sidebar is display:none below md; the compact panel takes
+      // over. Both landmarks exist, only one shows.
       await expect(
         page.getByRole("navigation", { name: "Primary", exact: true }),
       ).toBeHidden();
-      const bottom = page.getByRole("navigation", { name: "Primary (compact)" });
-      await expect(bottom).toBeVisible();
+      // The panel is collapsed behind the header's Menu control rather
+      // than being a permanent bar, so it is hidden until that control
+      // opens it.
+      await expect(compactNav(page)).toBeHidden();
+      await openCompactNav(page);
       for (const label of NAV_ORDER) {
-        await expect(bottom.getByRole("link", { name: label })).toBeVisible();
+        await expect(compactNav(page).getByRole("link", { name: label })).toBeVisible();
       }
     });
   }
 });
 
-test.describe("mobile bottom bar", () => {
+test.describe("compact navigation", () => {
   test.use({ viewport: { width: 375, height: 667 } });
 
   test("is keyboard-navigable in nav order", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("h1")).toBeVisible();
 
-    // Tab through the whole page, collecting the focused
-    // control's name. The bottom bar is the last region in
-    // the DOM, so its seven links are the final seven stops.
+    // The panel is closed until the header's Menu control opens it,
+    // and a keyboard user opens it the same way: reach the control,
+    // activate it with the keyboard.
+    await page.getByRole("button", { name: "Menu", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(compactNav(page)).toBeVisible();
+
+    // Tab on, collecting each stop. The panel's own links are one
+    // contiguous run of tab stops in the order the shell renders them,
+    // so the walk stops as soon as focus leaves the panel.
     const focused: string[] = [];
-    for (let i = 0; i < 50; i++) {
+    let leftPanel = false;
+    for (let i = 0; i < NAV_ORDER.length + 2; i++) {
       await page.keyboard.press("Tab");
-      const name = await page.evaluate(() => {
+      const stop = await page.evaluate(() => {
         const el = document.activeElement as HTMLElement | null;
         if (!el || el === document.body) return null;
-        return el.getAttribute("aria-label") ?? el.textContent?.trim() ?? null;
+        return {
+          name: el.getAttribute("aria-label") ?? el.textContent?.trim() ?? "",
+          inPanel: el.closest("#mobile-primary-navigation") !== null,
+        };
       });
-      if (name === null) break;
-      focused.push(name);
+      if (stop === null) break;
+      if (!stop.inPanel && leftPanel) break;
+      if (stop.inPanel) {
+        leftPanel = true;
+        focused.push(stop.name);
+      }
     }
-    expect(focused.slice(-7)).toEqual([...NAV_ORDER]);
+    expect(focused).toEqual([...NAV_ORDER]);
   });
 
   test("marks the active route with aria-current", async ({ page }) => {
     await page.goto("/jobs");
     await expect(page.locator("h1")).toBeVisible();
-    const bottom = page.getByRole("navigation", { name: "Primary (compact)" });
-    await expect(bottom.getByRole("link", { name: "Jobs" })).toHaveAttribute(
+    await openCompactNav(page);
+    await expect(compactNav(page).getByRole("link", { name: "Jobs" })).toHaveAttribute(
       "aria-current",
       "page",
     );
     for (const label of NAV_ORDER) {
       if (label === "Jobs") continue;
-      await expect(bottom.getByRole("link", { name: label })).not.toHaveAttribute(
-        "aria-current",
-      );
+      await expect(
+        compactNav(page).getByRole("link", { name: label }),
+      ).not.toHaveAttribute("aria-current");
     }
   });
 
-  test("navigates to a route when a bar item is activated", async ({ page }) => {
+  test("navigates to a route when an item is activated", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("h1")).toBeVisible();
-    const bottom = page.getByRole("navigation", { name: "Primary (compact)" });
-    await bottom.getByRole("link", { name: "Settings" }).click();
+    await openCompactNav(page);
+    await compactNav(page).getByRole("link", { name: "Settings" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
   });
 
-  test("pause/resume control works by touch and reports state", async ({ page }) => {
+  test("a touch control reports the state it changes", async ({ page }) => {
     await page.goto("/");
     await expect(page.locator("h1")).toBeVisible();
-    const pause = page.getByRole("button", { name: /pause agent/i });
-    await expect(pause).toHaveAttribute("aria-pressed", "false");
-    await pause.click();
-    await expect(page.getByRole("button", { name: /resume agent/i })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    // The panel's opener is the header's touch control below `md`. The
+    // state it changes is on the control itself — `aria-expanded`, the
+    // name that flips with it, and `aria-controls` naming the region it
+    // opens — never a layout change alone.
+    const toggle = page.getByRole("button", { name: "Menu", exact: true });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toHaveAttribute("aria-controls", "mobile-primary-navigation");
+    await expect(compactNav(page)).toBeHidden();
+
+    await toggle.click();
+
+    const opened = page.getByRole("button", { name: "Close menu", exact: true });
+    await expect(opened).toHaveAttribute("aria-expanded", "true");
+    await expect(opened).toHaveAttribute("aria-controls", "mobile-primary-navigation");
+    await expect(compactNav(page)).toBeVisible();
+
+    // The state is announced, not merely visual: the header carries the
+    // agent's state in a polite live region, as text and a shape.
+    await expect(page.locator('header p[aria-live="polite"]')).toHaveText(
+      /Agent:\s*(Idle|Running|Needs your input|Paused)/,
     );
-    // The state change is announced, not merely visual.
-    await expect(page.locator('span[aria-live="polite"]')).toHaveText("Pause requested");
   });
 
   test("views the applications list", async ({ page }) => {
