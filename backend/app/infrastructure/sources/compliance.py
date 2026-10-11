@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 
 from app.config.settings import ComplianceSettings
 from app.domain.common.errors import BlockedError
@@ -28,13 +29,20 @@ class SourceMode(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class SourceCompliance:
-    """What one source is allowed to do."""
+    """What one source is allowed to do.
+
+    `name` is the source's *kind* — the word the allow-list
+    matches — and `identity` says which board of that kind the
+    registration is about, when it is about one. The identity is
+    carried for the record and is never what was matched.
+    """
 
     name: str
     allowed: bool
     requires_config: bool = False
     modes: tuple[SourceMode, ...] = ()
     notes: str = ""
+    identity: str = ""
 
 
 class LinkedInPolicy:
@@ -61,8 +69,14 @@ class CompliancePolicy:
     def __init__(self, settings: ComplianceSettings) -> None:
         self._allowed = frozenset(settings.allowed_sources)
 
-    def compliance_for(self, name: str) -> SourceCompliance:
-        """The compliance metadata for one source."""
+    def compliance_for(self, name: str, *, identity: str = "") -> SourceCompliance:
+        """The compliance metadata for one source registration.
+
+        `name` is the kind the allow-list answers for and `identity`
+        is which board of that kind asked: one `greenhouse` entry
+        covers a deployment's whole board list, and a kind nobody
+        listed stays refused for every board it ever names.
+        """
         if name == LinkedInPolicy.NAME:
             return SourceCompliance(
                 name=name,
@@ -72,26 +86,48 @@ class CompliancePolicy:
                     "user-pasted URLs, job alerts and manual handoff "
                     "only; no scraping, no browser automation"
                 ),
+                identity=identity,
             )
         return SourceCompliance(
             name=name,
             allowed=name in self._allowed,
             modes=tuple(SourceMode),
+            identity=identity,
         )
 
     def can_register(self, name: str, *, mode: SourceMode = SourceMode.SEARCH) -> bool:
-        """Whether `name` may be registered for `mode`."""
+        """Whether `name` may be registered for `mode`.
+
+        The question is asked about a kind and answered about a
+        kind: several boards register through one allow-list entry,
+        and an unlisted kind is refused whichever board asks.
+        """
         if name not in self._allowed:
             return False
         return name != LinkedInPolicy.NAME or LinkedInPolicy.allows(mode)
 
-    def require_registrable(self, name: str, *, mode: SourceMode = SourceMode.SEARCH) -> None:
-        """Raise `BlockedError` unless `name` may register for `mode`."""
+    def require_registrable(
+        self,
+        name: str,
+        *,
+        mode: SourceMode = SourceMode.SEARCH,
+        identity: str = "",
+    ) -> None:
+        """Raise `BlockedError` unless `name` may register for `mode`.
+
+        `identity` names the board the refused registration was
+        about, so a deployment that lists five boards and is told
+        "one source was left unregistered" can still see which. It
+        is audit detail, not part of the verdict.
+        """
         if not self.can_register(name, mode=mode):
+            details: dict[str, Any] = {"source": name, "mode": mode.value}
+            if identity:
+                details["identity"] = identity
             raise BlockedError(
                 f"source {name!r} may not be registered in {mode.value} mode",
                 rule="source_allow_list",
-                details={"source": name, "mode": mode.value},
+                details=details,
             )
 
 

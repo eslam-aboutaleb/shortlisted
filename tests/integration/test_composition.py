@@ -735,6 +735,7 @@ def test_the_api_registers_the_configured_greenhouse_boards(settings: Settings) 
     assert registry is not None
     registered = registry.job_sources()
     assert [source.name for source in registered] == ["greenhouse"]
+    assert [source.identity for source in registered] == [BOARD]
     assert asyncio.run(registered[0].is_configured()) is True
 
 
@@ -772,31 +773,59 @@ def test_the_worker_registers_the_boards_the_api_would(settings: Settings) -> No
     assert [source.name for source in worker.sources] == ["greenhouse"]
 
 
-def test_the_registry_holds_one_board_at_a_time(
+def test_every_configured_board_registers(
     settings: Settings,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Two configured boards register one source, and the second is logged.
+    """Every configured board registers, and none of them is dropped.
 
-    `SourceRegistry` is keyed by name and every `GreenhouseSource` is named
-    `greenhouse`, so the second board is refused rather than stored.
-    `build_source_registry` treats that as the skip it is for any duplicate -
-    logged, not raised, so one extra board cannot stop the process from
-    starting - and the first board keeps its registration. Both composition
-    roots go through it, which is why they still agree.
+    `SourceRegistry` keys a registration on `(name, identity)`, so
+    two boards of one kind are two registrations: the identity is
+    the board token and the kind stays `greenhouse`, which is what
+    `RawJob.source`, dedup and the API read. Nothing is skipped
+    here, so nothing is logged about a duplicate either — the old
+    behaviour, where the second board was refused and an operator
+    who listed five boards discovered one, is what this replaced.
     """
     configured = _with_boards(settings, BOARD, SECOND_BOARD)
 
     with caplog.at_level(logging.WARNING, logger="app.infrastructure.composition"):
         registry = build_source_registry(
             configured,
-            job_sources=build_greenhouse_sources(configured, boards=(BOARD, SECOND_BOARD)),
+            job_sources=build_greenhouse_sources(
+                configured, boards=configured.sources.greenhouse.boards
+            ),
         )
 
-    assert [source.name for source in registry.job_sources()] == ["greenhouse"]
-    assert "already holds that name" in caplog.text
-    # The API and the worker compose the same list, so both hold the same one.
-    assert len(_worker_runtime(configured).sources) == 1
+    registered = registry.job_sources()
+    assert [source.name for source in registered] == ["greenhouse", "greenhouse"]
+    assert [source.identity for source in registered] == [BOARD, SECOND_BOARD]
+    assert "already holds" not in caplog.text
+    # A name answers with the first registration; an identity answers with its own.
+    assert registry.get_job_source("greenhouse") is registered[0]
+    assert registry.get_job_source("greenhouse", identity=SECOND_BOARD) is registered[1]
+    assert len(asyncio.run(registry.configured_sources())) == 2
+
+
+def test_both_composition_roots_register_every_configured_board(settings: Settings) -> None:
+    """Parity between the two roots, per board rather than per kind.
+
+    The API's `_publish_providers` and the worker's `build_runtime`
+    both flatten `build_configured_sources` through
+    `build_source_registry`, so a scheduled discovery run searches
+    every board a `POST /api/search` would. The worker's own tuple
+    holding them all is the property this pins: one configured list,
+    two processes, the same boards.
+    """
+    configured = _with_boards(settings, BOARD, SECOND_BOARD)
+
+    api = create_app(configured).state.sources
+    worker = _worker_runtime(configured)
+
+    assert api is not None
+    assert [source.identity for source in api.job_sources()] == [BOARD, SECOND_BOARD]
+    assert [source.name for source in worker.sources] == ["greenhouse", "greenhouse"]
+    assert [source.identity for source in worker.sources] == [BOARD, SECOND_BOARD]
 
 
 def test_a_board_the_policy_forbids_is_left_unregistered(
@@ -805,12 +834,15 @@ def test_a_board_the_policy_forbids_is_left_unregistered(
 ) -> None:
     """Default-deny, across the whole composition root rather than one builder.
 
-    Greenhouse is absent from this deployment's allow-list, so the configured
-    board registers nothing - logged, with the source's name and no URL or
-    token - and the process still builds: an app that starts with no sources is
-    the honest state for a policy that forbids the only one configured.
+    Greenhouse is absent from this deployment's allow-list, so the
+    configured boards register nothing — logged, with the source's
+    name and no URL or token — and the process still builds: an app
+    that starts with no sources is the honest state for a policy
+    that forbids the only kind configured. Every board is refused,
+    not just one: the gate answers about the kind, so no board of a
+    forbidden kind gets in behind the others.
     """
-    refused = _without_greenhouse(_with_boards(settings, BOARD))
+    refused = _without_greenhouse(_with_boards(settings, BOARD, SECOND_BOARD))
     assert "greenhouse" not in refused.compliance.allowed_sources
 
     with caplog.at_level(logging.WARNING, logger="app.infrastructure.composition"):
@@ -819,7 +851,7 @@ def test_a_board_the_policy_forbids_is_left_unregistered(
             job_sources=build_greenhouse_sources(refused, boards=refused.sources.greenhouse.boards),
         )
     assert list(registry.job_sources()) == []
-    assert "compliance policy refuses" in caplog.text
+    assert caplog.text.count("compliance policy refuses") == 2
 
     app = create_app(refused)
 
