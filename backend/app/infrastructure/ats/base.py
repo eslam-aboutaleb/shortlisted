@@ -812,6 +812,29 @@ class BaseATSAdapter:
             )
         await _fill_locator(locator, field, answer)
 
+    async def fill_unresolved(self, page: Any, field: ApplicationField, answer: str) -> None:
+        """Fill a control the extractor could not classify.
+
+        `fill_field` dispatches on the field's kind, and an `UNKNOWN`
+        kind is refused there because the engine would be guessing how
+        to fill the control. A field the candidate answered by name is
+        not a guess: the pause showed them this control's label, they
+        chose the words, and the walk resolved the control's selector.
+        Their answer is typed into it directly - and a control that
+        turns out not to hold text fails here, loudly, rather than
+        silently receiving a value it cannot keep.
+        """
+        resolution, locator = await self._resolve(page, field)
+        if locator is None:
+            raise PermanentError(
+                f"no selector resolved for field {field.field_id!r}",
+                details={
+                    "field_id": field.field_id,
+                    "attempts": [attempt.value for attempt in resolution.attempts],
+                },
+            )
+        await locator.fill(answer)
+
     async def navigate_next(self, page: Any) -> bool:
         """Click the form's next button. False when there is none."""
         soup = BeautifulSoup(await page.content(), "html.parser")

@@ -206,10 +206,12 @@ async def logout(
 ) -> Response:
     """Revoke the session this request presented.
 
-    Auth-required, so a caller without a credential never reaches here. A token
-    no session answers to - the shared API token, say - revokes nothing, and
-    the answer is a 204 either way: a logout must not confirm anything about a
-    credential.
+    Auth-required like every other protected route, so a caller with no
+    credential - or one no session answers to - is refused with the same 401 a
+    read gives, which is also why this route cannot be used to discover which
+    tokens are live. What it does revoke is the session the credential
+    resolved to; the shared API token resolves to a principal with no session
+    row, so it revokes nothing and still answers 204.
     """
     token = supplied_token(normalize_headers(request.headers))
     if token:

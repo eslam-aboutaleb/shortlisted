@@ -13,10 +13,16 @@ Role families classify each role for the matrix's
 `role_family` column (the same keyword families the
 resume matcher uses). A role that matches no family
 falls back to `general`, so every row is classified.
+
+Every query carries the plain `SearchLimits.discover`
+cap, never a widened one: the matrix does not know
+which source will answer it, and only the search loop
+knows whether that source may be asked for more.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -29,6 +35,7 @@ from app.domain.job.salary import (
     PeriodAssumptions,
 )
 from app.domain.job_search.preferences import (
+    MAX_DISCOVER,
     RemoteScope,
     SearchPreferences,
 )
@@ -225,6 +232,37 @@ class SearchMatrix:
         return tuple(entry.to_dict() for entry in self.entries)
 
 
+def fetch_limit(discover: int, factor: float, *, overfetch: bool) -> int:
+    """The per-source limit one query is actually sent with.
+
+    `discover` is the cap the matrix put in every query's `limit`, and
+    `factor` is `SearchLimits.overfetch_factor`. A source for which
+    `overfetch` holds may be asked for `factor` times as many
+    postings; every other source keeps `discover` exactly, because a
+    billed page is a billed page — widening that request multiplies
+    the bill and changes nothing about what the candidate sees.
+
+    The widened figure rounds *up*, so a 1.4x factor over a cap of 50
+    asks for 70 postings and never 69: rounding down would quietly
+    give back part of the widening the candidate asked for. It is then
+    held under `MAX_DISCOVER`, so even the loosest saved
+    configuration has a hard ceiling on what one source is asked for.
+
+    The product is rounded to six decimals before it is rounded up
+    because binary floating point cannot represent most decimal
+    fractions, and the error runs *upward* in the cases that matter:
+    `50 * 1.1` is `55.00000000000001`, and rounding that up unchanged
+    would ask for 56 every time the candidate's own factor says 55. Six
+    decimals is far finer than any factor a candidate may save
+    (`MAX_OVERFETCH_FACTOR` is 2.0, and the UI steps in tenths) and far
+    coarser than the noise.
+    """
+    if not overfetch or factor <= 1.0:
+        return discover
+    widened = math.ceil(round(discover * factor, 6))
+    return min(MAX_DISCOVER, widened)
+
+
 def expand(prefs: SearchPreferences, *, since: datetime | None = None) -> SearchMatrix:
     """Expand `prefs` into the search matrix (spec §66).
 
@@ -249,6 +287,9 @@ def expand(prefs: SearchPreferences, *, since: datetime | None = None) -> Search
                     keywords=(term.alias,),
                     location=location,
                     remote_only=remote_only,
+                    # The plain cap, never the widened one: the matrix is
+                    # source-agnostic, and only the search loop knows
+                    # whether a given source may be asked for more.
                     limit=prefs.limits.discover,
                     since=since,
                     roles=(role,),
@@ -331,4 +372,5 @@ __all__ = [
     "SearchMatrixEntry",
     "SearchTerm",
     "expand",
+    "fetch_limit",
 ]

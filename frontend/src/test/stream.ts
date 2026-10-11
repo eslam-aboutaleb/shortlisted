@@ -162,13 +162,9 @@ export function stubEventStream(): void {
  *
  * A connection that never opens is the one case that never resets the
  * backoff, so it is the only way to observe the exponent climbing rather than
- * restarting from zero after every successful open.
+ * restarting from zero after every successful open. `resetEventStreams()`
+ * answers normally again.
  */
 export function refuseEventStreams(): void {
   answering = "refused";
-}
-
-/** Answer connections with a stream again. */
-export function acceptEventStreams(): void {
-  answering = "open";
 }

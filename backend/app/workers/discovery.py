@@ -205,6 +205,7 @@ async def discover(
             id_generator=deps.ids,
             scorer=deps.scorer,
             liveness=liveness,
+            carry=repositories.search_runs,
         ).execute(
             candidate_id=request.candidate_id,
             preferences=preferences,

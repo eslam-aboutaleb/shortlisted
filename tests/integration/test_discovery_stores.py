@@ -234,6 +234,74 @@ async def test_find_run_returns_none_for_an_unknown_run_key(
     assert stored is None
 
 
+async def test_find_last_run_returns_the_newest_window_end(
+    uow: SqlAlchemyUnitOfWork,
+) -> None:
+    """What the discovery carry reads: the latest cycle, not the first."""
+    candidate = _candidate()
+    older = _run(candidate=candidate)
+    older["window_end"] = datetime(2026, 1, 1, tzinfo=UTC)
+    newer = _run(candidate=candidate)
+    newer["window_end"] = datetime(2026, 1, 2, tzinfo=UTC)
+    async with uow:
+        await uow.repositories.search_runs.insert_run(run=older)
+        await uow.repositories.search_runs.insert_run(run=newer)
+        await uow.commit()
+    async with uow:
+        stored = await uow.repositories.search_runs.find_last_run(candidate_id=candidate)
+    assert stored is not None
+    assert stored["run_key"] == newer["run_key"]
+
+
+async def test_find_last_run_sees_only_the_candidate(
+    uow: SqlAlchemyUnitOfWork,
+) -> None:
+    mine = _candidate()
+    theirs = _candidate()
+    mine_run = _run(candidate=mine)
+    mine_run["window_end"] = datetime(2026, 1, 1, tzinfo=UTC)
+    theirs_run = _run(candidate=theirs)
+    theirs_run["window_end"] = datetime(2026, 1, 3, tzinfo=UTC)
+    async with uow:
+        await uow.repositories.search_runs.insert_run(run=mine_run)
+        await uow.repositories.search_runs.insert_run(run=theirs_run)
+        await uow.commit()
+    async with uow:
+        stored = await uow.repositories.search_runs.find_last_run(candidate_id=mine)
+        theirs_stored = await uow.repositories.search_runs.find_last_run(candidate_id=theirs)
+    assert stored is not None
+    assert stored["run_key"] == mine_run["run_key"]
+    assert theirs_stored is not None
+    assert theirs_stored["run_key"] == theirs_run["run_key"]
+
+
+async def test_find_last_run_returns_none_without_one(
+    uow: SqlAlchemyUnitOfWork,
+) -> None:
+    async with uow:
+        stored = await uow.repositories.search_runs.find_last_run(candidate_id=_candidate())
+    assert stored is None
+
+
+async def test_the_overfetch_counters_round_trip_through_a_row(
+    uow: SqlAlchemyUnitOfWork,
+) -> None:
+    candidate = _candidate()
+    run = _run(candidate=candidate)
+    run.update({"jobs_fetched_raw": 42, "jobs_unique_live": 17, "discover_deficit": 8})
+    async with uow:
+        await uow.repositories.search_runs.insert_run(run=run)
+        await uow.commit()
+    async with uow:
+        stored = await uow.repositories.search_runs.find_run(
+            candidate_id=candidate, run_key=run["run_key"]
+        )
+    assert stored is not None
+    assert stored["jobs_fetched_raw"] == 42
+    assert stored["jobs_unique_live"] == 17
+    assert stored["discover_deficit"] == 8
+
+
 async def test_find_run_is_scoped_to_the_candidate(
     uow: SqlAlchemyUnitOfWork,
 ) -> None:

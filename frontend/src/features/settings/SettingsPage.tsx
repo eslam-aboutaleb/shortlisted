@@ -32,7 +32,12 @@ import { useEffect, useState } from "react";
 import { PageHeader } from "@/components/layout/AppShell";
 import { ErrorState, LoadingState } from "@/components/ui/page-states";
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
-import { ApiProblem, type SearchSettings, type SettingsPayload, type SettingsResponse } from "@/lib/api";
+import {
+  ApiProblem,
+  type SearchSettings,
+  type SettingsPayload,
+  type SettingsResponse,
+} from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -46,13 +51,56 @@ import { sentenceCase } from "@/features/jobs/state";
 
 import { useSaveSettings, useSettings } from "./queries";
 
+/**
+ * A per-cycle budget: a column in the limits grid. The overfetch
+ * multiplier is not one - it is a multiplier, with its own field and
+ * its own bounds - so the records below deliberately key over the
+ * budgets alone.
+ */
+type BudgetKey = Exclude<keyof SearchSettings["limits"], "overfetch_factor">;
+
 /** The per-cycle budgets' hard upper bounds, as `SearchLimits` enforces them. */
-const LIMIT_MAXIMA: Record<keyof SearchSettings["limits"], number> = {
+const LIMIT_MAXIMA: Record<BudgetKey, number> = {
   discover: 500,
   shortlist: 200,
   prepare: 100,
   submit: 50,
 };
+
+/**
+ * The discovery overfetch multiplier's bounds, as `SearchLimits`
+ * enforces them: `MIN_OVERFETCH_FACTOR` and `MAX_OVERFETCH_FACTOR`.
+ *
+ * It lives beside the limits rather than inside them because it is not
+ * a budget — it is how many times the discover budget a cost-free
+ * source may be asked for. A metered source keeps the plain budget
+ * whatever this says, so raising it can never raise a bill.
+ */
+const OVERFETCH_MINIMUM = 1;
+const OVERFETCH_MAXIMUM = 2;
+
+/**
+ * `overfetch_factor` is persisted inside the limits payload, and the
+ * shared `SearchLimitsPayload` in `lib/api.ts` declares it.
+ *
+ * The read stays tolerant of a payload written before the field
+ * existed — a settings document written by an older deploy has no
+ * multiplier, and that reads as "no widening" rather than `NaN`.
+ */
+
+/** The multiplier a draft carries, defaulting to "no widening". */
+function overfetchOf(limits: SearchSettings["limits"]): number {
+  const factor = limits.overfetch_factor;
+  return typeof factor === "number" && Number.isFinite(factor) ? factor : 1;
+}
+
+/** Write the multiplier back, keeping the four budgets untouched. */
+function withOverfetch(
+  limits: SearchSettings["limits"],
+  factor: number,
+): SearchSettings["limits"] {
+  return Object.assign({}, limits, { overfetch_factor: factor });
+}
 
 const EMPLOYMENT_TYPES = [
   "full_time",
@@ -116,6 +164,11 @@ export function SettingsPage() {
   const query = useSettings();
   const [draft, setDraft] = useState<SettingsResponse | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // What the overfetch field is showing, verbatim. Every other budget is
+  // a whole number, so re-deriving its text from `String(Number(value))`
+  // loses nothing; a 1.4 factor is not, and `"1."` would collapse to
+  // `"1"` mid-keystroke and swallow the decimal point.
+  const [overfetchText, setOverfetchText] = useState<string | null>(null);
   const save = useSaveSettings();
 
   // The form edits a copy, taken once when the document first arrives.
@@ -138,6 +191,10 @@ export function SettingsPage() {
   const onSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     if (!draft) return;
+    // The verbatim text has done its job the moment the value is read:
+    // from here the field shows the stored number, so a failed save
+    // cannot leave a half-typed "1." on screen behind an error.
+    setOverfetchText(null);
     const nextErrors = validate(draft);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
@@ -180,13 +237,19 @@ export function SettingsPage() {
             entryLabel="Target role"
             addLabel="Add role"
             removeLabel="Remove role"
-            onAdd={(value) => update({ included_roles: [...draft.included_roles, value] })}
+            onAdd={(value) =>
+              update({ included_roles: [...draft.included_roles, value] })
+            }
             onRemove={(index) =>
-              update({ included_roles: draft.included_roles.filter((_, i) => i !== index) })
+              update({
+                included_roles: draft.included_roles.filter((_, i) => i !== index),
+              })
             }
             onEdit={(index, value) =>
               update({
-                included_roles: draft.included_roles.map((role, i) => (i === index ? value : role)),
+                included_roles: draft.included_roles.map((role, i) =>
+                  i === index ? value : role,
+                ),
               })
             }
           />
@@ -205,7 +268,9 @@ export function SettingsPage() {
             }
             onEdit={(index, value) =>
               update({
-                locations: draft.locations.map((location, i) => (i === index ? value : location)),
+                locations: draft.locations.map((location, i) =>
+                  i === index ? value : location,
+                ),
               })
             }
           />
@@ -215,7 +280,10 @@ export function SettingsPage() {
               How far from home
             </h2>
             <div className="mt-2 max-w-sm">
-              <label htmlFor="settings-remote-scope" className="mb-1 block text-sm font-medium">
+              <label
+                htmlFor="settings-remote-scope"
+                className="mb-1 block text-sm font-medium"
+              >
                 Remote scope
               </label>
               <Select
@@ -263,38 +331,52 @@ export function SettingsPage() {
               Salary floors
             </h2>
             <p className="mb-2 text-sm text-secondary">
-              A posting below a floor is filtered out. A posting that states no salary is kept
-              and labelled, because not disclosing is not disclosing nothing to pay.
+              A posting below a floor is filtered out. A posting that states no salary is
+              kept and labelled, because not disclosing is not disclosing nothing to pay.
             </p>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <NumberField
                 id="settings-salary-egp"
                 label="Minimum salary in EGP"
                 value={egp.amount}
-                onChange={(value) => update({ salary_floors: withFloor(draft, "EGP", value, egp.period) })}
+                onChange={(value) =>
+                  update({ salary_floors: withFloor(draft, "EGP", value, egp.period) })
+                }
               />
               <SelectField
                 id="settings-salary-egp-period"
                 label="EGP period"
                 value={egp.period}
-                options={SALARY_PERIODS.map((period) => ({ value: period, label: period }))}
+                options={SALARY_PERIODS.map((period) => ({
+                  value: period,
+                  label: period,
+                }))}
                 onChange={(value) =>
-                  update({ salary_floors: withFloor(draft, "EGP", egp.amount, String(value)) })
+                  update({
+                    salary_floors: withFloor(draft, "EGP", egp.amount, String(value)),
+                  })
                 }
               />
               <NumberField
                 id="settings-salary-usd"
                 label="Minimum salary in USD"
                 value={usd.amount}
-                onChange={(value) => update({ salary_floors: withFloor(draft, "USD", value, usd.period) })}
+                onChange={(value) =>
+                  update({ salary_floors: withFloor(draft, "USD", value, usd.period) })
+                }
               />
               <SelectField
                 id="settings-salary-usd-period"
                 label="USD period"
                 value={usd.period}
-                options={SALARY_PERIODS.map((period) => ({ value: period, label: period }))}
+                options={SALARY_PERIODS.map((period) => ({
+                  value: period,
+                  label: period,
+                }))}
                 onChange={(value) =>
-                  update({ salary_floors: withFloor(draft, "USD", usd.amount, String(value)) })
+                  update({
+                    salary_floors: withFloor(draft, "USD", usd.amount, String(value)),
+                  })
                 }
               />
             </div>
@@ -302,7 +384,9 @@ export function SettingsPage() {
               <Switch
                 id="settings-require-disclosed"
                 checked={draft.require_disclosed_salary}
-                onCheckedChange={(checked) => update({ require_disclosed_salary: checked })}
+                onCheckedChange={(checked) =>
+                  update({ require_disclosed_salary: checked })
+                }
               />
               <label htmlFor="settings-require-disclosed" className="text-sm font-medium">
                 Only disclosed salary
@@ -320,7 +404,10 @@ export function SettingsPage() {
             removeLabel="Remove excluded company"
             onAdd={(value) =>
               update({
-                excluded_companies: { ...draft.excluded_companies, names: addName(draft.excluded_companies.names, value) },
+                excluded_companies: {
+                  ...draft.excluded_companies,
+                  names: addName(draft.excluded_companies.names, value),
+                },
               })
             }
             onRemove={(index) =>
@@ -429,7 +516,9 @@ export function SettingsPage() {
             }
             onEdit={(index, value) =>
               update({
-                technologies: draft.technologies.map((entry, i) => (i === index ? value : entry)),
+                technologies: draft.technologies.map((entry, i) =>
+                  i === index ? value : entry,
+                ),
               })
             }
           />
@@ -442,7 +531,7 @@ export function SettingsPage() {
               Caps on what one discovery cycle may do, so a run cannot run away from you.
             </p>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {(Object.keys(LIMIT_MAXIMA) as Array<keyof SearchSettings["limits"]>).map((key) => (
+              {(Object.keys(LIMIT_MAXIMA) as Array<BudgetKey>).map((key) => (
                 <NumberField
                   key={key}
                   id={`settings-limit-${key}`}
@@ -451,10 +540,41 @@ export function SettingsPage() {
                   value={String(draft.limits[key])}
                   error={errors[`limit-${key}`]}
                   onChange={(value) =>
-                    update({ limits: { ...draft.limits, [key]: value === "" ? 0 : Number(value) } })
+                    update({
+                      limits: {
+                        ...draft.limits,
+                        [key]: value === "" ? 0 : Number(value),
+                      },
+                    })
                   }
                 />
               ))}
+            </div>
+            {/* The one limit-adjacent field that is not a budget: it asks
+                the cost-free sources for more candidates, and nothing about
+                the filters or the caps above changes with it. */}
+            <div className="mt-4 max-w-sm">
+              <NumberField
+                id="settings-limit-overfetch"
+                label="Discovery overfetch factor"
+                hint={`${OVERFETCH_MINIMUM}–${OVERFETCH_MAXIMUM}. Cost-free job boards may be asked for this
+                  multiple of the discover cap, so a cycle whose listings were mostly expired or
+                  duplicated still fills your shortlist. Paid sources always use the plain cap.`}
+                value={overfetchText ?? String(overfetchOf(draft.limits))}
+                error={errors["limit-overfetch"]}
+                min={OVERFETCH_MINIMUM}
+                step={0.1}
+                onChange={(value) => {
+                  // Keep what was typed, and store what it parses to: a
+                  // partial "1." is not a number yet, and refusing to
+                  // remember it would make the field uneditable.
+                  setOverfetchText(value);
+                  const parsed = Number(value);
+                  if (value.trim() !== "" && Number.isFinite(parsed)) {
+                    update({ limits: withOverfetch(draft.limits, parsed) });
+                  }
+                }}
+              />
             </div>
           </section>
 
@@ -481,7 +601,7 @@ export function SettingsPage() {
   );
 }
 
-const LIMIT_LABELS: Record<keyof SearchSettings["limits"], string> = {
+const LIMIT_LABELS: Record<BudgetKey, string> = {
   discover: "Jobs to discover per cycle",
   shortlist: "Jobs to shortlist per cycle",
   prepare: "Applications to prepare per cycle",
@@ -637,6 +757,8 @@ function NumberField({
   hint,
   error,
   onChange,
+  min = 0,
+  step,
 }: {
   readonly id: string;
   readonly label: string;
@@ -644,6 +766,10 @@ function NumberField({
   readonly hint?: string;
   readonly error?: string;
   readonly onChange: (value: string) => void;
+  /** The smallest value the control accepts. `0` suits a budget. */
+  readonly min?: number;
+  /** The increment the control steps by; the browser default is 1. */
+  readonly step?: number;
 }) {
   const hintId = hint ? `${id}-hint` : undefined;
   const errorId = error ? `${id}-error` : undefined;
@@ -662,7 +788,8 @@ function NumberField({
         id={id}
         type="number"
         inputMode="numeric"
-        min={0}
+        min={min}
+        step={step}
         value={value}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
@@ -698,7 +825,10 @@ function SelectField({
       <label htmlFor={id} className="mb-1 block text-sm font-medium">
         {label}
       </label>
-      <Select value={value === "" ? ANY : value} onValueChange={(next) => onChange(String(next))}>
+      <Select
+        value={value === "" ? ANY : value}
+        onValueChange={(next) => onChange(String(next))}
+      >
         <SelectTrigger id={id}>
           <SelectValue />
         </SelectTrigger>
@@ -721,7 +851,9 @@ const DEFAULT_PERIOD: Record<string, SalaryPeriod> = { EGP: "MONTH", USD: "YEAR"
 /** The salary floor stored for one currency, split into amount and cadence. */
 export function floorOf(draft: SearchSettings | null, currency: string): SalaryDraft {
   const floors = draft?.salary_floors ?? {};
-  const key = Object.keys(floors).find((candidate) => candidate.startsWith(`${currency}/`));
+  const key = Object.keys(floors).find((candidate) =>
+    candidate.startsWith(`${currency}/`),
+  );
   if (key === undefined) {
     return { amount: "", period: DEFAULT_PERIOD[currency] ?? "YEAR" };
   }
@@ -744,7 +876,9 @@ export function withFloor(
   period: string,
 ): Record<string, number> {
   const kept = Object.fromEntries(
-    Object.entries(draft.salary_floors).filter(([key]) => !key.startsWith(`${currency}/`)),
+    Object.entries(draft.salary_floors).filter(
+      ([key]) => !key.startsWith(`${currency}/`),
+    ),
   );
   const parsed = Number(amount);
   if (amount.trim() === "" || !Number.isFinite(parsed) || parsed < 0) return kept;
@@ -767,11 +901,12 @@ export function toPayload(draft: SettingsResponse): SettingsPayload {
 export function validate(draft: SettingsResponse): Record<string, string> {
   const errors: Record<string, string> = {};
   for (const [key, maximum] of Object.entries(LIMIT_MAXIMA) as Array<
-    [keyof SearchSettings["limits"], number]
+    [BudgetKey, number]
   >) {
     const value = draft.limits[key];
     if (!Number.isInteger(value) || value < 0) {
-      errors[`limit-${key}`] = `${LIMIT_LABELS[key]} must be a whole number of 0 or more.`;
+      errors[`limit-${key}`] =
+        `${LIMIT_LABELS[key]} must be a whole number of 0 or more.`;
     } else if (value > maximum) {
       errors[`limit-${key}`] = `At most ${maximum}.`;
     }
@@ -780,7 +915,17 @@ export function validate(draft: SettingsResponse): Record<string, string> {
     errors["max-age"] = "Job freshness must be at least one day.";
   }
   if (!Number.isInteger(draft.min_experience_years) || draft.min_experience_years < 0) {
-    errors["min-experience"] = "Minimum years of experience must be a whole number of 0 or more.";
+    errors["min-experience"] =
+      "Minimum years of experience must be a whole number of 0 or more.";
+  }
+  // A multiplier, not a budget: it may carry a fraction, it may not go
+  // below 1 (that would ask for fewer postings than the discover cap
+  // the candidate set) and it may not go above the backend's ceiling.
+  const overfetch = overfetchOf(draft.limits);
+  if (!Number.isFinite(overfetch) || overfetch < OVERFETCH_MINIMUM) {
+    errors["limit-overfetch"] = "Discovery overfetch must be at least 1 (no widening).";
+  } else if (overfetch > OVERFETCH_MAXIMUM) {
+    errors["limit-overfetch"] = `At most ${OVERFETCH_MAXIMUM}.`;
   }
   return errors;
 }
@@ -818,8 +963,8 @@ function SaveRefusal({ error }: { error: unknown }) {
       </p>
       {isConflict ? (
         <p className="mt-1 text-xs text-muted-safe">
-          Two writers disagreed about these preferences. Reload to see what is stored now; your
-          unsaved edit is still on this page.
+          Two writers disagreed about these preferences. Reload to see what is stored now;
+          your unsaved edit is still on this page.
         </p>
       ) : null}
       {problem?.rule ? (

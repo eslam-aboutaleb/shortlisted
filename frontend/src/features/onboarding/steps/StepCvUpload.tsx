@@ -3,11 +3,12 @@
  *
  * Flow: drag/drop or browse -> upload with progress -> parse
  * status polling -> extraction review. The review is editable
- * per section; edits update the draft immediately (so a reload
- * keeps them) and are pushed to the profile/facts API, which now
- * writes them for the candidate. Where the API has not landed yet
- * (it currently answers 501), the section says plainly that nothing
- * reached the server and the edit lives only in this draft.
+ * per section; profile edits update the draft immediately (so a
+ * reload keeps them) and are pushed to the profile API, which now
+ * writes them for the candidate. Where a write is refused, the
+ * section says plainly that nothing reached the server and where
+ * the edit did or did not survive, so a refusal can never read as
+ * a success.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -322,6 +323,24 @@ const PERSIST_LABELS: Record<PersistStatus, string> = {
   error: "Could not save. The edit is kept in the draft.",
 };
 
+/**
+ * The same states for a career fact, which the wizard draft does not hold.
+ *
+ * A fact is read from `/profile/facts` and only ever kept in the query
+ * cache, so a refused write leaves nothing behind and the card goes back
+ * to what the parser extracted. Claiming the correction survived
+ * somewhere would be the very dishonesty this label exists to avoid, so
+ * both refusals say plainly that nothing reached the server and what is
+ * on screen now.
+ */
+const FACT_PERSIST_LABELS: Record<PersistStatus, string> = {
+  idle: "",
+  saving: "Saving…",
+  saved: "Saved to your profile",
+  "saved-locally": "Not saved to the server — the extracted value is unchanged",
+  error: "Could not save. The extracted value is unchanged.",
+};
+
 function EditableProfileSection({
   title,
   fields,
@@ -552,7 +571,7 @@ function CareerFactCard({ fact }: { readonly fact: CareerFact }) {
           ) : null}
           {persistStatus !== "idle" ? (
             <span role="status" aria-live="polite" className="text-xs text-muted-safe">
-              {PERSIST_LABELS[persistStatus]}
+              {FACT_PERSIST_LABELS[persistStatus]}
             </span>
           ) : null}
         </div>

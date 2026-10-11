@@ -187,6 +187,10 @@ class _StubAdapter:
     async def fill_field(self, page: Any, field: ApplicationField, answer: str) -> None:
         return None
 
+    async def fill_unresolved(self, page: Any, field: ApplicationField, answer: str) -> None:
+        """The smallest possible fill: nothing to type into."""
+        return None
+
     async def navigate_next(self, page: Any) -> bool:
         return False
 

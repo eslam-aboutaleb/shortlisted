@@ -334,6 +334,19 @@ class SearchRun(_Stamped):
     #: rejections — the posting stays — and never silently dropped
     #: either, or an unwired process looks identical to an enforced one.
     salary_unverified: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    #: Query provenance for the overfetch a cycle was allowed to run.
+    #: How many postings the sources handed back, how many of them were
+    #: unique and still live after every filter and probe, and how much
+    #: of the discover cap therefore went unspent. None of the three can
+    #: be recovered from the funnel counters — `jobs_discovered` counts
+    #: duplicates and dead postings too — so a cycle that under-delivers
+    #: shows up as a number instead of as a short list, and the deficit
+    #: is what the next cycle is allowed to spend. A row written before
+    #: these columns existed reads as zero, which is "nothing recorded"
+    #: and never a false carry.
+    jobs_fetched_raw: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    jobs_unique_live: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    discover_deficit: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     error: Mapped[str | None] = mapped_column(Text)
 
 

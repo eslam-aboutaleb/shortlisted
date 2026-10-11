@@ -105,6 +105,10 @@ class RecordingATSAdapter:
         await self._adapter.fill_field(page, field, answer)
         self.typed.append((field.field_id, await self._read_back(field.field_id)))
 
+    async def fill_unresolved(self, page: Any, field: ApplicationField, answer: str) -> None:
+        await self._adapter.fill_unresolved(page, field, answer)
+        self.typed.append((field.field_id, await self._read_back(field.field_id)))
+
     async def navigate_next(self, page: Any) -> bool:
         return await self._adapter.navigate_next(page)
 
