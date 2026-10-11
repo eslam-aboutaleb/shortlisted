@@ -127,10 +127,13 @@ def build_source_registry(
     refusal is logged with the source's own name and nothing else -
     no credential, no URL.
 
-    The same holds for a duplicate name: `SourceRegistry` refuses it,
-    which is right for a deliberate registration, but a composition
-    root registers whatever a deployment lists, so the second one is
-    logged and skipped. The first registration stays.
+    A registration is keyed by `(name, identity)`, so several
+    boards of one kind are several registrations and every one of
+    them is kept: a deployment that lists five Greenhouse boards
+    registers five sources. Only a repeated *pair* is skipped —
+    the same board registered twice — which is right for a
+    deliberate registration but wrong for a composition root, so it
+    is logged rather than raised on and the first stays.
 
     `modes` says how each source will be used, because the policy
     is mode-sensitive (LinkedIn may never search). A source with no
@@ -151,7 +154,7 @@ def build_source_registry(
             )
         except PermanentError:
             logger.warning(
-                "job source left unregistered: another source already holds that name",
+                "job source left unregistered: another source already holds that name and identity",
                 extra={"source": source.name, "mode": mode.value},
             )
     return registry
@@ -172,6 +175,11 @@ def build_greenhouse_sources(
     would register a source that refuses every query. A token
     listed twice is one board, and the order the deployment gave
     is the order the sources come back in.
+
+    Each source reports its board token as its `identity`, which is
+    what lets the registry keep them apart: `name` stays
+    `greenhouse` for all of them, because that is the kind
+    `RawJob.source` and the rest of the domain read.
     """
     from app.infrastructure.sources.greenhouse import GreenhouseSource
 
@@ -197,7 +205,9 @@ def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
 
     * the Greenhouse boards the deployment names, from
       `APP_SOURCES__GREENHOUSE__BOARDS`. Never a default: a board is
-      the deployment's choice, not this module's.
+      the deployment's choice, not this module's. Every board in the
+      list is a source in this tuple, each carrying its token as its
+      identity, so `build_source_registry` registers all of them.
     * the opt-in SerpAPI Google Jobs source, which needs its own
       explicit settings - a key and `APP_DISCOVERY__WEB_SEARCH_ENABLED`
       - and is `None` without them.

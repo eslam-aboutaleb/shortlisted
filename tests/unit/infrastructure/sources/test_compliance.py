@@ -68,6 +68,79 @@ def test_compliance_for_reports_the_source_modes() -> None:
     assert not unknown.allowed
 
 
+# ---------------------------------------------------------------------------
+# The allow-list names kinds, and a kind covers every board of it
+# ---------------------------------------------------------------------------
+
+#: Board tokens a deployment might list. A Greenhouse board token is a
+#: public board identifier rather than a credential.
+BOARDS = ("acme", "beta", "gamma-labs")
+
+
+def test_a_kind_allow_list_entry_admits_every_board_of_it() -> None:
+    """One `greenhouse` entry covers a deployment's whole board list.
+
+    A registration is `(kind, board)` and the gate answers about
+    the kind, so several boards register through one allow-list
+    entry. Were the board itself matched, an operator who listed
+    five boards would register none of them and be told nothing.
+    """
+    policy = CompliancePolicy(ComplianceSettings(allowed_sources=("greenhouse",)))
+
+    for board in BOARDS:
+        policy.require_registrable("greenhouse", identity=board)
+        assert policy.can_register("greenhouse")
+        record = policy.compliance_for("greenhouse", identity=board)
+        assert record.allowed is True
+        assert record.name == "greenhouse"
+        assert record.identity == board
+
+
+def test_a_kind_nobody_listed_is_refused_for_every_board() -> None:
+    """Default-deny is per kind, so no board of an unlisted kind gets in."""
+    policy = CompliancePolicy(ComplianceSettings(allowed_sources=("greenhouse",)))
+
+    for board in BOARDS:
+        assert not policy.can_register("adzuna")
+        assert not policy.compliance_for("adzuna", identity=board).allowed
+        with pytest.raises(BlockedError) as excinfo:
+            policy.require_registrable("adzuna", identity=board)
+        assert excinfo.value.rule == "source_allow_list"
+        # The refusal names the kind that is missing and the board that
+        # asked, so an operator learns which of their boards was refused.
+        assert excinfo.value.details["source"] == "adzuna"
+        assert excinfo.value.details["identity"] == board
+
+
+def test_a_refusal_with_no_board_states_no_identity() -> None:
+    """A source with no board of its own leaves no identity in the audit."""
+    policy = CompliancePolicy(ComplianceSettings(allowed_sources=("greenhouse",)))
+
+    with pytest.raises(BlockedError) as excinfo:
+        policy.require_registrable("adzuna")
+
+    assert "identity" not in excinfo.value.details
+
+
+def test_a_board_never_loosens_linkedins_restrictions() -> None:
+    """Per-board registration changes the keying, not LinkedIn's policy.
+
+    LinkedIn may never be searched, whichever board asked: the
+    restriction set is the kind's and a board inherits all of it.
+    """
+    policy = CompliancePolicy(ComplianceSettings())
+
+    for board in BOARDS:
+        record = policy.compliance_for("linkedin", identity=board)
+        assert record.allowed
+        assert SourceMode.SEARCH not in record.modes
+        assert SourceMode.PASTED_URL in record.modes
+        assert "browser_automation" in LinkedInPolicy.FORBIDDEN
+        with pytest.raises(BlockedError):
+            policy.require_registrable("linkedin", mode=SourceMode.SEARCH, identity=board)
+        policy.require_registrable("linkedin", mode=SourceMode.PASTED_URL, identity=board)
+
+
 def test_the_allow_list_is_configurable() -> None:
     policy = CompliancePolicy(ComplianceSettings(allowed_sources=("only-this",)))
     assert policy.can_register("only-this")

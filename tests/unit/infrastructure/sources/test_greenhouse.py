@@ -273,3 +273,43 @@ async def test_an_empty_board_token_is_unconfigured() -> None:
     )
     assert await source.is_configured() is False
     assert source.requires_credentials is False
+
+
+# ---------------------------------------------------------------------------
+# One kind, many boards
+# ---------------------------------------------------------------------------
+
+
+def test_the_identity_is_the_board_and_two_boards_are_two_identities() -> None:
+    """`name` is the kind; `identity` is the board the adapter watches.
+
+    The registry keys a registration on the pair, so this is what
+    lets a deployment watch several boards: the kind never changes
+    and the board tells the registrations apart.
+    """
+    acme = GreenhouseSource("acme")
+    beta = GreenhouseSource("beta")
+
+    assert acme.name == beta.name == "greenhouse"
+    assert acme.identity == "acme"
+    assert beta.identity == "beta"
+    assert acme.identity != beta.identity
+
+
+async def test_every_board_stamps_the_kind_on_its_postings() -> None:
+    """`RawJob.source` is the kind for every board, never the identity.
+
+    `source` is a domain field that dedup, persistence and the API
+    read, so a board token must not leak into it: two boards post
+    the same kind of job, and the board is wiring.
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_LISTING)
+
+    beta = _source(httpx.MockTransport(handler), board_token="beta")
+
+    jobs = await beta.search(JobQuery(keywords=("engineer",)))
+
+    assert beta.identity == "beta"
+    assert [job.source for job in jobs] == ["greenhouse", "greenhouse"]
