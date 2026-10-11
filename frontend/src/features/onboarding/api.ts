@@ -20,6 +20,8 @@ import {
   NetworkError,
   jsonHeaders,
   type ProblemBody,
+  type SettingsPayload,
+  type SettingsResponse,
 } from "@/lib/api";
 
 import type {
@@ -27,8 +29,6 @@ import type {
   CareerFact,
   ResumeSummary,
   ResumeUploadResponse,
-  SettingsPayload,
-  SettingsResponse,
 } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

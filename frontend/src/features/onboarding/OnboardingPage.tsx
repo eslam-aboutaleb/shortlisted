@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 
-import { ApiProblem, api } from "@/lib/api";
+import { ApiProblem, api, type SettingsPayload, type SettingsResponse } from "@/lib/api";
 
 import { onboardingApi } from "./api";
 import { hasDraft, clearDraft, loadDraft, saveDraft } from "./draft";
@@ -21,8 +21,6 @@ import { PageHeader } from "@/components/layout/AppShell";
 import {
   DEFAULT_DRAFT,
   type OnboardingDraft,
-  type SettingsPayload,
-  type SettingsResponse,
   type WizardStep,
   WIZARD_STEPS,
 } from "./types";
@@ -173,9 +171,7 @@ export function OnboardingPage() {
           <p className="font-semibold">
             {searchRefusal.isBlocked ? "Blocked by policy" : "The search could not start"}
           </p>
-          <p className="mt-1">
-            Your preferences were saved. {searchRefusal.message}
-          </p>
+          <p className="mt-1">Your preferences were saved. {searchRefusal.message}</p>
           {searchRefusal.rule ? (
             <p className="mt-1 text-xs text-muted-safe">
               Rule: <code>{searchRefusal.rule}</code>
@@ -258,7 +254,12 @@ function buildSettingsPayload(
     locations: [...draft.locations],
     remote_scope: draft.remoteScope,
     salary_floors: salaryFloors,
+    // The stored multiplier is carried over: the wizard edits the four
+    // budgets and has no field for the discovery overfetch factor, so
+    // writing the budgets alone would reset a candidate's saved
+    // multiplier to the default without saying so.
     limits: {
+      ...current.limits,
       discover: Number(draft.limits.discover),
       shortlist: Number(draft.limits.shortlist),
       prepare: Number(draft.limits.prepare),
