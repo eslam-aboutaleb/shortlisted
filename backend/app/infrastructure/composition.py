@@ -26,8 +26,9 @@ Three properties the factories keep:
   scraped a site it must not is a legal problem.
 
 **Which sources can be registered today.** `GreenhouseSource`
-still needs deployment-supplied board tokens, and `GenericSource`
-has no search path (a pasted URL is one posting, not a corpus).
+needs the deployment-supplied board tokens in
+`SourcesSettings.greenhouse`, and `GenericSource` has no search path
+(a pasted URL is one posting, not a corpus).
 The opt-in `SerpApiGoogleJobsSource` uses the authorized SerpAPI
 Google Jobs endpoint and may return provenance links hosted by
 LinkedIn, Indeed, and other boards; it never fetches those boards
@@ -39,8 +40,11 @@ no configuration at all; a builder returns them only for the
 boards a deployment names, or, for the board-wide feeds, when
 the composition root decides a deployment wants them. A bare
 `build_source_registry()` remains empty unless a deployment
-supplies sources, while the API composition root builds the
-SerpAPI source when its explicit settings are enabled.
+supplies sources, while the composition roots call
+`build_configured_sources` to learn what this deployment named:
+its Greenhouse boards plus the opt-in SerpAPI source. One
+function, so the API and the worker cannot disagree about what
+is searched.
 """
 
 from __future__ import annotations
@@ -165,7 +169,9 @@ def build_greenhouse_sources(
     Greenhouse's boards API needs no key - but it is still the
     deployment's choice which boards to watch, so the list is an
     argument and never a default. A blank token is dropped: it
-    would register a source that refuses every query.
+    would register a source that refuses every query. A token
+    listed twice is one board, and the order the deployment gave
+    is the order the sources come back in.
     """
     from app.infrastructure.sources.greenhouse import GreenhouseSource
 
@@ -175,6 +181,34 @@ def build_greenhouse_sources(
     return tuple(
         GreenhouseSource(board, client=client, company=board) for board in dict.fromkeys(tokens)
     )
+
+
+def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
+    """The job sources this deployment's configuration asks for.
+
+    Both composition roots build this one tuple — the API's
+    `_publish_providers` and the worker's `build_runtime` — so a real
+    `POST /api/search` and a scheduled discovery run discover the
+    same boards instead of two answers to the same configuration.
+    Registration still goes through `build_source_registry`, which
+    applies the spec §11 allow-list and skips what it refuses.
+
+    Two sources are configured, and both are empty by default:
+
+    * the Greenhouse boards the deployment names, from
+      `APP_SOURCES__GREENHOUSE__BOARDS`. Never a default: a board is
+      the deployment's choice, not this module's.
+    * the opt-in SerpAPI Google Jobs source, which needs its own
+      explicit settings - a key and `APP_DISCOVERY__WEB_SEARCH_ENABLED`
+      - and is `None` without them.
+    """
+    sources: list[JobSource] = list(
+        build_greenhouse_sources(settings, boards=settings.sources.greenhouse.boards)
+    )
+    serpapi = build_serpapi_source(settings)
+    if serpapi is not None:
+        sources.append(serpapi)
+    return tuple(sources)
 
 
 def build_ashby_sources(
@@ -365,8 +399,21 @@ def build_fx_provider(
     they are not faked - a provider that returned a plausible
     number would be a hard-coded exchange rate wearing a
     credential's name.
+
+    `APP_FX__ENABLED` is read first, because it is the deployment's
+    own decision about whether rates are fetched at all: off is the
+    default and it means no HTTP call to a third party. The switch is
+    checked before the provider, so no credential and no URL is even
+    named when it is off.
     """
     name = settings.fx.default_provider
+    if not settings.fx.enabled:
+        logger.warning(
+            "no FX provider was built: exchange rates are switched off, "
+            "so cross-currency salary floors stay unknown",
+            extra={"switch": "APP_FX__ENABLED", "provider": name},
+        )
+        return None
     if name == "frankfurter":
         return cast("FXRateProvider", build_frankfurter_provider(client=client, clock=clock))
     logger.warning(
@@ -509,7 +556,7 @@ def _facts_digest(facts: Sequence[CareerFact]) -> str:
 
 
 def build_job_scorer(
-    settings: Settings,  # noqa: ARG001 - one signature for every factory here
+    settings: Settings,
     *,
     llm: LLMProvider | None,
     embeddings: EmbeddingProvider | None,
@@ -517,13 +564,26 @@ def build_job_scorer(
     candidate_id: CandidateId,
     clock: Clock | None = None,
 ) -> JobScorer | None:
-    """The fit-scoring cascade, when both model ports are available.
+    """The fit-scoring cascade, when it is switched on and both model ports exist.
 
-    `None` when either is missing. A cascade without embeddings
+    `None` when either port is missing. A cascade without embeddings
     would prune every posting at the pre-screen, and one without an
     LLM would fail at stage three: both are worse than scoring
     nothing, which is the state an unwired pipeline is honestly in.
+
+    `APP_SCORING__ENABLED=false` is the other reason, and it is read
+    first: an operator who spent the money on the ports but wants
+    discovery without a shortlist must be able to say so without
+    unconfiguring the model. It is the pipeline's scoring that stops;
+    the rest of the LLM surface keeps its ports.
     """
+    if not settings.scoring.enabled:
+        logger.warning(
+            "no fit scorer was built: postings will not be scored, "
+            "and the rest of the LLM surface is unaffected",
+            extra={"switch": "APP_SCORING__ENABLED"},
+        )
+        return None
     if llm is None or embeddings is None:
         logger.warning(
             "no fit scorer was built: the pipeline will not score postings",
@@ -604,6 +664,7 @@ __all__ = [
     "build_ashby_sources",
     "build_ats_registry",
     "build_bamboohr_sources",
+    "build_configured_sources",
     "build_embeddings",
     "build_fx_provider",
     "build_greenhouse_sources",
