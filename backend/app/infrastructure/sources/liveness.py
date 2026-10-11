@@ -2,7 +2,7 @@
 
 A probe answers one question — is this posting still open? —
 before the pipeline spends LLM evaluation budget on it. The
-pattern is career-ops' `check-liveness.mjs`: a cheap public
+pattern is a cheap public
 check first, and only a definitive dead signal may discard a
 posting.
 
