@@ -21,6 +21,21 @@ pipeline's own enforcement point is the shortlist cap
 a later cycle may prepare — it never bounds discovery
 (spec §69).
 
+One cycle may fetch wider than that budget without
+ever lowering a threshold: the overfetch factor on
+`SearchLimits` multiplies the per-source limit for the
+sources that cost nothing per request, so a cycle
+whose raw fetch was mostly expired or duplicated
+postings still has enough left to fill the shortlist.
+Every posting that arrives through a widened query
+runs the same salary policy, the same hard filters,
+the same liveness probe and the same shortlist cap as
+one that arrived through the plain one. And the
+capacity one cycle leaves unspent is recorded on its
+run row, so the next cycle may spend it — the run row
+is the source of truth, so a replayed cycle can
+neither lose nor double-apply it.
+
 The use case is a plain class with one `execute`
 method, so a worker task wraps it in a task and
 calls it directly: no framework lifecycle, no hidden
@@ -46,13 +61,13 @@ import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Any, Final
+from typing import Any, Final, Protocol, runtime_checkable
 
 from app.application.job.dedup import dedup
 from app.application.job.filters import HardFilterChain
-from app.application.job.search_matrix import SearchMatrix, expand
+from app.application.job.search_matrix import SearchMatrix, expand, fetch_limit
 from app.domain.common.clock import (
     Clock,
     IdGenerator,
@@ -104,7 +119,7 @@ from app.domain.job.job import (
 from app.domain.job.salary import SalaryInfo
 from app.domain.job.salary_parser import parse_salary_text
 from app.domain.job.salary_policy import SalaryOutcome, evaluate
-from app.domain.job_search.preferences import SearchPreferences
+from app.domain.job_search.preferences import MAX_DISCOVER, SearchLimits, SearchPreferences
 from app.domain.matching.requirements import JobRequirements, parse_requirements
 from app.domain.ports import (
     CompliancePolicy,
@@ -149,6 +164,57 @@ DEFAULT_RETRY_MAX_SECONDS: Final[float] = 8.0
 #: dotted vocabulary the pipeline's other events use; it is written here
 #: because `domain/job/events.py` owns the posting-level names only.
 SOURCE_SKIPPED: Final[str] = "discovery.source_skipped"
+
+#: The run-row column the unused discover capacity of one cycle is kept
+#: in, and the column the next cycle reads it back from. The run row is
+#: the source of truth: nothing about the carry lives in the process
+#: that ran the cycle, so a restarted worker still rolls it forward and
+#: a replayed run reports it without applying it again.
+DISCOVER_DEFICIT: Final[str] = "discover_deficit"
+
+
+def effective_discover_cap(discover: int, *, carried_deficit: int) -> int:
+    """The discover cap one cycle may spend, including rolled-over capacity.
+
+    `carried_deficit` is what the previous cycle left unspent. Adding it
+    can never push the cap past `MAX_DISCOVER`: the hard ceiling on a
+    saved budget holds for the carried capacity too, so a run that keeps
+    under-delivering widens its own fetch up to the ceiling and no
+    further. A deficit of zero — the common case, and the only case
+    before this option exists — returns `discover` untouched.
+    """
+    if carried_deficit <= 0:
+        return discover
+    return min(MAX_DISCOVER, discover + carried_deficit)
+
+
+def discover_deficit(cap: int, unique_live: int) -> int:
+    """The discover capacity a cycle left unspent, for the next one.
+
+    `cap` is the cap this cycle was allowed to spend and `unique_live`
+    is how many unique live postings it actually delivered. The two are
+    subtracted in that direction only: a cycle that delivered more than
+    its cap records nothing, so capacity never accumulates across
+    several well-filled runs.
+    """
+    return max(cap - unique_live, 0)
+
+
+@runtime_checkable
+class DiscoverCarryStore(Protocol):
+    """Reads the discover capacity the previous cycle left unspent.
+
+    Implemented over the same `search_runs` rows the cycle writes, so
+    the carry and the run that produced it can never disagree. Reading
+    it through a port rather than through `SearchRunStore.find_run`
+    keeps the lookup about "the candidate's most recent cycle", which
+    no single `run_key` can express.
+    """
+
+    async def find_last_run(self, *, candidate_id: CandidateId) -> Mapping[str, Any] | None:
+        """The candidate's most recent run row, or `None`."""
+        ...
+
 
 #: Half-jitter: the delay is the backoff scaled into `[1/2, 1]`, so a
 #: fleet of workers retrying the same source does not do so in
@@ -255,6 +321,15 @@ class DiscoverySummary:
     #: (404/410). Counted in `filtered_out`: a dead posting is a
     #: rejection, not a shortlist candidate.
     liveness_dropped: int = 0
+    #: Unique live postings the cycle delivered, after dedup and every
+    #: filter and probe. What the discover quota is measured against.
+    unique_live: int = 0
+    #: The discover cap the cycle was allowed to spend, including any
+    #: capacity rolled over from the previous cycle.
+    discover_cap: int = 0
+    #: The discover capacity this cycle left unspent, recorded on the
+    #: run row for the next cycle to spend.
+    discover_deficit: int = 0
     #: Sources the cycle could not use — unconfigured or compliance-
     #: refused ones are silent, a source that failed every attempt
     #: (including its bounded retries) is named here and recorded on
@@ -300,6 +375,11 @@ class DiscoverySummary:
             filtered_out=filtered_out,
             shortlisted=shortlisted,
             scored=0,
+            # Zero on a replay, exactly like `raw`: the cycle did not run,
+            # so it delivered nothing and left nothing unspent. A row
+            # written before the counters existed reads zero too.
+            unique_live=int(row.get("jobs_unique_live") or 0),
+            discover_deficit=int(row.get(DISCOVER_DEFICIT) or 0),
             replayed=True,
         )
 
@@ -340,6 +420,11 @@ class DiscoverJobsUseCase:
     liveness: LivenessProbe | None = None
     company_registry: CompanyRegistry | None = None
     company_relation: MatchMode | None = None
+    #: Reads the discover capacity the previous cycle left unspent.
+    #: `None` — the default — rolls nothing over: the cycle spends its
+    #: own budget and records what it left behind, so wiring the read
+    #: later cannot change what a cycle that never had it did.
+    carry: DiscoverCarryStore | None = None
     #: Total attempts per source query before the source is skipped.
     source_attempts: int = DEFAULT_SOURCE_ATTEMPTS
     #: The base retry backoff in seconds; each retry doubles it, capped
@@ -368,6 +453,11 @@ class DiscoverJobsUseCase:
         duplicated. Otherwise the cycle runs to
         completion and records itself, so a crash
         mid-cycle leaves no half-written run.
+
+        The replay gate sits ahead of every other read, so a
+        replayed cycle spends nothing, adds no rollover
+        capacity and writes no deficit of its own: the row
+        the first delivery wrote is the outcome, twice over.
         """
         if not run_key or not run_key.strip():
             raise PermanentError("a run_key is required")
@@ -375,6 +465,11 @@ class DiscoverJobsUseCase:
         recorded = await self.search_run_store.find_run(candidate_id=candidate_id, run_key=run_key)
         if recorded is not None:
             return DiscoverySummary.from_run_row(recorded, candidate_id=candidate_id)
+
+        carried_deficit = await self._carried_deficit(candidate_id)
+        discover_cap = effective_discover_cap(
+            preferences.limits.discover, carried_deficit=carried_deficit
+        )
 
         # The window the sources are actually asked about, recorded as the
         # run's `window_start`: computing it again at the end would date the
@@ -391,6 +486,8 @@ class DiscoverJobsUseCase:
             matrix.queries,
             candidate_id=candidate_id,
             trace_id=trace_id,
+            limits=preferences.limits,
+            discover_cap=discover_cap,
         )
         jobs = tuple(normalize_raw_job(raw, id_generator=self.id_generator) for raw in raw_jobs)
         for job in jobs:
@@ -481,6 +578,13 @@ class DiscoverJobsUseCase:
                 trace_id=trace_id,
             )
 
+        # What the cycle delivered against the cap it was allowed to spend.
+        # Counted after the liveness probe and before the shortlist cap,
+        # because a dead posting is one the raw fetch paid for and the
+        # candidate did not get.
+        unique_live = len(kept)
+        deficit = discover_deficit(discover_cap, unique_live)
+
         shortlist = kept[: preferences.limits.shortlist]
 
         scored = 0
@@ -526,6 +630,15 @@ class DiscoverJobsUseCase:
                 # arithmetic cannot recover it, and a replay that guessed
                 # would report a shortlist larger than the one stored.
                 "jobs_shortlisted": len(shortlist),
+                # Query provenance: what the fetch asked for, what came
+                # back unique and live, and what the cycle therefore left
+                # unspent. None of the three can be recovered from the
+                # funnel counters — `jobs_discovered` counts duplicates
+                # and dead postings too — so a cycle that under-delivers
+                # is visible as a number rather than as a short list.
+                "jobs_fetched_raw": len(raw_jobs),
+                "jobs_unique_live": unique_live,
+                DISCOVER_DEFICIT: deficit,
             }
         )
 
@@ -544,6 +657,9 @@ class DiscoverJobsUseCase:
             scored=scored,
             liveness_checked=liveness_checked,
             liveness_dropped=liveness_dropped,
+            unique_live=unique_live,
+            discover_cap=discover_cap,
+            discover_deficit=deficit,
             sources_skipped=sources_skipped,
             shortlist=shortlist,
             matrix=matrix,
@@ -647,6 +763,8 @@ class DiscoverJobsUseCase:
         *,
         candidate_id: CandidateId,
         trace_id: str | None,
+        limits: SearchLimits,
+        discover_cap: int,
     ) -> tuple[list[RawJob], tuple[str, ...]]:
         """Search every source with every query.
 
@@ -657,6 +775,14 @@ class DiscoverJobsUseCase:
         blip costs a fraction of a second instead of the run; once the
         budget is spent the source is skipped and recorded rather than
         allowed to abort the cycle.
+
+        Each source gets the limit its own cost justifies. A zero-auth
+        source is asked for `overfetch_factor` times the cycle's
+        discover cap; a metered one — a source that needs a credential,
+        and therefore bills per page — gets the cap unchanged, because
+        widening its request multiplies the bill and buys the candidate
+        nothing the filters would not have rejected anyway. Both limits
+        stay under `MAX_DISCOVER`.
         """
         raw_jobs: list[RawJob] = []
         skipped: list[str] = []
@@ -667,9 +793,14 @@ class DiscoverJobsUseCase:
                 decision = await self.compliance.check(source.name, purpose="job_search")
                 if decision.verdict is ComplianceVerdict.DISALLOWED:
                     continue
+            limit = fetch_limit(
+                discover_cap,
+                limits.overfetch_factor,
+                overfetch=not source.requires_credentials,
+            )
             for query in queries:
                 try:
-                    raw_jobs.extend(await self._search_query(source, query))
+                    raw_jobs.extend(await self._search_query(source, replace(query, limit=limit)))
                 except DomainError as exc:
                     # The source is out for this cycle. Skip the rest of its
                     # queries too: a source that just failed is not going to
@@ -687,6 +818,22 @@ class DiscoverJobsUseCase:
                     )
                     break
         return raw_jobs, tuple(skipped)
+
+    async def _carried_deficit(self, candidate_id: CandidateId) -> int:
+        """The discover capacity the previous cycle left unspent.
+
+        Read through the injected `carry` port off the run row, so the
+        carry belongs to the candidate's history rather than to the
+        process that ran the cycle. A missing row, a missing column and
+        a negative value all read as zero: no history means nothing to
+        roll over, and a corrupt value must never widen a cycle.
+        """
+        if self.carry is None:
+            return 0
+        row = await self.carry.find_last_run(candidate_id=candidate_id)
+        if row is None:
+            return 0
+        return max(int(row.get(DISCOVER_DEFICIT) or 0), 0)
 
     async def _search_query(self, source: JobSource, query: JobQuery) -> list[RawJob]:
         """One source query, retried when the failure is transient.
@@ -922,9 +1069,13 @@ __all__ = [
     "DEFAULT_RETRY_BASE_SECONDS",
     "DEFAULT_RETRY_MAX_SECONDS",
     "DEFAULT_SOURCE_ATTEMPTS",
+    "DISCOVER_DEFICIT",
     "SOURCE_SKIPPED",
+    "DiscoverCarryStore",
     "DiscoverJobsUseCase",
     "DiscoverySummary",
     "Sleeper",
+    "discover_deficit",
+    "effective_discover_cap",
     "normalize_raw_job",
 ]

@@ -146,6 +146,11 @@ class _SearchRunStore:
     ) -> Mapping[str, Any] | None:
         return self.rows.get((str(candidate_id), run_key))
 
+    async def find_last_run(self, *, candidate_id: CandidateId) -> Mapping[str, Any] | None:
+        """The candidate's most recent row by `window_end`, mirroring the port."""
+        mine = [row for (owner, _), row in self.rows.items() if owner == str(candidate_id)]
+        return max(mine, key=lambda row: row["window_end"]) if mine else None
+
     async def insert_run(self, *, run: Mapping[str, Any]) -> None:
         key = (str(run["candidate_id"]), str(run["run_key"]))
         if key in self.rows:

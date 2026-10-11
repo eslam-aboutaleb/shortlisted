@@ -596,11 +596,13 @@ describe("step 1 — CV upload", () => {
 
     // The PATCH was attempted and refused, so the stored fact still says
     // what the parser extracted: the card goes back to that, and the copy
-    // must not imply the correction is recorded anywhere.
+    // must not claim the correction is recorded anywhere — a fact is not
+    // part of the wizard draft, so there is nothing left holding it.
     expect(factPatches).toHaveLength(1);
     expect(await screen.findByText(/not saved to the server/i)).toBeInTheDocument();
     expect(screen.queryByText("Saved to your profile")).not.toBeInTheDocument();
     expect(screen.queryByText(/saved locally/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/lives only in the draft/i)).not.toBeInTheDocument();
     expect(screen.getByText(/owned the payments pipeline/i)).toBeInTheDocument();
   });
 });

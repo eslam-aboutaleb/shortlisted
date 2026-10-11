@@ -686,7 +686,15 @@ class _ExecutionEngine:
         planned: PlannedField,
         by_id: Mapping[str, ApplicationField],
     ) -> None:
-        """Fill one planned field, by the route its kind demands."""
+        """Fill one planned field, by the route its kind demands.
+
+        A control the extractor could not classify is refused,
+        because a value the system derived must never be typed
+        into a control it cannot read. The one exception is the
+        candidate's own answer: they saw this field's label in
+        the pause and chose the words, so their answer belongs
+        in the control the walk resolved for it.
+        """
         control = by_id.get(planned.field_id)
         if control is None:
             raise PermanentError(
@@ -696,10 +704,12 @@ class _ExecutionEngine:
         if planned.is_attachment:
             await self._attach(walk, planned)
         elif control.kind is FieldKind.UNKNOWN:
-            raise PermanentError(
-                f"field {planned.field_id!r} was never resolved, so it must not be filled",
-                details={"field_id": planned.field_id},
-            )
+            if planned.origin is not FieldOrigin.USER_PROVIDED:
+                raise PermanentError(
+                    f"field {planned.field_id!r} was never resolved, so it must not be filled",
+                    details={"field_id": planned.field_id},
+                )
+            await walk.adapter.fill_unresolved(walk.driver.page, control, planned.answer)
         else:
             await walk.adapter.fill_field(walk.driver.page, control, planned.answer)
         walk.state.fields_filled.append(planned.field_id)

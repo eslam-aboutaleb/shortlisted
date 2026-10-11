@@ -16,6 +16,7 @@ from app.domain.common.text_norm import Seniority
 from app.domain.job_search.preferences import (
     DEFAULT_DISCOVER,
     DEFAULT_MAX_AGE_DAYS,
+    DEFAULT_OVERFETCH_FACTOR,
     DEFAULT_PREPARE,
     DEFAULT_SHORTLIST,
     DEFAULT_SUBMIT,
@@ -40,6 +41,10 @@ class SearchLimitsSchema(BaseModel):
     shortlist: int = DEFAULT_SHORTLIST
     prepare: int = DEFAULT_PREPARE
     submit: int = DEFAULT_SUBMIT
+    #: How far a cycle may widen a zero-auth source's fetch above
+    #: `discover` (1.0 is no widening). Credential-needing and metered
+    #: sources always use the plain cap.
+    overfetch_factor: float = DEFAULT_OVERFETCH_FACTOR
 
 
 class SearchPreferencesSchema(BaseModel):

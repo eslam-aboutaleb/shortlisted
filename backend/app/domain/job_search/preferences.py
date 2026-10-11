@@ -22,6 +22,7 @@ Design rules enforced here, not at call sites:
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -45,6 +46,15 @@ MAX_DISCOVER: Final[int] = 500
 MAX_SHORTLIST: Final[int] = 200
 MAX_PREPARE: Final[int] = 100
 MAX_SUBMIT: Final[int] = 50
+#: Default overfetch multiplier for zero-auth sources: one request's
+#: worth, which is exactly the behaviour a run had before the option
+#: existed, so a saved configuration that never heard of it is safe.
+DEFAULT_OVERFETCH_FACTOR: Final[float] = 1.0
+#: The multiplier's bounds. Below 1.0 the option would ask for fewer
+#: postings than the candidate's own cap; above 2.0 it would widen one
+#: query's fan-out past the point where the extra fetch pays for itself.
+MIN_OVERFETCH_FACTOR: Final[float] = 1.0
+MAX_OVERFETCH_FACTOR: Final[float] = 2.0
 #: Default freshness window: postings older than this are skipped.
 DEFAULT_MAX_AGE_DAYS: Final[int] = 7
 
@@ -180,6 +190,47 @@ def _validated_bool(value: Any, field: str) -> bool:
     return value
 
 
+def _validated_float(
+    value: Any,
+    field: str,
+    *,
+    minimum: float,
+    maximum: float | None = None,
+) -> float:
+    """Validate a finite number within ``[minimum, maximum]``.
+
+    An `int` is accepted and coerced: a JSON round-trip stores ``1.0``
+    as ``1``, and a configuration written that way is the same
+    configuration. `bool` is not, because `True` is an `int` in Python
+    and a multiplier written as a flag is a mistake.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise PermanentError(
+            f"{field} must be a number",
+            details={"field": field, "value": value, "type": type(value).__name__},
+        )
+    number = float(value)
+    if not math.isfinite(number):
+        # NaN compares false against every bound, so it would sail
+        # through a `< minimum` check and poison the arithmetic
+        # downstream. It is refused here, where the error names the field.
+        raise PermanentError(
+            f"{field} must be a finite number",
+            details={"field": field, "value": value},
+        )
+    if number < minimum:
+        raise PermanentError(
+            f"{field} must not be below {minimum}, got {value}",
+            details={"field": field, "value": value, "minimum": minimum},
+        )
+    if maximum is not None and number > maximum:
+        raise PermanentError(
+            f"{field} must not exceed {maximum}, got {value}",
+            details={"field": field, "value": value, "maximum": maximum},
+        )
+    return number
+
+
 def _salary_floor_key(key: Any) -> tuple[str, str]:
     """Validate a ``(currency, period)`` salary floor key."""
     if not isinstance(key, tuple) or len(key) != 2:
@@ -234,12 +285,23 @@ class CompanyFilter:
 
 @dataclass(frozen=True, slots=True)
 class SearchLimits:
-    """Per-cycle budgets, each bounded so a single run cannot run away."""
+    """Per-cycle budgets, each bounded so a single run cannot run away.
+
+    `overfetch_factor` multiplies the discover cap for the sources that
+    cost nothing per request, so a cycle that would otherwise deliver a
+    short shortlist because a third of what it fetched was expired or
+    duplicated fetches wider instead. It never *lowers* a threshold:
+    the filters, the salary floor and the shortlist cap are applied to
+    the extra postings exactly as they are to the first ones, and a
+    source whose every page is a billed request keeps the plain cap.
+    """
 
     discover: int = DEFAULT_DISCOVER
     shortlist: int = DEFAULT_SHORTLIST
     prepare: int = DEFAULT_PREPARE
     submit: int = DEFAULT_SUBMIT
+    #: How many times the discover cap a zero-auth source is asked for.
+    overfetch_factor: float = DEFAULT_OVERFETCH_FACTOR
 
     def __post_init__(self) -> None:
         values = (self.discover, self.shortlist, self.prepare, self.submit)
@@ -252,14 +314,25 @@ class SearchLimits:
         for (name, maximum), value in zip(bounds, values, strict=True):
             validated = _validated_int(value, f"limits.{name}", minimum=0, maximum=maximum)
             object.__setattr__(self, name, validated)
+        object.__setattr__(
+            self,
+            "overfetch_factor",
+            _validated_float(
+                self.overfetch_factor,
+                "limits.overfetch_factor",
+                minimum=MIN_OVERFETCH_FACTOR,
+                maximum=MAX_OVERFETCH_FACTOR,
+            ),
+        )
 
     def to_dict(self) -> dict[str, Any]:
-        """A JSON-safe view of the four budgets."""
+        """A JSON-safe view of the four budgets and the multiplier."""
         return {
             "discover": self.discover,
             "shortlist": self.shortlist,
             "prepare": self.prepare,
             "submit": self.submit,
+            "overfetch_factor": self.overfetch_factor,
         }
 
     @classmethod
@@ -277,6 +350,7 @@ class SearchLimits:
             shortlist=data.get("shortlist", DEFAULT_SHORTLIST),
             prepare=data.get("prepare", DEFAULT_PREPARE),
             submit=data.get("submit", DEFAULT_SUBMIT),
+            overfetch_factor=data.get("overfetch_factor", DEFAULT_OVERFETCH_FACTOR),
         )
 
 
@@ -545,13 +619,16 @@ def _salary_floors(value: Any) -> dict[tuple[str, str], int]:
 __all__ = [
     "DEFAULT_DISCOVER",
     "DEFAULT_MAX_AGE_DAYS",
+    "DEFAULT_OVERFETCH_FACTOR",
     "DEFAULT_PREPARE",
     "DEFAULT_SHORTLIST",
     "DEFAULT_SUBMIT",
     "MAX_DISCOVER",
+    "MAX_OVERFETCH_FACTOR",
     "MAX_PREPARE",
     "MAX_SHORTLIST",
     "MAX_SUBMIT",
+    "MIN_OVERFETCH_FACTOR",
     "CompanyFilter",
     "CompanyMatchMode",
     "Complexity",

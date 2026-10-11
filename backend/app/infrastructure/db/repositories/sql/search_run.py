@@ -43,6 +43,23 @@ class SqlSearchRunStore:
         ).scalar_one_or_none()
         return _to_mapping(row) if row is not None else None
 
+    async def find_last_run(self, *, candidate_id: CandidateId) -> Mapping[str, Any] | None:
+        """The candidate's most recent run row, or `None`.
+
+        What the discovery carry reads: the previous cycle's deficit.
+        Ordered by `window_end` descending and bounded to one row, so
+        the query is O(1) however many cycles have run.
+        """
+        row = (
+            await self._session.execute(
+                select(SearchRunModel)
+                .where(SearchRunModel.candidate_id == str(candidate_id))
+                .order_by(SearchRunModel.window_end.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        return _to_mapping(row) if row is not None else None
+
     async def insert_run(self, *, run: Mapping[str, Any]) -> None:
         """Insert one run row; a duplicate `run_key` is rejected."""
         try:
@@ -75,6 +92,9 @@ def _to_model(run: Mapping[str, Any]) -> SearchRunModel:
         # cross-currency floor could not be evaluated.
         jobs_shortlisted=int(run.get("jobs_shortlisted", 0)),
         salary_unverified=int(run.get("salary_unverified", 0)),
+        jobs_fetched_raw=int(run.get("jobs_fetched_raw", 0)),
+        jobs_unique_live=int(run.get("jobs_unique_live", 0)),
+        discover_deficit=int(run.get("discover_deficit", 0)),
     )
 
 
@@ -93,6 +113,9 @@ def _to_mapping(row: SearchRunModel) -> dict[str, Any]:
         "error": row.error,
         "jobs_shortlisted": row.jobs_shortlisted,
         "salary_unverified": row.salary_unverified,
+        "jobs_fetched_raw": row.jobs_fetched_raw,
+        "jobs_unique_live": row.jobs_unique_live,
+        "discover_deficit": row.discover_deficit,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     }

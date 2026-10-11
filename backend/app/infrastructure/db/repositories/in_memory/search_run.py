@@ -28,6 +28,17 @@ class InMemorySearchRunStore(MemoryRepository):
         """The stored row for `run_key`, or `None`."""
         return await self._find(candidate_id=str(candidate_id), run_key=run_key)
 
+    async def find_last_run(self, *, candidate_id: CandidateId) -> Mapping[str, Any] | None:
+        """The candidate's most recent run row, or `None`.
+
+        What the discovery carry reads: the previous cycle's deficit.
+        Newest `window_end` first, one row, and only this candidate's.
+        """
+        mine = await self._all(candidate_id=str(candidate_id))
+        if not mine:
+            return None
+        return max(mine, key=lambda row: row["window_end"])
+
     async def insert_run(self, *, run: Mapping[str, Any]) -> None:
         """Insert one run row; a duplicate `run_key` is rejected.
 
@@ -68,6 +79,9 @@ def _to_row(run: Mapping[str, Any]) -> dict[str, Any]:
         # cross-currency floor could not be evaluated.
         "jobs_shortlisted": run.get("jobs_shortlisted", 0),
         "salary_unverified": run.get("salary_unverified", 0),
+        "jobs_fetched_raw": run.get("jobs_fetched_raw", 0),
+        "jobs_unique_live": run.get("jobs_unique_live", 0),
+        "discover_deficit": run.get("discover_deficit", 0),
     }
 
 

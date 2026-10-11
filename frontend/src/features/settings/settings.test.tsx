@@ -31,7 +31,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
-import type { SettingsPayload } from "@/lib/api";
+import type { SettingsPayload, SettingsResponse } from "@/lib/api";
 import { server } from "@/test/server";
 import { createGate, loadingNodes, renderAt, waitForRoute } from "@/test/render";
 
@@ -103,7 +103,9 @@ describe("settings — every preference is editable", () => {
 
     // Limits are numbers with bounds the backend enforces.
     expect(within(form).getByLabelText(/jobs to discover per cycle/i)).toHaveValue(50);
-    expect(within(form).getByLabelText(/applications to submit per cycle/i)).toHaveValue(5);
+    expect(within(form).getByLabelText(/applications to submit per cycle/i)).toHaveValue(
+      5,
+    );
   });
 
   it("shows salary floors with their currency and cadence", async () => {
@@ -199,7 +201,9 @@ describe("settings — saving", () => {
     expect((patches[0]?.salary_floors as Record<string, number>)["EGP/YEAR"]).toBe(55000);
     // The old key is gone rather than left behind as a second floor: two
     // floors for one currency is a contradiction.
-    expect((patches[0]?.salary_floors as Record<string, number>)["EGP/MONTH"]).toBeUndefined();
+    expect(
+      (patches[0]?.salary_floors as Record<string, number>)["EGP/MONTH"],
+    ).toBeUndefined();
   });
 
   it("adds an excluded company to the list and persists it", async () => {
@@ -303,7 +307,9 @@ describe("settings — optimistic concurrency", () => {
     // Exactly two attempts: the original and the one retry.
     await waitFor(() => expect(patches).toHaveLength(2));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The stored preferences moved on since you read them.");
+    expect(alert).toHaveTextContent(
+      "The stored preferences moved on since you read them.",
+    );
     expect(screen.queryByText(/preferences saved/i)).toBeNull();
   });
 
@@ -331,6 +337,97 @@ describe("settings — optimistic concurrency", () => {
     expect(alert).toHaveTextContent("settings.locked_during_run");
     expect(alert).toHaveTextContent("trace-settings-locked");
     expect(patches).toHaveLength(1);
+  });
+});
+
+/**
+ * The stored factor a candidate arrives with, for the overfetch tests.
+ *
+ * `SearchLimitsPayload` in `lib/api.ts` declares the four budgets and no
+ * multiplier, so the field is written through a cast rather than by
+ * widening the shared type: these tests are about the page, and the
+ * payload type is not this feature's to change.
+ */
+function withOverfetchFactor(limits: SettingsResponse["limits"], factor: number) {
+  return { ...settings({ limits }), limits: { ...limits, overfetch_factor: factor } };
+}
+
+describe("settings — discovery overfetch", () => {
+  it("reads a payload with no stored factor as no widening", async () => {
+    server.use(...settingsHandlers());
+    await renderSettings();
+
+    expect(await screen.findByLabelText(/discovery overfetch factor/i)).toHaveValue(1);
+  });
+
+  it("shows the stored factor", async () => {
+    server.use(
+      ...settingsHandlers({
+        settings: withOverfetchFactor(
+          { discover: 50, shortlist: 25, prepare: 10, submit: 5, overfetch_factor: 1 },
+          1.4,
+        ),
+      }),
+    );
+    await renderSettings();
+
+    expect(await screen.findByLabelText(/discovery overfetch factor/i)).toHaveValue(1.4);
+  });
+
+  it("sends the factor the candidate typed, beside the budgets", async () => {
+    const patches: SettingsPayload[] = [];
+    server.use(...settingsHandlers({ patches }));
+    const user = userEvent.setup();
+    await renderSettings();
+
+    const overfetch = await screen.findByLabelText(/discovery overfetch factor/i);
+    await user.clear(overfetch);
+    await user.type(overfetch, "1.5");
+    await user.click(screen.getByRole("button", { name: /save preferences/i }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]?.limits).toMatchObject({ overfetch_factor: 1.5, discover: 50 });
+  });
+
+  it("refuses a factor below one before it reaches the API", async () => {
+    // Below 1 the field would ask for fewer postings than the discover
+    // cap the candidate set, which is not a smaller budget.
+    const patches: SettingsPayload[] = [];
+    server.use(...settingsHandlers({ patches }));
+    const user = userEvent.setup();
+    await renderSettings();
+
+    const overfetch = await screen.findByLabelText(/discovery overfetch factor/i);
+    await user.clear(overfetch);
+    await user.type(overfetch, "0.5");
+    await user.click(screen.getByRole("button", { name: /save preferences/i }));
+
+    expect(await screen.findByText(/at least 1/i)).toBeInTheDocument();
+    expect(patches).toHaveLength(0);
+  });
+
+  it("refuses a factor above the ceiling the backend enforces", async () => {
+    const patches: SettingsPayload[] = [];
+    server.use(...settingsHandlers({ patches }));
+    const user = userEvent.setup();
+    await renderSettings();
+
+    const overfetch = await screen.findByLabelText(/discovery overfetch factor/i);
+    await user.clear(overfetch);
+    await user.type(overfetch, "3");
+    await user.click(screen.getByRole("button", { name: /save preferences/i }));
+
+    expect(await screen.findByText(/at most 2/i)).toBeInTheDocument();
+    expect(patches).toHaveLength(0);
+  });
+
+  it("explains that paid sources always use the plain cap", async () => {
+    server.use(...settingsHandlers());
+    await renderSettings();
+
+    expect(
+      await screen.findByText(/paid sources always use the plain cap/i),
+    ).toBeInTheDocument();
   });
 });
 

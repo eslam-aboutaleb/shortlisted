@@ -522,6 +522,17 @@ class ATSAdapter(Protocol):
         """
         ...
 
+    async def fill_unresolved(self, page: Any, field: ApplicationField, answer: str) -> None:
+        """Fill a control the extractor could not classify.
+
+        Only for a field the candidate answered by name: the value is
+        theirs, so typing it into the control the walk resolved for
+        that field carries out their instruction rather than guessing
+        one. A control that turns out not to hold text fails here
+        loudly, never silently.
+        """
+        ...
+
     async def navigate_next(self, page: Any) -> bool:
         """Advance to the next step. False when the flow has no next step."""
         ...
