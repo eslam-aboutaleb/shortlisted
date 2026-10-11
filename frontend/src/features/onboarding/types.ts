@@ -1,10 +1,18 @@
 /**
  * Onboarding wizard types (spec §38 steps 1–8).
  *
- * Every shape the wizard renders or persists is declared here so the
- * draft, the API client and the step components share one contract.
- * Field names mirror the backend's Pydantic schemas exactly, so a
- * draft converts to a `PUT /api/settings` payload without translation.
+ * Every shape the wizard renders or persists is declared here, or
+ * re-exported from where it already lives, so the draft, the API
+ * client and the step components share one contract. Field names
+ * mirror the backend's Pydantic schemas exactly, so a draft
+ * converts to a `PUT /api/settings` payload without translation.
+ *
+ * The stored preferences are the exception: `SettingsResponse` and
+ * `SettingsPayload` are declared once in `lib/api.ts`, because the
+ * settings page, the dashboard and the search assistant write the
+ * same document, and two declarations of one payload are two
+ * contracts that can drift apart. This module imports them from
+ * there rather than restating them.
  */
 
 export const WIZARD_STEPS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
@@ -205,45 +213,6 @@ export interface ResumeSummary {
   is_scanned: boolean;
   page_count: number | null;
 }
-
-export interface CompanyFilter {
-  names: string[];
-  mode: string;
-}
-
-export interface SearchLimits {
-  discover: number;
-  shortlist: number;
-  prepare: number;
-  submit: number;
-}
-
-/** `GET/PUT /api/settings` response and payload base. */
-export interface SettingsResponse {
-  version: number;
-  included_roles: string[];
-  excluded_roles: string[];
-  role_aliases: Record<string, string>;
-  locations: string[];
-  remote_scope: RemoteScope;
-  employment_types: string[];
-  seniority_levels: string[];
-  min_experience_years: number;
-  salary_floors: Record<string, number>;
-  require_disclosed_salary: boolean;
-  excluded_companies: CompanyFilter;
-  preferred_companies: CompanyFilter;
-  max_age_days: number;
-  complexity_ceiling: string;
-  technologies: string[];
-  languages: string[];
-  industries: string[];
-  limits: SearchLimits;
-}
-
-export type SettingsPayload = Omit<SettingsResponse, "version"> & {
-  version: number;
-};
 
 /** A salary expectation while editing: the amount stays a raw string. */
 export interface SalaryExpectation {
