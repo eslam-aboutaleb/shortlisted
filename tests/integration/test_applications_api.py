@@ -688,9 +688,15 @@ def test_the_screenshot_url_expires(harness: Harness) -> None:
     harness.fill_to_review(prepared["application_id"])
 
     body = harness.client.get(f"/api/applications/{prepared['application_id']}/screenshot").json()
-
+    # Read the clock again after the answer, because the window this
+    # asserts is the window the *request* occupied: comparing only
+    # against `before` charges the request's own latency to the TTL,
+    # and a loaded machine - this suite runs beside browser builds and
+    # other agents - spent more of it than the two seconds the ceiling
+    # allowed, which failed a correct signature for a slow minute.
+    after = datetime.now(UTC)
     expires_at = datetime.fromisoformat(body["expires_at"])
-    assert before < expires_at <= before + applications.SCREENSHOT_TTL + timedelta(seconds=2)
+    assert before < expires_at <= after + applications.SCREENSHOT_TTL + timedelta(seconds=2)
 
 
 def test_the_screenshot_url_streams_the_bytes_before_it_expires(harness: Harness) -> None:
