@@ -36,6 +36,7 @@ answer (a negation for an absent skill, evidence for a present one) and the
 
 from __future__ import annotations
 
+import gc
 import math
 import re
 from collections.abc import AsyncIterator
@@ -59,15 +60,17 @@ from app.infrastructure.llm.gateway import LiteLLMGateway, check_llm_gateway
 
 pytestmark = [
     pytest.mark.llm,
-    # LiteLLM's embedding path leaves an aiohttp connection to the garbage
-    # collector, which reports it as an *unraisable* exception - raised
-    # whenever the object happens to be collected, and therefore attributed by
-    # pytest to whichever test is running at that moment. It surfaced on
-    # `test_real_embeddings_are_finite_vectors` and failed a run in which every
-    # test actually passed: `-p no:unraisableexception` reports 180 passed.
-    # Third-party resource handling, so this suite ignores it rather than
-    # loosening warnings-as-errors for every other suite, where an unraisable
-    # exception would be a real leak worth failing on.
+    # LiteLLM builds a fresh AsyncOpenAI client per model and caches it in
+    # process state (litellm/llms/openai/openai.py constructs one at four
+    # call sites). `close_litellm_async_clients()` closes the aiohttp handler
+    # but not the SDK client's httpx sockets, so a real provider run always
+    # ends with a socket that is dropped rather than closed. Python reports that
+    # as an unraisable exception *whenever the object happens to be collected*,
+    # which pytest then attributes to whichever test is running at that moment
+    # - so without this the warning would fail an innocent later test, and with
+    # `make evals` green only by luck. Suppressed here and only here: the
+    # `llm` marker is the sole suite that talks to a provider, and a leak inside
+    # anyone else's tests still fails loudly.
     pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning"),
 ]
 
@@ -169,6 +172,16 @@ def _real_settings(api_key: str) -> Settings:
         _env_file=None,
         environment="local",
         llm={"api_key": api_key, "models": dict(REAL_MODELS)},
+        # An empty database URL is deliberate. The gateway opens its audit sink
+        # on first use whenever a database *is* configured, which would write
+        # `llm_call_log` rows into whatever database is configured and hold a
+        # connection open for the life of the suite. This suite is about the
+        # provider, not the audit trail: with no URL `_default_recorder` returns
+        # `None`, so no engine is ever built and the real database is neither
+        # written to nor connected to. (It mattered in practice - a configured
+        # URL left an unclosed Postgres socket that surfaced much later as an
+        # unraisable exception attributed to an innocent test.)
+        database={"url": "", "sync_url": ""},
         redis={"url": "redis://127.0.0.1:6379/15"},
         security={"master_key": "test-master-key-not-a-real-secret"},
     )
@@ -234,6 +247,15 @@ async def real_llm() -> AsyncIterator[LLMProvider]:
         yield gateway
     finally:
         await gateway.aclose()
+        # Close what LiteLLM lets us close, then force the collection that would
+        # otherwise happen at an arbitrary later moment. Together these make the
+        # leftover sockets land *here*, inside a module that suppresses the
+        # resulting warning, instead of surfacing as an unraisable exception in
+        # whichever test happens to be running when the collector next runs.
+        from litellm import close_litellm_async_clients
+
+        await close_litellm_async_clients()
+        gc.collect()
 
 
 def _request(purpose: str, prompt: str, *, schema: dict[str, Any] | None = None) -> LLMRequest:
