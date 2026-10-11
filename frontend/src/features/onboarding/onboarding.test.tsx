@@ -21,6 +21,7 @@ import { http, HttpResponse } from "msw";
 
 import { createAppRouter } from "@/router";
 import { server } from "@/test/server";
+import type { SettingsResponse } from "@/lib/api";
 
 import { xhrProgressLog } from "../../../tests/setup";
 
@@ -31,7 +32,6 @@ import {
   type CareerFact,
   type CandidateProfile,
   type OnboardingDraft,
-  type SettingsResponse,
 } from "./types";
 
 const DRAFT_KEY = "job-agent.onboarding.draft.v1";
@@ -95,7 +95,9 @@ const SETTINGS: SettingsResponse = {
   technologies: [],
   languages: [],
   industries: [],
-  limits: { discover: 50, shortlist: 25, prepare: 10, submit: 5 },
+  // A stored multiplier of the candidate's own choosing: the wizard
+  // has no field for it, so it must survive the write.
+  limits: { discover: 50, shortlist: 25, prepare: 10, submit: 5, overfetch_factor: 1.5 },
 };
 
 let settingsPuts: Array<Record<string, unknown>> = [];
@@ -791,7 +793,18 @@ describe("completion", () => {
       locations: ["Cairo"],
       remote_scope: "country",
       salary_floors: { "EGP/MONTH": 30000 },
-      limits: { discover: 40, shortlist: 20, prepare: 8, submit: 4 },
+      limits: {
+        discover: 40,
+        shortlist: 20,
+        prepare: 8,
+        submit: 4,
+        // The wizard edits the four budgets and nothing else about the
+        // limits, so the stored multiplier is carried over rather than
+        // dropped: writing the budgets alone would reset it to the
+        // default, and a candidate who widened discovery themselves
+        // would be silently narrowed back.
+        overfetch_factor: 1.5,
+      },
     });
     // The draft is cleared once the preferences are saved.
     expect(window.sessionStorage.getItem(DRAFT_KEY)).toBeNull();
