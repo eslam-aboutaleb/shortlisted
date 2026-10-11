@@ -1,4 +1,4 @@
-"""Integration tests for the resumes API (§2.4.2, §2.4.5).
+"""API tests for the resumes endpoint (§2.4.2, §2.4.5).
 
 These run against the real application factory with the
 real use cases, the real encrypted local storage and -
@@ -10,6 +10,22 @@ on: listing shows uploads and derivations alike, a
 variant is a one-level derivation of an original, and
 rendering a tailored version produces a real, ATS-safe
 PDF that is stored encrypted.
+
+These live in `tests/browser/` under the `browser` marker, not
+`tests/integration/`, because the only heavyweight they need is Chromium:
+every UnitOfWork here is the in-memory one, so the suite opens no database,
+even though the `settings` fixture names a Postgres DSN that `create_app`
+never connects to at startup. Of these, the two render tests (POST `/pdf`
+after a tailoring) are what actually launch Chromium; the `/pdf` refusal
+tests and the list/variant tests exercise the same real app factory and the
+same real-playwright renderer wiring without launching a browser - the mix
+`test_tailored_rendering.py` already carries in this suite. The `browser`
+marker puts them in front of `make test-browser` and the `browser` stage of
+`Dockerfile.test` (which install Chromium) and keeps them out of the offline
+gate. Left `integration, api`-marked, those two render tests are among the
+three `chrome-headless-shell` failures that forced the offline gate to
+deselect the whole `integration` marker (see `Dockerfile.test`); relocating
+the module is the fix, and no assertion below is changed.
 """
 
 from __future__ import annotations
@@ -46,7 +62,7 @@ from app.infrastructure.storage.local import LocalStorage
 from app.interfaces.api.app import create_app
 from app.interfaces.api.routers import resumes
 
-pytestmark = [pytest.mark.integration, pytest.mark.api]
+pytestmark = pytest.mark.browser
 
 #: A fixed 32-byte key: encryption tests must be hermetic and
 #: reproducible, and the real master key never reaches a test.

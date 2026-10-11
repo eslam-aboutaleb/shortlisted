@@ -13,6 +13,18 @@ extractor verified against the CV still appears
 in the rendered text - because tailoring only
 reorders and emphasizes, it must never lose a
 word the candidate wrote.
+
+It lives in `tests/browser/` under the `browser` marker, not in
+`tests/integration/`, because its one heavy dependency is Chromium, not
+a database: the UnitOfWork here is the in-memory one, so nothing opens
+Postgres. That marker is what makes this test reachable where Chromium is
+installed - `make test-browser` and the `browser` stage of `Dockerfile.test`
+- and absent from the offline gate and the `runtime` image, which carry
+none. Left `integration, api`-marked it ran only on a developer machine that
+happened to have Chromium, and it is one of the three `chrome-headless-shell`
+failures (see `Dockerfile.test`) that pushed the offline gate to deselect the
+whole `integration` marker; relocating it here is the fix, and the assertions
+below are unchanged.
 """
 
 from __future__ import annotations
@@ -51,7 +63,7 @@ from app.infrastructure.resume.ats_validation import validate_ats_artifact
 from app.infrastructure.resume.rendering import PlaywrightResumeRenderer
 from app.infrastructure.storage.local import LocalStorage
 
-pytestmark = [pytest.mark.integration, pytest.mark.api]
+pytestmark = pytest.mark.browser
 
 #: A fixed 32-byte key: encryption tests must be hermetic and
 #: reproducible, and the real master key never reaches a test.
