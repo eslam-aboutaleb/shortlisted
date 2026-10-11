@@ -1,6 +1,6 @@
 """The `DimensionScore` value object (v2 rubric).
 
-One scoring dimension of the career-ops five:
+One of the five scoring dimensions:
 a 1-5 score, an evidence tier, and the citations
 behind both. The invariants are enforced at
 construction, matching `FitScore`: a score outside
