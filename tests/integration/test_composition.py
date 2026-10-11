@@ -110,6 +110,49 @@ SCRIPTED_ANALYSIS: dict[str, Any] = {
     "preferred_match": 0.5,
     "explanations": ["scripted analysis"],
     "evidence_fact_ids": [],
+    # The agent pins `job_matching@v2`, whose rubric is required: an
+    # answer without all five dimensions is a schema violation, not an
+    # analysis. These tiers describe this fixture honestly - the
+    # posting's one stated technology is matched by the candidate's one
+    # fact, everything the posting never mentions is only partially
+    # known, and nothing in it opens a red flag.
+    "dimension_scores": [
+        {
+            "dimension": "cv_match",
+            "score": 4,
+            "evidence_tier": "supported",
+            "evidence": ["fact-Python"],
+            "gaps": [],
+        },
+        {
+            "dimension": "target_alignment",
+            "score": 3,
+            "evidence_tier": "partial",
+            "evidence": [],
+            "gaps": ["the fixture states no target roles"],
+        },
+        {
+            "dimension": "compensation",
+            "score": 3,
+            "evidence_tier": "partial",
+            "evidence": [],
+            "gaps": ["the posting states no compensation"],
+        },
+        {
+            "dimension": "cultural_signals",
+            "score": 3,
+            "evidence_tier": "partial",
+            "evidence": [],
+            "gaps": ["the posting states no team or process detail"],
+        },
+        {
+            "dimension": "red_flags",
+            "score": 5,
+            "evidence_tier": "supported",
+            "evidence": ["Build ingestion pipelines in Python."],
+            "gaps": [],
+        },
+    ],
 }
 
 
