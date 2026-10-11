@@ -8,6 +8,11 @@ tree, this task is the only other place it is produced, and both publish the
 same event name — so a subscriber cannot tell which produced a score, which is
 the correct outcome.
 
+The outcome carries more than the number: the hook reports its whole analysis,
+and the five-dimension rubric inside it is published on the same event in the
+bounded form the factory defines. A hook that reports no analysis publishes
+nothing new, which is what keeps the event additive.
+
 Two adapters are constructor arguments rather than guesses, because the tree has
 neither wired: `JobScorer` has no production implementation, and nothing maps a
 stored `JobRecord` back to a `Job`. Both are ports (`ScoringDeps.scorer`,
@@ -27,7 +32,7 @@ from app.config.settings import Settings
 from app.domain.common.clock import Clock, IdGenerator
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId
-from app.domain.job.events import JOB_SCORED, JobScorer, job_scored
+from app.domain.job.events import JOB_SCORED, JobScorer, ScoreOutcome, job_scored
 from app.domain.job.job import Job
 from app.domain.job_search.preferences import SearchPreferences
 from app.domain.ports import EventBus
@@ -170,7 +175,7 @@ async def score(
             _scored_event(
                 candidate_id=request.candidate_id,
                 job=job,
-                score=outcome.score,
+                outcome=outcome,
                 trace_id=request.trace_id,
                 clock=deps.clock,
             )
@@ -188,18 +193,43 @@ def _scored_event(
     *,
     candidate_id: CandidateId,
     job: Job,
-    score: int,
+    outcome: ScoreOutcome,
     trace_id: str | None,
     clock: Clock,
 ) -> Any:
-    """The pipeline's own `job.scored` event, built by its own factory."""
+    """The pipeline's own `job.scored` event, built by its own factory.
+
+    The rubric travels when the hook reported one. `outcome.details`
+    is the analysis the hook returned — the full `FitScore`
+    projection for the cascade — and the bounded projection of it
+    is what the factory puts on the wire, so a hook that reports no
+    analysis at all publishes the payload it always did.
+    """
     return job_scored(
         occurred_at=clock.now(),
         candidate_id=candidate_id,
         job=job,
-        score=score,
+        score=outcome.score,
+        dimension_scores=_reported_rubric(outcome),
         trace_id=trace_id,
     )
+
+
+def _reported_rubric(outcome: ScoreOutcome) -> tuple[Mapping[str, Any], ...] | None:
+    """The rubric a scoring outcome reported, or `None` when it reported none.
+
+    `ScoreOutcome.details` is free-form by design — it is whatever the
+    hook wants to say — so the shape is read rather than assumed: a
+    missing key, a value that is not a list, or an entry that is not a
+    mapping means this hook said nothing about the five dimensions.
+    """
+    reported = getattr(outcome, "details", None)
+    if not isinstance(reported, Mapping):
+        return None
+    dimensions = reported.get("dimension_scores")
+    if not isinstance(dimensions, list):
+        return None
+    return tuple(entry for entry in dimensions if isinstance(entry, Mapping))
 
 
 async def _preferences(request: ScoringRequest, deps: ScoringDeps) -> SearchPreferences:

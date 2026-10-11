@@ -73,6 +73,24 @@ class FitExplanation(BaseModel):
     text: str
 
 
+class FitDimension(BaseModel):
+    """One dimension of the stored five-dimension rubric (v2).
+
+    `evidence` are the career-fact ids or verbatim posting quotes the
+    judgment traces to and `gaps` are the checks that could move it:
+    both are stored as the analysis reported them, and neither is
+    derived at read time. An analysis that carried no rubric returns
+    none of these — an empty list is a different statement from a
+    dimension nobody scored.
+    """
+
+    dimension: str
+    score: int
+    evidence_tier: str
+    evidence: list[str] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+
+
 class JobSummary(BaseModel):
     """One job in a list: what a job row renders, not the whole posting."""
 
@@ -96,6 +114,9 @@ class JobSummary(BaseModel):
     #: Null when no analysis is stored. Never a fabricated zero.
     fit_score: int | None = None
     fit_weighted_score: float | None = None
+    #: The five-dimension rubric as it was stored. Empty when the
+    #: analysis carried none — never invented at read time.
+    fit_dimension_scores: list[FitDimension] = Field(default_factory=list)
     strengths: list[str] = Field(default_factory=list)
     gaps: list[str] = Field(default_factory=list)
 
@@ -130,6 +151,7 @@ class ShortlistResponse(BaseModel):
 
 __all__ = [
     "ConvertedSalaryPayload",
+    "FitDimension",
     "FitExplanation",
     "JobDetail",
     "JobListResponse",

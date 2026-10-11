@@ -26,10 +26,10 @@ Design rules enforced here, not at call sites:
   produces the same order.
 
 The `FitScore` fields with no column of their own
-(`hard_failures`, `required_match`, `preferred_match`) and the
-component breakdown travel inside `JobMatchRecord.components` —
-that JSONB column is their designed home, so no migration is
-needed.
+(`hard_failures`, `required_match`, `preferred_match`), the
+v2 five-dimension rubric and the component breakdown travel
+inside `JobMatchRecord.components` — that JSONB column is their
+designed home, so no migration is needed.
 """
 
 from __future__ import annotations
@@ -269,6 +269,10 @@ class JobRanker:
 
         The fields with no column of their own ride inside
         `components`, which is that column's designed purpose.
+        The five-dimension rubric rides with them, as the
+        analysis reported it: a stored match therefore reads
+        back its own breakdown, and a reviewer can see which
+        dimension cost the posting what.
         """
         return JobMatchRecord(
             candidate_id=self._candidate_id,
@@ -282,6 +286,9 @@ class JobRanker:
                 "reasons": list(entry.reasons),
                 "breakdown": dict(entry.components),
                 "exploration_boost": entry.exploration_boost,
+                "dimension_scores": [
+                    dimension.to_dict() for dimension in entry.fit.dimension_scores
+                ],
             },
             strengths=entry.fit.strengths,
             gaps=entry.fit.gaps,
