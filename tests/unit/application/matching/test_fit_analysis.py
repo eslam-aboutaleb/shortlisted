@@ -337,11 +337,16 @@ async def test_no_retrieved_facts_yields_no_strengths_or_evidence(fake_llm: Any)
 
 
 def test_job_matching_prompt_is_registered_with_a_strict_schema() -> None:
-    prompt = get_prompt("job_matching")
+    # v1 is the version the analysis pipeline pins; v2 (the registry
+    # default) carries the optional dimension_scores rubric.
+    prompt = get_prompt("job_matching", version=1)
     assert prompt.version_label == "job_matching@v1"
     schema = prompt.output_schema
     assert schema["additionalProperties"] is False
-    assert set(schema["required"]) == set(schema["properties"])
+    # The schema is a superset across versions: every property is
+    # required except the optional v2 dimension_scores rubric.
+    assert set(schema["required"]) == set(schema["properties"]) - {"dimension_scores"}
+    assert schema["properties"]["dimension_scores"]["items"]["additionalProperties"] is False
     assert schema["properties"]["fit_score"] == {
         "type": "integer",
         "minimum": 0,

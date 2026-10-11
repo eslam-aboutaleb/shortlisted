@@ -23,6 +23,13 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
 
+from app.domain.candidate.profile import (
+    PROFILE_SCHEMA_VERSION,
+    Identity,
+)
+from app.domain.candidate.profile import (
+    CandidateProfile as CanonicalCandidateProfile,
+)
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId, FactId, ResumeId
 from app.domain.common.text_norm import DEFAULT_NORMALIZER, TextNormalizer
@@ -379,6 +386,49 @@ class ProfileExtraction:
     warnings: list[str] = field(default_factory=list)
 
 
+def migrate_career_profile_to_candidate_profile(
+    profile: CandidateProfile,
+    *,
+    version: int = PROFILE_SCHEMA_VERSION,
+    updated_at: datetime | None = None,
+) -> CanonicalCandidateProfile:
+    """Migrate an extraction-result profile to the canonical schema.
+
+    The extraction profile (this module's `CandidateProfile`) carries
+    only identity facts; the canonical schema (Plan 30) is the full
+    aggregate. This helper maps what exists and leaves the rest empty
+    rather than inventing it: a canonical profile built from an
+    extraction is honest about what the CV actually stated.
+
+    `links` are classified by host into `linkedin_url`/`github_url`;
+    a link that is neither stays out, because guessing a link's
+    purpose would fabricate a claim. `updated_at` defaults to the
+    extraction timestamp, so the canonical row never claims to be
+    newer than its source.
+    """
+    linkedin_url = ""
+    github_url = ""
+    for link in profile.links:
+        folded = link.strip().lower()
+        if "linkedin.com" in folded:
+            linkedin_url = linkedin_url or link
+        elif "github.com" in folded:
+            github_url = github_url or link
+    location_parts = (profile.location_city, profile.location_country)
+    return CanonicalCandidateProfile(
+        version=version,
+        updated_at=updated_at or profile.extracted_at,
+        identity=Identity(
+            name=profile.full_name,
+            location=", ".join(part for part in location_parts if part),
+            phone=profile.phone or "",
+            email=profile.email,
+            linkedin_url=linkedin_url,
+            github_url=github_url,
+        ),
+    )
+
+
 __all__ = [
     "CandidateProfile",
     "CareerFact",
@@ -391,4 +441,5 @@ __all__ = [
     "ProfileExtraction",
     "ResumeDocument",
     "RetrievedFact",
+    "migrate_career_profile_to_candidate_profile",
 ]

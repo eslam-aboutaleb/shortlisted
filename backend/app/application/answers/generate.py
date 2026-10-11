@@ -34,6 +34,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from app.application.answers.review import ReviewLoop
 from app.domain.application_answer.answer import (
     AnswerOrigin,
     AnswerStrategy,
@@ -63,7 +64,6 @@ from app.domain.ports import (
 )
 from app.prompts.registry import get_prompt
 
-#: How many facts an open-ended question may ground itself in.
 DEFAULT_EVIDENCE_LIMIT = 10
 
 #: Auxiliary prefixes stripped before matching a yes/no topic.
@@ -375,12 +375,14 @@ class OpenEndedStrategy:
         job_title: str = "",
         job_description: str = "",
         limit: int = DEFAULT_EVIDENCE_LIMIT,
+        review_loop: ReviewLoop | None = None,
     ) -> None:
         self._llm = llm
         self._knowledge = knowledge
         self._job_title = job_title
         self._job_description = job_description
         self._limit = limit
+        self._review_loop = review_loop
 
     async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
         retrieved = self._retrieve(question.label)
@@ -403,7 +405,7 @@ class OpenEndedStrategy:
         text = str(response.parsed.get("answer") or "").strip()
         if not text:
             return _needs_review(question)
-        return GeneratedAnswer(
+        answer = GeneratedAnswer(
             question_id=question.id,
             question=question.label,
             category=question.category,
@@ -413,6 +415,13 @@ class OpenEndedStrategy:
             confidence=_confidence(response.parsed.get("confidence")),
             origin=AnswerOrigin.GENERATED,
         )
+        # The reviewer loop is injected, never constructed here: the
+        # application layer does not read settings, and a loop that is
+        # disabled is a loop that was never built.
+        if self._review_loop is not None:
+            reviewed = await self._review_loop.review(answer, retrieved)
+            return reviewed.answer
+        return answer
 
     def _retrieve(self, label: str) -> tuple[CareerFact, ...]:
         query_tokens = set(KEYWORD_NORMALIZER.tokens(label))
@@ -466,6 +475,7 @@ class CategoryDispatcher:
         profile: CandidateProfile | None,
         job_title: str = "",
         job_description: str = "",
+        review_loop: ReviewLoop | None = None,
     ) -> None:
         self._strategies: Mapping[QuestionCategory, AnswerStrategy] = {
             QuestionCategory.PERSONAL: ProfileStrategy(profile),
@@ -478,6 +488,7 @@ class CategoryDispatcher:
                 knowledge,
                 job_title=job_title,
                 job_description=job_description,
+                review_loop=review_loop,
             ),
             QuestionCategory.SALARY: SalaryStrategy(),
         }
@@ -510,6 +521,7 @@ class AnswerGenerationService:
         job_title: str = "",
         job_description: str = "",
         classifier: QuestionClassifier | None = None,
+        review_loop: ReviewLoop | None = None,
     ) -> None:
         self._classifier = classifier
         self._guard = SensitiveAnswerGuard(
@@ -519,6 +531,7 @@ class AnswerGenerationService:
                 profile=profile,
                 job_title=job_title,
                 job_description=job_description,
+                review_loop=review_loop,
             )
         )
 

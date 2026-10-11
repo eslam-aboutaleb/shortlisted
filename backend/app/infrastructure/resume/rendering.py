@@ -19,13 +19,22 @@ already a dependency.
 from __future__ import annotations
 
 import io
+import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final
 
 from jinja2 import Environment
 
 from app.domain.resume import ContentBlock
+from app.infrastructure.resume.ats_validation import (
+    AtsValidationReport,
+    validate_ats_artifact,
+)
+from app.infrastructure.resume.ats_verify import (
+    extract_pdf_text,
+    verify_date_fields_ascii,
+)
 
 #: The bullet glyphs a CV line may start with. The
 #: same set the domain's block splitter recognises,
@@ -56,6 +65,20 @@ _CHROMIUM_ARGS: Final[tuple[str, ...]] = (
 #: laid out for.
 _A4_WIDTH: Final[int] = 794
 _A4_HEIGHT: Final[int] = 1123
+
+#: How many render-verify-fix passes a verified render
+#: gets. One pass is the common case (a clean render);
+#: the extra passes exist to auto-fix date fields an
+#: ATS cannot parse, not to iterate on layout.
+MAX_VERIFICATION_ITERATIONS: Final[int] = 3
+
+#: The two date-field shapes `verify_date_fields_ascii`
+#: flags, as fix patterns: a year range joined by an
+#: en-dash becomes the same range joined by an ASCII
+#: hyphen, and a year joined to a dangling en-dash
+#: becomes a year with a trailing hyphen.
+_EN_DASH_RANGE_FIX: Final[re.Pattern[str]] = re.compile(r"(\d{4})\s*–\s*(\d{4})")  # noqa: RUF001 - the character under test
+_BARE_YEAR_EN_DASH_FIX: Final[re.Pattern[str]] = re.compile(r"(\d{4})\s*–(?!\s*\d)")  # noqa: RUF001 - the character under test
 
 #: The ATS-safe template. Single column by construction:
 #: no `column-count`, no flex/grid, no floats. Fonts are
@@ -227,6 +250,88 @@ async def render_resume_pdf(blocks: Sequence[ContentBlock], *, title: str = "Res
             await browser.close()
 
 
+@dataclass(frozen=True, slots=True)
+class VerifiedPdfRender:
+    """A rendered PDF plus the verdict of verifying it.
+
+    `iterations` is how many render passes were
+    needed (one for a clean render); `date_fixes_applied`
+    is how many en-dash date fields were rewritten in
+    the source blocks before the final render.
+    """
+
+    pdf_bytes: bytes
+    report: AtsValidationReport
+    iterations: int
+    date_fixes_applied: int
+
+
+async def render_resume_pdf_verified(
+    blocks: Sequence[ContentBlock],
+    *,
+    title: str = "Resume",
+    max_iterations: int = MAX_VERIFICATION_ITERATIONS,
+) -> VerifiedPdfRender:
+    """Render a PDF and verify it, fixing date fields in a loop.
+
+    Each pass renders, re-extracts the text with the
+    independent extractor and checks the date fields an
+    ATS cannot parse (en-dash year ranges). When a
+    violation is found, the source blocks are rewritten
+    with ASCII hyphens and the PDF is rendered again,
+    up to `max_iterations` passes. A render whose
+    violations cannot be fixed in the source (the text
+    did not come from the blocks) stops early with the
+    violations still in its report.
+    """
+    if max_iterations < 1:
+        raise ValueError("max_iterations must be at least 1")
+    current = tuple(blocks)
+    pdf_bytes = b""
+    report: AtsValidationReport | None = None
+    iterations = 0
+    fixes_applied = 0
+    for _ in range(max_iterations):
+        iterations += 1
+        pdf_bytes = await render_resume_pdf(current, title=title)
+        report = validate_ats_artifact(pdf_bytes, filename="resume.pdf")
+        violations = verify_date_fields_ascii(extract_pdf_text(pdf_bytes))
+        if not violations:
+            break
+        current, fixes = _fix_date_fields(current)
+        if fixes == 0:
+            break
+        fixes_applied += fixes
+    assert report is not None  # the loop always runs once
+    return VerifiedPdfRender(
+        pdf_bytes=pdf_bytes,
+        report=report,
+        iterations=iterations,
+        date_fixes_applied=fixes_applied,
+    )
+
+
+def _fix_date_fields(
+    blocks: tuple[ContentBlock, ...],
+) -> tuple[tuple[ContentBlock, ...], int]:
+    """Rewrite en-dash date fields in the blocks as ASCII hyphens.
+
+    Pure over the blocks: the source blocks are never
+    mutated; fixed blocks are copies. Returns the new
+    blocks and how many fields were rewritten, so the
+    caller can tell "fixed" from "nothing to fix".
+    """
+    fixed: list[ContentBlock] = []
+    fixes = 0
+    for block in blocks:
+        text, range_fixes = _EN_DASH_RANGE_FIX.subn(r"\1-\2", block.text)
+        text, bare_fixes = _BARE_YEAR_EN_DASH_FIX.subn(r"\1-", text)
+        block_fixes = range_fixes + bare_fixes
+        fixes += block_fixes
+        fixed.append(block if block_fixes == 0 else replace(block, text=text))
+    return tuple(fixed), fixes
+
+
 def render_resume_docx(blocks: Sequence[ContentBlock], *, title: str = "Resume") -> bytes:
     """Render the same blocks to a DOCX.
 
@@ -304,11 +409,14 @@ def _classify_line(line: str) -> RenderLine | None:
 
 __all__ = [
     "ATS_SAFE_TEMPLATE",
+    "MAX_VERIFICATION_ITERATIONS",
     "PlaywrightResumeRenderer",
     "RenderBlock",
     "RenderLine",
+    "VerifiedPdfRender",
     "build_render_blocks",
     "render_resume_docx",
     "render_resume_html",
     "render_resume_pdf",
+    "render_resume_pdf_verified",
 ]

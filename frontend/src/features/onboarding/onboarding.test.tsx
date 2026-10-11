@@ -100,6 +100,8 @@ const SETTINGS: SettingsResponse = {
 
 let settingsPuts: Array<Record<string, unknown>> = [];
 let searchPosts: Array<Record<string, unknown>> = [];
+let profilePuts: Array<Record<string, unknown>> = [];
+let factPatches: Array<Partial<CareerFact>> = [];
 let profileResponses: Array<() => Response> = [];
 let factPatchStatus: number = 200;
 
@@ -129,8 +131,13 @@ const onboardingHandlers = [
     return HttpResponse.json(PROFILE);
   }),
   http.get("/api/profile/facts", () => HttpResponse.json(FACTS)),
-  http.put("/api/profile", () => HttpResponse.json(PROFILE)),
+  http.put("/api/profile", async ({ request }) => {
+    profilePuts.push((await request.json()) as Record<string, unknown>);
+    return HttpResponse.json(PROFILE);
+  }),
   http.patch("/api/profile/facts/:factId", async ({ request }) => {
+    const patch = (await request.json()) as Partial<CareerFact>;
+    factPatches.push(patch);
     if (factPatchStatus !== 200) {
       return HttpResponse.json(
         {
@@ -144,7 +151,6 @@ const onboardingHandlers = [
         { status: 501 },
       );
     }
-    const patch = (await request.json()) as Partial<CareerFact>;
     return HttpResponse.json({ ...FACTS[0], ...patch });
   }),
   http.get("/api/settings", () => HttpResponse.json(SETTINGS)),
@@ -235,6 +241,8 @@ beforeEach(() => {
   window.sessionStorage.clear();
   settingsPuts = [];
   searchPosts = [];
+  profilePuts = [];
+  factPatches = [];
   profileResponses = [];
   factPatchStatus = 200;
   server.use(...onboardingHandlers);
@@ -488,19 +496,25 @@ describe("step 1 — CV upload", () => {
     await user.type(nameInput, "Ada King");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => expect(screen.getByText("Ada King")).toBeInTheDocument());
-    // The draft carries the edit...
+    // The write is real now, so the section may say it was saved and the
+    // request has to have carried the correction rather than a re-send of
+    // what was read.
+    expect(await screen.findByText("Saved to your profile")).toBeInTheDocument();
+    expect(profilePuts).toHaveLength(1);
+    expect(profilePuts[0]).toMatchObject({ full_name: "Ada King" });
+    // The draft carries the edit too...
     const stored = JSON.parse(
       window.sessionStorage.getItem(DRAFT_KEY) ?? "{}",
     ) as OnboardingDraft;
     expect(stored.profile?.full_name).toBe("Ada King");
   });
 
-  it("marks a section saved locally when the profile write API is a 501", async () => {
+  it("says plainly that nothing reached the server when the profile write is a 501", async () => {
     const user = userEvent.setup();
     server.use(
-      http.put("/api/profile", () =>
-        HttpResponse.json(
+      http.put("/api/profile", async ({ request }) => {
+        profilePuts.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json(
           {
             type: "https://job-agent.local/problems/not_implemented",
             title: "Not implemented",
@@ -509,8 +523,8 @@ describe("step 1 — CV upload", () => {
             detail: "PUT /api/profile is declared but not yet implemented.",
           },
           { status: 501 },
-        ),
-      ),
+        );
+      }),
     );
     seedDraft({ resumeId: "resume-1", profile: PROFILE });
     await renderAt("/onboarding/1");
@@ -521,9 +535,26 @@ describe("step 1 — CV upload", () => {
       .closest("div.rounded-lg") as HTMLElement;
     expect(summaryCard).toBeDefined();
     await user.click(within(summaryCard).getByRole("button", { name: "Edit" }));
+    const summary = screen.getByLabelText("Summary");
+    await user.clear(summary);
+    await user.type(summary, "Builds distributed systems in Cairo.");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText(/saved locally/i)).toBeInTheDocument();
+    // The write was attempted and the server refused it, so the profile
+    // still holds the extracted value: the copy says so, and never reads
+    // as a success.
+    expect(profilePuts).toHaveLength(1);
+    expect(profilePuts[0]).toMatchObject({
+      summary: "Builds distributed systems in Cairo.",
+    });
+    expect(await screen.findByText(/not saved to the server/i)).toBeInTheDocument();
+    expect(screen.queryByText("Saved to your profile")).not.toBeInTheDocument();
+    expect(screen.queryByText(/saved locally/i)).not.toBeInTheDocument();
+    // The copy claims the edit is still in the draft, so it has to be.
+    const stored = JSON.parse(
+      window.sessionStorage.getItem(DRAFT_KEY) ?? "{}",
+    ) as OnboardingDraft;
+    expect(stored.profile?.summary).toBe("Builds distributed systems in Cairo.");
   });
 
   it("lists career facts and edits one via the facts API", async () => {
@@ -541,9 +572,15 @@ describe("step 1 — CV upload", () => {
     await waitFor(() =>
       expect(screen.getByText(/Staff Backend Engineer/)).toBeInTheDocument(),
     );
+
+    // The PATCH now lands, so the correction is reported as saved and the
+    // request carried only the fields the card edits.
+    expect(await screen.findByText("Saved to your profile")).toBeInTheDocument();
+    expect(factPatches).toHaveLength(1);
+    expect(factPatches[0]).toMatchObject({ title: "Staff Backend Engineer" });
   });
 
-  it("keeps a fact edit local when the facts API is a 501", async () => {
+  it("says plainly that nothing reached the server when the facts API is a 501", async () => {
     const user = userEvent.setup();
     factPatchStatus = 501;
     seedDraft({ resumeId: "resume-1", profile: PROFILE });
@@ -552,8 +589,19 @@ describe("step 1 — CV upload", () => {
     expect(await screen.findByText(/owned the payments pipeline/i));
 
     await user.click(screen.getAllByRole("button", { name: "Edit" }).at(-1)!);
+    const titleInput = screen.getByLabelText("Title");
+    await user.clear(titleInput);
+    await user.type(titleInput, "Staff Backend Engineer");
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText(/saved locally/i)).toBeInTheDocument();
+
+    // The PATCH was attempted and refused, so the stored fact still says
+    // what the parser extracted: the card goes back to that, and the copy
+    // must not imply the correction is recorded anywhere.
+    expect(factPatches).toHaveLength(1);
+    expect(await screen.findByText(/not saved to the server/i)).toBeInTheDocument();
+    expect(screen.queryByText("Saved to your profile")).not.toBeInTheDocument();
+    expect(screen.queryByText(/saved locally/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/owned the payments pipeline/i)).toBeInTheDocument();
   });
 });
 

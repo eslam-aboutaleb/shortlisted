@@ -50,6 +50,7 @@ from app.interfaces.api.middleware.errors import register_exception_handlers
 from app.interfaces.api.middleware.idempotency import IdempotencyMiddleware
 from app.interfaces.api.middleware.trace import TraceIdMiddleware
 from app.interfaces.api.routers import (
+    agentic,
     analytics,
     applications,
     dashboard,
@@ -249,6 +250,7 @@ def _include_routers(app: FastAPI) -> None:
     app.include_router(discovery.router, prefix=API_PREFIX)
     app.include_router(dashboard.router, prefix=API_PREFIX)
     app.include_router(analytics.router, prefix=API_PREFIX)
+    app.include_router(agentic.router, prefix=API_PREFIX)
     # Spec §35: the record of what was sent. Two routers because one path hangs
     # off `/applications/{id}` and the other is its own search surface.
     app.include_router(history.snapshot_router, prefix=API_PREFIX)
@@ -326,17 +328,16 @@ def _build_scaffold_router() -> APIRouter:
     `/api/applications` with the application phase; each is served by its real
     router, which is included above and therefore matches first.
 
-    `/api/analytics/responses` left it when the analytics router began serving
-    both analytics paths. A path is removed from this tuple
+    `/api/profile`, `/api/profile/facts` and `/api/profile/facts/{fact_id}`
+    left it when the profile router began serving them, and
+    `/api/analytics/responses` when the analytics router began serving both
+    analytics paths. A path is removed from this tuple
     rather than left to be shadowed: the OpenAPI document is the contract, and
     a scaffold that is merely outranked by a real route is still a 501 in the
     spec a client generates from.
     """
     router = APIRouter(tags=["scaffold"])
     specs: tuple[tuple[str, tuple[str, ...], str], ...] = (
-        ("/profile", ("PUT",), "Candidate profile"),
-        ("/profile/facts", ("POST",), "Career facts"),
-        ("/profile/facts/{fact_id}", ("DELETE", "PATCH"), "A career fact"),
         ("/resumes", ("GET",), "Uploaded resumes"),
         ("/resumes/{resume_id}/versions", ("GET", "POST"), "Tailored resume versions"),
         ("/resumes/{resume_id}/pdf", ("POST",), "Render a tailored resume to PDF"),

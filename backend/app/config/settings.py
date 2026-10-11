@@ -132,9 +132,20 @@ class RedisSettings(_Group):
 
 
 class AuthSettings(_Group):
-    provider: Literal["local_single_user"] = "local_single_user"
+    provider: Literal["local_single_user", "accounts"] = "local_single_user"
     api_token: str = ""
     require_token: bool = False
+    #: Whether a second person may register. The first account is always
+    #: allowed - a deployment with no users has nobody to lock out - so this
+    #: gates everyone after the bootstrap.
+    registration_open: bool = False
+    #: How long an issued session token stays valid. One week by default: long
+    #: enough that a candidate is not signing in every morning, short enough
+    #: that a stolen token stops working without anyone noticing.
+    session_ttl_hours: int = Field(default=168, ge=1, le=8760)
+    #: Argon2id hashes any length; this floor is the deployment's own policy
+    #: about what it accepts.
+    min_password_length: int = Field(default=12, ge=8, le=128)
 
     @model_validator(mode="after")
     def _token_consistency(self) -> AuthSettings:
@@ -440,6 +451,12 @@ class DiscoverySettings(_Group):
     #: billed request, so the ceiling is a budget a deployment can lower;
     #: it is never a per-candidate preference.
     serpapi_max_pages: int = Field(default=5, ge=1)
+    #: Zero-token check that a posting is still open, run before LLM
+    #: evaluation: a definitively dead posting (404/410) is filtered
+    #: out before fit scoring spends budget on it.
+    liveness_enabled: bool = True
+    liveness_timeout_seconds: float = Field(default=5.0, gt=0)
+    liveness_max_retries: int = Field(default=1, ge=0, le=5)
 
     @model_validator(mode="after")
     def _web_search_credentials(self) -> DiscoverySettings:
@@ -482,6 +499,10 @@ class SourcesSettings(_Group):
     adzuna: SourceConfig = Field(default_factory=SourceConfig)
     usajobs: SourceConfig = Field(default_factory=SourceConfig)
     remotive: SourceConfig = Field(default_factory=SourceConfig)
+    lever: SourceConfig = Field(default_factory=SourceConfig)
+    bamboohr: SourceConfig = Field(default_factory=SourceConfig)
+    teamtailor: SourceConfig = Field(default_factory=SourceConfig)
+    arbeitnow: SourceConfig = Field(default_factory=SourceConfig)
 
 
 class ComplianceSettings(_Group):
@@ -499,7 +520,19 @@ class ComplianceSettings(_Group):
         "generic",
         "linkedin",
         "serpapi_google_jobs",
+        "ashby",
+        "lever",
+        "bamboohr",
+        "teamtailor",
+        "remotive",
+        "arbeitnow",
     )
+
+
+class AnswersSettings(_Group):
+    reviewer_enabled: bool = False
+    reviewer_max_revisions: int = Field(default=3, ge=1, le=10)
+    reviewer_score_threshold: int = Field(default=7, ge=0, le=10)
 
 
 class Settings(BaseSettings):
@@ -531,6 +564,7 @@ class Settings(BaseSettings):
     queue: QueueSettings = Field(default_factory=QueueSettings)
     observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings)
     notifications: NotificationSettings = Field(default_factory=NotificationSettings)
+    answers: AnswersSettings = Field(default_factory=AnswersSettings)
     otel: OTELSettings = Field(default_factory=OTELSettings)
     sse: SSESettings = Field(default_factory=SSESettings)
     discovery: DiscoverySettings = Field(default_factory=DiscoverySettings)

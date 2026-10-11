@@ -19,6 +19,8 @@
 
 import { HttpResponse, http } from "msw";
 
+import type { SessionResponse } from "@/lib/api";
+
 /** The header a test uses to steer a handler into a failure mode. */
 export const SCENARIO_HEADER = "x-test-scenario";
 
@@ -47,6 +49,20 @@ export const problem = (
     },
     { status },
   );
+
+/** The session the default local-single-user deployment reports. */
+export const SESSION = {
+  mode: "local_single_user",
+  required: false,
+  authenticated: false,
+  candidate_id: null,
+  display_name: null,
+} as const;
+
+/** A session body, with any field a test needs to steer away from the default. */
+export function session(overrides: Partial<SessionResponse> = {}): SessionResponse {
+  return { ...SESSION, ...overrides };
+}
 
 /** The profile extracted from the fixture CV. */
 export const PROFILE = {
@@ -197,8 +213,20 @@ const JOB_SUMMARIES = [
  */
 const FUNNEL = {
   stages: [
-    { stage: "discovered", entity: "jobs", statuses: ["DISCOVERED"], count: 12, supported: true },
-    { stage: "normalized", entity: "jobs", statuses: ["NORMALIZED"], count: 9, supported: true },
+    {
+      stage: "discovered",
+      entity: "jobs",
+      statuses: ["DISCOVERED"],
+      count: 12,
+      supported: true,
+    },
+    {
+      stage: "normalized",
+      entity: "jobs",
+      statuses: ["NORMALIZED"],
+      count: 9,
+      supported: true,
+    },
     {
       stage: "filtered",
       entity: "jobs",
@@ -208,9 +236,27 @@ const FUNNEL = {
       note: "no row holds a filtered-out posting: the discovery pipeline publishes a job.filtered event and records search_runs.jobs_filtered_out, but it persists only the shortlist, so jobs.status = REJECTED is empty by construction. This is unmeasured, not zero.",
     },
     { stage: "scored", entity: "jobs", statuses: ["SCORED"], count: 7, supported: true },
-    { stage: "shortlisted", entity: "jobs", statuses: ["SHORTLISTED"], count: 3, supported: true },
-    { stage: "ready", entity: "applications", statuses: ["READY_FOR_REVIEW"], count: 1, supported: true },
-    { stage: "applied", entity: "applications", statuses: ["SUBMITTED"], count: 4, supported: true },
+    {
+      stage: "shortlisted",
+      entity: "jobs",
+      statuses: ["SHORTLISTED"],
+      count: 3,
+      supported: true,
+    },
+    {
+      stage: "ready",
+      entity: "applications",
+      statuses: ["READY_FOR_REVIEW"],
+      count: 1,
+      supported: true,
+    },
+    {
+      stage: "applied",
+      entity: "applications",
+      statuses: ["SUBMITTED"],
+      count: 4,
+      supported: true,
+    },
   ],
   applications_by: [
     {
@@ -430,6 +476,32 @@ function illegalTransition(event: string, status: string, mode: string) {
 }
 
 export const handlers = [
+  http.get("/api/auth/session", () => HttpResponse.json(session())),
+
+  http.post("/api/auth/login", async ({ request }) => {
+    if (scenario(request) === "login-refused") {
+      return problem(
+        401,
+        "authentication_required",
+        "Those credentials were not recognised.",
+      );
+    }
+    const body = (await request.json()) as { email?: string; password?: string };
+    return HttpResponse.json(
+      session({
+        required: true,
+        authenticated: true,
+        // The token travels once, in this body, and is only ever stored by
+        // the client: a session read never returns it again.
+        token: "test-session-token",
+        candidate_id: "user-1",
+        display_name: body.email ?? "Candidate",
+      }),
+    );
+  }),
+
+  http.post("/api/auth/logout", () => new HttpResponse(null, { status: 204 })),
+
   http.get("/api/health", () =>
     HttpResponse.json({
       status: "ok",
@@ -542,7 +614,8 @@ export const handlers = [
     const items = JOB_SUMMARIES.filter((job) => {
       if (status && job.status !== status) return false;
       if (source && job.source !== source) return false;
-      if (needle && !`${job.title} ${job.company}`.toLowerCase().includes(needle)) return false;
+      if (needle && !`${job.title} ${job.company}`.toLowerCase().includes(needle))
+        return false;
       return true;
     });
     return HttpResponse.json({ items, next_cursor: null, has_more: false });
@@ -564,7 +637,10 @@ export const handlers = [
       fit_model_version: "fit-1",
       fit_prompt_version: null,
       explanations: [
-        { kind: "strength", text: "Strong Python match: 6 years of production Python in the CV." },
+        {
+          kind: "strength",
+          text: "Strong Python match: 6 years of production Python in the CV.",
+        },
         { kind: "reason", text: "PostgreSQL appears in 3 career facts." },
         { kind: "gap", text: "Kubernetes is not in the CV." },
       ],

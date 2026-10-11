@@ -28,7 +28,25 @@
  * component, and they are asserted at this level.
  */
 
-import type { FunnelStage, JobSalary, MoneyPayload } from "@/lib/api";
+import type { FunnelStage, JobSalary, JobSummary, MoneyPayload } from "@/lib/api";
+
+/** Whether the URL the candidate would open is hosted by LinkedIn. */
+export function isLinkedInApplication(
+  job: Pick<JobSummary, "url" | "apply_url">,
+): boolean {
+  const destination = job.apply_url ?? job.url;
+  try {
+    const host = new URL(destination).hostname.toLowerCase().replace(/\.$/, "");
+    return (
+      host === "linkedin.com" ||
+      host.endsWith(".linkedin.com") ||
+      host === "linkedin.cn" ||
+      host.endsWith(".linkedin.cn")
+    );
+  } catch {
+    return false;
+  }
+}
 
 /* -------------------------------------------------------------------------- */
 /* Job phases                                                                  */

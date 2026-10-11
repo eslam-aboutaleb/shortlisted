@@ -334,10 +334,9 @@ describe("job details — actions", () => {
     expect(
       await screen.findByRole("button", { name: /prepare application/i }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /open job/i })).toHaveAttribute(
-      "href",
-      "https://boards.example.test/jobs/example-job/apply",
-    );
+    expect(
+      screen.getByRole("link", { name: /open external application/i }),
+    ).toHaveAttribute("href", "https://boards.example.test/jobs/example-job/apply");
     expect(screen.getByRole("button", { name: /^skip$/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /exclude company/i })).toBeInTheDocument();
   });

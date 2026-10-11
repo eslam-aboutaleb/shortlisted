@@ -30,12 +30,22 @@ class ApplicationAnswerRecord:
     edited_by_user: bool
 
 
+@dataclass(frozen=True, slots=True)
+class PriorUserAnswerRecord:
+    """A candidate-edited answer eligible for exact-question reuse."""
+
+    question_text: str
+    question_type: str
+    value: str
+
+
 #: The planner's review vocabulary -> the column's constraint.
 ORIGIN_TO_COLUMN: dict[str, str] = {
     "PROFILE": "PROFILE",
     "CV_FACT": "RESUME",
     "GENERATED_FROM_CV_AND_JD": "INFERRED",
     "USER_PROVIDED": "MANUAL",
+    "PREVIOUS_ANSWER": "ANSWER_BANK",
     "NEEDS_USER": "UNKNOWN",
 }
 
@@ -45,4 +55,4 @@ def origin_to_column(origin: str) -> str:
     return ORIGIN_TO_COLUMN.get(origin, "UNKNOWN")
 
 
-__all__ = ["ApplicationAnswerRecord", "origin_to_column"]
+__all__ = ["ApplicationAnswerRecord", "PriorUserAnswerRecord", "origin_to_column"]

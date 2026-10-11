@@ -36,6 +36,7 @@ import {
   jobPhase,
   jobPhaseState,
   salaryLabel,
+  isLinkedInApplication,
   sentenceCase,
 } from "./state";
 
@@ -43,10 +44,12 @@ export interface JobCardProps {
   readonly job: JobSummary;
   /** Called with the posting the candidate asked to prepare. */
   readonly onPrepare?: (job: JobSummary) => void;
+  /** Starts the browser-assisted form fill and returns to review without submitting. */
+  readonly onAutoFill?: (job: JobSummary) => void;
   readonly onShortlist?: (job: JobSummary) => void;
   readonly onUnshortlist?: (job: JobSummary) => void;
   readonly onSkip?: (job: JobSummary) => void;
-  /** True while one of the above is in flight; disables every action. */
+  /** True while an action is in flight; disables every action. */
   readonly busy?: boolean;
   /**
    * True when this browser has skipped the posting. A skipped posting
@@ -59,6 +62,7 @@ export interface JobCardProps {
 export function JobCard({
   job,
   onPrepare,
+  onAutoFill,
   onShortlist,
   onUnshortlist,
   onSkip,
@@ -69,6 +73,7 @@ export function JobCard({
   const state = phase ? jobPhaseState(phase) : describeUnrecognisedStatus(job.status);
   const offers = state.actions;
   const analysed = job.strengths.length > 0 || job.gaps.length > 0;
+  const linkedInApplication = isLinkedInApplication(job);
 
   return (
     <article
@@ -105,6 +110,18 @@ export function JobCard({
         </div>
       </dl>
 
+      {job.easy_apply !== null ? (
+        <p className="mt-2 text-xs text-secondary">
+          {linkedInApplication
+            ? job.easy_apply
+              ? "LinkedIn Easy Apply · manual handoff"
+              : "LinkedIn application · manual handoff"
+            : job.easy_apply
+              ? "Easy Apply listing"
+              : "External application"}
+        </p>
+      ) : null}
+
       {analysed ? (
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           {job.strengths.length > 0 ? (
@@ -136,14 +153,38 @@ export function JobCard({
           View job
         </Link>
         {offers.includes("PREPARE") ? (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onPrepare?.(job)}
-            className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:opacity-50"
-          >
-            Prepare application
-          </button>
+          <>
+            {linkedInApplication ? (
+              <a
+                href={job.apply_url ?? job.url}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover"
+              >
+                Open LinkedIn to apply
+              </a>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onPrepare?.(job)}
+                  className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:opacity-50"
+                >
+                  Prepare application
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onAutoFill?.(job)}
+                  className="rounded-md border border-accent px-3 py-1.5 text-sm font-medium text-primary hover:bg-accent-subtle disabled:opacity-50"
+                  title="Fill supported fields from your verified CV, then stop for your review"
+                >
+                  Auto-fill to review
+                </button>
+              </>
+            )}
+          </>
         ) : null}
         {offers.includes("SHORTLIST") ? (
           <button
@@ -187,10 +228,18 @@ export function JobCard({
         ) : null}
       </div>
 
+      {linkedInApplication ? (
+        <p className="mt-3 rounded-md border border-border-subtle bg-surface-sunken p-3 text-xs leading-5 text-secondary">
+          LinkedIn Easy Apply must be completed on LinkedIn. The agent will not sign in,
+          scrape listings, or automate actions there. External ATS application links can
+          still be filled and reviewed here.
+        </p>
+      ) : null}
+
       {skipped ? (
         <p className="mt-3 text-xs text-secondary">
-          Skipped in this browser. The posting itself is unchanged and still on your jobs page;
-          skipping filters this view, and it lasts until you reload.
+          Skipped in this browser. The posting itself is unchanged and still on your jobs
+          page; skipping filters this view, and it lasts until you reload.
         </p>
       ) : null}
     </article>

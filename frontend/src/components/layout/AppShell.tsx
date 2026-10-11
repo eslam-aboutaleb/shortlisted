@@ -2,21 +2,29 @@
  * Application shell.
  *
  * Accessibility baseline:
- *  - a skip link to the main landmark, because a sidebar with seven items is
- *    tedious to tab past on every page;
+ *  - a skip link to the main landmark, because a sidebar is tedious to tab
+ *    past on every page;
  *  - explicit `banner` / `navigation` / `main` landmarks, so a screen reader can
  *    jump between regions;
  *  - the active route marked with `aria-current="page"`, not colour alone;
  *  - agent status conveyed by text plus a shape, never by hue on its own.
  */
 
-import { useState, type ReactNode } from "react";
-import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import {
+  useCallback,
+  useEffect,
+  useSyncExternalStore,
+  useState,
+  type ReactNode,
+} from "react";
+import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 
 import { AgentStatusIndicator } from "@/components/layout/AgentStatusIndicator";
 // Type-only import: `@/router` imports this module, so a value import here
 // would close a runtime cycle.
 import type { AppRoutePath } from "@/router";
+import { endSession, getSession, subscribeSession } from "@/lib/auth";
+import { signOut } from "@/features/auth/api";
 
 interface NavItem {
   readonly to: AppRoutePath;
@@ -28,6 +36,7 @@ interface NavItem {
 const NAV_ITEMS = [
   { to: "/", label: "Dashboard" },
   { to: "/jobs", label: "Jobs" },
+  { to: "/assistant", label: "Search assistant" },
   { to: "/applications", label: "Applications" },
   { to: "/profile", label: "Profile" },
   { to: "/resumes", label: "Resumes" },
@@ -46,6 +55,50 @@ const linkPath = (path: AppRoutePath) => path as never;
 export function AppShell() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  // Subscribed rather than read once: a sign-in or a refused credential must
+  // change the header without a reload.
+  const session = useSyncExternalStore(subscribeSession, getSession);
+  const navigate = useNavigate();
+
+  /**
+   * Sign out.
+   *
+   * The server is told first so it can drop the token, but the local session
+   * ends either way: a control that did nothing because the network was down
+   * would leave someone signed in on a device they asked to be signed out of.
+   * Where the app goes next is the router's decision, not this button's.
+   */
+  const onSignOut = useCallback(() => {
+    void (async () => {
+      try {
+        await signOut();
+      } catch {
+        // The local session is ended regardless.
+      }
+      endSession();
+      void navigate({ to: "/" });
+    })();
+  }, [navigate]);
+
+  // The default single-user deployment has no account to sign out of, so the
+  // control is not rendered there at all rather than being greyed out.
+  const signedIn = session.authenticated && session.candidate_id !== null;
+
+  /**
+   * A credential the server has refused sends the candidate to the sign-in.
+   *
+   * `lib/auth` drops the token and ends the session the moment the API refuses
+   * one, which leaves the shell signed out on a deployment that requires a
+   * credential. The route guard catches that state on the next navigation; an
+   * effect catches it now, so nobody is left reading a "Sign in required"
+   * error until they happen to click something. The default single-user
+   * deployment never reports `required`, so this never fires there at all.
+   */
+  useEffect(() => {
+    if (session.required && !session.authenticated) {
+      void navigate({ to: "/login" });
+    }
+  }, [session, navigate]);
 
   return (
     <div className="min-h-screen bg-canvas text-primary">
@@ -116,14 +169,22 @@ export function AppShell() {
               >
                 Search settings
               </Link>
-              <button
-                type="button"
-                disabled
-                title="Pausing the agent is not wired up yet. Applications run to review and stop there."
-                className="hidden rounded-md border border-border px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 md:inline-flex"
-              >
-                Pause agent
-              </button>
+              {signedIn ? (
+                <>
+                  {session.display_name ? (
+                    <span className="hidden max-w-40 truncate text-sm text-secondary sm:inline">
+                      {session.display_name}
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken"
+                  >
+                    Sign out
+                  </button>
+                </>
+              ) : null}
             </div>
           </header>
 

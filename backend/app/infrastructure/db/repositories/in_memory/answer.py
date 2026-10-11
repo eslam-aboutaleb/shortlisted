@@ -13,6 +13,7 @@ from typing import Any
 from app.domain.common.ids import ApplicationId, CandidateId
 from app.infrastructure.db.mappers.answer import (
     ApplicationAnswerRecord,
+    PriorUserAnswerRecord,
 )
 from app.infrastructure.db.repositories.in_memory._base import (
     MemoryRepository,
@@ -36,6 +37,51 @@ class InMemoryAnswerRepository(MemoryRepository):
         )
         rows.sort(key=lambda row: str(row.get("field_id", "")))
         return tuple(_record_of(row) for row in rows)
+
+    async def list_recent_user_answers_for_company(
+        self,
+        *,
+        candidate_id: CandidateId,
+        company_normalized: str,
+        limit: int = 50,
+    ) -> tuple[PriorUserAnswerRecord, ...]:
+        """Return candidate-edited answers scoped to their employer."""
+        if not company_normalized.strip():
+            return ()
+        applications = {
+            str(row.get("id")): row
+            for row in self._session.committed_rows("applications")
+            if row.get("candidate_id") == str(candidate_id)
+        }
+        jobs = {
+            str(row["record"].id): row["record"]
+            for row in self._session.committed_rows("jobs")
+            if row.get("candidate_id") == str(candidate_id) and row.get("record") is not None
+        }
+        matches: list[tuple[str, dict[str, Any]]] = []
+        for row in self._session.committed_rows(self.table):
+            application = applications.get(str(row.get("application_id")))
+            if (
+                application is None
+                or row.get("candidate_id") != str(candidate_id)
+                or row.get("origin") != "MANUAL"
+                or not row.get("edited_by_user")
+                or not str(row.get("value") or "").strip()
+            ):
+                continue
+            job = jobs.get(str(application.get("job_id")))
+            if job is None or job.company_normalized != company_normalized:
+                continue
+            matches.append((str(application.get("updated_at", "")), row))
+        matches.sort(key=lambda match: match[0], reverse=True)
+        return tuple(
+            PriorUserAnswerRecord(
+                question_text=str(row["question_text"]),
+                question_type=str(row["question_type"]),
+                value=str(row["value"]),
+            )
+            for _, row in matches[: max(0, min(limit, 100))]
+        )
 
     async def upsert(self, record: ApplicationAnswerRecord) -> None:
         """Replace every row the field has, with this one.

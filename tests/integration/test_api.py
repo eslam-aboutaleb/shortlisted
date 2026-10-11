@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from app.config.settings import Settings
 from app.domain.common.errors import (
+    AuthenticationError,
     BlockedError,
     NeedsUserActionError,
     PermanentError,
@@ -488,16 +489,20 @@ async def test_missing_token_is_rejected() -> None:
     from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
 
     auth = LocalSingleUserAuth(api_token="s3cret")
-    with pytest.raises(NeedsUserActionError):
+    with pytest.raises(AuthenticationError) as refusal:
         await auth.authenticate({})
+
+    assert refusal.value.code == "authentication_required"
 
 
 async def test_wrong_token_is_rejected() -> None:
     from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
 
     auth = LocalSingleUserAuth(api_token="s3cret")
-    with pytest.raises(NeedsUserActionError):
+    with pytest.raises(AuthenticationError) as refusal:
         await auth.authenticate({"x-api-token": "wrong"})
+
+    assert refusal.value.code == "authentication_required"
 
 
 async def test_configured_token_is_enforced_even_if_require_token_is_false() -> None:

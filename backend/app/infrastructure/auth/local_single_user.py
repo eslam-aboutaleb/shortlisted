@@ -13,7 +13,7 @@ import hmac
 from typing import Any
 
 from app.config.settings import ConfigurationError
-from app.domain.common.errors import NeedsUserActionError
+from app.domain.common.errors import AuthenticationError
 from app.domain.common.ids import DEFAULT_CANDIDATE_ID
 from app.domain.ports import AuthProvider, Principal
 
@@ -59,14 +59,16 @@ class LocalSingleUserAuth(AuthProvider):
         lowered = {key.lower(): value for key, value in headers.items()}
         supplied = lowered.get(TOKEN_HEADER, "")
         if not supplied:
-            raise NeedsUserActionError(
+            # A 401, not a 409: an anonymous request is not a paused run, and
+            # the client must send the user to a sign-in rather than wait.
+            raise AuthenticationError(
                 "an API token is required for this endpoint",
                 prompt=f"Send the token in the {TOKEN_HEADER} header.",
             )
         # Constant-time compare: a length-or-content oracle on a shared secret
         # is a real, if minor, weakness.
         if not hmac.compare_digest(supplied, self._api_token):
-            raise NeedsUserActionError(
+            raise AuthenticationError(
                 "the supplied API token is not valid",
                 prompt="Check the token in your .env against the request.",
             )

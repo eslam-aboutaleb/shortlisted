@@ -4,10 +4,10 @@
  * Flow: drag/drop or browse -> upload with progress -> parse
  * status polling -> extraction review. The review is editable
  * per section; edits update the draft immediately (so a reload
- * keeps them) and are pushed to the profile/facts API. Where
- * the API has not landed yet (it currently answers 501), the
- * section is marked "saved locally" rather than pretending the
- * write succeeded.
+ * keeps them) and are pushed to the profile/facts API, which now
+ * writes them for the candidate. Where the API has not landed yet
+ * (it currently answers 501), the section says plainly that nothing
+ * reached the server and the edit lives only in this draft.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -314,8 +314,11 @@ type PersistStatus = "idle" | "saving" | "saved" | "saved-locally" | "error";
 const PERSIST_LABELS: Record<PersistStatus, string> = {
   idle: "",
   saving: "Saving…",
-  saved: "Saved",
-  "saved-locally": "Saved locally — the profile write API is not implemented yet",
+  saved: "Saved to your profile",
+  // A 501 keeps the edit in the draft, but the copy must not imply the
+  // backend has it: the profile still holds the extracted value.
+  "saved-locally":
+    "Not saved to the server — this edit lives only in the draft on this device",
   error: "Could not save. The edit is kept in the draft.",
 };
 
@@ -354,8 +357,9 @@ function EditableProfileSection({
       await onboardingApi.updateProfile({ ...profile, ...patch });
       setPersistStatus("saved");
     } catch (error) {
-      // A 501 means the write side has not landed yet: the edit
-      // is already in the draft, so it is kept and labelled.
+      // A 501 means the write side has not landed, so nothing reached
+      // the server: the edit is already in the draft and is labelled
+      // as a draft-only edit rather than a saved one.
       setPersistStatus(
         error instanceof ApiProblem && error.isNotImplemented ? "saved-locally" : "error",
       );
@@ -506,6 +510,9 @@ function CareerFactCard({ fact }: { readonly fact: CareerFact }) {
       );
       setPersistStatus("saved");
     } catch (error) {
+      // A 501 means nothing reached the server: the stored fact still
+      // says what the parser extracted, so the label says so rather
+      // than claiming the correction is recorded.
       setPersistStatus(
         error instanceof ApiProblem && error.isNotImplemented ? "saved-locally" : "error",
       );

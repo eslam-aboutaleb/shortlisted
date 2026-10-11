@@ -31,9 +31,16 @@ has no search path (a pasted URL is one posting, not a corpus).
 The opt-in `SerpApiGoogleJobsSource` uses the authorized SerpAPI
 Google Jobs endpoint and may return provenance links hosted by
 LinkedIn, Indeed, and other boards; it never fetches those boards
-directly. A bare `build_source_registry()` remains empty unless a
-deployment supplies sources, while the API composition root builds
-the SerpAPI source when its explicit settings are enabled.
+directly. The zero-auth board adapters — `AshbySource`,
+`LeverSource`, `BambooHRSource` and `TeamtailorSource` — need
+only the board slug, posting slug or tenant a deployment lists,
+and the board-wide `RemotiveSource` and `ArbeitnowSource` need
+no configuration at all; a builder returns them only for the
+boards a deployment names, or, for the board-wide feeds, when
+the composition root decides a deployment wants them. A bare
+`build_source_registry()` remains empty unless a deployment
+supplies sources, while the API composition root builds the
+SerpAPI source when its explicit settings are enabled.
 """
 
 from __future__ import annotations
@@ -73,9 +80,15 @@ from app.infrastructure.fx.frankfurter import (
     build_frankfurter_provider,
 )
 from app.infrastructure.retrieval.hybrid import HybridRetriever
+from app.infrastructure.sources.arbeitnow import ArbeitnowSource
+from app.infrastructure.sources.ashby import AshbySource
+from app.infrastructure.sources.bamboohr import BambooHRSource
 from app.infrastructure.sources.compliance import CompliancePolicy, SourceMode
+from app.infrastructure.sources.lever import LeverSource
 from app.infrastructure.sources.registry import SourceRegistry
+from app.infrastructure.sources.remotive import RemotiveSource
 from app.infrastructure.sources.serpapi import SerpApiGoogleJobsSource
+from app.infrastructure.sources.teamtailor import TeamtailorSource
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +175,130 @@ def build_greenhouse_sources(
     return tuple(
         GreenhouseSource(board, client=client, company=board) for board in dict.fromkeys(tokens)
     )
+
+
+def build_ashby_sources(
+    settings: Settings,  # noqa: ARG001 - one signature for every source builder
+    *,
+    boards: Sequence[str],
+    client: httpx.AsyncClient | None = None,
+) -> tuple[JobSource, ...]:
+    """One `AshbySource` per configured public board.
+
+    A board slug is a public board identifier, not a
+    credential - Ashby's posting API needs no key - but it
+    is still the deployment's choice which boards to watch,
+    so the list is an argument and never a default. A blank
+    slug is dropped: it would register a source that refuses
+    every query.
+    """
+    slugs = [board.strip() for board in boards if board and board.strip()]
+    if not slugs:
+        return ()
+    return tuple(AshbySource(slug, client=client, company=slug) for slug in dict.fromkeys(slugs))
+
+
+def build_lever_sources(
+    settings: Settings,  # noqa: ARG001 - one signature for every source builder
+    *,
+    companies: Sequence[str],
+    client: httpx.AsyncClient | None = None,
+) -> tuple[JobSource, ...]:
+    """One `LeverSource` per configured public board.
+
+    A company handle is a public board identifier, not a
+    credential - Lever's postings API needs no key - but it
+    is still the deployment's choice which boards to watch,
+    so the list is an argument and never a default. A blank
+    handle is dropped: it would register a source that refuses
+    every query.
+    """
+    handles = [company.strip() for company in companies if company and company.strip()]
+    if not handles:
+        return ()
+    return tuple(LeverSource(handle, client=client) for handle in dict.fromkeys(handles))
+
+
+def build_bamboohr_sources(
+    settings: Settings,  # noqa: ARG001 - one signature for every source builder
+    *,
+    tenants: Sequence[str],
+    client: httpx.AsyncClient | None = None,
+) -> tuple[JobSource, ...]:
+    """One `BambooHRSource` per configured tenant.
+
+    A tenant subdomain is a public board identifier, not a
+    credential - BambooHR's careers API needs no key - but
+    it is still the deployment's choice which tenants to
+    watch, so the list is an argument and never a default.
+    A blank tenant is dropped: it would register a source
+    that refuses every query.
+    """
+    names = [tenant.strip() for tenant in tenants if tenant and tenant.strip()]
+    if not names:
+        return ()
+    return tuple(
+        BambooHRSource(tenant, client=client, company=tenant) for tenant in dict.fromkeys(names)
+    )
+
+
+def build_teamtailor_sources(
+    settings: Settings,  # noqa: ARG001 - one signature for every source builder
+    *,
+    boards: Sequence[str],
+    client: httpx.AsyncClient | None = None,
+) -> tuple[JobSource, ...]:
+    """One `TeamtailorSource` per configured public board.
+
+    A board slug is a public board identifier, not a
+    credential - Teamtailor's jobs feed needs no key - but
+    it is still the deployment's choice which boards to
+    watch, so the list is an argument and never a default.
+    A blank slug is dropped: it would register a source
+    that refuses every query.
+    """
+    slugs = [board.strip() for board in boards if board and board.strip()]
+    if not slugs:
+        return ()
+    return tuple(
+        TeamtailorSource(slug, client=client, company=slug) for slug in dict.fromkeys(slugs)
+    )
+
+
+def build_remotive_source(
+    settings: Settings,
+    *,
+    client: httpx.AsyncClient | None = None,
+) -> RemotiveSource:
+    """The board-wide `RemotiveSource`.
+
+    The feed is board-wide and needs neither a tenant nor a
+    key, so the source is always configured; whether a
+    deployment wants board-wide aggregation at all is the
+    composition root's call, and only then is this builder
+    invoked. The base URL comes from settings, because a
+    deployment that runs a mirror should point at it without
+    a code change.
+    """
+    return RemotiveSource(
+        base_url=settings.sources.remotive.remotive_base_url,
+        client=client,
+    )
+
+
+def build_arbeitnow_source(
+    settings: Settings,  # noqa: ARG001 - one signature for every source builder
+    *,
+    client: httpx.AsyncClient | None = None,
+) -> ArbeitnowSource:
+    """The board-wide `ArbeitnowSource`.
+
+    Like Remotive, the feed is board-wide and needs no
+    configuration, so the source is always configured; the
+    composition root decides whether a deployment wants
+    board-wide aggregation, and only then calls this.
+    """
+    return ArbeitnowSource(client=client)
 
 
 def build_serpapi_source(
@@ -463,12 +600,18 @@ __all__ = [
     "DatabaseFitScorer",
     "FrankfurterRateProvider",
     "RuntimeProviders",
+    "build_arbeitnow_source",
+    "build_ashby_sources",
     "build_ats_registry",
+    "build_bamboohr_sources",
     "build_embeddings",
     "build_fx_provider",
     "build_greenhouse_sources",
     "build_job_scorer",
+    "build_lever_sources",
+    "build_remotive_source",
     "build_serpapi_source",
     "build_source_registry",
+    "build_teamtailor_sources",
     "close_sources",
 ]

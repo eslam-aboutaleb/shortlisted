@@ -192,7 +192,16 @@ class LiteLLMGateway:
 
         model = self._settings.llm.model_for(purpose)
         try:
-            response = await litellm.aembedding(model=model, input=texts)
+            # The credential is passed exactly as `_invoke` passes it. Without
+            # this, LiteLLM falls back to `OPENAI_API_KEY` in the process
+            # environment, which this application never sets - the operator
+            # configures `APP_LLM__API_KEY` - so embeddings were the one call
+            # in the gateway that only worked when the environment happened to
+            # carry a key the app had not been given.
+            kwargs: dict[str, Any] = {"model": model, "input": texts}
+            if self._settings.llm.api_key:
+                kwargs["api_key"] = self._settings.llm.api_key
+            response = await litellm.aembedding(**kwargs)
         except Exception as exc:
             raise _classify(
                 exc, LLMRequest(purpose=purpose, messages=[], prompt_version="n/a")

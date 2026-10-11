@@ -21,7 +21,6 @@ a real browser, and Playwright re-attaches to the same context.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -122,8 +121,18 @@ class BrowserManager:
 
     # -- lifecycle ---------------------------------------------------------
 
-    async def launch(self, *, target_host: str) -> None:
-        """Start Playwright and open a context on a dedicated profile."""
+    async def launch(
+        self,
+        *,
+        target_host: str,
+        storage_state: dict[str, Any] | None = None,
+    ) -> None:
+        """Start Playwright and open a context on a dedicated profile.
+
+        `storage_state` is an in-memory handoff used when an interrupted
+        headless run is promoted to a visible window. It is never written to
+        disk or logged.
+        """
         if self.is_open:
             raise TransientError("browser is already open")
 
@@ -139,10 +148,13 @@ class BrowserManager:
                 args=list(_CHROMIUM_ARGS),
                 slow_mo=self._settings.slow_mo_ms,
             )
-            self._context = await self._browser.new_context(
-                accept_downloads=False,  # downloads disabled: an upload must be explicit
-                viewport={"width": 1440, "height": 900},
-            )
+            context_options: dict[str, Any] = {
+                "accept_downloads": False,  # downloads disabled: an upload must be explicit
+                "viewport": {"width": 1440, "height": 900},
+            }
+            if storage_state is not None:
+                context_options["storage_state"] = storage_state
+            self._context = await self._browser.new_context(**context_options)
             self._context.set_default_timeout(self._settings.default_action_timeout_ms)
             self._context.set_default_navigation_timeout(self._settings.navigation_timeout_ms)
             # The guard is installed before any page exists, so the very first
@@ -246,12 +258,18 @@ class BrowserManager:
             return
 
         info = self.info
+        current_url = str(self.page.url)
+        # Chromium cannot switch an existing process from headless to headed.
+        # Capture the browser's temporary session state in memory before
+        # reopening it, or a login/consent pause would lose its cookies and
+        # local storage at exactly the moment the candidate needs to act.
+        storage_state = await self.context.storage_state()
         await self.close()
         self._is_headless = False
         self._session_id = info.session_id
-        await self.launch(target_host=info.target_host)
-        # `close()` cleared the policy reference only if it was never set; it is
-        # set in __init__, so the allow-list survives promotion.
+        await self.launch(target_host=info.target_host, storage_state=storage_state)
+        if current_url and current_url != "about:blank":
+            await self.navigate(current_url)
 
     async def require_user_action(self, reason: InterruptReason, *, prompt: str) -> None:
         """Pause for the candidate.
@@ -262,8 +280,7 @@ class BrowserManager:
         from app.infrastructure.observability.metrics import USER_INTERVENTIONS
 
         USER_INTERVENTIONS.labels(reason=reason.value).inc()
-        with contextlib.suppress(TransientError):
-            await self.promote_to_headed()
+        await self.promote_to_headed()
         raise NeedsUserActionError(f"user action required: {reason.value}", prompt=prompt)
 
 

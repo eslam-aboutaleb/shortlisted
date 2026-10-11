@@ -18,7 +18,10 @@ changes, and stored facts keep the version they were normalised with.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Final
+from enum import StrEnum
+from typing import Final, Literal
+
+from app.domain.common.errors import PermanentError
 
 #: Bump when `SKILL_TAXONOMY` or `SKILL_ALIASES` changes. Stored on
 #: every normalised skill so a taxonomy migration can re-run.
@@ -251,6 +254,57 @@ class NormalizedSkill:
         return self.canonical or self.raw
 
 
+class SkillCategory(StrEnum):
+    """Where a skill sits in the candidate's toolkit.
+
+    The split mirrors how job descriptions are written: a
+    posting asks for a language, a framework built on it, or
+    a tool that uses both, and the three are not
+    interchangeable when scoring a match.
+    """
+
+    LANGUAGE = "language"
+    FRAMEWORK = "framework"
+    LIBRARY = "library"
+    TOOL = "tool"
+    PLATFORM = "platform"
+    PRACTICE = "practice"
+    DOMAIN = "domain"
+
+
+#: Proficiency is self-reported. A model may not promote a
+#: candidate to a level the CV does not state.
+SkillProficiency = Literal["beginner", "intermediate", "advanced", "expert"]
+
+_SKILL_PROFICIENCY: Final[frozenset[str]] = frozenset(
+    {"beginner", "intermediate", "advanced", "expert"}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Skill:
+    """A canonical skill with its category and proficiency.
+
+    `frameworks` records what the skill was used with ("python"
+    with "django"), because a posting asking for "Python + Django"
+    is a different claim from "Python + Flask".
+    """
+
+    name: str
+    category: SkillCategory
+    proficiency: SkillProficiency = "intermediate"
+    frameworks: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.name.strip():
+            raise PermanentError("a skill must have a name")
+        if self.proficiency not in _SKILL_PROFICIENCY:
+            raise PermanentError(
+                f"unknown proficiency {self.proficiency!r}",
+                details={"name": self.name},
+            )
+
+
 class SkillNormalizer:
     """Maps raw skill mentions onto the canonical taxonomy.
 
@@ -303,7 +357,10 @@ __all__ = [
     "SKILL_TAXONOMY",
     "SKILL_TAXONOMY_VERSION",
     "NormalizedSkill",
+    "Skill",
+    "SkillCategory",
     "SkillNormalizer",
+    "SkillProficiency",
     "SkillProposal",
     "canonical_skill",
     "is_known_skill",
