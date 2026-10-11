@@ -42,9 +42,10 @@ the composition root decides a deployment wants them. A bare
 `build_source_registry()` remains empty unless a deployment
 supplies sources, while the composition roots call
 `build_configured_sources` to learn what this deployment named:
-its Greenhouse boards plus the opt-in SerpAPI source. One
-function, so the API and the worker cannot disagree about what
-is searched.
+its Greenhouse boards, the Ashby, Lever, BambooHR and Teamtailor
+boards it lists, the board-wide feeds it switched on, and the
+opt-in SerpAPI source. One function, so the API and the worker
+cannot disagree about what is searched.
 """
 
 from __future__ import annotations
@@ -71,8 +72,10 @@ from app.domain.ports import (
     ATSAdapter,
     EmbeddingProvider,
     FXRateProvider,
+    JobQuery,
     JobSource,
     LLMProvider,
+    RawJob,
 )
 from app.infrastructure.ats.ashby import AshbyAdapter
 from app.infrastructure.ats.greenhouse import GreenhouseAdapter
@@ -129,11 +132,16 @@ def build_source_registry(
 
     A registration is keyed by `(name, identity)`, so several
     boards of one kind are several registrations and every one of
-    them is kept: a deployment that lists five Greenhouse boards
-    registers five sources. Only a repeated *pair* is skipped —
-    the same board registered twice — which is right for a
-    deliberate registration but wrong for a composition root, so it
-    is logged rather than raised on and the first stays.
+    them is kept: a deployment that lists five boards of one kind
+    registers five sources. The identity is read off the source
+    when it describes one — `GreenhouseSource` reports its board
+    token — and stated by the caller when it does not, which is
+    what `_stating_their_board` does for the board-scoped
+    adapters whose board is private. Only a repeated *pair* is
+    skipped — the same board registered twice — which is right
+    for a deliberate registration but wrong for a composition
+    root, so it is logged rather than raised on and the first
+    stays.
 
     `modes` says how each source will be used, because the policy
     is mode-sensitive (LinkedIn may never search). A source with no
@@ -191,6 +199,75 @@ def build_greenhouse_sources(
     )
 
 
+class _BoardSource:
+    """A board-scoped source that states the board it watches.
+
+    `JobSource` declares `name` — the kind — and nothing else, and the four
+    board-scoped adapters (Ashby, Lever, BambooHR, Teamtailor) hold their
+    board in a private attribute with no public accessor, so they cannot
+    tell the registry which board of their kind they are. `GreenhouseSource`
+    answers for itself; these four cannot, and this module may not widen the
+    domain port to make them.
+
+    So the composition path states it, which is the path
+    `SourceRegistry.register_job_source`'s own `identity` argument documents:
+    the caller holds the board, so the caller names it. Everything else is
+    delegated unchanged, so the adapter the registry holds is the adapter
+    the pipeline talks to — its transport, its pacing, its parser — with
+    the board identity added on top.
+    """
+
+    def __init__(self, source: JobSource, *, identity: str) -> None:
+        self._source = source
+        self._identity = identity
+        #: The kind, carried through unchanged. A plain attribute rather
+        #: than a property because `JobSource` declares `name` as a
+        #: settable variable, the way every adapter declares it.
+        self.name = source.name
+
+    @property
+    def identity(self) -> str:
+        """Which board of `name`'s kind this registration is about."""
+        return self._identity
+
+    @property
+    def requires_credentials(self) -> bool:
+        return self._source.requires_credentials
+
+    async def is_configured(self) -> bool:
+        return await self._source.is_configured()
+
+    async def search(self, query: JobQuery) -> list[RawJob]:
+        return await self._source.search(query)
+
+    async def get_job(self, job_url: str) -> RawJob:
+        return await self._source.get_job(job_url)
+
+    async def supports_application(self) -> bool:
+        return await self._source.supports_application()
+
+    async def close(self) -> None:
+        await self._source.close()
+
+
+def _stating_their_board(
+    built: tuple[JobSource, ...],
+    boards: Sequence[str],
+) -> tuple[JobSource, ...]:
+    """Each built source paired with the board it was built from.
+
+    A builder cleans its list — blank dropped, duplicates collapsed in
+    order — so the *i*-th source it returns is the *i*-th board that
+    survived. The lists this pairs come from `BoardTokens`, which already
+    did exactly that cleaning, so the two are always the same length;
+    `strict=True` says so out loud, because a pairing that quietly fell
+    behind would watch the wrong board under the right name.
+    """
+    return tuple(
+        _BoardSource(source, identity=board) for source, board in zip(built, boards, strict=True)
+    )
+
+
 def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
     """The job sources this deployment's configuration asks for.
 
@@ -201,13 +278,23 @@ def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
     Registration still goes through `build_source_registry`, which
     applies the spec §11 allow-list and skips what it refuses.
 
-    Two sources are configured, and both are empty by default:
+    Everything here is configured and empty by default:
 
     * the Greenhouse boards the deployment names, from
       `APP_SOURCES__GREENHOUSE__BOARDS`. Never a default: a board is
       the deployment's choice, not this module's. Every board in the
       list is a source in this tuple, each carrying its token as its
       identity, so `build_source_registry` registers all of them.
+    * the Ashby, Lever, BambooHR and Teamtailor boards it names, from
+      their own list settings. Same rule: no list, no source. Each
+      carries its board as its identity through `_stating_their_board`,
+      because those adapters publish none — without it the second board
+      of a kind would be refused as a duplicate and an operator who
+      listed three boards would discover one.
+    * the board-wide Remotive and Arbeitnow feeds, each behind its own
+      `APP_SOURCES__<SOURCE>__ENABLED` switch, because those two need
+      no list to name and the deployment's own decision is the only
+      one left to make.
     * the opt-in SerpAPI Google Jobs source, which needs its own
       explicit settings - a key and `APP_DISCOVERY__WEB_SEARCH_ENABLED`
       - and is `None` without them.
@@ -215,6 +302,32 @@ def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
     sources: list[JobSource] = list(
         build_greenhouse_sources(settings, boards=settings.sources.greenhouse.boards)
     )
+    ashby_boards = settings.sources.ashby.boards
+    sources.extend(
+        _stating_their_board(build_ashby_sources(settings, boards=ashby_boards), ashby_boards)
+    )
+    lever_companies = settings.sources.lever.companies
+    sources.extend(
+        _stating_their_board(
+            build_lever_sources(settings, companies=lever_companies), lever_companies
+        )
+    )
+    bamboohr_tenants = settings.sources.bamboohr.tenants
+    sources.extend(
+        _stating_their_board(
+            build_bamboohr_sources(settings, tenants=bamboohr_tenants), bamboohr_tenants
+        )
+    )
+    teamtailor_boards = settings.sources.teamtailor.boards
+    sources.extend(
+        _stating_their_board(
+            build_teamtailor_sources(settings, boards=teamtailor_boards), teamtailor_boards
+        )
+    )
+    if settings.sources.remotive.enabled:
+        sources.append(build_remotive_source(settings))
+    if settings.sources.arbeitnow.enabled:
+        sources.append(build_arbeitnow_source(settings))
     serpapi = build_serpapi_source(settings)
     if serpapi is not None:
         sources.append(serpapi)
@@ -235,6 +348,10 @@ def build_ashby_sources(
     so the list is an argument and never a default. A blank
     slug is dropped: it would register a source that refuses
     every query.
+
+    `build_configured_sources` supplies the deployment's
+    `APP_SOURCES__ASHBY__BOARDS` list here, and pairs what comes
+    back with the board each source watches.
     """
     slugs = [board.strip() for board in boards if board and board.strip()]
     if not slugs:
@@ -256,6 +373,10 @@ def build_lever_sources(
     so the list is an argument and never a default. A blank
     handle is dropped: it would register a source that refuses
     every query.
+
+    `build_configured_sources` supplies the deployment's
+    `APP_SOURCES__LEVER__COMPANIES` list here, and pairs what
+    comes back with the company each source watches.
     """
     handles = [company.strip() for company in companies if company and company.strip()]
     if not handles:
@@ -277,6 +398,10 @@ def build_bamboohr_sources(
     watch, so the list is an argument and never a default.
     A blank tenant is dropped: it would register a source
     that refuses every query.
+
+    `build_configured_sources` supplies the deployment's
+    `APP_SOURCES__BAMBOOHR__TENANTS` list here, and pairs what
+    comes back with the tenant each source watches.
     """
     names = [tenant.strip() for tenant in tenants if tenant and tenant.strip()]
     if not names:
@@ -300,6 +425,10 @@ def build_teamtailor_sources(
     watch, so the list is an argument and never a default.
     A blank slug is dropped: it would register a source
     that refuses every query.
+
+    `build_configured_sources` supplies the deployment's
+    `APP_SOURCES__TEAMTAILOR__BOARDS` list here, and pairs what
+    comes back with the board each source watches.
     """
     slugs = [board.strip() for board in boards if board and board.strip()]
     if not slugs:
@@ -323,6 +452,11 @@ def build_remotive_source(
     invoked. The base URL comes from settings, because a
     deployment that runs a mirror should point at it without
     a code change.
+
+    The call is gated on `APP_SOURCES__REMOTIVE__ENABLED`, read
+    in `build_configured_sources` before this is called: the
+    builder builds what it is asked for, and off is the
+    default that keeps it from being asked.
     """
     return RemotiveSource(
         base_url=settings.sources.remotive.remotive_base_url,
@@ -340,7 +474,9 @@ def build_arbeitnow_source(
     Like Remotive, the feed is board-wide and needs no
     configuration, so the source is always configured; the
     composition root decides whether a deployment wants
-    board-wide aggregation, and only then calls this.
+    board-wide aggregation, and only then calls this. The
+    decision is `APP_SOURCES__ARBEITNOW__ENABLED`, read in
+    `build_configured_sources` before this is called.
     """
     return ArbeitnowSource(client=client)
 
