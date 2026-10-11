@@ -115,7 +115,9 @@ def _to_board_tokens(value: object) -> object:
 
 
 #: Public board tokens a deployment names. See `_to_board_tokens` for why the
-#: decoder is disabled: it is the only way both list forms are accepted.
+#: decoder is disabled: it is the only way both list forms are accepted. One
+#: alias for every per-source board list - Greenhouse, Ashby, Lever, BambooHR
+#: and Teamtailor - so they cannot drift apart on how a list is read.
 BoardTokens = Annotated[tuple[str, ...], BeforeValidator(_to_board_tokens), NoDecode]
 
 
@@ -610,17 +612,121 @@ class GreenhouseConfig(_Group):
     boards: BoardTokens = ()
 
 
+class AshbyConfig(_Group):
+    """The public Ashby boards a deployment watches.
+
+    A board slug is a public board identifier rather than a credential -
+    Ashby's posting API needs no key - but it is still the deployment's
+    choice which boards to follow, so the empty default watches nothing. No
+    company's board is invented on a deployment's behalf: an operator who
+    never named a board must not end up watching one.
+
+    Blank entries are dropped and duplicates removed with the order kept, so
+    the same slug listed twice is one board and both documented list forms
+    (`["acme","beta"]` and `acme,beta`) mean the same thing.
+    """
+
+    boards: BoardTokens = ()
+
+
+class LeverConfig(_Group):
+    """The public Lever boards a deployment watches.
+
+    A company handle is a public board identifier rather than a credential -
+    Lever's postings API needs no key - but it is still the deployment's
+    choice which companies to follow, so the empty default watches nothing
+    and no company's board is invented on a deployment's behalf.
+
+    The handle is a *company*, not a tenant: Lever's public postings endpoint
+    is served per company. Blank entries are dropped and duplicates removed
+    with the order kept, and both documented list forms work.
+    """
+
+    companies: BoardTokens = ()
+
+
+class BambooHRConfig(_Group):
+    """The public BambooHR boards a deployment watches.
+
+    A tenant subdomain is a public board identifier rather than a credential -
+    BambooHR's careers API needs no key - but it is still the deployment's
+    choice which tenants to follow, so the empty default watches nothing. No
+    employer's board is invented on a deployment's behalf.
+
+    Blank entries are dropped and duplicates removed with the order kept, so
+    the same tenant listed twice is one board and both documented list forms
+    work.
+    """
+
+    tenants: BoardTokens = ()
+
+
+class TeamtailorConfig(_Group):
+    """The public Teamtailor boards a deployment watches.
+
+    A board slug is a public board identifier rather than a credential -
+    Teamtailor's jobs feed needs no key - but it is still the deployment's
+    choice which boards to follow, so the empty default watches nothing. No
+    company's board is invented on a deployment's behalf.
+
+    Blank entries are dropped and duplicates removed with the order kept, so
+    the same slug listed twice is one board and both documented list forms
+    work.
+    """
+
+    boards: BoardTokens = ()
+
+
+class BoardFeedConfig(_Group):
+    """A board-wide feed a deployment opts into.
+
+    Remotive and Arbeitnow are aggregators rather than ATSs: each serves one
+    board-wide feed of every employer that posts through it, with no tenant
+    and no key. So there is no list to name - the only decision left is this
+    deployment's own, which is what `enabled` is.
+
+    Off by default, and off is a real off: with it off the composition root
+    builds no source for the feed and nothing is watched. Following a whole
+    aggregator nobody asked about is a compliance question, not a
+    convenience, so the operator says so first.
+    """
+
+    enabled: bool = False
+
+
+class RemotiveConfig(BoardFeedConfig):
+    """The board-wide Remotive feed, and where it is read from.
+
+    The base URL is a setting because a deployment that runs a mirror should
+    point at it without a code change; the switch is the opt-in above.
+    """
+
+    remotive_base_url: str = "https://remotive.com/api"
+
+
+class ArbeitnowConfig(BoardFeedConfig):
+    """The board-wide Arbeitnow feed. The switch above is all it takes."""
+
+
 class SourcesSettings(_Group):
-    """Per-source credentials. ``APP_SOURCES__ADZUNA__APP_ID`` -> ``adzuna.app_id``."""
+    """Per-source credentials, board lists and opt-ins.
+
+    ``APP_SOURCES__ADZUNA__APP_ID`` -> ``adzuna.app_id``. The multi-board
+    groups (``greenhouse``, ``ashby``, ``lever``, ``bamboohr``,
+    ``teamtailor``) hold a deployment's public board list and are empty by
+    default; the board-wide feeds (``remotive``, ``arbeitnow``) are switched
+    off by default. Nothing is watched until an operator says so.
+    """
 
     adzuna: SourceConfig = Field(default_factory=SourceConfig)
     usajobs: SourceConfig = Field(default_factory=SourceConfig)
-    remotive: SourceConfig = Field(default_factory=SourceConfig)
-    lever: SourceConfig = Field(default_factory=SourceConfig)
-    bamboohr: SourceConfig = Field(default_factory=SourceConfig)
-    teamtailor: SourceConfig = Field(default_factory=SourceConfig)
-    arbeitnow: SourceConfig = Field(default_factory=SourceConfig)
+    remotive: RemotiveConfig = Field(default_factory=RemotiveConfig)
+    lever: LeverConfig = Field(default_factory=LeverConfig)
+    bamboohr: BambooHRConfig = Field(default_factory=BambooHRConfig)
+    teamtailor: TeamtailorConfig = Field(default_factory=TeamtailorConfig)
+    arbeitnow: ArbeitnowConfig = Field(default_factory=ArbeitnowConfig)
     greenhouse: GreenhouseConfig = Field(default_factory=GreenhouseConfig)
+    ashby: AshbyConfig = Field(default_factory=AshbyConfig)
 
 
 class ComplianceSettings(_Group):
