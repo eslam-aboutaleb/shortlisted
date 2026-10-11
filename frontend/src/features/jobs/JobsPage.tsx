@@ -221,9 +221,12 @@ export function JobsPage() {
                     onAutoFill={(target) => {
                       setNotice(null);
                       setAutoFillResult(null);
-                      autoFill.mutate(target, {
-                        onSuccess: setAutoFillResult,
-                      });
+                      autoFill.mutate(
+                        { job: target },
+                        {
+                          onSuccess: setAutoFillResult,
+                        },
+                      );
                     }}
                     onShortlist={(target) => {
                       setNotice(null);

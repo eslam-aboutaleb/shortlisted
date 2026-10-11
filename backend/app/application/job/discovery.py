@@ -120,6 +120,7 @@ from app.domain.job.salary import SalaryInfo
 from app.domain.job.salary_parser import parse_salary_text
 from app.domain.job.salary_policy import SalaryOutcome, evaluate
 from app.domain.job_search.preferences import MAX_DISCOVER, SearchLimits, SearchPreferences
+from app.domain.job_search.sponsorship import analyze_sponsorship
 from app.domain.matching.requirements import JobRequirements, parse_requirements
 from app.domain.ports import (
     CompliancePolicy,
@@ -330,6 +331,12 @@ class DiscoverySummary:
     #: The discover capacity this cycle left unspent, recorded on the
     #: run row for the next cycle to spend.
     discover_deficit: int = 0
+    #: Postings by the work-authorization sponsorship tier their text
+    #: states, counted over every posting the stage read — before any
+    #: filter removed one — so a refusal that was filtered out is still
+    #: counted here. Empty when the stage is disabled, which keeps an
+    #: unemitted histogram distinguishable from an empty one.
+    sponsorship_tiers: Mapping[str, int] = field(default_factory=dict)
     #: Sources the cycle could not use — unconfigured or compliance-
     #: refused ones are silent, a source that failed every attempt
     #: (including its bounded retries) is named here and recorded on
@@ -425,6 +432,10 @@ class DiscoverJobsUseCase:
     #: own budget and records what it left behind, so wiring the read
     #: later cannot change what a cycle that never had it did.
     carry: DiscoverCarryStore | None = None
+    #: Deployment switch for the sponsorship stage. Defaults to on
+    #: because the stage is inert on its own: under the default `IGNORE`
+    #: policy it filters nothing either way.
+    sponsorship_signals_enabled: bool = True
     #: Total attempts per source query before the source is skipped.
     source_attempts: int = DEFAULT_SOURCE_ATTEMPTS
     #: The base retry backoff in seconds; each retry doubles it, capped
@@ -548,7 +559,9 @@ class DiscoverJobsUseCase:
             clock=self.clock,
             company_registry=self.company_registry,
             company_relation=self.company_relation,
+            sponsorship_signals_enabled=self.sponsorship_signals_enabled,
         )
+        sponsorship_tiers = self._sponsorship_tiers(survivors)
         kept, rejected = chain.apply(survivors, preferences)
         for rejection in rejected:
             await self.event_bus.publish(
@@ -660,10 +673,29 @@ class DiscoverJobsUseCase:
             unique_live=unique_live,
             discover_cap=discover_cap,
             discover_deficit=deficit,
+            sponsorship_tiers=sponsorship_tiers,
             sources_skipped=sources_skipped,
             shortlist=shortlist,
             matrix=matrix,
         )
+
+    def _sponsorship_tiers(self, jobs: Sequence[Job]) -> dict[str, int]:
+        """The tier histogram over every posting the chain reads.
+
+        Counted here rather than inside the chain because a posting
+        filtered out for refusing sponsorship is exactly the one an
+        operator wants counted, and the chain itself stays pure: it
+        filters, it does not meter. An empty mapping when the stage is
+        off keeps an unemitted histogram distinguishable from one that
+        read a cycle of silences.
+        """
+        if not self.sponsorship_signals_enabled:
+            return {}
+        tiers: dict[str, int] = {}
+        for job in jobs:
+            tier = analyze_sponsorship(job).tier.value
+            tiers[tier] = tiers.get(tier, 0) + 1
+        return tiers
 
     async def _apply_salary_floor(
         self,

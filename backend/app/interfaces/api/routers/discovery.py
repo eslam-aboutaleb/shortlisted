@@ -75,6 +75,7 @@ from app.domain.job_search.preferences import SearchPreferences
 from app.domain.ports import DomainEvent, EventBus, FXRate, FXRateProvider, JobSource
 from app.infrastructure.db.models import SearchRun as SearchRunModel
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.infrastructure.observability.metrics import SPONSORSHIP_SIGNALS
 from app.infrastructure.sources.liveness import HttpLivenessProbe
 from app.infrastructure.sources.registry import SourceRegistry
 from app.interfaces.api.routers.deps import Depends_principal
@@ -650,6 +651,7 @@ async def _execute_run(
                 scorer=scorer,
                 liveness=liveness,
                 carry=repositories.search_runs,
+                sponsorship_signals_enabled=settings.discovery.sponsorship_signals_enabled,
             ).execute(
                 candidate_id=run.candidate_id,
                 preferences=preferences,
@@ -674,6 +676,12 @@ async def _execute_run(
         _mark_failed(run, "the run failed", clock=clock, failure=type(exc).__name__)
         return None
     run.completed(summary, now=clock.now())
+    # The sponsorship tiers the cycle read, emitted here rather than inside
+    # the use case: the application layer may not import the metrics
+    # module, and the counts travel on the summary.
+    policy = preferences.sponsorship_policy.value
+    for tier, count in summary.sponsorship_tiers.items():
+        SPONSORSHIP_SIGNALS.labels(tier=tier, policy=policy).inc(count)
     return summary
 
 

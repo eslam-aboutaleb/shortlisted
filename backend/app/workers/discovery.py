@@ -35,6 +35,7 @@ from app.domain.common.ids import DEFAULT_CANDIDATE_ID, CandidateId
 from app.domain.job_search.preferences import SearchPreferences
 from app.domain.ports import EventBus, FXRateProvider, JobSource
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.infrastructure.observability.metrics import SPONSORSHIP_SIGNALS
 from app.infrastructure.queue.celery_app import celery_app
 from app.infrastructure.sources.liveness import HttpLivenessProbe
 from app.workers.checkpoints import (
@@ -206,6 +207,7 @@ async def discover(
             scorer=deps.scorer,
             liveness=liveness,
             carry=repositories.search_runs,
+            sponsorship_signals_enabled=deps.settings.discovery.sponsorship_signals_enabled,
         ).execute(
             candidate_id=request.candidate_id,
             preferences=preferences,
@@ -213,6 +215,12 @@ async def discover(
             trace_id=request.trace_id,
         )
         await uow.commit()
+    # The sponsorship tiers the cycle read, emitted here rather than
+    # inside the use case: the application layer may not import the
+    # metrics module, and the counts travel on the summary.
+    policy = preferences.sponsorship_policy.value
+    for tier, count in summary.sponsorship_tiers.items():
+        SPONSORSHIP_SIGNALS.labels(tier=tier, policy=policy).inc(count)
     return DiscoveryResult(
         run_key=summary.run_key,
         raw=summary.raw,

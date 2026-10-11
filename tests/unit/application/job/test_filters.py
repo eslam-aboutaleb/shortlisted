@@ -801,4 +801,6 @@ async def test_the_chain_partitions_its_input() -> None:
 async def test_the_chain_is_empty_without_preferences() -> None:
     chain = _chain()
     assert chain.specifications(_prefs()) != ()
-    assert len(chain.specifications(_prefs())) == 8
+    # Eight spec §67 filters plus the sponsorship policy, which is
+    # composed last and is inert under the default `ignore`.
+    assert len(chain.specifications(_prefs())) == 9

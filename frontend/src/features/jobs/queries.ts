@@ -198,22 +198,41 @@ export function usePrepareApplication() {
   });
 }
 
+/** What one auto-fill call was asked to do. */
+export interface AutoFillRequest {
+  job: JobSummary;
+  /**
+   * Fill the form, screenshot the review page, and stop there. The run ends
+   * in `DRY_RUN_COMPLETED`, so the submit button stays shut: nothing was
+   * sent to the employer. Off by default, so an auto-fill that says nothing
+   * behaves exactly as it always did.
+   */
+  dryRun?: boolean;
+}
+
 /**
  * Let the browser fill a job application and stop at its review screen.
  * The mode permits a later, explicit submission by the candidate; this
  * mutation itself never calls the submit endpoint.
+ *
+ * `dryRun` carries the candidate's choice for this one call rather than a
+ * preference, so one candidate's dry run cannot change what anybody else's
+ * auto-fill does.
  */
 export function useAutoFillApplication() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async (job: JobSummary) => {
+    mutationFn: async ({ job, dryRun = false }: AutoFillRequest) => {
       const prepared = await api.prepareApplication({
         job_id: job.id,
         url: job.apply_url ?? job.url,
         mode: "REVIEW_AND_SUBMIT",
         idempotency_key: `auto-fill:${job.id}`,
       });
-      return api.startApplication(prepared.application_id);
+      return api.startApplication(
+        prepared.application_id,
+        dryRun ? { dry_run: true } : undefined,
+      );
     },
     onSuccess: (application) => {
       void client.invalidateQueries({ queryKey: ["applications"] });

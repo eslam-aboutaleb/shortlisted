@@ -53,6 +53,7 @@ import type {
 import { AnswerEditor } from "./AnswerEditor";
 import { AnswerRow } from "./AnswerRow";
 import { ReadinessPanel } from "./ReadinessPanel";
+import { RunEvidence } from "./BrowserView";
 import { useApplicationId } from "./use-application-id";
 import { WarningsList } from "./WarningsList";
 import {
@@ -149,6 +150,12 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
   }, [factList]);
 
   const selectedResume = resumeId ?? plan?.resume_id ?? null;
+
+  // A dry run's own word about itself. The status says the same thing, and
+  // the two must agree: the field the API reports is what the run was asked
+  // to do, and a screen rendered from it says "nothing was submitted" with
+  // the run's own answer rather than inferring it from a status string.
+  const dryRun = detail.data?.dry_run ?? false;
 
   // The checklist reads the resume the submit call will actually
   // attach, which is `resumeId ?? plan.resume_id` — the selection, not
@@ -410,6 +417,24 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
               as the model&apos;s claim.
             </p>
           )}
+
+          {dryRun ? (
+            <section aria-label="Dry run evidence">
+              <h2 className="text-sm font-semibold">Dry run evidence</h2>
+              <p className="mt-1 text-sm text-secondary">
+                This run stopped here on purpose: the form was filled, the review page was
+                screenshotted, and the submit control was never clicked. Nothing has been
+                sent to the employer. Read the screenshots below, then use Retry to run it
+                for real.
+              </p>
+              <div className="mt-3">
+                <RunEvidence
+                  screenshots={detail.data?.screenshots ?? []}
+                  released={false}
+                />
+              </div>
+            </section>
+          ) : null}
         </div>
 
         <aside className="space-y-4">
