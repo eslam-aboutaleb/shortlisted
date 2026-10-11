@@ -98,7 +98,7 @@ export const SETTINGS = {
   technologies: [],
   languages: [],
   industries: [],
-  limits: { discover: 50, shortlist: 25, prepare: 10, submit: 5 },
+  limits: { discover: 50, shortlist: 25, prepare: 10, submit: 5, overfetch_factor: 1 },
 } as const;
 
 function readiness() {

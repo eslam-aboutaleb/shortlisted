@@ -19,7 +19,10 @@ One strategy per question category (eng. spec §8):
 * **OpenEndedStrategy** - LLM generation bounded by
   retrieved evidence: only the facts that overlap the
   question reach the prompt, never the whole CV
-  (spec §18).
+  (spec §18). Its cheapest tier is deterministic and
+  the candidate's own: a banked answer for a
+  near-identical question is reused as it stands, and
+  only a miss reaches evidence retrieval and the model.
 * **SalaryStrategy** - salary is never invented; the
   candidate must state it.
 
@@ -40,12 +43,14 @@ from app.domain.application_answer.answer import (
     AnswerStrategy,
     GeneratedAnswer,
 )
+from app.domain.application_answer.answer_bank import AnswerBank
 from app.domain.application_answer.classification import (
     ApplicationQuestion,
     ClassificationPrompt,
     QuestionCategory,
     QuestionClassifier,
 )
+from app.domain.application_answer.matching import FuzzyTier
 from app.domain.application_answer.sensitive import SensitiveAnswerGuard
 from app.domain.candidate.career import (
     CandidateProfile,
@@ -55,6 +60,7 @@ from app.domain.candidate.career import (
     FactCategory,
 )
 from app.domain.common.errors import TransientError
+from app.domain.common.ids import FactId
 from app.domain.common.text_norm import DEFAULT_NORMALIZER, KEYWORD_NORMALIZER
 from app.domain.ports import (
     LLMMessage,
@@ -365,7 +371,15 @@ class EducationStrategy:
 
 
 class OpenEndedStrategy:
-    """Open-ended questions: LLM generation bounded by retrieved evidence."""
+    """Open-ended questions: reuse, then generate from bounded evidence.
+
+    The tiers run cheapest first, and the cheapest one is the candidate's
+    own words. A banked answer for an alias or a near-identical question is
+    returned without an embedding call and without a model call; only a
+    question the bank cannot answer reaches evidence retrieval and
+    generation. Every tier is deterministic, so the same question always
+    takes the same path.
+    """
 
     def __init__(
         self,
@@ -374,17 +388,65 @@ class OpenEndedStrategy:
         *,
         job_title: str = "",
         job_description: str = "",
+        company: str = "",
         limit: int = DEFAULT_EVIDENCE_LIMIT,
         review_loop: ReviewLoop | None = None,
+        bank: AnswerBank | None = None,
+        fuzzy: FuzzyTier | None = None,
     ) -> None:
         self._llm = llm
         self._knowledge = knowledge
         self._job_title = job_title
         self._job_description = job_description
+        self._company = company
         self._limit = limit
         self._review_loop = review_loop
+        self._bank = bank
+        self._fuzzy = fuzzy or FuzzyTier()
 
     async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        return await self._reuse_or_generate(question)
+
+    async def _reuse_or_generate(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        """Reuse a banked answer, else generate one.
+
+        The bank's alias match and its fuzzy tier both run before anything
+        else: a question the candidate has already answered is answered
+        again, for free, in the candidate's own words. A reuse carries
+        `needs_adaptation` from the bank - an answer recorded below the
+        exact band, or for another employer, is a draft the candidate
+        confirms rather than text to send - so it is flagged for review
+        and never sent unlooked at. Only a miss reaches the model.
+
+        A reuse is read, not written: no model is involved and the answer
+        carries the evidence the bank recorded with it, so it takes the
+        same origin a fact lookup does. It is the candidate's own text,
+        which is exactly why it needs no paraphrase.
+        """
+        bank = self._bank
+        if bank is None:
+            return await self._generate(question)
+        match = await bank.find_deterministic(
+            question.label,
+            field_kind=question.field_type,
+            company=self._company or None,
+        )
+        if match is None:
+            return await self._generate(question)
+        return GeneratedAnswer(
+            question_id=question.id,
+            question=question.label,
+            category=question.category,
+            answer=match.answer.answer,
+            grounded=True,
+            evidence_ids=match.answer.evidence_ids,
+            confidence=1.0 if not match.needs_adaptation else 0.8,
+            needs_user_review=match.needs_adaptation,
+            origin=AnswerOrigin.FACT,
+        )
+
+    async def _generate(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        """The model tier: retrieve evidence, then generate from it alone."""
         retrieved = self._retrieve(question.label)
         if not retrieved:
             return _needs_review(question)
@@ -424,6 +486,37 @@ class OpenEndedStrategy:
         return answer
 
     def _retrieve(self, label: str) -> tuple[CareerFact, ...]:
+        """Ranked evidence, deterministic tier first.
+
+        A fact whose own title the question restates is the strongest
+        evidence there is and costs nothing to find, so it leads; keyword
+        overlap then ranks everything else. Nothing is dropped: a fact
+        the fuzzy tier selected keeps its place rather than being ranked
+        again by overlap.
+        """
+        selected: list[CareerFact] = []
+        seen: set[FactId] = set()
+        for fact in self._fuzzy_facts(label):
+            selected.append(fact)
+            seen.add(fact.id)
+        for fact in self._keyword_facts(label):
+            if fact.id not in seen:
+                selected.append(fact)
+                seen.add(fact.id)
+        return tuple(selected[: self._limit])
+
+    def _fuzzy_facts(self, label: str) -> tuple[CareerFact, ...]:
+        """The facts whose title is a near-exact match for `label`, best first."""
+        scored: list[tuple[float, CareerFact]] = []
+        for fact in self._knowledge.facts:
+            result = self._fuzzy.evaluate(self._fuzzy.scorer.score(label, fact.title))
+            if result is not None:
+                scored.append((result.score, fact))
+        scored.sort(key=lambda item: (-item[0], item[1].id))
+        return tuple(fact for _, fact in scored)
+
+    def _keyword_facts(self, label: str) -> tuple[CareerFact, ...]:
+        """The facts overlapping the label's keywords, most overlap first."""
         query_tokens = set(KEYWORD_NORMALIZER.tokens(label))
         if not query_tokens:
             return ()
@@ -475,7 +568,10 @@ class CategoryDispatcher:
         profile: CandidateProfile | None,
         job_title: str = "",
         job_description: str = "",
+        company: str = "",
         review_loop: ReviewLoop | None = None,
+        bank: AnswerBank | None = None,
+        fuzzy: FuzzyTier | None = None,
     ) -> None:
         self._strategies: Mapping[QuestionCategory, AnswerStrategy] = {
             QuestionCategory.PERSONAL: ProfileStrategy(profile),
@@ -488,7 +584,10 @@ class CategoryDispatcher:
                 knowledge,
                 job_title=job_title,
                 job_description=job_description,
+                company=company,
                 review_loop=review_loop,
+                bank=bank,
+                fuzzy=fuzzy,
             ),
             QuestionCategory.SALARY: SalaryStrategy(),
         }
@@ -520,8 +619,11 @@ class AnswerGenerationService:
         profile: CandidateProfile | None,
         job_title: str = "",
         job_description: str = "",
+        company: str = "",
         classifier: QuestionClassifier | None = None,
         review_loop: ReviewLoop | None = None,
+        bank: AnswerBank | None = None,
+        fuzzy: FuzzyTier | None = None,
     ) -> None:
         self._classifier = classifier
         self._guard = SensitiveAnswerGuard(
@@ -531,7 +633,10 @@ class AnswerGenerationService:
                 profile=profile,
                 job_title=job_title,
                 job_description=job_description,
+                company=company,
                 review_loop=review_loop,
+                bank=bank,
+                fuzzy=fuzzy,
             )
         )
 

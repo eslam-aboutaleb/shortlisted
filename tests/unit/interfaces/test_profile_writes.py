@@ -99,6 +99,38 @@ def test_the_profile_put_answers(client: TestClient) -> None:
     assert body["email"] == "salma.el-sayed@example.com"
 
 
+def test_a_profile_put_cannot_re_point_the_profile_at_another_document(
+    client: TestClient,
+) -> None:
+    """The two response-only fields are not the candidate's to set.
+
+    The wizard echoes them back from its read of this contract, so a
+    payload carries them; a body naming a different resume, or an
+    extraction that never happened, is an edit aimed at the profile's
+    provenance rather than at the profile. The stored profile keeps the
+    document it came from and the instant that extraction happened, and
+    the answer proves it rather than trusting the request.
+    """
+    another_resume = "resume-00000000-0000-0000-0000-000000000002"
+    response = client.put(
+        "/api/profile",
+        json={
+            "full_name": "Salma Elsayed",
+            "email": "salma.el-sayed@example.com",
+            "original_resume_id": another_resume,
+            "extracted_at": "2026-06-01T00:00:00Z",
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["original_resume_id"] == str(RESUME_ID)
+    assert body["original_resume_id"] != another_resume
+    # The in-memory profile store carries no `extracted_at` and stamps a
+    # fresh instant on every read, so what is provable here is that the
+    # request's value did not win; the SQL row keeps the stored one.
+    assert body["extracted_at"] != "2026-06-01T00:00:00Z"
+
+
 def test_a_profile_put_with_no_name_is_refused(client: TestClient) -> None:
     response = client.put(
         "/api/profile",
@@ -106,6 +138,21 @@ def test_a_profile_put_with_no_name_is_refused(client: TestClient) -> None:
             "full_name": "   ",
             "email": "salma.el-sayed@example.com",
         },
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == "permanent"
+
+
+def test_a_profile_put_with_no_email_is_refused(client: TestClient) -> None:
+    """A profile with no way to reach the candidate is not a profile.
+
+    The name alone is refused above; this is the other half, because
+    the pair is what the use case insists on and the endpoint is where
+    a client that sent only one of them has to be told.
+    """
+    response = client.put(
+        "/api/profile",
+        json={"full_name": "Salma Elsayed", "email": "   "},
     )
     assert response.status_code == 422
     assert response.json()["code"] == "permanent"
@@ -200,6 +247,38 @@ def test_a_fact_delete_of_an_unknown_id_is_a_404(client: TestClient) -> None:
     response = client.delete("/api/profile/facts/fact-not-issued")
     assert response.status_code == 404
     assert response.json()["code"] == "career_fact"
+
+
+async def test_a_fact_delete_of_another_candidates_fact_is_the_same_404() -> None:
+    """A guessable id can neither confirm a fact exists nor remove one.
+
+    The store this request runs against holds the very fact, so this is
+    the scoping being exercised rather than an empty store reading as
+    absent: a delete that ignored `candidate_id` would take the row with
+    it. The row is still there afterwards, which is the part a status
+    code alone cannot show.
+    """
+    app = FastAPI()
+    app.include_router(profile.router, prefix="/api")
+    register_exception_handlers(app)
+    app.dependency_overrides[get_principal] = lambda: Principal(
+        candidate_id=OTHER_CANDIDATE, is_local=True
+    )
+    shared = MemorySession()
+    async with PersistentUnitOfWork(shared) as uow:
+        await uow.repositories.career_facts.add_many([_experience()])
+        await uow.commit()
+    app.dependency_overrides[profile.get_uow] = lambda: PersistentUnitOfWork(shared)
+
+    with TestClient(app) as other:
+        unknown = other.delete("/api/profile/facts/fact-not-issued")
+        foreign = other.delete(f"/api/profile/facts/{EXPERIENCE_ID}")
+
+    assert foreign.status_code == unknown.status_code
+    assert foreign.status_code == 404
+    assert foreign.json()["code"] == unknown.json()["code"]
+    assert foreign.json()["code"] == "career_fact"
+    assert len(shared.committed["career_facts"]) == 1
 
 
 def _profile() -> CandidateProfile:

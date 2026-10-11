@@ -649,6 +649,7 @@ async def _execute_run(
                 id_generator=ids,
                 scorer=scorer,
                 liveness=liveness,
+                carry=repositories.search_runs,
             ).execute(
                 candidate_id=run.candidate_id,
                 preferences=preferences,

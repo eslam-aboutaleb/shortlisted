@@ -133,6 +133,75 @@ async def test_find_run_returns_none_for_an_unknown_run_key() -> None:
     assert stored is None
 
 
+async def test_find_last_run_returns_the_newest_window_end() -> None:
+    """What the discovery carry reads: the latest cycle, not the first."""
+    session = MemorySession()
+    store = InMemorySearchRunStore(session)
+    older = _run(run_key="run-old")
+    older["window_end"] = datetime(2026, 1, 1, tzinfo=UTC)
+    newer = _run(run_key="run-new")
+    newer["window_end"] = datetime(2026, 1, 2, tzinfo=UTC)
+    await store.insert_run(run=older)
+    await store.insert_run(run=newer)
+    await session.commit()
+    stored = await store.find_last_run(candidate_id=CANDIDATE)
+    assert stored is not None
+    assert stored["run_key"] == "run-new"
+
+
+async def test_find_last_run_sees_only_the_candidate() -> None:
+    session = MemorySession()
+    store = InMemorySearchRunStore(session)
+    mine = _run(run_key="mine")
+    mine["window_end"] = datetime(2026, 1, 1, tzinfo=UTC)
+    theirs = _run(run_key="theirs", candidate=OTHER)
+    theirs["window_end"] = datetime(2026, 1, 3, tzinfo=UTC)
+    await store.insert_run(run=mine)
+    await store.insert_run(run=theirs)
+    await session.commit()
+    stored = await store.find_last_run(candidate_id=CANDIDATE)
+    assert stored is not None
+    assert stored["run_key"] == "mine"
+    assert await store.find_last_run(candidate_id=OTHER) is not None
+
+
+async def test_find_last_run_returns_none_without_one() -> None:
+    store = InMemorySearchRunStore(MemorySession())
+    assert await store.find_last_run(candidate_id=CANDIDATE) is None
+
+
+async def test_the_store_satisfies_the_carry_port_the_worker_injects() -> None:
+    """The worker passes `search_runs` as the discovery `carry`.
+
+    A runtime_checkable protocol only fails at the isinstance here,
+    so this is where a renamed or dropped method is caught rather
+    than at the first cycle that needs last run's deficit.
+    """
+    from app.application.job.discovery import DiscoverCarryStore
+
+    store = InMemorySearchRunStore(MemorySession())
+    assert isinstance(store, DiscoverCarryStore)
+
+
+async def test_the_overfetch_counters_round_trip_through_a_row() -> None:
+    session = MemorySession()
+    store = InMemorySearchRunStore(session)
+    await store.insert_run(
+        run={
+            **_run(),
+            "jobs_fetched_raw": 42,
+            "jobs_unique_live": 17,
+            "discover_deficit": 8,
+        }
+    )
+    await session.commit()
+    stored = await store.find_run(candidate_id=CANDIDATE, run_key="run-1")
+    assert stored is not None
+    assert stored["jobs_fetched_raw"] == 42
+    assert stored["jobs_unique_live"] == 17
+    assert stored["discover_deficit"] == 8
+
+
 async def test_find_run_is_scoped_to_the_candidate() -> None:
     session = MemorySession()
     store = InMemorySearchRunStore(session)

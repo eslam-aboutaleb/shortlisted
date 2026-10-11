@@ -36,7 +36,7 @@ from app.domain.common.clock import SystemClock
 from app.domain.common.ids import DEFAULT_CANDIDATE_ID
 from app.domain.job.events import JobScorer
 from app.domain.ports import AuthProvider, EventBus, FXRateProvider, LLMProvider
-from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
+from app.infrastructure.auth import build_auth_provider
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.events.bus import InProcessEventBus
 from app.infrastructure.observability.logging_setup import Redactor, configure_logging
@@ -53,6 +53,7 @@ from app.interfaces.api.routers import (
     agentic,
     analytics,
     applications,
+    auth,
     dashboard,
     discovery,
     health,
@@ -168,9 +169,9 @@ def create_app(
     app.state.redactor = redactor
     app.state.event_bus = event_bus or InProcessEventBus()
     app.state.run_registry = RunRegistry()
-    app.state.auth = auth_provider or LocalSingleUserAuth(
-        api_token=resolved.auth.api_token,
-        require_token=resolved.auth.require_token,
+    app.state.auth = auth_provider or build_auth_provider(
+        resolved,
+        uow_factory=SqlAlchemyUnitOfWork,
     )
     _publish_providers(
         app,
@@ -242,6 +243,7 @@ def _include_routers(app: FastAPI) -> None:
     is why a replaced path is *removed* from it rather than left to be shadowed.
     """
     app.include_router(health.router, prefix=API_PREFIX)
+    app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(profile.router, prefix=API_PREFIX)
     app.include_router(resumes.router, prefix=API_PREFIX)
     app.include_router(settings_router.router, prefix=API_PREFIX)
@@ -328,7 +330,7 @@ def _build_scaffold_router() -> APIRouter:
     `/api/applications` with the application phase; each is served by its real
     router, which is included above and therefore matches first.
 
-    `/api/profile`, `/api/profile/facts` and `/api/profile/facts/{fact_id}`
+    `/api/profile` `PUT`, and `/api/profile/facts/{fact_id}` `PATCH`/`DELETE`,
     left it when the profile router began serving them, and
     `/api/analytics/responses` when the analytics router began serving both
     analytics paths. A path is removed from this tuple
@@ -338,6 +340,7 @@ def _build_scaffold_router() -> APIRouter:
     """
     router = APIRouter(tags=["scaffold"])
     specs: tuple[tuple[str, tuple[str, ...], str], ...] = (
+        ("/profile/facts", ("POST",), "Career facts"),
         ("/resumes", ("GET",), "Uploaded resumes"),
         ("/resumes/{resume_id}/versions", ("GET", "POST"), "Tailored resume versions"),
         ("/resumes/{resume_id}/pdf", ("POST",), "Render a tailored resume to PDF"),

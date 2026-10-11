@@ -144,6 +144,16 @@ class SearchRunStore(Protocol):
         """The stored row for `run_key`, or `None`."""
         ...
 
+    async def find_last_run(self, *, candidate_id: CandidateId) -> Mapping[str, Any] | None:
+        """The candidate's most recent run row, or `None`.
+
+        The one caller is the discovery carry: a cycle starts by
+        asking what the previous cycle left unspent, and a `run_key`
+        cannot answer that because callers generate their own. Ordered
+        by `window_end` descending and bounded to one row.
+        """
+        ...
+
     async def insert_run(self, *, run: Mapping[str, Any]) -> None:
         """Insert one run row; a duplicate `run_key` is rejected."""
         ...

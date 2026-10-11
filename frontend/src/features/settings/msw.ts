@@ -35,7 +35,7 @@ export function settings(overrides: Partial<SettingsResponse> = {}): SettingsRes
     technologies: ["Python"],
     languages: ["English"],
     industries: [],
-    limits: { discover: 50, shortlist: 25, prepare: 10, submit: 5 },
+    limits: { discover: 50, shortlist: 25, prepare: 10, submit: 5, overfetch_factor: 1 },
     ...overrides,
   };
 }

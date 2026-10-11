@@ -547,6 +547,8 @@ export interface SearchLimitsPayload {
   shortlist: number;
   prepare: number;
   submit: number;
+  /** How far a cycle may widen a zero-auth source's fetch above `discover` (1.0 = no widening). */
+  overfetch_factor: number;
 }
 
 export interface SearchSettings {
