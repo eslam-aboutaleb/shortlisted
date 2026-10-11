@@ -103,6 +103,7 @@ from app.domain.job.events import (
     STAGE_SALARY,
     JobScorer,
     JobStore,
+    ScoreOutcome,
     SearchMatrixStore,
     SearchRunStore,
     job_discovered,
@@ -199,6 +200,36 @@ def discover_deficit(cap: int, unique_live: int) -> int:
     several well-filled runs.
     """
     return max(cap - unique_live, 0)
+
+
+def reported_rubric(outcome: ScoreOutcome) -> tuple[Mapping[str, Any], ...] | None:
+    """The rubric a scoring outcome reported, or `None` when it reported none.
+
+    `ScoreOutcome.details` is free-form by design — it is whatever the
+    hook wants to say — so the shape is read rather than assumed: a
+    `details` that is not a mapping at all, a missing `dimension_scores`
+    key, a value that is not a list, or an entry that is not a mapping
+    all mean this hook said nothing about the five dimensions. What
+    survives here is still raw: turning it into the bounded projection
+    is `job_scored`'s job, through `DimensionScore.from_dict`, which is
+    also its validation.
+
+    This lives in the pipeline rather than in a worker because the
+    pipeline owns the hook that fills `details`, and there are two
+    publishers of `job.scored` — this cycle and the scoring task in
+    `app.workers.scoring`, whose loop body is this cycle's. Sharing the
+    read is what makes them indistinguishable to a subscriber. The
+    worker imports it from here rather than the reverse: an import
+    from `app.workers.scoring` would drag `celery` into
+    `app.application`, which the layering contract forbids.
+    """
+    reported = getattr(outcome, "details", None)
+    if not isinstance(reported, Mapping):
+        return None
+    dimensions = reported.get("dimension_scores")
+    if not isinstance(dimensions, list):
+        return None
+    return tuple(entry for entry in dimensions if isinstance(entry, Mapping))
 
 
 @runtime_checkable
@@ -606,11 +637,10 @@ class DiscoverJobsUseCase:
                 outcome = await self.scorer.score(job, preferences=preferences)
                 scored += 1
                 await self.event_bus.publish(
-                    job_scored(
-                        occurred_at=self.clock.now(),
+                    self._scored_event(
                         candidate_id=candidate_id,
                         job=job,
-                        score=outcome.score,
+                        outcome=outcome,
                         trace_id=trace_id,
                     )
                 )
@@ -788,6 +818,34 @@ class DiscoverJobsUseCase:
                 )
             )
         return tuple(survivors), len(probe_urls), dropped
+
+    def _scored_event(
+        self,
+        *,
+        candidate_id: CandidateId,
+        job: Job,
+        outcome: ScoreOutcome,
+        trace_id: str | None,
+    ) -> DomainEvent:
+        """This cycle's `job.scored`, built by the pipeline's own factory.
+
+        The rubric travels when the hook reported one.
+        `outcome.details` is the whole analysis the hook returned — the
+        full `FitScore` projection for the cascade — and the bounded
+        projection of it is what the factory puts on the wire, so a
+        hook that reports no analysis at all publishes the payload this
+        event has always carried. The other publisher, the scoring
+        task, builds the same event from the same shared read, so
+        neither can be told apart from the payload.
+        """
+        return job_scored(
+            occurred_at=self.clock.now(),
+            candidate_id=candidate_id,
+            job=job,
+            score=outcome.score,
+            dimension_scores=reported_rubric(outcome),
+            trace_id=trace_id,
+        )
 
     async def _search(
         self,
@@ -1110,4 +1168,5 @@ __all__ = [
     "discover_deficit",
     "effective_discover_cap",
     "normalize_raw_job",
+    "reported_rubric",
 ]
