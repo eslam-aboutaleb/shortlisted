@@ -36,6 +36,7 @@ from app.domain.job_search.preferences import SearchPreferences
 from app.domain.ports import EventBus, FXRateProvider, JobSource
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.queue.celery_app import celery_app
+from app.infrastructure.sources.liveness import HttpLivenessProbe
 from app.workers.checkpoints import (
     STATUS_SUCCEEDED,
     WorkflowRunWriter,
@@ -185,6 +186,14 @@ async def discover(
         repositories = uow.repositories
         if repositories is None:
             raise PermanentError("the UnitOfWork is not active")
+        liveness = (
+            HttpLivenessProbe(
+                timeout_seconds=deps.settings.discovery.liveness_timeout_seconds,
+                max_retries=deps.settings.discovery.liveness_max_retries,
+            )
+            if deps.settings.discovery.liveness_enabled
+            else None
+        )
         summary = await DiscoverJobsUseCase(
             sources=deps.sources,
             fx_provider=deps.fx_provider,
@@ -195,6 +204,7 @@ async def discover(
             clock=deps.clock,
             id_generator=deps.ids,
             scorer=deps.scorer,
+            liveness=liveness,
         ).execute(
             candidate_id=request.candidate_id,
             preferences=preferences,

@@ -912,6 +912,7 @@ def test_every_vendor_adapter_is_registered() -> None:
     cases = {
         "https://boards.greenhouse.io/acme/jobs/1": GreenhouseAdapter,
         "https://jobs.lever.co/acme/1": LeverAdapter,
+        "https://acme.lever.co/jobs/1": LeverAdapter,
         "https://jobs.ashbyhq.com/acme/1": AshbyAdapter,
         "https://acme.wd1.myworkdayjobs.com/en-US/jobs": WorkdayAdapter,
     }

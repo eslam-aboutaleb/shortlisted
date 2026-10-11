@@ -440,6 +440,12 @@ class DiscoverySettings(_Group):
     #: billed request, so the ceiling is a budget a deployment can lower;
     #: it is never a per-candidate preference.
     serpapi_max_pages: int = Field(default=5, ge=1)
+    #: Zero-token check that a posting is still open, run before LLM
+    #: evaluation: a definitively dead posting (404/410) is filtered
+    #: out before fit scoring spends budget on it.
+    liveness_enabled: bool = True
+    liveness_timeout_seconds: float = Field(default=5.0, gt=0)
+    liveness_max_retries: int = Field(default=1, ge=0, le=5)
 
     @model_validator(mode="after")
     def _web_search_credentials(self) -> DiscoverySettings:
@@ -482,6 +488,10 @@ class SourcesSettings(_Group):
     adzuna: SourceConfig = Field(default_factory=SourceConfig)
     usajobs: SourceConfig = Field(default_factory=SourceConfig)
     remotive: SourceConfig = Field(default_factory=SourceConfig)
+    lever: SourceConfig = Field(default_factory=SourceConfig)
+    bamboohr: SourceConfig = Field(default_factory=SourceConfig)
+    teamtailor: SourceConfig = Field(default_factory=SourceConfig)
+    arbeitnow: SourceConfig = Field(default_factory=SourceConfig)
 
 
 class ComplianceSettings(_Group):
@@ -499,6 +509,12 @@ class ComplianceSettings(_Group):
         "generic",
         "linkedin",
         "serpapi_google_jobs",
+        "ashby",
+        "lever",
+        "bamboohr",
+        "teamtailor",
+        "remotive",
+        "arbeitnow",
     )
 
 
