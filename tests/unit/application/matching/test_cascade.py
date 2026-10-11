@@ -102,6 +102,25 @@ ANALYSIS: dict[str, Any] = {
     "preferred_match": 0.5,
     "explanations": ["good match"],
     "evidence_fact_ids": [],
+    # The analyzer pins job_matching@v2, whose answer carries the
+    # five-dimension rubric. Without it the answer is a schema
+    # violation, not a score.
+    "dimension_scores": [
+        {
+            "dimension": dimension,
+            "score": 4,
+            "evidence_tier": "supported",
+            "evidence": [str(BACKEND_FACT.id)],
+            "gaps": [],
+        }
+        for dimension in (
+            "cv_match",
+            "target_alignment",
+            "compensation",
+            "cultural_signals",
+            "red_flags",
+        )
+    ],
 }
 
 
