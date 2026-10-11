@@ -12,9 +12,12 @@ Three properties are enforced here, not trusted:
   schema. A fact that was not retrieved never reaches
   the model, so the model cannot ground a claim in it.
 * **Unsupported claims are absent.** An evidence id that
-  was never retrieved is a fabrication, and a strength no
-  retrieved fact shares a token with is unsupported. Both
-  are dropped from the fit signals, flagged in the
+  was never retrieved is a fabrication, a strength no
+  retrieved fact shares a token with is unsupported, and a
+  dimension that claims the strongest evidence tier on
+  citations nobody can trace is downgraded to the tier
+  those citations support. All three are dropped or
+  lowered out of the fit signals, flagged in the
   explanations, and penalized in the confidence.
 * **A schema violation triggers regeneration** on the
   same provider, never a provider fallback (eng.
@@ -39,9 +42,16 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId
-from app.domain.common.text_norm import KEYWORD_NORMALIZER
+from app.domain.common.text_norm import DEFAULT_NORMALIZER, KEYWORD_NORMALIZER
 from app.domain.job.job import Job
-from app.domain.matching.fit_score import SCORING_DIMENSIONS, DimensionScore, FitScore
+from app.domain.matching.fit_score import (
+    EVIDENCE_PARTIAL,
+    EVIDENCE_SUPPORTED,
+    EVIDENCE_UNKNOWN,
+    SCORING_DIMENSIONS,
+    DimensionScore,
+    FitScore,
+)
 from app.domain.ports import (
     LLMMessage,
     LLMProvider,
@@ -69,6 +79,11 @@ DIMENSION_PROMPT_VERSION = 2
 
 #: Confidence deducted per unsupported claim.
 UNSUPPORTED_CLAIM_PENALTY = 0.25
+
+#: Characters a model may wrap a citation in without changing what it
+#: cites, stripped before the citation is read. The curly four are the
+#: "smart quotes" a provider front end inserts around a quoted span.
+_QUOTE_CHARACTERS = "\"'“”‘’"  # noqa: RUF001
 
 
 class DimensionSpec(BaseModel):
@@ -168,7 +183,7 @@ class FitAnalysisAgent:
             requires_rubric=prompt.version >= DIMENSION_PROMPT_VERSION,
         )
         analysis = FitAnalysis.model_validate(response.parsed)
-        return self._to_fit_score(analysis, chunks)
+        return self._to_fit_score(analysis, chunks, job)
 
     # ------------------------------------------------------------------
     # Stages
@@ -264,15 +279,23 @@ class FitAnalysisAgent:
         lines.append(json.dumps(schema, indent=2, sort_keys=True))
         return "\n".join(lines)
 
-    def _to_fit_score(self, analysis: FitAnalysis, chunks: Sequence[RetrievedChunk]) -> FitScore:
+    def _to_fit_score(
+        self,
+        analysis: FitAnalysis,
+        chunks: Sequence[RetrievedChunk],
+        job: Job,
+    ) -> FitScore:
         """Map the validated analysis onto the domain `FitScore`.
 
         The model's claims are bounded by the retrieved evidence:
         an evidence id that was never retrieved is a fabrication,
-        and a strength no retrieved fact shares a token with is
-        unsupported. Both are dropped from the fit signals and
-        flagged — an unsupported claim must never reach the
-        ranking as a fit signal.
+        a strength no retrieved fact shares a token with is
+        unsupported, and a dimension that asks for the strongest
+        evidence tier on citations nobody can trace is reported at
+        the tier those citations support. Each one is dropped or
+        lowered out of the fit signals and flagged — an unsupported
+        claim must never reach the ranking as a fit signal, and a
+        reviewer must be able to see why a tier moved.
 
         The five dimensions cross the boundary as reported, in the
         order the model gave them, and the confidence the model
@@ -299,6 +322,11 @@ class FitAnalysisAgent:
             else:
                 unsupported.append(strength)
 
+        dimensions, downgrades = _dimension_scores(
+            analysis,
+            retrieved_ids=frozenset(retrieved_ids),
+            posting_text=_posting_text(job),
+        )
         explanations = list(analysis.explanations)
         explanations.extend(
             f"strength not supported by the retrieved career facts: {strength}"
@@ -308,6 +336,7 @@ class FitAnalysisAgent:
             f"evidence id not found in the retrieved career facts: {fact_id}"
             for fact_id in fabricated
         )
+        explanations.extend(downgrades)
 
         penalty = UNSUPPORTED_CLAIM_PENALTY * (len(unsupported) + len(fabricated))
         confidence = max(analysis.confidence - penalty, 0.0)
@@ -322,7 +351,7 @@ class FitAnalysisAgent:
             preferred_match=analysis.preferred_match,
             explanations=tuple(explanations),
             evidence_fact_ids=evidence,
-            dimension_scores=_dimension_scores(analysis),
+            dimension_scores=dimensions,
         )
 
 
@@ -331,23 +360,92 @@ class FitAnalysisAgent:
 # ---------------------------------------------------------------------------
 
 
-def _dimension_scores(analysis: FitAnalysis) -> tuple[DimensionScore, ...]:
-    """The reported rubric as domain value objects.
+def _dimension_scores(
+    analysis: FitAnalysis,
+    *,
+    retrieved_ids: frozenset[str],
+    posting_text: str,
+) -> tuple[tuple[DimensionScore, ...], tuple[str, ...]]:
+    """The reported rubric as domain value objects, and why a tier moved.
 
     The order the model reported is preserved rather than sorted,
     so the stored breakdown is the model's own rather than one a
     reviewer has to trust a re-ordering of.
+
+    `supported` is the one tier that asserts a conclusion traces to
+    evidence, so it is the one tier the citations are cross-checked
+    against. The check is a ceiling over the tier, never a
+    re-derivation of it: a `partial` or `unknown` tier is the model's
+    own statement that something is incomplete or missing, which a
+    citation check cannot see, so it stands exactly as reported.
     """
-    return tuple(
-        DimensionScore(
-            dimension=spec.dimension,
-            score=spec.score,
-            evidence_tier=spec.evidence_tier,
-            evidence=tuple(spec.evidence),
-            gaps=tuple(spec.gaps),
+    folded_posting = DEFAULT_NORMALIZER.normalize(posting_text)
+    scores: list[DimensionScore] = []
+    notes: list[str] = []
+    for spec in analysis.dimension_scores or ():
+        tier, note = _capped_tier(
+            spec,
+            retrieved_ids=retrieved_ids,
+            folded_posting=folded_posting,
         )
-        for spec in analysis.dimension_scores or ()
-    )
+        if note is not None:
+            notes.append(note)
+        scores.append(
+            DimensionScore(
+                dimension=spec.dimension,
+                score=spec.score,
+                evidence_tier=tier,
+                evidence=tuple(spec.evidence),
+                gaps=tuple(spec.gaps),
+            )
+        )
+    return tuple(scores), tuple(notes)
+
+
+def _capped_tier(
+    spec: DimensionSpec,
+    *,
+    retrieved_ids: frozenset[str],
+    folded_posting: str,
+) -> tuple[Literal["supported", "partial", "unknown"], str | None]:
+    """The tier a dimension may claim given what its citations hold up.
+
+    A citation is checkable when it names a career fact the retriever
+    returned, or when it quotes text the posting actually contains:
+    both are things a reviewer can verify against what the agent held.
+    Anything else — an id nobody retrieved, a paraphrase dressed as a
+    quote, an empty citation list — is support no reviewer can trace.
+
+    A `supported` dimension whose citations all check out stays
+    `supported`. One whose citations all fail is `unknown`, which is
+    how `aggregate_confidence` already reads a dimension nobody
+    scored: nothing about it is verifiable, and calling it `partial`
+    would assert some direct evidence exists when none does. One with
+    a mix is `partial`, because some direct evidence does exist and
+    some of it was invented — the definition of the middle tier.
+    """
+    if spec.evidence_tier != EVIDENCE_SUPPORTED:
+        return spec.evidence_tier, None
+    grounded: list[str] = []
+    ungrounded: list[str] = []
+    for citation in spec.evidence:
+        if _is_grounded_citation(citation, retrieved_ids, folded_posting):
+            grounded.append(citation)
+        else:
+            ungrounded.append(citation)
+    if not grounded:
+        return EVIDENCE_UNKNOWN, (
+            f"dimension {spec.dimension} is reported {EVIDENCE_UNKNOWN} rather than "
+            f"{EVIDENCE_SUPPORTED}: {', '.join(ungrounded)} is neither a retrieved career "
+            "fact nor a verbatim posting quote"
+        )
+    if ungrounded:
+        return EVIDENCE_PARTIAL, (
+            f"dimension {spec.dimension} is reported {EVIDENCE_PARTIAL} rather than "
+            f"{EVIDENCE_SUPPORTED}: {', '.join(ungrounded)} is neither a retrieved "
+            "career fact nor a verbatim posting quote"
+        )
+    return EVIDENCE_SUPPORTED, None
 
 
 def _schema_problem(parsed: dict[str, Any] | None, *, requires_rubric: bool) -> str | None:
@@ -397,6 +495,49 @@ def _evidence_tokens(chunks: Sequence[RetrievedChunk]) -> frozenset[str]:
     for chunk in chunks:
         tokens.update(KEYWORD_NORMALIZER.tokens(chunk.content))
     return frozenset(tokens)
+
+
+def _posting_text(job: Job) -> str:
+    """The posting's own text, as the agent rendered it for the model.
+
+    A citation that claims to quote the posting is searched for here,
+    so this must be exactly the prose the model was shown and a
+    reviewer would read: title, company, location, description and
+    both requirement lists. Nothing else counts — `skills` in
+    particular is deliberately absent, because `_render` never shows
+    it, so a citation matching a skill the model was never shown is
+    not a quote of anything the agent held, and a one-word skill is
+    exactly the kind of string a model can arrive at by guessing.
+    """
+    parts = [job.title, job.company, *job.location, job.description]
+    parts.extend(job.requirements)
+    parts.extend(job.preferred_requirements)
+    return "\n".join(part for part in parts if part.strip())
+
+
+def _is_grounded_citation(
+    citation: str,
+    retrieved_ids: frozenset[str],
+    folded_posting: str,
+) -> bool:
+    """Whether one citation traces to something a reviewer can check.
+
+    The citation vocabulary the prompt defines is exactly two
+    entries: a career-fact id from the facts block, or a verbatim
+    quote from the posting. A quote is folded — punctuation dropped,
+    case and whitespace collapsed — before it is searched for, so a
+    model that transcribes a requirement with different casing is not
+    punished for typography; a sentence the posting does not contain
+    is still not a quote. A blank citation cites nothing at all, so
+    it is ungrounded rather than vacuously matching.
+    """
+    text = citation.strip().strip(_QUOTE_CHARACTERS).strip()
+    if not text:
+        return False
+    if text in retrieved_ids:
+        return True
+    folded = DEFAULT_NORMALIZER.normalize(text)
+    return bool(folded) and folded in folded_posting
 
 
 def _is_grounded(claim: str, evidence_tokens: frozenset[str]) -> bool:

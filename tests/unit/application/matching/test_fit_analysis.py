@@ -23,6 +23,13 @@ The rules the tests pin down:
   for the five dimensions; an answer that omits one,
   scores it outside [1, 5] or names an unknown tier is a
   schema violation — regenerated once, then refused.
+* **A tier is a ceiling over the evidence a dimension
+  cites.** `supported` asserts a conclusion traces to
+  evidence, so it is cross-checked: a dimension citing a
+  career fact the retriever never returned, or a quote
+  the posting does not contain, is reported at the tier
+  those citations support — and the tier-derived
+  confidence falls with it.
 """
 
 from __future__ import annotations
@@ -33,6 +40,7 @@ import pytest
 
 from app.application.matching.fit_analysis import (
     DIMENSION_PROMPT_VERSION,
+    UNSUPPORTED_CLAIM_PENALTY,
     FitAnalysis,
     FitAnalysisAgent,
 )
@@ -43,6 +51,9 @@ from app.domain.matching.fit_score import (
     CONFIDENCE_HIGH,
     CONFIDENCE_LOW,
     CONFIDENCE_MEDIUM,
+    EVIDENCE_PARTIAL,
+    EVIDENCE_SUPPORTED,
+    EVIDENCE_UNKNOWN,
     SCORING_DIMENSIONS,
     DimensionScore,
     FitScore,
@@ -68,6 +79,12 @@ UNRETRIEVED_FACT = RetrievedChunk(
     source_id="fact-2",
     score=0.4,
 )
+
+#: A requirement the posting states verbatim, so a quote of it is one a
+#: reviewer can find in the posting.
+POSTING_QUOTE = "5+ years Python required"
+#: A paraphrase of the posting: neither a fact id nor a quote of it.
+PARAPHRASED_QUOTE = "the posting asks for Python"
 
 #: The five dimensions of the v2 rubric, each supported and each
 #: citing the one retrieved fact. A fully evidenced rubric maps to
@@ -112,12 +129,16 @@ SUPPORTED_RUBRIC: list[dict[str, Any]] = [
 
 #: The same rubric with every tier represented, so the mapping is
 #: pinned per dimension rather than only for the easy case.
+#: `cv_match` cites a fact the retriever returned *and* a paraphrase
+#: of the posting, which is neither a fact id nor a quote of it: under
+#: the citation ceiling that dimension is reported `partial`, not
+#: `supported`.
 MIXED_RUBRIC: list[dict[str, Any]] = [
     {
         "dimension": "cv_match",
         "score": 4,
         "evidence_tier": "supported",
-        "evidence": ["fact-1", "the posting asks for Python"],
+        "evidence": ["fact-1", PARAPHRASED_QUOTE],
         "gaps": [],
     },
     {
@@ -223,6 +244,30 @@ def _agent(
 ) -> tuple[FitAnalysisAgent, FakeRetriever]:
     retriever = FakeRetriever(chunks)
     return FitAnalysisAgent(fake_llm, retriever, candidate_id=candidate_id), retriever
+
+
+def _rubric_with(**overrides: Any) -> list[dict[str, Any]]:
+    """The fully supported rubric, with `overrides` applied to one dimension.
+
+    The default is the rubric that holds up: every dimension cites the
+    one fact the retriever returned. A test names the dimension it
+    breaks, so the rest of the rubric stays honest and the change in the
+    outcome is the change under test.
+    """
+    dimension = overrides.pop("dimension", "cv_match")
+    rubric = [dict(item) for item in SUPPORTED_RUBRIC]
+    for index, item in enumerate(rubric):
+        if item["dimension"] == dimension:
+            rubric[index] = dict(item, **overrides)
+    return rubric
+
+
+def _dimension(score: FitScore, dimension: str) -> DimensionScore:
+    """One dimension of a reported rubric, so a test can name it."""
+    for entry in score.dimension_scores:
+        if entry.dimension == dimension:
+            return entry
+    raise AssertionError(f"the rubric carries no {dimension} dimension")
 
 
 # ---------------------------------------------------------------------------
@@ -435,7 +480,17 @@ async def test_no_retrieved_facts_yields_no_strengths_or_evidence(fake_llm: Any)
     # With no evidence, every claim is unsupported: nothing survives.
     assert score.strengths == ()
     assert score.evidence_fact_ids == ()
-    assert score.confidence == pytest.approx(0.81 - 0.25 * 2)
+    # The penalty deducts 0.25 for the one ungrounded strength and 0.25
+    # for the fabricated top-level id, taking the stated 0.81 to 0.31.
+    penalised = 0.81 - UNSUPPORTED_CLAIM_PENALTY * 2
+    # A rubric that claims `supported` on a fact nobody retrieved is not
+    # a supported rubric: with nothing retrieved, every dimension is
+    # unchecked, and the aggregate reads LOW — below what the penalty
+    # alone would have left.
+    assert [dimension.evidence_tier for dimension in score.dimension_scores] == [
+        EVIDENCE_UNKNOWN
+    ] * 5
+    assert score.confidence == min(penalised, CONFIDENCE_LOW)
 
 
 # ---------------------------------------------------------------------------
@@ -450,6 +505,13 @@ async def test_the_five_dimensions_land_on_the_fit_score(fake_llm: Any) -> None:
     citations cross the boundary as reported — the audit trail
     behind `fit_score`, not a number the model also happened to
     state.
+
+    `cv_match` is the interesting one: it cites the retrieved fact
+    *and* a paraphrase of the posting, which is neither a fact id nor
+    a verbatim quote. The paraphrase cannot be traced by a reviewer,
+    so the tier is `partial`, not `supported` — the score still is
+    the model's, and the citation that was not checkable still
+    travels with the dimension.
     """
     agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
     analysis = dict(VALID_ANALYSIS, dimension_scores=MIXED_RUBRIC)
@@ -461,8 +523,8 @@ async def test_the_five_dimensions_land_on_the_fit_score(fake_llm: Any) -> None:
         DimensionScore(
             dimension="cv_match",
             score=4,
-            evidence_tier="supported",
-            evidence=("fact-1", "the posting asks for Python"),
+            evidence_tier=EVIDENCE_PARTIAL,
+            evidence=("fact-1", PARAPHRASED_QUOTE),
         ),
         DimensionScore(
             dimension="target_alignment",
@@ -529,6 +591,257 @@ async def test_a_v1_answer_still_validates(fake_llm: Any) -> None:
     assert analysis.dimension_scores is None
     assert analysis.fit_score == 72
     assert analysis.confidence == pytest.approx(0.81)
+
+
+# ---------------------------------------------------------------------------
+# The tier is a ceiling over the evidence a dimension cites
+# ---------------------------------------------------------------------------
+
+
+async def test_a_dimension_citing_a_never_retrieved_fact_is_downgraded(fake_llm: Any) -> None:
+    """A citation nobody retrieved cannot hold up a `supported` tier.
+
+    The model asks for the strongest tier on a fact the retriever
+    never returned — the exact failure the cross-check exists for.
+    The dimension is not dropped and its score is not overridden:
+    the judgment is the model's. What the citations cannot buy is the
+    tier, and the tier is what the confidence ceiling reads.
+    """
+    agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
+    rubric = _rubric_with(dimension="cv_match", evidence=["fact-kubernetes-fabricated"])
+    fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS, dimension_scores=rubric))
+
+    score = await agent.analyze(_job())
+
+    cv_match = _dimension(score, "cv_match")
+    assert cv_match.evidence_tier == EVIDENCE_UNKNOWN
+    assert cv_match.score == 4, "the 1-5 judgment is still the model's"
+    assert cv_match.evidence == ("fact-kubernetes-fabricated",)
+    # The dimension stays: five dimensions are still reported.
+    assert len(score.dimension_scores) == 5
+    assert score.fit_score == 72
+    # An unchecked dimension reads as `unknown`, so the aggregate is LOW
+    # and the stated 0.81 falls with it.
+    assert score.confidence == CONFIDENCE_LOW
+    assert any(
+        "cv_match" in note and "fact-kubernetes-fabricated" in note for note in score.explanations
+    )
+
+
+async def test_the_downgrade_costs_the_confidence_the_tier_used_to_buy(
+    fake_llm: Any,
+) -> None:
+    """The same answer, one citation swapped, loses the tier and the number.
+
+    The first answer is honest: every dimension cites the one fact the
+    retriever returned, so the high ceiling lets the stated 0.81
+    stand. The second is identical except that `cv_match` rests on a
+    fact nobody retrieved. Nothing about the fit changed — only what
+    the citations can be checked against.
+    """
+    agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
+    fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS))
+    held_up = await agent.analyze(_job())
+
+    fabricated = dict(
+        VALID_ANALYSIS,
+        dimension_scores=_rubric_with(
+            dimension="cv_match", evidence=["fact-kubernetes-fabricated"]
+        ),
+    )
+    fake_llm.when(purpose="job_matching").returns(fabricated)
+    downgraded = await agent.analyze(_job())
+
+    assert held_up.confidence == pytest.approx(0.81)
+    assert downgraded.confidence == CONFIDENCE_LOW
+    assert downgraded.confidence < held_up.confidence
+    assert downgraded.confidence < CONFIDENCE_HIGH
+
+
+async def test_a_dimension_citing_retrieved_fact_ids_stays_supported(fake_llm: Any) -> None:
+    """A grounded citation is left alone: the ceiling lowers, never raises.
+
+    Every dimension cites the one fact the retriever returned, so all
+    five hold up as `supported` and the tier aggregate is HIGH.
+    """
+    agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
+    fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS))
+
+    score = await agent.analyze(_job())
+
+    assert all(
+        dimension.evidence_tier == EVIDENCE_SUPPORTED for dimension in score.dimension_scores
+    )
+    assert score.confidence == pytest.approx(0.81)
+
+
+async def test_a_verbatim_posting_quote_holds_a_supported_tier(fake_llm: Any) -> None:
+    """The posting is the other half of the citation vocabulary.
+
+    The prompt allows a dimension to cite a verbatim quote of the
+    posting, and the posting states the requirement word for word —
+    so a dimension quoting it is checkable and stays `supported`.
+    Casing and the quotes a provider wraps around a quoted span are
+    typography, not a different quote.
+    """
+    agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
+    rubric = _rubric_with(
+        dimension="cv_match",
+        evidence=[POSTING_QUOTE, '"build python services with fastapi."'],
+    )
+    fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS, dimension_scores=rubric))
+
+    score = await agent.analyze(_job())
+
+    assert _dimension(score, "cv_match").evidence_tier == EVIDENCE_SUPPORTED
+    assert score.confidence == pytest.approx(0.81)
+
+
+async def test_a_partly_grounded_citation_is_downgraded_to_partial(fake_llm: Any) -> None:
+    """Half of the citations hold up, so the dimension is `partial`.
+
+    One citation is the retrieved fact, the other is a fact nobody
+    retrieved. Some direct evidence does exist and some of it was
+    invented, which is the definition of the middle tier — and the
+    aggregate is MEDIUM, not HIGH.
+    """
+    agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
+    rubric = _rubric_with(
+        dimension="cv_match",
+        evidence=["fact-1", "fact-kubernetes-fabricated"],
+    )
+    fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS, dimension_scores=rubric))
+
+    score = await agent.analyze(_job())
+
+    cv_match = _dimension(score, "cv_match")
+    assert cv_match.evidence_tier == EVIDENCE_PARTIAL
+    assert cv_match.evidence == ("fact-1", "fact-kubernetes-fabricated")
+    assert score.confidence == CONFIDENCE_MEDIUM
+    assert any("fact-kubernetes-fabricated" in note for note in score.explanations)
+
+
+async def test_a_supported_dimension_that_cites_nothing_is_unknown(fake_llm: Any) -> None:
+    """An empty citation list cannot support any tier at all.
+
+    The domain says a dimension may only be `supported` when its
+    evidence is non-empty; a `supported` dimension with nothing
+    behind it is the purest form of the defect, and reads as
+    unchecked for exactly the same reason.
+    """
+    agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
+    rubric = _rubric_with(dimension="cv_match", evidence=[])
+    fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS, dimension_scores=rubric))
+
+    score = await agent.analyze(_job())
+
+    cv_match = _dimension(score, "cv_match")
+    assert cv_match.evidence_tier == EVIDENCE_UNKNOWN
+    assert cv_match.evidence == ()
+    assert score.confidence == CONFIDENCE_LOW
+
+
+async def test_a_quote_of_text_the_model_was_never_shown_is_unknown(
+    fake_llm: Any,
+) -> None:
+    """A quote has to be a quote of the prompt, not of the posting object.
+
+    `_render` shows the model the title, company, location,
+    description and the two requirement lists. It does not show
+    `skills`, so a dimension quoting a named skill is quoting
+    something the agent never held - and a one-word skill is exactly
+    what a model can arrive at by guessing. The search text is the
+    rendered prompt, not the job's every field.
+    """
+    agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
+    rubric = _rubric_with(dimension="cv_match", evidence=["Terraform"])
+    fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS, dimension_scores=rubric))
+
+    score = await agent.analyze(_job(skills=("terraform",)))
+
+    cv_match = _dimension(score, "cv_match")
+    assert cv_match.evidence_tier == EVIDENCE_UNKNOWN
+    assert "Terraform" in " ".join(score.explanations)
+
+
+async def test_a_tier_the_model_stated_more_humbly_is_never_re_derived(
+    fake_llm: Any,
+) -> None:
+    """The citation check is a ceiling, not a re-scoring of the rubric.
+
+    This dimension states `partial` and cites a fact nobody
+    retrieved. The citations are as untraceable as in the downgrade
+    case, but the model already conceded incompleteness, which is
+    something a citation check cannot see — so the tier stands and
+    no note is emitted. What the check refuses to do is let a weaker
+    tier be rewritten into a stronger one.
+    """
+    agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
+    rubric = _rubric_with(
+        dimension="cv_match",
+        evidence_tier="partial",
+        evidence=["fact-kubernetes-fabricated"],
+    )
+    fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS, dimension_scores=rubric))
+
+    score = await agent.analyze(_job())
+
+    cv_match = _dimension(score, "cv_match")
+    assert cv_match.evidence_tier == EVIDENCE_PARTIAL
+    assert not any("cv_match" in note for note in score.explanations)
+
+
+async def test_the_unsupported_claim_penalty_still_applies_to_strengths(
+    fake_llm: Any,
+) -> None:
+    """A fabricated dimension citation and a fabricated strength are priced
+    by different mechanisms, and neither replaces the other.
+
+    Two strengths share no token with the retrieved fact, so the penalty
+    takes 0.5 off the stated 0.81; the dimension's second citation is
+    ungrounded, so the tier is `partial` and the aggregate is MEDIUM.
+    The penalty is what binds here, which is the proof it still runs
+    alongside the downgrade rather than being folded into it.
+    """
+    agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
+    analysis = dict(
+        VALID_ANALYSIS,
+        strengths=["Python backend experience", "Kubernetes expertise", "Terraform expertise"],
+        dimension_scores=_rubric_with(
+            dimension="cv_match", evidence=["fact-1", "fact-kubernetes-fabricated"]
+        ),
+    )
+    fake_llm.when(purpose="job_matching").returns(analysis)
+
+    score = await agent.analyze(_job())
+
+    # Both ungrounded strengths are gone and both are flagged...
+    assert score.strengths == ("Python backend experience",)
+    assert len([note for note in score.explanations if "Kubernetes expertise" in note]) == 1
+    # ...the penalty is 0.25 each, deducted before the ceiling...
+    penalised = 0.81 - UNSUPPORTED_CLAIM_PENALTY * 2
+    # ...and the ceiling the downgraded tier sets is MEDIUM, so the
+    # penalty is the lower of the two.
+    assert score.confidence == pytest.approx(min(penalised, CONFIDENCE_MEDIUM))
+    assert score.confidence < CONFIDENCE_MEDIUM
+    assert _dimension(score, "cv_match").evidence_tier == EVIDENCE_PARTIAL
+
+
+async def test_a_v1_answer_crosses_the_boundary_unchanged(fake_llm: Any) -> None:
+    """A v1-shaped answer has no rubric, so there is no tier to cap.
+
+    The cross-check reads `dimension_scores`; with none, the mapping
+    is exactly what it was before the rubric existed, notes included.
+    """
+    agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
+    analysis = FitAnalysis.model_validate(_without_rubric(VALID_ANALYSIS))
+
+    score = agent._to_fit_score(analysis, [RETRIEVED_FACT], _job())
+
+    assert score.dimension_scores == ()
+    assert score.confidence == pytest.approx(0.81)
+    assert score.explanations == ("7 of 9 required skills present",)
+    assert score.evidence_fact_ids == ("fact-1",)
 
 
 # ---------------------------------------------------------------------------
