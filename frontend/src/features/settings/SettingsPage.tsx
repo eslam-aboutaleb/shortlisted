@@ -34,13 +34,10 @@ import { ErrorState, LoadingState } from "@/components/ui/page-states";
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
 import {
   ApiProblem,
-  NetworkError,
-  type ProblemBody,
   type SearchSettings,
   type SettingsPayload,
   type SettingsResponse,
 } from "@/lib/api";
-import { API_BASE, jsonHeaders } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -52,6 +49,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { sentenceCase } from "@/features/jobs/state";
 
+import { readSystemStop, writeSystemStop, type SystemStopState } from "./system-stop";
 import { useSaveSettings, useSettings } from "./queries";
 
 /**
@@ -69,54 +67,6 @@ const LIMIT_MAXIMA: Record<BudgetKey, number> = {
   prepare: 100,
   submit: 50,
 };
-
-/**
- * The live stop state, as `GET /api/settings/system` reports it.
- *
- * `stopped` is the one answer the switch cares about, and `trigger` says
- * which switch is responsible: `"stop_file"` is the deployment's own file
- * and `"settings"` is this page's toggle. They are named apart because
- * turning this page's switch off cannot remove someone else's file.
- */
-export interface SystemStopState {
-  stopped: boolean;
-  trigger: string | null;
-  stop_file: string;
-  stop_state_file: string;
-}
-
-/**
- * The two stop reads and writes, over the app's own primitives.
- *
- * They live here rather than in `lib/api.ts` only because this plan does
- * not own that file: the settings feature is the endpoint's natural
- * home, and the dashboard imports these two functions rather than
- * carrying its own copy of the headers and the problem mapping. Nothing
- * about the stop is a preference-document field, which is why it is not
- * entered through `useSaveSettings` - the toggle is not saved, it is
- * switched, and a save would conflate the two.
- */
-export async function readSystemStop(): Promise<SystemStopState> {
-  return stopRequest(`${API_BASE}/settings/system`);
-}
-
-export async function writeSystemStop(stopped: boolean): Promise<SystemStopState> {
-  return stopRequest(`${API_BASE}/settings/system`, {
-    method: "PATCH",
-    body: JSON.stringify({ stopped }),
-  });
-}
-
-async function stopRequest(path: string, init?: RequestInit): Promise<SystemStopState> {
-  let response: Response;
-  try {
-    response = await fetch(path, { ...init, headers: jsonHeaders() });
-  } catch (cause) {
-    throw new NetworkError(undefined, { cause });
-  }
-  if (!response.ok) throw new ApiProblem((await response.json()) as ProblemBody);
-  return (await response.json()) as SystemStopState;
-}
 
 /**
  * The discovery overfetch multiplier's bounds, as `SearchLimits`

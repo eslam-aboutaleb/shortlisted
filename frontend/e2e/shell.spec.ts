@@ -100,8 +100,27 @@ test.describe("shell", () => {
 
   test("shows a visible focus ring on keyboard navigation", async ({ page }) => {
     await page.goto("/");
+    // The shell renders after the bootstrap session read resolves, so the
+    // keyboard is not used until it is on screen: a Tab sent earlier is
+    // consumed by a document with nothing focusable in it, focus stays on
+    // <body>, and <body> has no ring to read. This is the same readiness the
+    // landmarks test above waits for before it tabs.
+    const skip = page.getByRole("link", { name: /skip to main content/i });
+    await expect(skip).toBeVisible();
+
+    // The first Tab reaches the skip link, the second the primary nav's
+    // first item. Waiting for the focus to land is what makes the ring read
+    // below deterministic - it is the assertion's timing, not a sleep.
     await page.keyboard.press("Tab");
+    await expect(skip).toBeFocused();
     await page.keyboard.press("Tab");
+    await expect(
+      page
+        .getByRole("navigation", { name: "Primary", exact: true })
+        .getByRole("link")
+        .first(),
+    ).toBeFocused();
+
     const outline = await page.evaluate(() => {
       const el = document.activeElement;
       if (!el) return null;

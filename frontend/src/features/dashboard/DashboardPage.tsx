@@ -35,7 +35,9 @@ import { ApiProblem, api } from "@/lib/api";
 
 import { fitScoreLabel, funnelStageView, sentenceCase } from "@/features/jobs/state";
 import { dashboardCards, type DashboardCardView } from "@/features/jobs/types";
-import { readSystemStop, type SystemStopState } from "@/features/settings/SettingsPage";
+// Its own module, not `SettingsPage`: a page module imported by another page
+// cannot be code-split, so the dashboard's chunk would carry the settings form.
+import { readSystemStop, type SystemStopState } from "@/features/settings/system-stop";
 
 import { greetingAt } from "./greeting";
 
