@@ -25,6 +25,7 @@ from app.domain.common.errors import PermanentError
 from app.domain.ports import JobQuery, JobSource, RawJob
 from app.infrastructure.sources.generic import GenericSource
 from app.infrastructure.sources.greenhouse import GreenhouseSource
+from app.infrastructure.sources.lever import LeverSource
 
 
 class JobSourceContractTests:
@@ -251,3 +252,69 @@ class TestGenericSourceSatisfiesTheContract(JobSourceContractTests):
     async def test_a_non_http_url_is_rejected(self) -> None:
         with pytest.raises(PermanentError, match="only http"):
             await self.source.get_job("javascript:alert(1)")
+
+
+# ---------------------------------------------------------------------------
+# Lever
+# ---------------------------------------------------------------------------
+
+
+_LEVER_LISTING = [
+    {
+        "id": "abc-123",
+        "text": "Senior Engineer",
+        "hostedUrl": f"https://jobs.lever.co/{BOARD_TOKEN}/abc-123",
+        "descriptionHtml": "<p>Build the platform. Requires Python.</p>",
+        "categories": {"location": "Remote", "team": "Engineering"},
+        "postedAt": "2026-01-15T10:30:00Z",
+    },
+    {
+        "id": "789012",
+        "text": "Product Designer",
+        "hostedUrl": f"https://jobs.lever.co/{BOARD_TOKEN}/789012",
+        "descriptionHtml": "<p>Design the product.</p>",
+        "categories": {"location": "Berlin"},
+        "postedAt": "2026-02-01T08:00:00Z",
+    },
+]
+
+
+def _lever_handler(request: httpx.Request) -> httpx.Response:
+    """Serve the two public postings endpoints the adapter calls."""
+    segments = [segment for segment in request.url.path.split("/") if segment]
+    if len(segments) == 3:  # v0/postings/{company}
+        return httpx.Response(200, json=_LEVER_LISTING)
+    posting_id = segments[-1]
+    for posting in _LEVER_LISTING:
+        if posting["id"] == posting_id:
+            return httpx.Response(200, json=posting)
+    return httpx.Response(404, json={})
+
+
+class TestLeverSourceSatisfiesTheContract(JobSourceContractTests):
+    """The public postings adapter, against a mocked API."""
+
+    source = LeverSource(
+        BOARD_TOKEN,
+        client=httpx.AsyncClient(transport=httpx.MockTransport(_lever_handler)),
+        rate_limit_per_host_rps=0,
+        clock=_JumpingClock(),
+        sleeper=_NoSleep(),
+    )
+    query = JobQuery(keywords=("engineer",))
+    job_url = f"https://jobs.lever.co/{BOARD_TOKEN}/abc-123"
+
+    async def test_search_maps_the_board_listing(self) -> None:
+        jobs = await self.source.search(self.query)
+        assert len(jobs) == 2
+        assert jobs[0].source == "lever"
+        assert jobs[0].external_id == "abc-123"
+        assert jobs[0].title == "Senior Engineer"
+        assert jobs[0].location_raw == "Remote"
+        assert jobs[0].remote is True
+        assert jobs[0].posted_at == datetime(2026, 1, 15, 10, 30, tzinfo=UTC)
+
+    async def test_get_job_returns_the_description(self) -> None:
+        job = await self.source.get_job(self.job_url)
+        assert job.description_html == "<p>Build the platform. Requires Python.</p>"
+        assert job.company_raw == BOARD_TOKEN

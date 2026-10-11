@@ -1,6 +1,6 @@
 """Error taxonomy (engineering spec: retries are driven by classification).
 
-Five classes, and the retry policy follows from the class:
+Six classes, and the retry policy follows from the class:
 
 =========================  =======================================================
 Class                      Retry policy
@@ -10,6 +10,7 @@ Class                      Retry policy
 ``NeedsUserActionError``    Never blind-retry; surface a pause to the user.
 ``BlockedError``            Never retry; a policy guard refused the action.
 ``UnknownError``            Retry once, then surface; never loop.
+``AuthenticationError``     Never retry; the caller has no valid credential.
 =========================  =======================================================
 
 CAPTCHA, MFA/OTP, missing credentials and validation failures must land in
@@ -65,6 +66,30 @@ class NeedsUserActionError(DomainError):
         self.prompt = prompt or message
 
 
+class AuthenticationError(DomainError):
+    """The caller is not authenticated: no credential, or an invalid one.
+
+    A 401, not the 409 a `NeedsUserActionError` maps to. The difference is
+    what the UI must do: a 409 says "the run is paused, the human is coming",
+    while the truth here is "nobody is signed in" - the client has to send the
+    user to a sign-in form, and a page that renders "waiting for you" against
+    an anonymous request is lying to them.
+    """
+
+    code = "authentication_required"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        details: dict[str, Any] | None = None,
+        prompt: str | None = None,
+    ) -> None:
+        super().__init__(message, details=details)
+        #: The sentence to show the user: what to do to authenticate.
+        self.prompt = prompt or message
+
+
 class BlockedError(DomainError):
     """Refused by policy: compliance, egress guard, tool allow-list, budget."""
 
@@ -90,11 +115,12 @@ class UnknownError(DomainError):
 
 #: Classes that must never be blind-retried.
 NON_RETRYABLE: frozenset[type[DomainError]] = frozenset(
-    {PermanentError, NeedsUserActionError, BlockedError}
+    {PermanentError, NeedsUserActionError, BlockedError, AuthenticationError}
 )
 
 __all__ = [
     "NON_RETRYABLE",
+    "AuthenticationError",
     "BlockedError",
     "DomainError",
     "NeedsUserActionError",

@@ -44,6 +44,7 @@ class DenialReason(StrEnum):
     LOOPBACK = "loopback"
     PRIVATE = "private"
     NOT_ALLOWED = "not_allowed"
+    AUTOMATION_PROHIBITED = "automation_prohibited"
     MALFORMED = "malformed"
 
 
@@ -182,12 +183,27 @@ class EgressPolicy:
             )
 
         try:
-            host = (parsed.hostname or "").lower()
+            host = (parsed.hostname or "").lower().rstrip(".")
         except ValueError as exc:
             return EgressDecision(False, url, reason=DenialReason.MALFORMED, detail=str(exc))
         if not host:
             return EgressDecision(
                 False, url, reason=DenialReason.MALFORMED, detail="no host in URL"
+            )
+
+        # LinkedIn's own current policy prohibits third-party browser
+        # automation. Enforce this at the network boundary as well as at the
+        # application entry point so redirects, frames and subresources can
+        # never turn a supported ATS run into LinkedIn automation.
+        if host in {"linkedin.com", "linkedin.cn"} or host.endswith(
+            (".linkedin.com", ".linkedin.cn")
+        ):
+            return EgressDecision(
+                False,
+                url,
+                host,
+                DenialReason.AUTOMATION_PROHIBITED,
+                "LinkedIn does not allow third-party browser automation; continue there manually",
             )
 
         is_localhost = host in {"localhost", "127.0.0.1", "::1"}

@@ -5,6 +5,7 @@ import { RouterProvider } from "@tanstack/react-router";
 
 import { createAppRouter } from "@/router";
 import { QUERY_DEFAULTS } from "@/lib/queries";
+import { loadAuthSession } from "@/lib/auth";
 import "@/styles/globals.css";
 
 /**
@@ -46,6 +47,18 @@ async function bootstrap() {
     const { startMockServiceWorker } = await import("@/test/browser");
     await startMockServiceWorker();
   }
+
+  // The session is read before the first render, not in a component: the
+  // router guard reads the store synchronously inside `beforeLoad`, which
+  // runs before anything mounts. A guard that raced this request would
+  // bounce a signed-in candidate to the login page on every reload, and
+  // one that treated an unread session as "sign in" would do it on the
+  // default single-user deployment too.
+  //
+  // The call cannot hang the app or fail it: the wait is bounded and a
+  // refused read resolves to the anonymous default, leaving every page to
+  // report its own trouble.
+  await loadAuthSession();
 
   createRoot(container).render(
     <StrictMode>

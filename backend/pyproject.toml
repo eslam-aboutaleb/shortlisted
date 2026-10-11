@@ -28,12 +28,13 @@ dependencies = [
     "playwright",
     # document parsing (PyMuPDF deliberately avoided - AGPL)
     "pdfminer.six",
-    "pypdf",
+    "pypdf>=5.0.0",
     "python-docx",
     # html
     "beautifulsoup4",
     "selectolax",
     # security
+    "argon2-cffi",
     "keyring",
     "cryptography",
     # observability
@@ -107,11 +108,15 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 # Long SQL/robots-pattern literals and test data are not worth wrapping.
-# The `**/tests/**` form is deliberate: ruff matches these patterns against the
-# path it reports, and CI lints the sibling package as `../tests`, so a plain
-# `tests/**` would silently not apply and every fixture argument would be
-# flagged.
+# Both forms are deliberate, and both are needed: ruff matches these
+# patterns against the path it reports, and the gate lints the sibling
+# package as `../tests` from inside `backend/` (Makefile, Dockerfile.test),
+# which only the `../tests/**` form matches - `**/tests/**` silently does
+# not apply to a parent-relative path, and every fixture argument would
+# be flagged. `**/tests/**` stays so a root-relative `ruff check tests`
+# keeps the same contract.
 "**/tests/**" = ["S", "PLR", "ARG", "ANN", "N802", "N803", "T20"]
+"../tests/**" = ["S", "PLR", "ARG", "ANN", "N802", "N803", "T20"]
 "app/domain/common/text_norm.py" = ["E501"]
 "app/infrastructure/observability/logging_setup.py" = ["E501"]
 "app/infrastructure/db/migrations/**" = ["E501"]
@@ -123,7 +128,20 @@ ignore = [
 # survive an en dash between digits. RUF001 would flag the fixture that proves
 # the feature works.
 "**/tests/unit/domain/test_text_normalizer.py" = ["RUF001"]
+"../tests/unit/domain/test_text_normalizer.py" = ["RUF001"]
 "**/tests/unit/domain/job/test_salary_parser.py" = ["RUF001"]
+"../tests/unit/domain/job/test_salary_parser.py" = ["RUF001"]
+# The ATS verification pipeline is written around the very characters
+# RUF flags: en-dash year ranges, typographic apostrophes and RTL
+# text are its fixtures, and its regexes match U+2013/U+2014 literally.
+"**/app/infrastructure/resume/ats_verify.py" = ["RUF001", "RUF002", "RUF003"]
+"**/tests/unit/infrastructure/test_ats_verify.py" = ["RUF001", "RUF002", "RUF003"]
+"../tests/unit/infrastructure/test_ats_verify.py" = ["RUF001", "RUF002", "RUF003"]
+# The Teamtailor adapter's fixtures carry `&nbsp;` entities, so the
+# assertions must hold the decoded NO-BREAK SPACE to prove the decode
+# happened: RUF001 would flag the very character the test exists for.
+"**/tests/unit/infrastructure/test_sources_teamtailor.py" = ["RUF001"]
+"../tests/unit/infrastructure/test_sources_teamtailor.py" = ["RUF001"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["app"]
@@ -176,14 +194,22 @@ markers = [
     "api: HTTP contract tests against the real app factory",
 ]
 filterwarnings = [
-    "error",
-    "ignore::DeprecationWarning:litellm.*",
-    # The Docker SDK probes for a credential helper on every call and warns when
-    # it finds `docker-credential-desktop`. Third-party noise in the
-    # integration suite, not a defect in this codebase.
-    "ignore:docker-credential-:UserWarning",
-    "ignore:.*credential helper.*:UserWarning",
-]
+     "error",
+     "ignore::DeprecationWarning:litellm.*",
+     # The Docker SDK probes for a credential helper on every call and warns when
+     # it finds `docker-credential-desktop`. Third-party noise in the
+     # integration suite, not a defect in this codebase.
+     "ignore:docker-credential-:UserWarning",
+     "ignore:.*credential helper.*:UserWarning",
+     # pydantic emits a plain UserWarning about the `ReadOnly` qualifier on the
+     # TypedDicts LiteLLM builds its response models from in the OpenAI SDK
+     # (2.54+). With warnings-as-errors that turns *every* real provider call
+     # into a litellm.APIConnectionError whose text is the warning, which is how
+     # the real-provider eval suite (tests/evals/test_real_provider.py, the
+     # `llm` marker) was found. Third-party version skew, and it can only fire
+     # while LiteLLM parses a provider response - never about this codebase.
+     "ignore:Item .* on TypedDict class .* is using the `ReadOnly` qualifier:UserWarning",
+ ]
 
 [tool.coverage.run]
 source = ["app"]

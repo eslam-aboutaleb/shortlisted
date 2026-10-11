@@ -8,6 +8,9 @@ The rules that matter:
   instead of showing a generic failure.
 * `NeedsUserActionError` is a 409, not a 400: the request was well-formed, the
   system is waiting on a human.
+* `AuthenticationError` is a 401, not a 409: an anonymous request is not a
+  paused one, and a 409 would tell the client to wait for a user who was never
+  there.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.domain.common.errors import (
+    AuthenticationError,
     BlockedError,
     DomainError,
     NeedsUserActionError,
@@ -36,10 +40,13 @@ logger = logging.getLogger(__name__)
 
 PROBLEM_TYPE = "application/problem+json"
 
-#: Taxonomy -> HTTP status.
+#: Taxonomy -> HTTP status. Every entry is a direct `DomainError` subclass, so
+#: none shadows another; `_status_for` still matches by isinstance, so a class
+#: that extends one of these has to be listed before it, not after.
 STATUS_BY_ERROR: dict[type[DomainError], int] = {
     TransientError: status.HTTP_503_SERVICE_UNAVAILABLE,
     PermanentError: HTTP_422,
+    AuthenticationError: status.HTTP_401_UNAUTHORIZED,
     NeedsUserActionError: status.HTTP_409_CONFLICT,
     BlockedError: status.HTTP_403_FORBIDDEN,
     UnknownError: status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -88,7 +95,9 @@ def register_exception_handlers(app: FastAPI) -> None:
         extra: dict[str, Any] = {}
         if isinstance(exc, BlockedError) and exc.rule:
             extra["rule"] = exc.rule
-        if isinstance(exc, NeedsUserActionError) and exc.prompt:
+        if isinstance(exc, (NeedsUserActionError, AuthenticationError)) and exc.prompt:
+            # The actionable sentence travels with the problem body, so the UI
+            # never has to hardcode a second copy of it.
             extra["prompt"] = exc.prompt
         if status_code >= 500:
             # Log the traceback server-side; never send it to the client.
@@ -181,11 +190,13 @@ def _status_for(exc: DomainError) -> int:
     return status.HTTP_500_INTERNAL_SERVER_ERROR
 
 
-def _title_for(exc: DomainError) -> str:
+def _title_for(exc: DomainError) -> str:  # noqa: PLR0911 - one title per problem type
     if isinstance(exc, TransientError):
         return "Temporarily unavailable"
     if isinstance(exc, PermanentError):
         return "Request cannot be processed"
+    if isinstance(exc, AuthenticationError):
+        return "Sign in required"
     if isinstance(exc, NeedsUserActionError):
         return "Waiting for you"
     if isinstance(exc, BlockedError):

@@ -17,9 +17,24 @@ so one render can be fixed in one pass.
 from __future__ import annotations
 
 import io
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
 from pathlib import PurePath
 from typing import Any, Final
+
+from app.domain.candidate.career import CandidateProfile
+from app.infrastructure.resume.ats_verify import (
+    ContactVerificationReport,
+    DateFieldViolation,
+    GarbledViolation,
+    KeywordCoverageReport,
+    ReadingOrderReport,
+    compute_keyword_coverage,
+    detect_garbled_output,
+    validate_reading_order,
+    verify_contact_details,
+    verify_date_fields_ascii,
+)
 
 #: A CV longer than two pages is the classic ATS failure:
 #: most parsers and recruiters truncate long resumes. The
@@ -51,6 +66,15 @@ class AtsValidationReport:
     text_extractable: bool
     images_only_pages: tuple[int, ...] = ()
     violations: tuple[str, ...] = ()
+    #: The verification fields below are populated only
+    #: when the caller supplies the context they need
+    #: (`posting_keywords` and `profile`); otherwise they
+    #: stay `None` and the report is exactly what it was.
+    contact_verification: ContactVerificationReport | None = None
+    keyword_coverage: KeywordCoverageReport | None = None
+    date_field_violations: tuple[DateFieldViolation, ...] | None = None
+    garbled_violations: tuple[GarbledViolation, ...] | None = None
+    reading_order: ReadingOrderReport | None = None
 
     @property
     def violation_count(self) -> int:
@@ -66,6 +90,25 @@ class AtsValidationReport:
             "text_extractable": self.text_extractable,
             "images_only_pages": list(self.images_only_pages),
             "violations": list(self.violations),
+            "contact_verification": (
+                asdict(self.contact_verification) if self.contact_verification is not None else None
+            ),
+            "keyword_coverage": (
+                asdict(self.keyword_coverage) if self.keyword_coverage is not None else None
+            ),
+            "date_field_violations": (
+                [asdict(violation) for violation in self.date_field_violations]
+                if self.date_field_violations is not None
+                else None
+            ),
+            "garbled_violations": (
+                [asdict(violation) for violation in self.garbled_violations]
+                if self.garbled_violations is not None
+                else None
+            ),
+            "reading_order": (
+                asdict(self.reading_order) if self.reading_order is not None else None
+            ),
         }
 
 
@@ -90,6 +133,8 @@ def validate_ats_artifact(
     filename: str = "resume.pdf",
     max_pages: int = MAX_PAGES,
     max_size_bytes: int = MAX_ARTIFACT_BYTES,
+    posting_keywords: Sequence[str] | None = None,
+    profile: CandidateProfile | None = None,
 ) -> AtsValidationReport:
     """Validate a rendered PDF against the ATS format rules.
 
@@ -100,6 +145,15 @@ def validate_ats_artifact(
     sections). A non-PDF artifact cannot be re-parsed, so it
     is reported with the checks that do not need parsing and
     refused.
+
+    When both `posting_keywords` and `profile` are supplied,
+    the artifact is additionally verified: contact details as
+    literal text, keyword coverage, en-dash date fields,
+    garbled-output markers and single-column reading order.
+    Those checks populate the report's verification fields;
+    they never change `valid`, which stays the format verdict,
+    so callers that pass no context get exactly the report
+    they always got.
     """
     violations: list[str] = []
     sanitized = safe_artifact_filename(filename)
@@ -135,6 +189,8 @@ def validate_ats_artifact(
     if not text_extractable:
         violations.append("the artifact has no extractable text at all")
 
+    verification = _verify_artifact(pages, posting_keywords, profile)
+
     return AtsValidationReport(
         valid=not violations,
         filename=sanitized,
@@ -143,7 +199,40 @@ def validate_ats_artifact(
         text_extractable=text_extractable,
         images_only_pages=images_only,
         violations=tuple(violations),
+        **verification,
     )
+
+
+def _verify_artifact(
+    pages: list[str],
+    posting_keywords: Sequence[str] | None,
+    profile: CandidateProfile | None,
+) -> dict[str, Any]:
+    """The verification fields, or all-`None` when context is missing.
+
+    The checks need the full text and both context inputs;
+    without them the fields stay `None`, which is how a
+    caller tells "not run" from "ran and clean".
+    """
+    if posting_keywords is None or profile is None:
+        return {
+            "contact_verification": None,
+            "keyword_coverage": None,
+            "date_field_violations": None,
+            "garbled_violations": None,
+            "reading_order": None,
+        }
+    full_text = "\n".join(pages)
+    return {
+        "contact_verification": verify_contact_details(full_text, profile),
+        "keyword_coverage": compute_keyword_coverage(
+            full_text,
+            list(posting_keywords),
+        ),
+        "date_field_violations": tuple(verify_date_fields_ascii(full_text)),
+        "garbled_violations": tuple(detect_garbled_output(full_text)),
+        "reading_order": validate_reading_order(full_text),
+    }
 
 
 def _is_unsafe_filename(filename: str) -> bool:
@@ -185,6 +274,11 @@ __all__ = [
     "MAX_ARTIFACT_BYTES",
     "MAX_PAGES",
     "AtsValidationReport",
+    "ContactVerificationReport",
+    "DateFieldViolation",
+    "GarbledViolation",
+    "KeywordCoverageReport",
+    "ReadingOrderReport",
     "safe_artifact_filename",
     "validate_ats_artifact",
 ]

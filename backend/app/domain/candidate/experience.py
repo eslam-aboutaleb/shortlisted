@@ -15,11 +15,61 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from enum import StrEnum
+
+from app.domain.common.text_norm import Seniority
 
 
 def _today() -> date:
     """The wall-clock date, through the one permitted call site."""
     return datetime.now(UTC).date()
+
+
+class ExperienceLevel(StrEnum):
+    """Seniority band of a role, matching `text_norm.Seniority`.
+
+    The members and their ordering mirror `Seniority` exactly, so a
+    role classified by title (`detect_seniority`) converts to an
+    `ExperienceLevel` without a second mapping table. `UNKNOWN` is
+    kept for the same reason `Seniority` keeps it: a role we could
+    not classify must not pass a seniority filter on a guess.
+    """
+
+    INTERN = "INTERN"
+    ENTRY = "ENTRY"
+    JUNIOR = "JUNIOR"
+    MID = "MID"
+    SENIOR = "SENIOR"
+    STAFF = "STAFF"
+    PRINCIPAL = "PRINCIPAL"
+    LEAD = "LEAD"
+    DIRECTOR = "DIRECTOR"
+    EXECUTIVE = "EXECUTIVE"
+    UNKNOWN = "UNKNOWN"
+
+    @property
+    def rank(self) -> int:
+        return _EXPERIENCE_LEVEL_RANK[self]
+
+    @classmethod
+    def from_seniority(cls, seniority: Seniority) -> ExperienceLevel:
+        """Convert a detected `Seniority` band, one for one."""
+        return cls[seniority.name]
+
+
+_EXPERIENCE_LEVEL_RANK: dict[ExperienceLevel, int] = {
+    ExperienceLevel.INTERN: 0,
+    ExperienceLevel.ENTRY: 1,
+    ExperienceLevel.JUNIOR: 2,
+    ExperienceLevel.MID: 3,
+    ExperienceLevel.SENIOR: 4,
+    ExperienceLevel.LEAD: 5,
+    ExperienceLevel.STAFF: 6,
+    ExperienceLevel.PRINCIPAL: 7,
+    ExperienceLevel.DIRECTOR: 8,
+    ExperienceLevel.EXECUTIVE: 9,
+    ExperienceLevel.UNKNOWN: -1,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +187,7 @@ def compute_total_experience(
 
 __all__ = [
     "ExperienceInterval",
+    "ExperienceLevel",
     "compute_total_experience",
     "merge_overlapping",
 ]

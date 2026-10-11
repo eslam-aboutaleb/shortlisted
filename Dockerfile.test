@@ -1,0 +1,154 @@
+# syntax=docker/dockerfile:1
+# ---------------------------------------------------------------------------
+# The suite image. NOT the product image — that one is `backend/Dockerfile`,
+# and the two share a base tag and nothing else. This image exists because the
+# product image deliberately ships without the dev toolchain and without the
+# sibling `tests/` tree (see its header), so there was no way to run the gates
+# without a host Python.
+#
+# Three stages:
+#
+#   deps    - the *full* dependency tree from uv.lock, dev group included
+#             (ruff, mypy, pytest, hypothesis, import-linter, testcontainers).
+#             Manifests only, so this layer survives every source edit, and the
+#             uv archive sits on a BuildKit cache mount so an unrelated rebuild
+#             skips the downloads.
+#   runtime - the app package, alembic's config and the tests/ tree, laid out
+#             exactly as they are on the host. CMD runs the offline gate:
+#             ruff, format, mypy, import contracts and the `not llm and not
+#             eval` suite. Override CMD to run any subset.
+#   browser - the same tree plus a real Chromium, for the `browser`-marked
+#             suites that drive a page end to end. It reuses the dependency
+#             layers above, so it costs a browser download rather than a
+#             re-resolve.
+#
+# `browser` has to come after `runtime` because it derives from it, which also
+# makes it the stage a bare `docker build` lands on. The Makefile therefore
+# names its targets explicitly: `make docker-test` builds `--target runtime`
+# for the light, offline-only image and `make docker-test-browser` builds
+# `--target browser` for the one that carries Chromium.
+#
+# The directory shape is load-bearing, not tidiness. `backend/pyproject.toml`
+# sets `testpaths = ["../tests"]` and `pythonpath = [".", ".."]`, and the
+# Makefile runs every command from inside `backend/`. So this image keeps the
+# same two-level layout — WORKDIR /app/backend, tests at /app/tests — which
+# makes the host commands the container commands, character for character:
+#
+#   docker run --rm job-agent-test                                          # the offline gate
+#   docker run --rm job-agent-test pytest -c pyproject.toml ../tests/evals   # any subset
+#   make docker-test-browser                                                # the browser gate
+#
+# Nothing secret is in this image and nothing is inferred: the root
+# .dockerignore excludes `.env`, so the `llm`-marked suites find no credential
+# and skip. Pass one at run time (`-e APP_LLM__API_KEY=...`) to run them.
+# ---------------------------------------------------------------------------
+
+# --- deps -------------------------------------------------------------------
+FROM python:3.12-slim-bookworm AS deps
+
+# uv is the package manager this repo is built on (Makefile:8). Pinned to the
+# version that wrote uv.lock, never "latest".
+ARG UV_VERSION=0.12.22
+RUN pip install --no-cache-dir "uv==${UV_VERSION}"
+
+# The venv must be self-contained, so the base interpreter is copied in rather
+# than symlinked, and bytecode is compiled once here. `--no-install-project`
+# keeps the app wheel out of this layer, so editing app/ never re-resolves a
+# single dependency.
+ENV UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1 \
+    UV_PROJECT_ENVIRONMENT=/app/backend/.venv
+
+WORKDIR /app/backend
+
+# Manifests only. Unlike the product image, `--no-dev` is absent: the dev
+# group *is* the toolchain this image exists to run.
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN --mount=type=cache,id=uv-archive,target=/root/.cache/uv \
+    uv sync --frozen --no-install-project
+
+# --- runtime ----------------------------------------------------------------
+FROM deps AS runtime
+
+# The app package and alembic's config, in the arrangement alembic.ini expects
+# (its script_location is relative and prepend_sys_path is ".").
+COPY backend/app ./app
+COPY backend/alembic.ini ./
+
+# The documented fresh-host setup, reproduced: `.env.example` installed as
+# `/app/.env`, which is where `settings.py` looks (`DOTENV_PATH`).
+#
+# This is not a convenience. Two test modules build settings while they are
+# being *imported*, rather than inside a fixture, and `Settings` refuses to
+# exist without the six `APP_LLM__MODELS__*` roles. On a developer machine the
+# developer's own `.env` supplies them, so nobody notices; in a clean
+# container those two modules fail to collect. Giving the image the file
+# `cp .env.example .env` would produce on a fresh host restores exactly the
+# environment the suite was written against.
+#
+# It carries no credential: `.env.example` is committed and its key lines are
+# blank. A real key still has to be passed at run time (`-e
+# APP_LLM__API_KEY=...`), which is why the `llm`-marked tests skip in a
+# default `docker run` rather than spending anything.
+COPY .env.example /app/.env
+
+# The tests tree, at the level that makes `../tests` and `pythonpath = ["."]`
+# both resolve. tests/ is the sibling of backend/ in the repo, and stays the
+# sibling of /app/backend here.
+COPY tests /app/tests
+
+# The second sync builds the app wheel (hatchling, pure Python, seconds) and
+# links the dependencies the layer above already resolved.
+RUN --mount=type=cache,id=uv-archive,target=/root/.cache/uv \
+    uv sync --frozen
+
+ENV PATH=/app/backend/.venv/bin:/usr/local/bin:$PATH \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+WORKDIR /app/backend
+
+# The gate, exactly as the Makefile runs it, with one omission that is this
+# image's own: the `browser`-marked tests are excluded here because Chromium
+# only exists in the browser stage below, and a gate that fails for want of a
+# browser it never installed is a gate that reports nothing. `make
+# docker-test-browser` is that half. Everything else is chained with && so the
+# first failure stops the rest and names itself; `--config pyproject.toml
+# ../backend ../tests` is the same pair `make lint` passes, which is what keeps
+# this image honest about the tests tree too and not just the app tree.
+CMD ["bash", "-c", "\
+    set -e && \
+    echo '== ruff check ==' && ruff check --config pyproject.toml ../backend ../tests && \
+    echo '== ruff format ==' && ruff format --check --config pyproject.toml ../backend ../tests && \
+    echo '== mypy ==' && mypy . && \
+    echo '== import contracts ==' && lint-imports && \
+    echo '== pytest (offline gate) ==' && pytest -c pyproject.toml -m 'not llm and not eval and not browser'"]
+
+# --- browser ----------------------------------------------------------------
+FROM runtime AS browser
+
+# Chromium for the `browser`-marked suites. The browsers land in a fixed path
+# so the non-root user below can share them, and `--with-deps` installs the
+# system libraries Playwright needs on this base (as root, before the switch).
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN mkdir -p /ms-playwright \
+    && playwright install --with-deps chromium
+
+# Non-root, matching the product image: Chromium run as root needs
+# --no-sandbox, and a suite that only passes with the sandbox off is a suite
+# that has never been run the way it will be deployed.
+RUN groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid 10001 --home-dir /home/app --create-home \
+               --shell /usr/sbin/nologin app \
+    && chown -R app:app /ms-playwright /app
+
+USER app
+
+# The browser gate. `-m ""` clears the default marker filter, which is what
+# `make test-browser` does: these tests are marked `browser`, not `llm` or
+# `eval`, so the default filter would deselect every one of them. Chromium was
+# installed in the build above, so there is nothing to fetch at run time - a
+# gate that needs the network to start is a gate that cannot run offline.
+CMD ["bash", "-c", "\
+    set -e && \
+    echo '== browser suite ==' && pytest -c pyproject.toml ../tests/browser -m ''"]

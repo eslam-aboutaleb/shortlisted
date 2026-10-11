@@ -26,7 +26,8 @@ import type {
 } from "@/lib/api";
 
 /** The persistence origin column, as `application_answers.origin` stores it. */
-export type PersistedOrigin = "PROFILE" | "RESUME" | "GENERATED" | "MANUAL" | "UNKNOWN";
+export type PersistedOrigin =
+  "PROFILE" | "RESUME" | "GENERATED" | "MANUAL" | "ANSWER_BANK" | "UNKNOWN";
 
 /** The persistence column -> the review vocabulary. */
 const PERSISTED_TO_REVIEW: Record<PersistedOrigin, FieldOrigin> = {
@@ -34,6 +35,7 @@ const PERSISTED_TO_REVIEW: Record<PersistedOrigin, FieldOrigin> = {
   RESUME: "CV_FACT",
   GENERATED: "GENERATED_FROM_CV_AND_JD",
   MANUAL: "USER_PROVIDED",
+  ANSWER_BANK: "PREVIOUS_ANSWER",
   UNKNOWN: "NEEDS_USER",
 };
 
@@ -88,6 +90,8 @@ export function originBadge(origin: FieldOrigin): OriginBadge {
       return { label: "Generated", tone: "info" };
     case "USER_PROVIDED":
       return { label: "You", tone: "action" };
+    case "PREVIOUS_ANSWER":
+      return { label: "Previous answer", tone: "info" };
     case "NEEDS_USER":
       return { label: "Needs you", tone: "uncertain" };
   }
@@ -112,6 +116,8 @@ export function sourceLine(
   switch (origin) {
     case "USER_PROVIDED":
       return "Typed by you";
+    case "PREVIOUS_ANSWER":
+      return field.note ?? "Reused your exact previous answer for this employer";
     case "PROFILE":
       return "From your profile";
     case "NEEDS_USER":

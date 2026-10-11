@@ -1,0 +1,45 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "greeting",
+    "opening_paragraph",
+    "body_paragraphs",
+    "closing_paragraph",
+    "tone",
+    "covered_fact_ids",
+    "omitted_fact_ids"
+  ],
+  "properties": {
+    "greeting": {
+      "type": "string"
+    },
+    "opening_paragraph": {
+      "type": "string"
+    },
+    "body_paragraphs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "closing_paragraph": {
+      "type": "string"
+    },
+    "tone": {
+      "type": "string"
+    },
+    "covered_fact_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "omitted_fact_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

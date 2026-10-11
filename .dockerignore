@@ -1,0 +1,60 @@
+# Build context rules for Dockerfile.test, whose context is the repository
+# root - the only build that has to be, because `tests/` is a sibling of
+# `backend/` and the suite needs both.
+#
+# The rule this file exists to enforce: nothing a developer has locally may
+# leak into a layer. That covers credentials, candidate data and the host's
+# own installed trees, all three of which sit in this context.
+
+# --- local secrets ----------------------------------------------------------
+# The credential file, and every local variant of it. The suite reads no
+# secret: the `llm`-marked tests take theirs from the environment at run time.
+# `.env.example` is the one exception - it is committed, holds no credential,
+# and the image installs it as /app/.env (see Dockerfile.test, why).
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- candidate data ---------------------------------------------------------
+# Uploads, generated documents, screenshots and browser state. Never an image
+# layer - `var/` can also be arbitrarily large.
+var
+logs
+screenshots
+node_modules/.cache
+*.pdf
+*.docx
+
+# --- host-managed trees -----------------------------------------------------
+# The host venv, and the frontend's installed/built output. Copying either
+# would replace what `uv sync` / `pnpm install` just resolved in the image.
+**/.venv
+**/venv
+frontend/node_modules
+frontend/dist
+.idea
+.vscode
+
+# --- Python bytecode, build artefacts and caches ---------------------------
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+**/build
+**/dist
+.import_linter_cache
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.hypothesis
+.coverage
+coverage.xml
+htmlcov
+.DS_Store
+
+# --- git --------------------------------------------------------------------
+# The image contains the tree, not the history.
+.git
+.gitignore
+.github

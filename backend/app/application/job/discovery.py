@@ -5,7 +5,7 @@ cycle:
 
     idempotency gate -> matrix expansion -> search ->
     normalize -> dedup -> salary policy -> hard filters
-    -> shortlist cap -> score hook -> persist -> run row
+    -> liveness -> shortlist cap -> score hook -> persist -> run row
 
 Every stage is pure domain logic or an injected port.
 The only LLM boundary is the scoring hook, which the
@@ -79,10 +79,12 @@ from app.domain.job.company import (
     company_key,
 )
 from app.domain.job.events import (
+    DEAD_POSTING,
     DUPLICATE_FINGERPRINT,
     SALARY_BELOW_MINIMUM,
     STAGE_DEDUP,
     STAGE_HARD_FILTERS,
+    STAGE_LIVENESS,
     STAGE_SALARY,
     JobScorer,
     JobStore,
@@ -112,6 +114,7 @@ from app.domain.ports import (
     FXRateProvider,
     JobQuery,
     JobSource,
+    LivenessProbe,
     RawJob,
 )
 
@@ -204,13 +207,13 @@ class DiscoverySummary:
     """The recorded outcome of one discovery cycle.
 
     `filtered_out` is the funnel's combined rejection
-    count (salary policy plus hard filters); exact
-    duplicates are reported separately in `duplicates`,
-    mirroring the `search_runs` columns. A replay
-    reports the counters as recorded: the row stores
+    count (salary policy, hard filters and liveness);
+    exact duplicates are reported separately in
+    `duplicates`, mirroring the `search_runs` columns. A
+    replay reports the counters as recorded: the row stores
     one combined `jobs_filtered_out`, so a replayed
-    summary folds salary rejections into it, and the
-    shortlist itself is not reloaded — the job store
+    summary folds salary and liveness rejections into it,
+    and the shortlist itself is not reloaded — the job store
     holds the postings.
     """
 
@@ -244,6 +247,14 @@ class DiscoverySummary:
     shortlisted: int
     #: Postings the scoring hook scored.
     scored: int
+    #: Postings the liveness stage actually probed. A posting with
+    #: no URL is never probed, so this can be below the number of
+    #: postings that reached the stage.
+    liveness_checked: int = 0
+    #: Postings the liveness stage dropped as definitively closed
+    #: (404/410). Counted in `filtered_out`: a dead posting is a
+    #: rejection, not a shortlist candidate.
+    liveness_dropped: int = 0
     #: Sources the cycle could not use — unconfigured or compliance-
     #: refused ones are silent, a source that failed every attempt
     #: (including its bounded retries) is named here and recorded on
@@ -305,7 +316,11 @@ class DiscoverJobsUseCase:
     implementation. The optional `compliance` policy
     re-checks each source at search time; the optional
     `scorer` is the fit-scoring hook — when it is unset the
-    pipeline stops at the shortlist.
+    pipeline stops at the shortlist. The optional `liveness`
+    probe is the last gate before the shortlist cap: a
+    posting it reports definitively closed is dropped before
+    the scorer ever sees it, and an uncertain answer keeps
+    the posting. `None` disables the stage.
     """
 
     sources: tuple[JobSource, ...]
@@ -318,6 +333,11 @@ class DiscoverJobsUseCase:
     id_generator: IdGenerator
     compliance: CompliancePolicy | None = None
     scorer: JobScorer | None = None
+    #: Zero-token check that a posting is still open, run after
+    #: the hard filters and before the shortlist cap, so
+    #: evaluation budget is never spent on a closed posting.
+    #: `None` (the default) disables the stage.
+    liveness: LivenessProbe | None = None
     company_registry: CompanyRegistry | None = None
     company_relation: MatchMode | None = None
     #: Total attempts per source query before the source is skipped.
@@ -445,6 +465,22 @@ class DiscoverJobsUseCase:
                 )
             )
 
+        # The last gate before the shortlist cap, so only fully
+        # eligible postings are probed and a closed posting never
+        # reaches the scorer. Fail-open is the rule: a posting that
+        # cannot be confirmed dead is kept, because losing a real
+        # posting is worse than spending evaluation budget on a dead
+        # one.
+        liveness_checked = 0
+        liveness_dropped = 0
+        if self.liveness is not None:
+            kept, liveness_checked, liveness_dropped = await self._check_liveness(
+                self.liveness,
+                kept,
+                candidate_id=candidate_id,
+                trace_id=trace_id,
+            )
+
         shortlist = kept[: preferences.limits.shortlist]
 
         scored = 0
@@ -480,7 +516,7 @@ class DiscoverJobsUseCase:
                 "status": "COMPLETED",
                 "jobs_discovered": len(jobs),
                 "jobs_deduplicated": len(deduplicated.exact_duplicates),
-                "jobs_filtered_out": salary_rejected + len(rejected),
+                "jobs_filtered_out": salary_rejected + len(rejected) + liveness_dropped,
                 # Persisted beside the rejections because it is the number a
                 # candidate needs to know the floor was not enforced. The
                 # arithmetic above still holds: an unverified posting is
@@ -503,13 +539,107 @@ class DiscoverJobsUseCase:
             salary_rejected=salary_rejected,
             salary_unverified=salary_unverified,
             filtered=len(rejected),
-            filtered_out=salary_rejected + len(rejected),
+            filtered_out=salary_rejected + len(rejected) + liveness_dropped,
             shortlisted=len(shortlist),
             scored=scored,
+            liveness_checked=liveness_checked,
+            liveness_dropped=liveness_dropped,
             sources_skipped=sources_skipped,
             shortlist=shortlist,
             matrix=matrix,
         )
+
+    async def _apply_salary_floor(
+        self,
+        jobs: Sequence[Job],
+        preferences: SearchPreferences,
+        *,
+        candidate_id: CandidateId,
+        trace_id: str | None,
+    ) -> tuple[list[Job], int, int]:
+        """The salary stage: keep the postings that clear the floors.
+
+        A survivor is counted as unverified unless its floor was
+        actually compared: SALARY_UNKNOWN (and a rate too old to
+        trust) means the posting was never checked against the
+        candidate's floor, so an unverified posting is shortlisted,
+        never filtered.
+        """
+        survivors: list[Job] = []
+        salary_rejected = 0
+        salary_unverified = 0
+        for job in jobs:
+            verdict = await evaluate(
+                job.salary,
+                preferences.salary_floors,
+                preferences.require_disclosed_salary,
+                self.fx_provider,
+                clock=self.clock,
+            )
+            if verdict.passes:
+                if verdict.outcome is not SalaryOutcome.ELIGIBLE:
+                    salary_unverified += 1
+                survivors.append(job)
+            else:
+                salary_rejected += 1
+                await self.event_bus.publish(
+                    job_filtered(
+                        occurred_at=self.clock.now(),
+                        candidate_id=candidate_id,
+                        job=job,
+                        reasons=verdict.reasons or (SALARY_BELOW_MINIMUM,),
+                        stage=STAGE_SALARY,
+                        trace_id=trace_id,
+                    )
+                )
+        return survivors, salary_rejected, salary_unverified
+
+    async def _check_liveness(
+        self,
+        probe: LivenessProbe,
+        kept: tuple[Job, ...],
+        *,
+        candidate_id: CandidateId,
+        trace_id: str | None,
+    ) -> tuple[tuple[Job, ...], int, int]:
+        """The liveness stage: drop definitively closed postings.
+
+        One batch call probes every posting that survived the
+        hard filters, keyed by URL. A posting the probe reports
+        dead is dropped and published like any other stage's
+        rejection; everything else — live, or uncertain — is
+        kept. A posting with no URL has nothing to probe and
+        stays, and is never counted as checked.
+        """
+        probe_urls = [job.job_url for job in kept if job.job_url]
+        # Nothing to probe means no probe call: every posting
+        # here stays, and the batch would be an empty ask.
+        results: dict[str, bool] = {}
+        if probe_urls:
+            try:
+                results = await probe.is_live_batch(probe_urls)
+            except Exception:
+                # A probe bug must never fail or shrink a discovery
+                # cycle: with no answers, every posting is live.
+                results = {}
+        survivors: list[Job] = []
+        dropped = 0
+        for job in kept:
+            if not job.job_url or results.get(job.job_url, True):
+                survivors.append(job)
+                continue
+            dropped += 1
+            await self.event_bus.publish(
+                job_filtered(
+                    occurred_at=self.clock.now(),
+                    candidate_id=candidate_id,
+                    job=job,
+                    reasons=(DEAD_POSTING,),
+                    stage=STAGE_LIVENESS,
+                    trace_id=trace_id,
+                )
+            )
+        return tuple(survivors), len(probe_urls), dropped
 
     async def _search(
         self,

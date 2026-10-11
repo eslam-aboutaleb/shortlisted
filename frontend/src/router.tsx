@@ -12,6 +12,12 @@
  * bundle carries only the shell and the router. The shared page
  * states live in `components/ui/page-states.tsx` and are
  * re-exported here for existing importers.
+ *
+ * `/login` sits outside the shell, and the shell guards itself:
+ * when the deployment requires a credential - and this browser has
+ * none - every page behind the shell redirects there. On the
+ * default single-user deployment nothing requires a credential, so
+ * the guard never fires.
  */
 
 import { Suspense, lazy, type ComponentType } from "react";
@@ -26,6 +32,7 @@ import {
 import { AppShell } from "@/components/layout/AppShell";
 import { ErrorState, LoadingState } from "@/components/ui/page-states";
 import { api } from "@/lib/api";
+import { getSession, rememberDestination } from "@/lib/auth";
 
 // Re-exported: `ErrorState` is part of this module's public
 // surface (tests and the router's error component use it).
@@ -99,10 +106,18 @@ const SettingsPage = lazyPage(() =>
 const AnalyticsPage = lazyPage(() =>
   import("@/pages/AnalyticsPage").then((m) => ({ default: m.AnalyticsPage })),
 );
+const SearchCopilotPage = lazyPage(() =>
+  import("@/features/assistant/SearchCopilotPage").then((m) => ({
+    default: m.SearchCopilotPage,
+  })),
+);
 const OnboardingPage = lazyPage(() =>
   import("@/features/onboarding/OnboardingPage").then((m) => ({
     default: m.OnboardingPage,
   })),
+);
+const LoginPage = lazyPage(() =>
+  import("@/features/auth/LoginPage").then((m) => ({ default: m.LoginPage })),
 );
 
 /* -------------------------------------------------------------------------- */
@@ -120,7 +135,39 @@ const rootRoute = createRootRoute({
 const shellRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "shell",
+  /**
+   * A token-protected deployment keeps the shell itself behind the sign-in.
+   *
+   * The session was resolved once in `main.tsx` before the first render, so
+   * this reads a settled store rather than racing a request: a guard that ran
+   * before the answer arrived would bounce a signed-in candidate to the login
+   * page on every reload. On the default single-user deployment `required` is
+   * false and this never fires at all.
+   */
+  beforeLoad: ({ location }) => {
+    const session = getSession();
+    if (!session.required || session.authenticated) return;
+    // Remember the path being refused so a sign-in returns the candidate to
+    // it rather than to the dashboard.
+    rememberDestination(location.pathname);
+    // TanStack Router signals a redirect by throwing a
+    // Response object, which the router catches; it is
+    // not an Error, so the lint rule does not apply.
+    // eslint-disable-next-line @typescript-eslint/only-throw-error
+    throw redirect({ to: "/login", replace: true });
+  },
   component: AppShell,
+});
+
+/**
+ * `/login`, deliberately outside the shell: a sign-in screen inside a
+ * navigation shell for pages the candidate cannot yet open is a lie about
+ * what is available.
+ */
+const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/login",
+  component: LoginPage,
 });
 
 /** `/onboarding` with no step redirects to the first step. */
@@ -152,6 +199,7 @@ const indexRoute = createRoute({
 });
 
 export const routeTree = rootRoute.addChildren([
+  loginRoute,
   shellRoute.addChildren([
     indexRoute,
     onboardingIndexRoute,
@@ -165,6 +213,7 @@ export const routeTree = rootRoute.addChildren([
     child("answer-bank", AnswerBankPage),
     child("settings", SettingsPage),
     child("analytics", AnalyticsPage),
+    child("assistant", SearchCopilotPage),
     child("onboarding/$step", OnboardingPage),
   ]),
 ]);
@@ -172,6 +221,7 @@ export const routeTree = rootRoute.addChildren([
 /** Every navigable path, as a closed union. */
 export const APP_ROUTE_PATHS = [
   "/",
+  "/login",
   "/jobs",
   "/jobs/$id",
   "/applications",
@@ -182,6 +232,7 @@ export const APP_ROUTE_PATHS = [
   "/answer-bank",
   "/settings",
   "/analytics",
+  "/assistant",
   "/onboarding",
 ] as const;
 

@@ -178,15 +178,8 @@ services:
   #
   #   docker compose run --rm backend alembic upgrade head
   #
-  # Scheduled discovery is Celery Beat (`make dev-beat`). One scheduler per
-  # deployment, so it is not started here; add a third service with
-  #   command:
-  #     - celery
-  #     - -A
-  #     - app.infrastructure.queue.celery_app:celery_app
-  #     - beat
-  #     - --loglevel=info
-  # when you want the 30-minute cadence (APP_QUEUE__DISCOVERY_CRON).
+  # Scheduled discovery uses Celery Beat. The scheduler is a separate process
+  # so the API and task consumers can restart independently.
   backend:
     build: *backend-build
     image: job-agent-backend
@@ -244,6 +237,27 @@ services:
     # worker that kept failing it would flap to unhealthy forever. Disabled, not
     # replaced: a worker has nothing local to probe, and Celery reports its own
     # broker connection in its logs.
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+
+  beat:
+    build: *backend-build
+    image: job-agent-backend
+    container_name: job-agent-beat
+    environment: *backend-env
+    command:
+      - celery
+      - -A
+      - app.infrastructure.queue.celery_app:celery_app
+      - beat
+      - --loglevel=info
+      - --schedule=/tmp/celerybeat-schedule
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     healthcheck:
       disable: true
     restart: unless-stopped

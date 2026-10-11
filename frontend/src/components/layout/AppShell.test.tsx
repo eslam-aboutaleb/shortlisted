@@ -1,35 +1,44 @@
 /** App shell: landmarks, navigation, active route, keyboard reachability. */
 
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
+import { http, HttpResponse } from "msw";
 
 import { ErrorState } from "@/router";
 import { createAppRouter } from "@/router";
 import { server } from "@/test/server";
-import { http, HttpResponse } from "msw";
+import { session } from "@/test/handlers";
+import {
+  clearToken,
+  getSession,
+  loadAuthSession,
+  loadToken,
+  setSession,
+  type SessionState,
+} from "@/lib/auth";
 
 beforeAll(() => {
   server.listen({ onUnhandledRequest: "bypass" });
-  // The shell opens an EventStream to show agent status; jsdom has none.
-  class FakeEventSource {
-    static readonly CONNECTING = 0;
-    static readonly OPEN = 1;
-    static readonly CLOSED = 2;
-    onopen: (() => void) | null = null;
-    onmessage: ((event: MessageEvent<string>) => void) | null = null;
-    onerror: (() => void) | null = null;
-    constructor() {}
-    close() {}
-    addEventListener() {}
-    removeEventListener() {}
-  }
-  vi.stubGlobal("EventSource", FakeEventSource);
 });
 
-afterEach(() => server.resetHandlers());
+const ANONYMOUS: SessionState = {
+  mode: "local_single_user",
+  required: false,
+  authenticated: false,
+  candidate_id: null,
+  display_name: null,
+};
+
+afterEach(() => {
+  server.resetHandlers();
+  // The token and the session are module state, so a sign-in in one test
+  // would otherwise still be in force when the next one renders.
+  clearToken();
+  setSession(ANONYMOUS);
+});
 
 function renderAt(path: string) {
   const queryClient = new QueryClient({
@@ -127,6 +136,102 @@ describe("app shell", () => {
     expect(screen.getByText(/Agent:/).parentElement?.textContent).toMatch(
       /Idle|Running|Needs your input|Paused/,
     );
+  });
+
+  it("offers no sign-out control on the default single-user deployment", async () => {
+    renderAt("/");
+    await waitFor(() => expect(screen.getByText(/^Agent:/)).toBeInTheDocument());
+    // Nothing to sign out of, and a control that greyed itself out would
+    // suggest an account management story this deployment does not have.
+    expect(screen.queryByRole("button", { name: /sign out/i })).toBeNull();
+  });
+
+  it("signs out and lands on the login page when a credential is required", async () => {
+    server.use(
+      http.get("/api/auth/session", () =>
+        HttpResponse.json(
+          session({
+            required: true,
+            authenticated: true,
+            candidate_id: "user-1",
+            display_name: "Candidate",
+          }),
+        ),
+      ),
+    );
+    // Read the way `main.tsx` reads it, so the guard and the shell are both
+    // working from the same settled store.
+    await loadAuthSession();
+    const user = userEvent.setup();
+    renderAt("/");
+
+    await user.click(await screen.findByRole("button", { name: /sign out/i }));
+
+    // The sign-in page, because this deployment still requires a credential:
+    // a shell whose every page answers 401 would be a worse place to leave
+    // someone than the form that can fix it.
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Sign in" }),
+    ).toBeInTheDocument();
+    // Asked of the store rather than of storage: `window.localStorage` is
+    // absent in a server-side render and throws in a private window, so a
+    // key read straight off it is a crash waiting for the right browser. The
+    // store answers what storage would either way.
+    expect(loadToken()).toBe("");
+    expect(getSession().authenticated).toBe(false);
+  });
+
+  it("sends the candidate to the sign-in when the API refuses the credential", async () => {
+    server.use(
+      http.get("/api/auth/session", () =>
+        HttpResponse.json(
+          session({
+            required: true,
+            authenticated: true,
+            candidate_id: "user-1",
+            display_name: "Candidate",
+          }),
+        ),
+      ),
+      // The token the dashboard presents has been refused: the page's own
+      // read answers 401, which is where a stale credential is discovered.
+      http.get("/api/dashboard/summary", () =>
+        HttpResponse.json(
+          {
+            type: "https://job-agent.local/problems/authentication_required",
+            title: "Sign in required",
+            status: 401,
+            code: "authentication_required",
+            detail: "The stored session is no longer valid.",
+          },
+          { status: 401 },
+        ),
+      ),
+    );
+    setSession({
+      ...ANONYMOUS,
+      required: true,
+      authenticated: true,
+      candidate_id: "user-1",
+      display_name: "Candidate",
+    });
+    renderAt("/");
+
+    // The shell must not leave someone on a page whose every read is refused
+    // until they happen to click something: the form that can fix it is where
+    // they belong.
+    expect(
+      await screen.findByRole(
+        "heading",
+        { level: 1, name: "Sign in" },
+        {
+          timeout: 5_000,
+        },
+      ),
+    ).toBeInTheDocument();
+    // The refused credential is gone, on disk and in the client.
+    expect(loadToken()).toBe("");
+    expect(getSession().authenticated).toBe(false);
   });
 });
 

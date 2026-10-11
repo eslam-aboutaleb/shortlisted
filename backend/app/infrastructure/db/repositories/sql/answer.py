@@ -17,9 +17,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domain.common.ids import ApplicationId, CandidateId
 from app.infrastructure.db.mappers.answer import (
     ApplicationAnswerRecord,
+    PriorUserAnswerRecord,
+)
+from app.infrastructure.db.models import (
+    Application as ApplicationModel,
 )
 from app.infrastructure.db.models import (
     ApplicationAnswer as AnswerModel,
+)
+from app.infrastructure.db.models import (
+    Job as JobModel,
 )
 
 
@@ -51,6 +58,48 @@ class SqlAnswerRepository:
             .all()
         )
         return tuple(_record_of(row) for row in rows)
+
+    async def list_recent_user_answers_for_company(
+        self,
+        *,
+        candidate_id: CandidateId,
+        company_normalized: str,
+        limit: int = 50,
+    ) -> tuple[PriorUserAnswerRecord, ...]:
+        """Return only explicit candidate edits for this candidate and employer."""
+        if not company_normalized.strip():
+            return ()
+        rows = (
+            (
+                await self._session.execute(
+                    select(AnswerModel)
+                    .join(ApplicationModel, ApplicationModel.id == AnswerModel.application_id)
+                    .join(JobModel, JobModel.id == ApplicationModel.job_id)
+                    .where(
+                        AnswerModel.candidate_id == str(candidate_id),
+                        ApplicationModel.candidate_id == str(candidate_id),
+                        JobModel.candidate_id == str(candidate_id),
+                        JobModel.company_normalized == company_normalized,
+                        AnswerModel.origin == "MANUAL",
+                        AnswerModel.edited_by_user.is_(True),
+                        AnswerModel.value.is_not(None),
+                    )
+                    .order_by(ApplicationModel.updated_at.desc(), AnswerModel.updated_at.desc())
+                    .limit(max(0, min(limit, 100)))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return tuple(
+            PriorUserAnswerRecord(
+                question_text=row.question_text,
+                question_type=row.question_type,
+                value=row.value,
+            )
+            for row in rows
+            if row.value and row.value.strip()
+        )
 
     async def upsert(self, record: ApplicationAnswerRecord) -> None:
         """Replace every row the field has, with this one."""

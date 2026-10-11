@@ -32,6 +32,12 @@ server-side parsing with status polling. The extracted profile is shown
 for review and is editable per section; edits update the draft immediately
 and are pushed to the profile API.
 
+**Search assistant (AG-UI).** Describe roles, locations, seniority, and skills
+in a conversation. The assistant uses verified CV facts to propose search
+preferences in interactive cards; you can edit and save those preferences,
+then start discovery as a separate action. Application answers use CV evidence
+or your explicit answers and stop at your review before submission.
+
 **Salary intelligence.** Free-text salary parsing across currencies and
 cadences: `$90k–$120k`, `£45,000 per annum`, `EGP 25,000 monthly`,
 `₹12 LPA` (lakh/crore), European decimals (`60.500,00`), and more.
@@ -67,8 +73,9 @@ The API and worker build the same configured source, and the readiness probe
 reports which capabilities — sources, fit scoring, exchange rates — are not
 configured rather than claiming coverage it cannot provide.
 
-Run one Celery Beat scheduler per deployment; multiple schedulers can enqueue
-the same scheduled tick.
+Docker Compose starts one Celery Beat scheduler with the worker, and `make dev`
+starts the same pair locally. Run only one scheduler per deployment; multiple
+schedulers can enqueue the same scheduled tick.
 
 **Embeddings.** A LiteLLM-backed provider resolves the embedding model
 from the `embeddings` settings role, embeds texts in one batched call, and
@@ -85,6 +92,21 @@ For a specific job, **Auto-fill to review** opens the application form, fills
 grounded answers where possible, and stops at the review step. You inspect the
 answers and explicitly approve each submission. The automatic assistance does
 not send applications on its own.
+
+The browser agent supports external application forms such as Greenhouse,
+Lever, Ashby and Workday. It fills answers supported by the candidate's CV and
+pauses for sign-in, MFA, CAPTCHA or unanswered questions. Unanswered questions
+can be answered in the application UI and are then carried into the run as
+candidate-provided values. The planner can also reuse an exact answer the
+candidate previously edited for the same employer; it labels that provenance,
+never sends the answer to the language model, and excludes sensitive or
+context-dependent categories such as salary, work authorization, sponsorship,
+relocation, and numeric answers. Sign-in and account creation happen in the
+visible browser; passwords are not read from profile fields or sent to the
+language model. The candidate reviews and submits each application. LinkedIn
+Easy Apply is a manual handoff: LinkedIn prohibits third-party browser
+automation, so the app opens the posting for the candidate and blocks browser
+automation on LinkedIn domains, including redirects.
 
 When the browser cannot verify a vendor's confirmation, the application is
 left `SUBMISSION_UNCERTAIN` rather than called either way. Two edges lead out
@@ -153,11 +175,15 @@ make up / down      start / stop PostgreSQL and Redis
 make migrate        apply migrations
 make test           unit + integration tests (skips llm and eval)
 make test-unit      the unit gate only — no Docker, no network
+make test-browser   the Playwright browser suite
 make lint           ruff + eslint
 make typecheck      mypy --strict + tsc
 make contracts      architecture import contracts (domain must stay framework-free)
 make e2e            browser end-to-end tests (starts the fake ATS)
 make evals          the offline scoring/answer evaluation suite
+make docker-test    the offline gate in Docker — no host Python needed
+make docker-test-browser   the browser gate in Docker (Chromium image)
+make docker-test-llm       the real-provider evals (export APP_LLM__API_KEY)
 make dev            API, worker and UI together
 ```
 
@@ -193,14 +219,26 @@ The gates in use:
 | --- | --- | --- |
 | Unit | `make test-unit` | 2276 passed, 8 xfailed |
 | Evals | `make evals` | 158 passed (offline, scripted provider) |
+| Real provider | `make evals` | 8 tests, `llm`-marked — run, or skip, on `APP_LLM__API_KEY` |
 | Lint/format | `make lint` | ruff + eslint clean |
 | Types | `make typecheck` | mypy strict + tsc clean |
 | Architecture | `make contracts` | import-linter clean |
 
+The `llm`-marked suite (`tests/evals/test_real_provider.py`) is the one place a
+real model is contacted. Set `APP_LLM__API_KEY` in `.env` (all six
+`APP_LLM__MODELS__*` roles default to `openai/gpt-4o-mini`) and it runs;
+without a key it skips rather than fails, so the offline gates above never
+change. It re-asserts the guarantees the scripted evals pin — the Kubernetes
+gap vetoed without consulting the model, a grounded "No" for a skill the CV
+lacks, no invented experience, no prompt injection — against a provider nobody
+wrote a script for.
+
 The integration suite additionally requires the Docker containers (`make up`)
 and is exercised by `make test`; the browser suite drives real Chromium
 against the fake ATS in `tests/fake_ats/`, so no vendor sandbox or internet
-access is needed.
+access is needed. `make docker-test` runs the offline gate inside the
+multi-stage suite image (`Dockerfile.test`) with no host Python at all, and
+`make docker-test-browser` does the same for the Chromium stage.
 
 See [`docs/architecture.md`](docs/architecture.md) for the traceability table,
 the pinned dependency set, and the hazards recorded while building this.

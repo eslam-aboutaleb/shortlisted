@@ -44,6 +44,7 @@ export function AnswerRow({
 }) {
   const origin = effectiveOrigin(field, persisted);
   const value = effectiveValue(field, persisted);
+  const displayValue = formatFieldValue(field.kind, value);
   const badge = originBadge(origin);
   const answered = isAnswered(field, persisted);
   const source = sourceLine(field, origin, facts);
@@ -68,7 +69,7 @@ export function AnswerRow({
         {showQuestion ? <p className="mt-1 text-xs text-muted-safe">{question}</p> : null}
       </td>
       <td className="align-top">
-        <span className="block">{answered ? value : "No answer yet"}</span>
+        <span className="block">{answered ? displayValue : "No answer yet"}</span>
         <p className="mt-1 text-xs text-secondary">{source}</p>
       </td>
       <td className="align-top">
@@ -87,4 +88,16 @@ export function AnswerRow({
       </td>
     </tr>
   );
+}
+
+function formatFieldValue(kind: string, value: string): string {
+  if (kind !== "MULTISELECT") return value;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string").join(", ")
+      : value;
+  } catch {
+    return value;
+  }
 }

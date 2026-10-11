@@ -146,6 +146,34 @@ test-browser: ## Playwright-driven backend browser tests
 evals: ## Scoring eval suites
 	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml -m "llm or eval" -v
 
+# --- Tests in Docker --------------------------------------------------------
+# The suite image (Dockerfile.test) runs the same gates as the host targets
+# above, with no host Python and no host venv. The image is built once and then
+# reused: `docker run --rm job-agent-test <args>` overrides CMD to run any
+# subset, e.g. `docker run --rm job-agent-test pytest -c pyproject.toml
+# ../tests/evals -m eval`.
+
+.PHONY: docker-test
+docker-test: ## Offline gate in Docker: ruff, mypy, contracts, unit+contract tests
+	@docker build -f Dockerfile.test --target runtime -t job-agent-test .
+	@docker run --rm job-agent-test
+
+.PHONY: docker-test-browser
+docker-test-browser: ## Browser gate in Docker (builds the Chromium stage)
+	@docker build -f Dockerfile.test --target browser -t job-agent-test-browser .
+	@docker run --rm job-agent-test-browser
+
+.PHONY: docker-test-llm
+docker-test-llm: ## Real-provider evals in Docker (export APP_LLM__API_KEY first)
+	@docker build -f Dockerfile.test --target runtime -t job-agent-test .
+	@docker run --rm -e APP_LLM__API_KEY="$${APP_LLM__API_KEY:-}" job-agent-test \
+		pytest -c pyproject.toml ../tests/evals/test_real_provider.py -m llm -v
+
+.PHONY: docker-test-shell
+docker-test-shell: ## A shell inside the suite image, for debugging a gate
+	@docker build -f Dockerfile.test --target runtime -t job-agent-test .
+	@docker run --rm -it job-agent-test bash
+
 # --- Dev servers -------------------------------------------------------------
 
 .PHONY: dev

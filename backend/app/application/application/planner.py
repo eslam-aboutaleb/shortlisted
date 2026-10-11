@@ -9,7 +9,7 @@ never writes to storage and never submits, because a plan that had
 already been applied could not be reviewed.
 
 Every answer therefore carries its origin, and the origin vocabulary
-is deliberately closed (`FieldOrigin`): five labels, no "probably".
+is deliberately closed (`FieldOrigin`): six labels, no "probably".
 A reviewer who cannot tell whether a sentence came from their CV or
 from a model cannot check it, and an uncheckable sentence is an
 invented one.
@@ -52,12 +52,14 @@ from app.domain.application.state_machine import (
     SUBMITTING_MODES as _SUBMITTING_MODES,
 )
 from app.domain.application_answer.answer import AnswerOrigin, GeneratedAnswer
+from app.domain.application_answer.answer_bank import normalize_question
 from app.domain.application_answer.classification import (
     ApplicationQuestion,
     QuestionCategory,
     question_from_field,
 )
 from app.domain.application_answer.sensitive import is_restricted, placeholder_answer
+from app.domain.candidate.sensitive_data import SensitiveDataScan
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import ApplicationId, JobId, ResumeId
 from app.domain.job.job import Job
@@ -89,6 +91,8 @@ class FieldOrigin(StrEnum):
     GENERATED_FROM_CV_AND_JD = "GENERATED_FROM_CV_AND_JD"
     #: Typed by the candidate for this application.
     USER_PROVIDED = "USER_PROVIDED"
+    #: Reused from the candidate's exact previous answer for this employer.
+    PREVIOUS_ANSWER = "PREVIOUS_ANSWER"
     #: No answer the system is willing to send; the candidate decides.
     NEEDS_USER = "NEEDS_USER"
 
@@ -102,6 +106,29 @@ class FieldOrigin(StrEnum):
 #: A use case needs to ask the question *before* it starts work,
 #: which is what this alias is for.
 SUBMITTING_MODES: Final[frozenset[OperationMode]] = _SUBMITTING_MODES
+_sensitive_data_scan = SensitiveDataScan()
+_SENSITIVE_ANSWER_QUESTION_TERMS = (
+    "password",
+    "passcode",
+    "verification code",
+    "one time code",
+    "otp",
+    "secret",
+    "token",
+    "social security",
+    "ssn",
+    "bank account",
+    "credit card",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class PreviousUserAnswer:
+    """A candidate-edited answer scoped to the current employer."""
+
+    question: str
+    answer: str
+
 
 #: How an answer's own provenance maps onto the review vocabulary.
 #: `DEFAULT` is the answer engine's placeholder, which by
@@ -276,6 +303,7 @@ class ApplicationPlanner:
         validator: TruthfulnessValidator | None = None,
         resume_selection: ResumeSelectionStrategy | None = None,
         user_answers: Mapping[str, str] | None = None,
+        previous_user_answers: Sequence[PreviousUserAnswer] = (),
     ) -> None:
         if validator is None:
             raise PermanentError(
@@ -286,6 +314,13 @@ class ApplicationPlanner:
         self._validator = validator
         self._resume_selection = resume_selection
         self._user_answers = dict(user_answers or {})
+        self._previous_user_answers: dict[str, str] = {}
+        for previous in previous_user_answers:
+            key = normalize_question(previous.question)
+            value = previous.answer.strip()
+            asks_for_secret = any(term in key for term in _SENSITIVE_ANSWER_QUESTION_TERMS)
+            if key and value and not asks_for_secret and not _sensitive_data_scan.scan(value):
+                self._previous_user_answers.setdefault(key, value)
 
     @property
     def user_answers(self) -> Mapping[str, str]:
@@ -356,12 +391,6 @@ class ApplicationPlanner:
         question = question_from_field(field)
         if field.kind is FieldKind.FILE:
             return _attachment(field, question, resume_id)
-        if field.needs_user_review:
-            return _needs_user(
-                field,
-                question,
-                note="the extractor could not resolve this field confidently",
-            )
         provided = _provided(user_answers, field.field_id)
         if provided is not None:
             return _planned(
@@ -371,8 +400,44 @@ class ApplicationPlanner:
                 origin=FieldOrigin.USER_PROVIDED,
                 confidence=1.0,
             )
+        if field.needs_user_review:
+            return _needs_user(
+                field,
+                question,
+                note="the extractor could not resolve this field confidently",
+            )
         if is_restricted(question.category):
             return _restricted(field, question)
+        return await self._reuse_or_generate(field, question)
+
+    async def _reuse_or_generate(
+        self,
+        field: ApplicationField,
+        question: ApplicationQuestion,
+    ) -> PlannedField:
+        """Reuse a matching previous answer, else generate one."""
+        if field.kind is not FieldKind.CHECKBOX and question.category not in {
+            QuestionCategory.NUMERIC,
+            QuestionCategory.SALARY,
+            QuestionCategory.WORK_AUTHORIZATION,
+            QuestionCategory.SPONSORSHIP,
+            QuestionCategory.REMOTE,
+            QuestionCategory.RELOCATION,
+            QuestionCategory.UNKNOWN,
+        }:
+            previous = self._previous_user_answers.get(normalize_question(question.label))
+            if previous is not None:
+                return _planned(
+                    field,
+                    question,
+                    answer=previous,
+                    origin=FieldOrigin.PREVIOUS_ANSWER,
+                    confidence=1.0,
+                    note=(
+                        "Reused your exact previous answer for this employer; "
+                        "review it for this role."
+                    ),
+                )
         if self._answers is None:
             return _needs_user(field, question, note="no answer service is configured")
         generated = await self._answers.answer(question)
@@ -444,6 +509,7 @@ def _planned(
     origin: FieldOrigin,
     confidence: float,
     evidence_ids: tuple[str, ...] = (),
+    note: str | None = None,
 ) -> PlannedField:
     """A field with a value the system is willing to send."""
     return PlannedField(
@@ -459,6 +525,7 @@ def _planned(
         options=field.options,
         step_index=field.page_step,
         section=field.section,
+        note=note,
     )
 
 

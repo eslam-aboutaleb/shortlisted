@@ -18,17 +18,30 @@
  *
  * jsdom implements neither `EventSource` nor `matchMedia`, and Radix
  * Select needs pointer capture and `scrollIntoView`; all four are
- * stubbed here, once, for every feature.
+ * stubbed here, once, for every feature. `window.scrollTo` is stubbed
+ * for the same reason: the router's scroll restoration calls it on
+ * every completed navigation, and jsdom throws "not implemented".
  */
 
 import { render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { RouterProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
+import {
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+} from "@tanstack/react-router";
 import { afterEach, beforeAll, vi } from "vitest";
 import type React from "react";
 
 import { createAppRouter } from "@/router";
 import { server } from "@/test/server";
+
+// jsdom has `scrollTo` but throws "not implemented" when it is called,
+// which is what the router's scroll restoration does on every
+// completed navigation, so it is replaced rather than conditionally
+// stubbed.
+window.scrollTo = () => {};
 
 /**
  * A stand-in for the browser's `EventSource`, which jsdom does not

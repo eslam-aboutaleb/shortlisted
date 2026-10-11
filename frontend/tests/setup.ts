@@ -181,6 +181,50 @@ class FakeXMLHttpRequest {
   }
 }
 
+// Node 26 ships an experimental global `localStorage` that jsdom
+// delegates to, and it exists only when Node runs with
+// `--localstorage-file`. Without the flag `window.localStorage` is
+// `undefined` here even though `sessionStorage` is jsdom's own, and
+// every test that asserts on the stored session token would crash on
+// `undefined.getItem`. The stub below is the same shape jsdom's own
+// storage has, backed by a Map, so the session tests exercise the
+// real read/write path the app takes.
+class FakeStorage implements Storage {
+  private store = new Map<string, string>();
+
+  get length(): number {
+    return this.store.size;
+  }
+
+  clear(): void {
+    this.store.clear();
+  }
+
+  getItem(key: string): string | null {
+    return this.store.get(key) ?? null;
+  }
+
+  key(index: number): string | null {
+    return Array.from(this.store.keys())[index] ?? null;
+  }
+
+  removeItem(key: string): void {
+    this.store.delete(key);
+  }
+
+  setItem(key: string, value: string): void {
+    this.store.set(key, String(value));
+  }
+}
+
+const localStorageStub = new FakeStorage();
+if (!window.localStorage) {
+  Object.defineProperty(window, "localStorage", {
+    configurable: true,
+    value: localStorageStub,
+  });
+}
+
 // jsdom implements neither of these, and Radix primitives call both.
 beforeEach(() => {
   if (!window.matchMedia) {
@@ -203,6 +247,9 @@ beforeEach(() => {
     };
   }
   xhrProgressLog.length = 0;
+  // A token one test stored must not ride into the next one: the
+  // session tests assert on an empty store as much as on a full one.
+  localStorageStub.clear();
   vi.stubGlobal("XMLHttpRequest", FakeXMLHttpRequest);
 });
 

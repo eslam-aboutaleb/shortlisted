@@ -50,6 +50,9 @@ if TYPE_CHECKING:
     from app.infrastructure.db.repositories.in_memory.settings import (
         InMemorySettingsRepository,
     )
+    from app.infrastructure.db.repositories.in_memory.user import (
+        InMemoryUserRepository,
+    )
     from app.infrastructure.db.repositories.sql.answer import (
         SqlAnswerRepository,
     )
@@ -79,6 +82,9 @@ if TYPE_CHECKING:
     from app.infrastructure.db.repositories.sql.settings import (
         SqlSettingsRepository,
     )
+    from app.infrastructure.db.repositories.sql.user import (
+        SqlUserRepository,
+    )
 
 
 class _RepositoryBag:
@@ -91,6 +97,7 @@ class _RepositoryBag:
     """
 
     candidate_profiles: SqlCandidateProfileRepository | InMemoryCandidateProfileRepository
+    users: SqlUserRepository | InMemoryUserRepository
     resumes: SqlResumeRepository | InMemoryResumeRepository
     applications: SqlApplicationRepository | InMemoryApplicationRepository
     answers: SqlAnswerRepository | InMemoryAnswerRepository
@@ -132,9 +139,13 @@ class _RepositoryBag:
         from app.infrastructure.db.repositories.sql.settings import (
             SqlSettingsRepository,
         )
+        from app.infrastructure.db.repositories.sql.user import (
+            SqlUserRepository,
+        )
 
         self.session = session
         self.candidate_profiles = SqlCandidateProfileRepository(session)
+        self.users = SqlUserRepository(session)
         self.resumes = SqlResumeRepository(session)
         self.applications = SqlApplicationRepository(session)
         self.answers = SqlAnswerRepository(session)
@@ -187,9 +198,13 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         from app.infrastructure.db.repositories.in_memory.settings import (
             InMemorySettingsRepository,
         )
+        from app.infrastructure.db.repositories.in_memory.user import (
+            InMemoryUserRepository,
+        )
 
         self.session = session
         self.candidate_profiles = InMemoryCandidateProfileRepository(session)
+        self.users = InMemoryUserRepository(session)
         self.resumes = InMemoryResumeRepository(session)
         self.applications = InMemoryApplicationRepository(session)
         self.answers = InMemoryAnswerRepository(session)

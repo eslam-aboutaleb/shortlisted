@@ -60,6 +60,7 @@ DATASETS_DIR = Path(__file__).resolve().parent / "datasets"
 #: behaviour can survive.
 REQUIRED_BEHAVIOURS: tuple[str, ...] = (
     "answer_grounding",
+    "answer_review",
     "false_positive_rejection",
     "job_fit_accuracy",
     "location_interpretation",
@@ -74,6 +75,7 @@ REQUIRED_BEHAVIOURS: tuple[str, ...] = (
 #: test module that stops reading its dataset fails the suite.
 DATASET_MODULES: Mapping[str, str] = {
     "answer_grounding": "test_answer_grounding.py",
+    "answer_review": "test_answer_review.py",
     "false_positive_rejection": "test_false_positive_rejection.py",
     "job_fit_accuracy": "test_job_fit_accuracy.py",
     "location_interpretation": "test_location_interpretation.py",

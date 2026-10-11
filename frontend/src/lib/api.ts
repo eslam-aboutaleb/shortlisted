@@ -6,6 +6,8 @@
  * string and a blocked action can explain itself with its `rule`.
  */
 
+import { endSession, loadToken } from "@/lib/auth";
+
 export const API_BASE = "/api";
 
 export interface ProblemBody {
@@ -52,6 +54,16 @@ export class ApiProblem extends Error {
     return this.code === "blocked";
   }
 
+  /**
+   * The credential this request carried was refused.
+   *
+   * Signing in again is the fix, so this is deliberately distinct from
+   * `needsUserAction`: a 401 is not the candidate withholding something.
+   */
+  get isAuthenticationRequired(): boolean {
+    return this.code === "authentication_required";
+  }
+
   get isNotImplemented(): boolean {
     return this.code === "not_implemented";
   }
@@ -64,16 +76,47 @@ export class NetworkError extends Error {
   }
 }
 
-let apiToken = "";
+/**
+ * The credential this client presents.
+ *
+ * `null` means "not read yet": the store is consulted the first time a header
+ * is built rather than when this module loads, because `api.ts` and
+ * `lib/auth` initialise each other and a token read while either module is
+ * still being set up reads bindings that do not exist yet. Nothing can make a
+ * request before it asks for a header, so the restored credential still rides
+ * the very first request the app makes - the event stream included, because
+ * that is opened with `fetch` and builds its headers here.
+ */
+let apiToken: string | null = null;
 
+/** The credential in force, or an empty string when nobody has signed in. */
+export function getApiToken(): string {
+  return apiToken ?? "";
+}
+
+/** Replace the credential this client presents. */
 export function setApiToken(token: string): void {
   apiToken = token;
 }
 
 function headers(extra?: Record<string, string>): Record<string, string> {
+  // The one place the store is asked for a token it has not already been
+  // given. See `apiToken` above for why this cannot be a module initialiser.
+  apiToken ??= loadToken();
   const base: Record<string, string> = { Accept: "application/json" };
   if (apiToken) base["X-API-Token"] = apiToken;
   return { ...base, ...extra };
+}
+
+/**
+ * Headers for a server-sent event stream.
+ *
+ * `EventSource` cannot send a header at all, which is why the stream is
+ * opened with `fetch`; the token still has to travel on it, or a
+ * token-protected API refuses the connection outright.
+ */
+export function streamHeaders(): Record<string, string> {
+  return headers({ Accept: "text/event-stream" });
 }
 
 /**
@@ -85,6 +128,90 @@ function headers(extra?: Record<string, string>): Record<string, string> {
  */
 export function jsonHeaders(extra?: Record<string, string>): Record<string, string> {
   return headers(extra);
+}
+
+/** The AG-UI run input message subset used by the search assistant. */
+export interface AGUIRunMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+}
+
+/** Typed events consumed from the AG-UI server-sent event stream. */
+export interface AGUIEvent {
+  type: string;
+  messageId?: string;
+  delta?: string;
+  name?: string;
+  value?: unknown;
+  message?: string;
+  code?: string;
+  [key: string]: unknown;
+}
+
+/**
+ * Stream one AG-UI run. This uses fetch instead of EventSource because AG-UI
+ * runs are POST requests and may need the app's API token header.
+ */
+export async function streamAGUIRun(
+  input: {
+    threadId: string;
+    runId: string;
+    messages: AGUIRunMessage[];
+  },
+  onEvent: (event: AGUIEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/agentic/runs`, {
+      method: "POST",
+      headers: headers({
+        Accept: "text/event-stream",
+        "Content-Type": "application/json",
+      }),
+      body: JSON.stringify(input),
+      signal,
+    });
+  } catch (cause) {
+    if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
+    throw new NetworkError(undefined, { cause });
+  }
+  if (!response.ok) throw await toProblem(response);
+  if (!response.body) throw new NetworkError("The assistant stream was empty.");
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      let separator = /\r?\n\r?\n/.exec(buffer);
+      while (separator) {
+        const block = buffer.slice(0, separator.index);
+        buffer = buffer.slice(separator.index + separator[0].length);
+        const data = block
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trimStart())
+          .join("\n");
+        if (data) onEvent(JSON.parse(data) as AGUIEvent);
+        separator = /\r?\n\r?\n/.exec(buffer);
+      }
+      if (done) break;
+    }
+    if (buffer.trim()) {
+      const data = buffer
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart())
+        .join("\n");
+      if (data) onEvent(JSON.parse(data) as AGUIEvent);
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 async function toProblem(response: Response): Promise<ApiProblem> {
@@ -100,6 +227,10 @@ async function toProblem(response: Response): Promise<ApiProblem> {
       detail: `The server returned ${response.status} with a non-JSON body.`,
     };
   }
+  // Every non-ok response funnels through here, so this is the one place a
+  // refused credential can be dropped: a token the API has rejected is not a
+  // credential, and keeping it would earn the same 401 on every later call.
+  if (body.code === "authentication_required") endSession();
   return new ApiProblem(body);
 }
 
@@ -447,9 +578,60 @@ export interface SettingsResponse extends SearchSettings {
 /** A full replacement, carrying the version it was read at. */
 export type SettingsPayload = SearchSettings & { version: number };
 
+/**
+ * Which principal scheme the deployment runs.
+ *
+ * `local_single_user` is the default and unchanged: one candidate, and the
+ * optional shared token. `accounts` gives every user their own row and
+ * their own opaque session token.
+ */
+export type SessionMode = "local_single_user" | "accounts";
+
+/**
+ * `GET /api/auth/session`, and the body of every auth call.
+ *
+ * `required` says whether any request must authenticate at all; it is the
+ * difference between a deployment that needs a sign-in screen and one that
+ * does not. `candidate_id` and `display_name` are the principal's, or null
+ * when nobody is signed in - never a placeholder identity, because a form
+ * pre-filled with a stranger's name would be a lie the candidate then has
+ * to find.
+ *
+ * `token` is returned once, by login and register only. It is never read
+ * back from the API, so an ordinary session read simply omits it.
+ */
+export interface SessionResponse {
+  mode: SessionMode;
+  required: boolean;
+  authenticated: boolean;
+  candidate_id: string | null;
+  display_name: string | null;
+  token?: string;
+}
+
 export const api = {
   health: () => request<HealthResponse>("/health"),
   readiness: () => request<ReadinessResponse>("/health/ready"),
+  auth: {
+    session: () => request<SessionResponse>("/auth/session"),
+    login: (email: string, password: string) =>
+      request<SessionResponse>("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password }),
+      }),
+    register: (email: string, password: string, displayName?: string) =>
+      request<SessionResponse>("/auth/register", {
+        method: "POST",
+        body: JSON.stringify({
+          email,
+          password,
+          // Sent only when there is one: an omitted name is not an empty
+          // name, and the backend distinguishes the two.
+          ...(displayName ? { display_name: displayName } : {}),
+        }),
+      }),
+    logout: () => request<void>("/auth/logout", { method: "POST" }),
+  },
   listJobs: (params?: Record<string, string>) =>
     request<JobListResponse>(`/jobs${query(params)}`),
   getJob: (jobId: string) => request<JobDetail>(`/jobs/${jobId}`),
@@ -616,11 +798,17 @@ export interface ReadinessResponse {
  * The closed origin vocabulary of the review screen (spec §26).
  * `PROFILE` and `CV_FACT` are read from the candidate's own
  * documents, `GENERATED_FROM_CV_AND_JD` is written from them,
- * `USER_PROVIDED` is typed by the candidate, and `NEEDS_USER`
+ * `USER_PROVIDED` is typed by the candidate, `PREVIOUS_ANSWER` is
+ * an exact prior answer for this employer, and `NEEDS_USER`
  * is a decision only the candidate can make.
  */
 export type FieldOrigin =
-  "PROFILE" | "CV_FACT" | "GENERATED_FROM_CV_AND_JD" | "USER_PROVIDED" | "NEEDS_USER";
+  | "PROFILE"
+  | "CV_FACT"
+  | "GENERATED_FROM_CV_AND_JD"
+  | "USER_PROVIDED"
+  | "PREVIOUS_ANSWER"
+  | "NEEDS_USER";
 
 /** One planned field, as the review screen renders it. */
 export interface FieldPayload {
