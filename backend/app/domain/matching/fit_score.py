@@ -27,10 +27,10 @@ sites:
 * ``confidence``, ``required_match`` and
   ``preferred_match`` are probabilities and must be in
   ``[0, 1]``; out-of-range is a defect, so it raises.
-* When ``dimension_scores`` is non-empty, ``confidence``
-  is derived from the dimension evidence tiers, so a v2
-  analysis can never state a confidence its own evidence
-  does not support.
+* When ``dimension_scores`` is non-empty, the tier aggregate is the
+  ceiling a stated ``confidence`` cannot exceed, so a v2 analysis can
+  never state a confidence its own evidence tiers do not support — and
+  the tiers never *raise* what the analysis stated.
 * Every collection is a tuple, so the model is frozen
   and value-comparable.
 """
@@ -93,6 +93,13 @@ CONFIDENCE_HIGH = 0.9
 RED_FLAGS_SPONSORSHIP_OFFER = 5
 RED_FLAGS_SPONSORSHIP_REFUSAL = 1
 RED_FLAGS_SPONSORSHIP_SILENCE = 3
+
+#: The `confidence` a `FitScore` was built without. It is not ``0.0``:
+#: an analysis that states zero confidence has said something, and a
+#: tier derivation must never raise what it said. Only the default
+#: marks "unstated"; no probability can take this value, so the bounds
+#: check still rejects anything a caller states outside ``[0, 1]``.
+UNSTATED_CONFIDENCE: Final[float] = -1.0
 
 
 def _clamp_score(value: int) -> int:
@@ -249,6 +256,24 @@ def _dimension_tuple(
     return tuple(items)
 
 
+def _capped_confidence(stated: float, dimension_scores: Sequence[DimensionScore]) -> float:
+    """The confidence a rubric carries, as a ceiling over a stated one.
+
+    The tiers are the checkable quantity — a ``supported`` dimension
+    must cite evidence and an unchecked dimension is never
+    ``supported`` — so the aggregate they map to is the ceiling a
+    stated ``confidence`` cannot exceed: the derivation may lower it,
+    never raise it. A caller that stated none (``UNSTATED_CONFIDENCE``)
+    gets the derived level outright, which is how a rubric attached to
+    an analysis built elsewhere still reads as ``CONFIDENCE_LOW``
+    rather than as no confidence at all.
+    """
+    derived = aggregate_confidence(dimension_scores)
+    if stated == UNSTATED_CONFIDENCE:
+        return derived
+    return min(_probability(stated, "confidence"), derived)
+
+
 def aggregate_confidence(dimension_scores: Sequence[DimensionScore]) -> float:
     """Derive the aggregate confidence from dimension evidence tiers.
 
@@ -362,17 +387,19 @@ class FitScore:
     score deduction. ``required_match`` and
     ``preferred_match`` are the fractions of the posting's
     required and preferred requirements the candidate
-    satisfies. ``evidence_fact_ids`` point at the career
+    satisfies.     ``evidence_fact_ids`` point at the career
     facts the analysis was grounded in, so a reviewer can
     trace every claim. ``dimension_scores`` is the v2
     five-dimension breakdown: it defaults to empty so a
-    v1 analysis is unchanged, and when present the
-    confidence is derived from its evidence tiers (see
-    :func:`aggregate_confidence`).
+    v1 analysis is unchanged, and when present the tier
+    aggregate caps ``confidence`` — it may lower what the
+    caller stated, never raise it (see
+    :func:`aggregate_confidence`). A caller that states no
+    confidence at all gets the derived level.
     """
 
     fit_score: int = 0
-    confidence: float = 0.0
+    confidence: float = UNSTATED_CONFIDENCE
     strengths: tuple[str, ...] = ()
     gaps: tuple[str, ...] = ()
     hard_failures: tuple[str, ...] = ()
@@ -384,7 +411,12 @@ class FitScore:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "fit_score", _clamp_score(self.fit_score))
-        object.__setattr__(self, "confidence", _probability(self.confidence, "confidence"))
+        stated = self.confidence
+        if self.dimension_scores:
+            confidence = _capped_confidence(stated, self.dimension_scores)
+        else:
+            confidence = 0.0 if stated == UNSTATED_CONFIDENCE else stated
+        object.__setattr__(self, "confidence", _probability(confidence, "confidence"))
         object.__setattr__(
             self, "required_match", _probability(self.required_match, "required_match")
         )
@@ -407,8 +439,6 @@ class FitScore:
             "dimension_scores",
             _dimension_tuple(self.dimension_scores, "dimension_scores"),
         )
-        if self.dimension_scores:
-            object.__setattr__(self, "confidence", aggregate_confidence(self.dimension_scores))
 
     @property
     def is_acceptable(self) -> bool:
@@ -483,6 +513,7 @@ __all__ = [
     "RED_FLAGS_SPONSORSHIP_REFUSAL",
     "RED_FLAGS_SPONSORSHIP_SILENCE",
     "SCORING_DIMENSIONS",
+    "UNSTATED_CONFIDENCE",
     "DimensionScore",
     "FitScore",
     "aggregate_confidence",

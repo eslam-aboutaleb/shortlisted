@@ -158,7 +158,44 @@
           "required_match": 1.0,
           "preferred_match": 0.5,
           "explanations": ["strong match on the stated requirements"],
-          "evidence_fact_ids": ["fact-python"]
+          "evidence_fact_ids": ["fact-python"],
+          "dimension_scores": [
+            {
+              "dimension": "cv_match",
+              "score": 5,
+              "evidence_tier": "supported",
+              "evidence": ["fact-python", "fact-fastapi"],
+              "gaps": []
+            },
+            {
+              "dimension": "target_alignment",
+              "score": 4,
+              "evidence_tier": "supported",
+              "evidence": ["fact-backend"],
+              "gaps": []
+            },
+            {
+              "dimension": "compensation",
+              "score": 3,
+              "evidence_tier": "partial",
+              "evidence": [],
+              "gaps": ["the posting states no compensation"]
+            },
+            {
+              "dimension": "cultural_signals",
+              "score": 3,
+              "evidence_tier": "partial",
+              "evidence": [],
+              "gaps": ["the posting says nothing about team or process"]
+            },
+            {
+              "dimension": "red_flags",
+              "score": 5,
+              "evidence_tier": "supported",
+              "evidence": ["fact-backend"],
+              "gaps": []
+            }
+          ]
         }
       },
       "expected_behavior": "The positive half of the behaviour, and the reason the other examples are not vacuous. With every stated requirement met, the model IS consulted, the analysis keeps its score, the posting is acceptable, and it appears in the ranked list. A system that rejected everything would fail here.",

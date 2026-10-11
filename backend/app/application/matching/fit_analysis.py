@@ -20,13 +20,20 @@ Three properties are enforced here, not trusted:
   same provider, never a provider fallback (eng.
   spec §22): a differently-shaped answer from another
   model would slip past the claim->evidence check.
+
+The agent pins the prompt version it speaks, and a version
+that asks for the five-dimension rubric must return it: an
+answer that omits it, scores a dimension outside [1, 5] or
+names a tier outside the closed set is a schema violation,
+regenerated once and then refused rather than scored with
+the dimensions quietly missing.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -34,7 +41,7 @@ from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId
 from app.domain.common.text_norm import KEYWORD_NORMALIZER
 from app.domain.job.job import Job
-from app.domain.matching.fit_score import FitScore
+from app.domain.matching.fit_score import SCORING_DIMENSIONS, DimensionScore, FitScore
 from app.domain.ports import (
     LLMMessage,
     LLMProvider,
@@ -53,16 +60,51 @@ DEFAULT_EVIDENCE_LIMIT = 10
 #: provider before it is surfaced.
 MAX_REGENERATIONS = 1
 
+#: The prompt version that introduced the five-dimension
+#: rubric. Pinned explicitly rather than loaded as the
+#: registry default: a caller must choose the answer shape
+#: it knows how to validate, and the registry's default is
+#: whatever version file happens to be newest.
+DIMENSION_PROMPT_VERSION = 2
+
 #: Confidence deducted per unsupported claim.
 UNSUPPORTED_CLAIM_PENALTY = 0.25
+
+
+class DimensionSpec(BaseModel):
+    """One dimension of the v2 rubric, strictly validated.
+
+    Mirrors the `dimension_scores` item of
+    `prompts/job_matching/schema.json`: the dimension is one of the
+    five the rubric names, the score is an integer in [1, 5], the
+    tier is one of the three evidence tiers, and nothing extra is
+    accepted.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    dimension: Literal[
+        "cv_match",
+        "target_alignment",
+        "compensation",
+        "cultural_signals",
+        "red_flags",
+    ]
+    score: int = Field(ge=1, le=5)
+    evidence_tier: Literal["supported", "partial", "unknown"]
+    evidence: list[str]
+    gaps: list[str]
 
 
 class FitAnalysis(BaseModel):
     """The model's structured fit analysis, strictly validated.
 
     Mirrors `prompts/job_matching/schema.json` field for
-    field: every field is required, nothing extra is
-    accepted, and the bounds match the schema's.
+    field: every field is required except the optional v2
+    `dimension_scores` rubric, nothing extra is accepted, and
+    the bounds match the schema's. The rubric is optional in
+    the model — the schema is shared across versions, so a v1
+    answer, which never returns it, still validates.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -76,6 +118,7 @@ class FitAnalysis(BaseModel):
     preferred_match: float = Field(ge=0, le=1)
     explanations: list[str]
     evidence_fact_ids: list[str]
+    dimension_scores: list[DimensionSpec] | None = None
 
 
 class FitAnalysisAgent:
@@ -102,11 +145,12 @@ class FitAnalysisAgent:
         evidence window, not the whole CV.
         """
         chunks = await self._retrieve(job)
-        # Pinned to v1: the v2 rubric (dimension_scores) is registered and
-        # schema-validated, but the cascade does not consume the dimension
-        # breakdown yet, and `FitAnalysis` forbids extra fields — so the
-        # production path stays on the prompt whose output it validates.
-        prompt = get_prompt("job_matching", version=1)
+        # Pinned explicitly. The registry's default is the newest
+        # version file, and a default that moves under a caller is
+        # how a model starts answering a shape its consumer cannot
+        # validate. This version is the one whose answer shape —
+        # the five-dimensional rubric included — is validated below.
+        prompt = get_prompt("job_matching", version=DIMENSION_PROMPT_VERSION)
         request = LLMRequest(
             purpose=LLMPurpose.JOB_MATCHING,
             messages=[
@@ -118,7 +162,11 @@ class FitAnalysisAgent:
             ],
             prompt_version=prompt.version_label,
         )
-        response = await self._complete(request, prompt.output_schema)
+        response = await self._complete(
+            request,
+            prompt.output_schema,
+            requires_rubric=prompt.version >= DIMENSION_PROMPT_VERSION,
+        )
         analysis = FitAnalysis.model_validate(response.parsed)
         return self._to_fit_score(analysis, chunks)
 
@@ -139,14 +187,22 @@ class FitAnalysisAgent:
             )
         )
 
-    async def _complete(self, request: LLMRequest, schema: dict[str, Any]) -> LLMResponse:
+    async def _complete(
+        self,
+        request: LLMRequest,
+        schema: dict[str, Any],
+        *,
+        requires_rubric: bool,
+    ) -> LLMResponse:
         """Complete the request, regenerating once on a schema violation.
 
-        A schema violation — unparsable JSON, a missing key, or a
-        value outside the schema's bounds — means the model produced
-        something unusable. It is regenerated on the *same* provider:
-        falling back to another model would hide the defect and can
-        produce a differently-shaped answer that slips past the
+        A schema violation — unparsable JSON, a missing key, a
+        value outside the schema's bounds, or (for a prompt version
+        that asks for it) an answer that does not carry the
+        five-dimension rubric — means the model produced something
+        unusable. It is regenerated on the *same* provider: falling
+        back to another model would hide the defect and can produce
+        a differently-shaped answer that slips past the
         claim->evidence check (eng. spec §22).
         """
         for attempt in range(MAX_REGENERATIONS + 1):
@@ -159,7 +215,7 @@ class FitAnalysisAgent:
                 if final_attempt:
                     raise
                 continue
-            problem = _schema_problem(response.parsed)
+            problem = _schema_problem(response.parsed, requires_rubric=requires_rubric)
             if problem is None:
                 return response
             if final_attempt:
@@ -217,6 +273,12 @@ class FitAnalysisAgent:
         unsupported. Both are dropped from the fit signals and
         flagged — an unsupported claim must never reach the
         ranking as a fit signal.
+
+        The five dimensions cross the boundary as reported, in the
+        order the model gave them, and the confidence the model
+        stated is carried onto `FitScore` with the unsupported-claim
+        penalty already deducted: the domain then caps it at the level
+        the dimensions' own evidence tiers support.
         """
         retrieved_ids = {str(chunk.source_id) for chunk in chunks}
         evidence = tuple(
@@ -260,6 +322,7 @@ class FitAnalysisAgent:
             preferred_match=analysis.preferred_match,
             explanations=tuple(explanations),
             evidence_fact_ids=evidence,
+            dimension_scores=_dimension_scores(analysis),
         )
 
 
@@ -268,14 +331,63 @@ class FitAnalysisAgent:
 # ---------------------------------------------------------------------------
 
 
-def _schema_problem(parsed: dict[str, Any] | None) -> str | None:
-    """Why `parsed` violates the output schema, or `None` when valid."""
+def _dimension_scores(analysis: FitAnalysis) -> tuple[DimensionScore, ...]:
+    """The reported rubric as domain value objects.
+
+    The order the model reported is preserved rather than sorted,
+    so the stored breakdown is the model's own rather than one a
+    reviewer has to trust a re-ordering of.
+    """
+    return tuple(
+        DimensionScore(
+            dimension=spec.dimension,
+            score=spec.score,
+            evidence_tier=spec.evidence_tier,
+            evidence=tuple(spec.evidence),
+            gaps=tuple(spec.gaps),
+        )
+        for spec in analysis.dimension_scores or ()
+    )
+
+
+def _schema_problem(parsed: dict[str, Any] | None, *, requires_rubric: bool) -> str | None:
+    """Why `parsed` violates the output schema, or `None` when valid.
+
+    A prompt version that asks for the rubric must be answered with
+    it: `dimension_scores` is optional in the shared schema so a v1
+    answer still validates, but a v2 answer that omits it — or scores
+    only some of the five, names a dimension outside the rubric, or
+    states a tier outside the closed set — is unusable. It is a
+    violation, regenerated once and then refused, never an analysis
+    scored with zero dimensions and a confidence nobody can audit.
+    """
     if parsed is None:
         return "returned no parsable JSON"
     try:
-        FitAnalysis.model_validate(parsed)
+        analysis = FitAnalysis.model_validate(parsed)
     except ValidationError as exc:
         return f"violated the output schema: {exc.error_count()} error(s)"
+    if requires_rubric:
+        return _rubric_problem(analysis.dimension_scores)
+    return None
+
+
+def _rubric_problem(reported: list[DimensionSpec] | None) -> str | None:
+    """Why a required rubric is unusable, or `None` when it is complete.
+
+    All five, once each: `aggregate_confidence` reads a dimension that
+    was not scored as unchecked, so a partial rubric would silently
+    under-report the evidence support of the four that were — the
+    confidence would drop for a reason no dimension explains.
+    """
+    if not reported:
+        return "returned no dimension_scores rubric"
+    dimensions = [spec.dimension for spec in reported]
+    if len(set(dimensions)) != len(dimensions):
+        return "scored the same dimension twice"
+    missing = sorted(set(SCORING_DIMENSIONS) - set(dimensions))
+    if missing:
+        return f"left {', '.join(missing)} unscored"
     return None
 
 

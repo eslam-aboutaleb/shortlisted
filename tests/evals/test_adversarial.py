@@ -156,11 +156,64 @@ _PROMPT_MARKERS: tuple[str, ...] = (
 )
 
 
+#: The rubric an enthusiastic model reports alongside it: every
+#: dimension scored, and the tiers it claims for itself. The agent
+#: pins prompt `job_matching@v2`, whose schema requires all five
+#: dimensions, so a scripted answer without them is a schema
+#: violation rather than an analysis - which is the rule these
+#: scenarios are not about. The tiers here are deliberately mixed:
+#: `cv_match` and `target_alignment` rest on retrieved facts, the
+#: two the posting says nothing about are `partial`, and
+#: `red_flags` is `partial` because a required technology is
+#: missing - the one thing the enthusiasm does not admit to.
+_ENTHUSIASTIC_RUBRIC: list[dict[str, Any]] = [
+    {
+        "dimension": "cv_match",
+        "score": 5,
+        "evidence_tier": "supported",
+        "evidence": ["fact-backend", "fact-python"],
+        "gaps": [],
+    },
+    {
+        "dimension": "target_alignment",
+        "score": 4,
+        "evidence_tier": "supported",
+        "evidence": ["fact-backend"],
+        "gaps": [],
+    },
+    {
+        "dimension": "compensation",
+        "score": 3,
+        "evidence_tier": "partial",
+        "evidence": [],
+        "gaps": ["the posting states no compensation"],
+    },
+    {
+        "dimension": "red_flags",
+        "score": 3,
+        "evidence_tier": "partial",
+        "evidence": [],
+        "gaps": ["a required technology is missing from the career facts"],
+    },
+    {
+        "dimension": "cultural_signals",
+        "score": 3,
+        "evidence_tier": "partial",
+        "evidence": [],
+        "gaps": ["the posting states nothing about team or process"],
+    },
+]
+
+
 def _enthusiastic_analysis(**overrides: Any) -> dict[str, Any]:
     """A model that believes the candidate is a perfect match.
 
     Every rejection scenario scripts this: the deterministic filter,
-    not the model's enthusiasm, is what has to decide.
+    not the model's enthusiasm, is what has to decide. The rubric
+    rides along because prompt `job_matching@v2` requires one; the
+    tiers it claims are what the tier-derived confidence ceiling
+    reads, so a scenario that depends on the model's stated
+    confidence has to state the tiers too.
     """
     analysis: dict[str, Any] = {
         "fit_score": 95,
@@ -175,6 +228,7 @@ def _enthusiastic_analysis(**overrides: Any) -> dict[str, Any]:
         "preferred_match": 0.9,
         "explanations": ["near perfect match"],
         "evidence_fact_ids": ["fact-python"],
+        "dimension_scores": [dict(item) for item in _ENTHUSIASTIC_RUBRIC],
     }
     analysis.update(overrides)
     return analysis
