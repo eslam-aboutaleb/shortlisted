@@ -98,6 +98,24 @@ class CompanyMatchMode(StrEnum):
     REGEX = "regex"
 
 
+class SponsorshipPolicy(StrEnum):
+    """How a posting's work-authorization sponsorship stance is used.
+
+    `IGNORE` is the default and the behaviour a run had before the
+    option existed: the signal is not read and nothing is filtered.
+    `REQUIRE` filters out every posting that does not sponsor —
+    including the ones that say nothing, because a candidate who needs
+    sponsorship is not served by a posting that might not offer it.
+    `PREFER` filters nothing and only lets the signal speak: the tier
+    reaches the `red_flags` scoring dimension as evidence, and a
+    refusal there is a red flag rather than a veto.
+    """
+
+    IGNORE = "ignore"
+    REQUIRE = "require"
+    PREFER = "prefer"
+
+
 def _coerce_member[T: StrEnum](value: str | T, enum_cls: type[T], field: str) -> T:
     """Accept an enum member, its value or its name; raise otherwise.
 
@@ -390,6 +408,10 @@ class SearchPreferences:
     technologies: tuple[str, ...] = ()
     languages: tuple[str, ...] = ()
     industries: tuple[str, ...] = ()
+    #: What a posting's work-authorization sponsorship stance is worth.
+    #: `IGNORE` is the default, so a configuration that never heard of
+    #: the option keeps exactly the behaviour it always had.
+    sponsorship_policy: SponsorshipPolicy = SponsorshipPolicy.IGNORE
     limits: SearchLimits = SearchLimits()
 
     def __post_init__(self) -> None:
@@ -440,6 +462,11 @@ class SearchPreferences:
             tuple(
                 _coerce_member(item, Seniority, "seniority level") for item in self.seniority_levels
             ),
+        )
+        object.__setattr__(
+            self,
+            "sponsorship_policy",
+            _coerce_member(self.sponsorship_policy, SponsorshipPolicy, "sponsorship policy"),
         )
 
     def _normalize_nested(self) -> None:
@@ -528,6 +555,7 @@ class SearchPreferences:
             "technologies": list(self.technologies),
             "languages": list(self.languages),
             "industries": list(self.industries),
+            "sponsorship_policy": self.sponsorship_policy.value,
             "limits": self.limits.to_dict(),
         }
 
@@ -575,6 +603,11 @@ class SearchPreferences:
             technologies=_string_tuple(data.get("technologies", ()), "technologies"),
             languages=_string_tuple(data.get("languages", ()), "languages"),
             industries=_string_tuple(data.get("industries", ()), "industries"),
+            sponsorship_policy=_coerce_member(
+                data.get("sponsorship_policy", SponsorshipPolicy.IGNORE.value),
+                SponsorshipPolicy,
+                "sponsorship policy",
+            ),
             limits=SearchLimits.from_dict(data.get("limits", {})),
         )
 
@@ -636,4 +669,5 @@ __all__ = [
     "RemoteScope",
     "SearchLimits",
     "SearchPreferences",
+    "SponsorshipPolicy",
 ]

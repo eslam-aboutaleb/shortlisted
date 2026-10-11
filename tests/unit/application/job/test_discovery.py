@@ -61,6 +61,7 @@ from app.domain.job_search.preferences import (
     SearchLimits,
     SearchPreferences,
 )
+from app.domain.job_search.sponsorship import SponsorshipPolicy
 from app.domain.ports import (
     ComplianceDecision,
     ComplianceVerdict,
@@ -1092,3 +1093,59 @@ async def test_shortlisted_postings_are_persisted_as_discovered() -> None:
     assert candidate_id == str(CANDIDATE)
     assert jobs == list(summary.shortlist)
     assert discovered_at == NOW
+
+
+# ---------------------------------------------------------------------------
+# The sponsorship tier histogram
+# ---------------------------------------------------------------------------
+
+
+def _sponsorship_job(*, index: int, text: str) -> RawJob:
+    return _raw_job(
+        index=index,
+        company=f"sponsor-{index}",
+        description_html=f"<p>{text}</p>",
+    )
+
+
+async def test_the_histogram_counts_every_posting_the_stage_read() -> None:
+    """One posting per tier, all three counted, none filtered."""
+    source = FakeSource(
+        jobs=[
+            _sponsorship_job(index=1, text="We offer visa sponsorship for this role."),
+            _sponsorship_job(index=2, text="We do not sponsor visas."),
+            _sponsorship_job(index=3, text="Build the AI platform."),
+        ]
+    )
+    harness = Harness(source)
+
+    summary = await harness.run()
+
+    assert summary.sponsorship_tiers == {"offer": 1, "refusal": 1, "silence": 1}
+
+
+async def test_a_filtered_refusal_is_still_counted() -> None:
+    """The refusal is filtered out of the funnel and still counted."""
+    source = FakeSource(
+        jobs=[
+            _sponsorship_job(index=1, text="We do not sponsor visas."),
+            _sponsorship_job(index=2, text="We offer visa sponsorship."),
+        ]
+    )
+    harness = Harness(source)
+
+    summary = await harness.run(
+        sponsorship_policy=SponsorshipPolicy.REQUIRE,
+    )
+
+    assert summary.sponsorship_tiers == {"offer": 1, "refusal": 1}
+    assert summary.filtered == 1
+
+
+async def test_a_disabled_stage_counts_nothing() -> None:
+    source = FakeSource(jobs=[_sponsorship_job(index=1, text="We offer visa sponsorship.")])
+    harness = Harness(source, sponsorship_signals_enabled=False)
+
+    summary = await harness.run()
+
+    assert summary.sponsorship_tiers == {}

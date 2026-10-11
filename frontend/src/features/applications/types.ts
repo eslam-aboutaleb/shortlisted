@@ -284,6 +284,13 @@ export type ApplicationStatus =
   | "VALIDATING"
   | "PREPARING"
   | "READY_FOR_REVIEW"
+  /**
+   * Where a dry run stops: the form was filled and screenshotted, and the
+   * vendor's submit control was never clicked. A stop, not a review - no
+   * submission can be pressed from here, and `SUBMIT_REACHABLE` stays
+   * without it on purpose (spec §43).
+   */
+  | "DRY_RUN_COMPLETED"
   | "SUBMITTING"
   | "SUBMITTED"
   | "SUBMISSION_UNCERTAIN"
@@ -310,6 +317,10 @@ export function statusTone(
   switch (status) {
     case "READY_FOR_REVIEW":
       return "ready";
+    // A dry run stopped beside review, and it is an answer the candidate
+    // asked for rather than a step the system is still taking.
+    case "DRY_RUN_COMPLETED":
+      return "info";
     case "SUBMITTED":
       return "success";
     case "SUBMISSION_UNCERTAIN":
@@ -365,10 +376,9 @@ export function formatMode(mode: string): string {
 
 /**
  * Statuses that are not "done": the run stopped and the
- * candidate is the only party who can move it on. An
- * uncertain submission is the sharpest case — the click
- * happened but no confirmation came back, so nothing may
- * claim the vendor received it (spec §44, §54).
+ * candidate is the only party who can move it on. A dry run
+ * is one of them: nothing was sent, and the run is waiting
+ * on them to read the screenshots and ask for the real one.
  */
 export function needsCandidate(status: string): boolean {
   return (
@@ -376,7 +386,8 @@ export function needsCandidate(status: string): boolean {
     status === "BLOCKED" ||
     status === "FAILED" ||
     status === "SKIPPED" ||
-    status === "USER_DECLINED"
+    status === "USER_DECLINED" ||
+    status === "DRY_RUN_COMPLETED"
   );
 }
 
@@ -393,6 +404,8 @@ export function candidateAction(status: string): string | null {
       return "Needs you: this application was skipped and never submitted.";
     case "USER_DECLINED":
       return "You declined this application. It was never submitted.";
+    case "DRY_RUN_COMPLETED":
+      return "Needs you: this was a dry run — the form was filled and screenshotted, and nothing was submitted. Read the screenshots, then retry to run it for real.";
     default:
       return null;
   }
@@ -416,6 +429,11 @@ export function candidateAction(status: string): string | null {
 //   * `RETRY_FROM` is every status with a `RETRY` edge. A retry must not
 //     re-enter `SUBMITTING` without passing review again, which is why the
 //     table sends `SUBMITTING` back to `READY_FOR_REVIEW`.
+//   * `DRY_RUN_COMPLETED` is in `RETRY_FROM` and in neither of the other
+//     two, which is its one edge: it is the status a dry run rests in, and
+//     its way out is `RETRY` -> `DISCOVERED`, a real run from the top.
+//     `SKIP` and `FAIL` are deliberately absent - a dry run that filled the
+//     form and captured its review page was neither declined nor a failure.
 //
 // The `*_TARGETS` sets are the statuses each event can produce. An
 // application already sitting in one of them is answered `changed: false`
@@ -442,6 +460,7 @@ const RETRY_FROM: ReadonlySet<string> = new Set([
   "BLOCKED",
   "SKIPPED",
   "USER_DECLINED",
+  "DRY_RUN_COMPLETED",
 ]);
 
 /** Every status `SKIP` can produce. */
@@ -459,6 +478,10 @@ const RETRY_TARGETS: ReadonlySet<string> = new Set(["DISCOVERED", "READY_FOR_REV
  * is the only status where the Submit button can mean anything. Every
  * other status, `SKIPPED` and `FAILED` and `SUBMITTED` included, has no
  * edge into `SUBMITTING` from anywhere.
+ *
+ * `DRY_RUN_COMPLETED` is the sharpest illustration: it sits beside review,
+ * but nothing may be sent from it - the table has no `USER_APPROVED` edge
+ * out of it. The statuses are the vocabulary; the table is the gate.
  *
  * This is a statement about the table, not about readiness: it does not
  * weaken the checklist, the EEO disposition or the explicit click, and

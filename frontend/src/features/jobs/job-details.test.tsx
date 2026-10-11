@@ -447,4 +447,69 @@ describe("job details — actions", () => {
     expect(screen.getByRole("link", { name: /review it now/i })).toBeInTheDocument();
     expect(modes).toEqual(["PREPARE_ONLY"]);
   });
+
+  it("auto-fills without a dry run by default, and with one when it is asked for", async () => {
+    const bodies: Array<{ dry_run?: boolean }> = [];
+    server.use(
+      http.post("/api/applications/prepare", () =>
+        HttpResponse.json({
+          application_id: "app-9",
+          status: "PREPARING",
+          mode: "REVIEW_AND_SUBMIT",
+          opened_browser: false,
+          plan: null,
+        }),
+      ),
+      // The start endpoint is where the flag travels: a dry run is one run's
+      // choice, not a change to what an auto-fill always did.
+      http.post("/api/applications/app-9/start", async ({ request }) => {
+        bodies.push((await request.json()) as { dry_run?: boolean });
+        return HttpResponse.json({
+          application_id: "app-9",
+          status: "DRY_RUN_COMPLETED",
+          mode: "REVIEW_AND_SUBMIT",
+          dry_run: true,
+          plan: { fields: [], warnings: [], resume_id: null },
+          checkpoint: null,
+          pause: null,
+          steps_filled: [],
+          fields_filled: [],
+          attachments: [],
+          screenshots: [],
+        });
+      }),
+      ...detailHandlers(),
+    );
+    const user = userEvent.setup();
+    await renderDetails();
+
+    const checkbox = screen.getByLabelText(/dry run/i);
+    expect(checkbox).not.toBeChecked();
+    // The switch explains itself only when it is on, so the default run's
+    // screen carries no sentence about a run that was not asked for.
+    expect(screen.getByText(/nothing is sent to the employer/i)).not.toBeVisible();
+
+    await user.click(checkbox);
+    expect(checkbox).toBeChecked();
+    expect(
+      await screen.findByText(/nothing is sent to the employer/i),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /auto-fill to review/i }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({ dry_run: true });
+    // The result is shown as what it is: a run that stopped on purpose,
+    // rather than a form ready for the review that would lead to a submit.
+    expect(
+      await screen.findByText(/the dry run is ready for your review/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/nothing was submitted/i)).toBeInTheDocument();
+    // The run's link is still the review screen - that is where the
+    // screenshots a dry run exists to produce are read.
+    expect(screen.getByRole("link", { name: /review application/i })).toHaveAttribute(
+      "href",
+      expect.stringContaining("/applications/app-9/review"),
+    );
+  });
 });

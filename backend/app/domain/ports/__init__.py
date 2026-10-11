@@ -923,6 +923,12 @@ class ApplicationStatus(StrEnum):
     VALIDATING = "VALIDATING"
     PREPARING = "PREPARING"
     READY_FOR_REVIEW = "READY_FOR_REVIEW"
+    #: Where a dry run stops: the form is filled, the review page is
+    #: screenshotted, and nothing was submitted. Deliberately *not*
+    #: `READY_FOR_REVIEW` - the submit guards read that one member by
+    #: identity, so a status a run reached without a candidate's review
+    #: cannot be handed to the submission controller (spec §43).
+    DRY_RUN_COMPLETED = "DRY_RUN_COMPLETED"
     SUBMITTING = "SUBMITTING"
     SUBMITTED = "SUBMITTED"
     SUBMISSION_UNCERTAIN = "SUBMISSION_UNCERTAIN"
@@ -944,6 +950,7 @@ class Event(StrEnum):
     START_VALIDATING = "start_validating"
     START_PREPARING = "start_preparing"
     READY_FOR_REVIEW = "ready_for_review"
+    DRY_RUN_COMPLETED = "dry_run_completed"
     USER_APPROVED = "user_approved"
     START_SUBMITTING = "start_submitting"
     SUBMISSION_CONFIRMED = "submission_confirmed"
