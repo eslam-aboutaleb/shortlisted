@@ -9,6 +9,11 @@ the events they feed:
   same strings are mirrored in
   `infrastructure/events/bus.py`'s `EventName`, which
   predates this module and cannot import the domain.
+  A payload may grow a key and stay additive — an
+  optional key a consumer has never heard of is one it
+  ignores — but a key a consumer reads must never move
+  or change shape, so what is added here is added, never
+  renamed.
 
 * **Store ports**: `SearchRunStore` (`search_runs`,
   idempotent by `run_key`), `SearchMatrixStore`
@@ -36,6 +41,7 @@ from typing import Any, Final, Protocol, runtime_checkable
 from app.domain.common.ids import CandidateId
 from app.domain.job.job import Job
 from app.domain.job_search.preferences import SearchPreferences
+from app.domain.matching.fit_score import DimensionScore
 from app.domain.ports import DomainEvent
 
 #: A posting was normalized from a source payload.
@@ -116,17 +122,58 @@ def job_scored(
     candidate_id: CandidateId,
     job: Job,
     score: int,
+    dimension_scores: Sequence[DimensionScore | Mapping[str, Any]] | None = None,
     trace_id: str | None = None,
 ) -> DomainEvent:
-    """A shortlisted posting was scored by the injected hook."""
+    """A shortlisted posting was scored by the injected hook.
+
+    `dimension_scores` is the v2 five-dimension rubric, and it is
+    optional on purpose: an analysis that carries none publishes
+    exactly the payload this event has always carried. When the
+    rubric is reported it travels in its bounded form — five
+    dimension names with their tier and their 1-5 score, and no
+    free text — so an operator watching the stream can see the
+    breakdown without the event becoming a document.
+    """
+    payload: dict[str, Any] = {"job_id": str(job.id), "score": score}
+    rubric = _wire_rubric(dimension_scores)
+    if rubric:
+        payload["dimension_scores"] = rubric
     return DomainEvent(
         name=JOB_SCORED,
         occurred_at=occurred_at,
         candidate_id=candidate_id,
-        payload={"job_id": str(job.id), "score": score},
+        payload=payload,
         trace_id=trace_id,
         job_id=job.id,
     )
+
+
+def _wire_rubric(
+    dimension_scores: Sequence[DimensionScore | Mapping[str, Any]] | None,
+) -> tuple[dict[str, Any], ...]:
+    """The rubric as it travels: name, score and tier, and no free text.
+
+    A mapping entry is rebuilt through `DimensionScore.from_dict`,
+    which is also its validation: a dimension outside the closed
+    set, a score outside [1, 5] or a tier outside the closed set
+    raises rather than reaching the stream. The evidence and the
+    gaps stay out of the event deliberately — they are stored on
+    the match, and an event is read at a glance.
+    """
+    if dimension_scores is None:
+        return ()
+    rubric: list[dict[str, Any]] = []
+    for entry in dimension_scores:
+        dimension = entry if isinstance(entry, DimensionScore) else DimensionScore.from_dict(entry)
+        rubric.append(
+            {
+                "dimension": dimension.dimension,
+                "score": dimension.score,
+                "evidence_tier": dimension.evidence_tier,
+            }
+        )
+    return tuple(rubric)
 
 
 @runtime_checkable
