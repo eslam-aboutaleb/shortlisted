@@ -11,7 +11,9 @@ the correct outcome.
 The outcome carries more than the number: the hook reports its whole analysis,
 and the five-dimension rubric inside it is published on the same event in the
 bounded form the factory defines. A hook that reports no analysis publishes
-nothing new, which is what keeps the event additive.
+nothing new, which is what keeps the event additive. The rubric is read with
+`reported_rubric` out of the pipeline itself — one reader for both publishers,
+so neither can be told apart from what arrived on the wire.
 
 Two adapters are constructor arguments rather than guesses, because the tree has
 neither wired: `JobScorer` has no production implementation, and nothing maps a
@@ -28,6 +30,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
+from app.application.job.discovery import reported_rubric
 from app.config.settings import Settings
 from app.domain.common.clock import Clock, IdGenerator
 from app.domain.common.errors import PermanentError
@@ -210,26 +213,9 @@ def _scored_event(
         candidate_id=candidate_id,
         job=job,
         score=outcome.score,
-        dimension_scores=_reported_rubric(outcome),
+        dimension_scores=reported_rubric(outcome),
         trace_id=trace_id,
     )
-
-
-def _reported_rubric(outcome: ScoreOutcome) -> tuple[Mapping[str, Any], ...] | None:
-    """The rubric a scoring outcome reported, or `None` when it reported none.
-
-    `ScoreOutcome.details` is free-form by design — it is whatever the
-    hook wants to say — so the shape is read rather than assumed: a
-    missing key, a value that is not a list, or an entry that is not a
-    mapping means this hook said nothing about the five dimensions.
-    """
-    reported = getattr(outcome, "details", None)
-    if not isinstance(reported, Mapping):
-        return None
-    dimensions = reported.get("dimension_scores")
-    if not isinstance(dimensions, list):
-        return None
-    return tuple(entry for entry in dimensions if isinstance(entry, Mapping))
 
 
 async def _preferences(request: ScoringRequest, deps: ScoringDeps) -> SearchPreferences:
