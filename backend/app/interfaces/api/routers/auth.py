@@ -27,7 +27,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.config.settings import Settings
-from app.domain.common.errors import AuthenticationError
+from app.domain.common.errors import AuthenticationError, BlockedError
 from app.domain.ports import Principal, UnitOfWork
 from app.infrastructure.auth.accounts import (
     UserAccount,
@@ -149,6 +149,11 @@ async def register(
 ) -> SessionResponse:
     """Register, and return the session token exactly once.
 
+    Accounts mode only: `local_single_user` resolves every request to the same
+    local candidate, so an account created there would own a profile nothing
+    else in the deployment can see, and the answer to "may I register?" is a
+    refusal that says which mode to switch to rather than a silent orphan.
+
     The first account on a deployment is always allowed - there is nobody to
     lock out yet - and every account after it only while
     `APP_AUTH__REGISTRATION_OPEN`. A closed registration is a 403 carrying
@@ -156,6 +161,11 @@ async def register(
     that says exactly that, because registration is the one place that may.
     """
     settings = _settings_of(request)
+    if settings.auth.provider != "accounts":
+        raise BlockedError(
+            "account registration needs APP_AUTH__PROVIDER=accounts",
+            rule="registration_not_enabled",
+        )
     user, token = await register_account(
         uow=uow,
         settings=settings.auth,

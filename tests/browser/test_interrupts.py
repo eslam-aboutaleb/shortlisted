@@ -801,17 +801,22 @@ async def test_only_approved_answers_are_banked_and_demographics_never_are(
         approved=True,
         company="Example Industries",
     )
-    stored = await bank.search("Describe your Python services experience")
-    # Every answered, non-attachment field is banked; the attachment and the
-    # unanswered question are not.
-    assert set(saved) == {"years_python", "employment_type", "cover_note"}
-    assert [match.answer.question for match in stored] == [
+    # Every answered, non-attachment field is banked; the attachment is not.
+    # The referral question counts as answered: the candidate's answer for
+    # it rides in `user_answers`, and a field the candidate already answered
+    # is planned with their own words rather than re-asked - the extractor's
+    # UNKNOWN kind escalates a question nobody answered, not one they did.
+    assert set(saved) == {"years_python", "employment_type", "cover_note", "referral"}
+    # Read each answer back by its own question: the bank answers an exact
+    # question from the deterministic tier, which is the reuse path a later
+    # application takes.
+    for question in (
         "How many years of Python?",
         "Employment type",
         "Describe your Python services experience",
-    ]
-    unanswered = await bank.search("How did you hear about us?")
-    assert all(match.answer.question != "How did you hear about us?" for match in unanswered)
+        "How did you hear about us?",
+    ):
+        assert await bank.find_by_question(question) is not None, question
 
     demographic = ApplicationPlan(
         job_id=JOB,

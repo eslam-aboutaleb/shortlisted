@@ -660,9 +660,10 @@ export const api = {
     }),
   getApplication: (applicationId: string) =>
     request<StartResponse>(`/applications/${applicationId}`),
-  startApplication: (applicationId: string) =>
+  startApplication: (applicationId: string, body?: StartRequest) =>
     request<StartResponse>(`/applications/${applicationId}/start`, {
       method: "POST",
+      ...(body ? { body: JSON.stringify(body) } : {}),
     }),
   pauseApplication: (applicationId: string) =>
     request<PausePayload>(`/applications/${applicationId}/pause`, {
@@ -909,11 +910,23 @@ export interface PausePayload {
   context: Record<string, unknown>;
 }
 
+/** What one start of a run is being asked to do. */
+export interface StartRequest {
+  /**
+   * Fill the form, screenshot the review page, and stop there: the run ends
+   * in `DRY_RUN_COMPLETED`, a status no endpoint submits from. Off by
+   * default, so a caller that sends nothing gets the run it always got.
+   */
+  dry_run?: boolean;
+}
+
 /** The run's state: the plan, the checkpoint, and any pause. */
 export interface StartResponse {
   application_id: string;
   status: string;
   mode: string;
+  /** Whether this application stands where a dry run leaves it. */
+  dry_run: boolean;
   plan: PlanPayload;
   checkpoint: Record<string, unknown> | null;
   pause: PausePayload | null;

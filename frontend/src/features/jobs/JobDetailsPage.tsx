@@ -65,6 +65,10 @@ export function JobDetailsPage() {
   const autoFill = useAutoFillApplication();
   const [excluding, setExcluding] = useState(false);
   const [skippedNotice, setSkippedNotice] = useState<string | null>(null);
+  // The candidate's own switch for the next auto-fill: filled, screenshotted,
+  // and stopped short of the submit control. Per request rather than a
+  // preference, so nothing here remembers it after the run.
+  const [dryRun, setDryRun] = useState(false);
   const skipped = useSkippedJobs();
 
   if (jobId === null) {
@@ -194,13 +198,17 @@ export function JobDetailsPage() {
               <p className="font-semibold">
                 {autoFill.data.pause
                   ? "The site needs your help"
-                  : autoFill.data.status === "READY_FOR_REVIEW"
-                    ? "The form is ready for your review"
-                    : "The application needs your attention"}
+                  : autoFill.data.dry_run
+                    ? "The dry run is ready for your review"
+                    : autoFill.data.status === "READY_FOR_REVIEW"
+                      ? "The form is ready for your review"
+                      : "The application needs your attention"}
               </p>
               <p className="mt-1">
                 {autoFill.data.pause?.prompt ??
-                  "The agent stopped before submission. Review the answers and approve the application yourself."}
+                  (autoFill.data.dry_run
+                    ? "Nothing was submitted. Read the screenshots of the filled form, then retry the application to run it for real."
+                    : "The agent stopped before submission. Review the answers and approve the application yourself.")}
               </p>
               <Link
                 to={
@@ -240,12 +248,38 @@ export function JobDetailsPage() {
                   <button
                     type="button"
                     disabled={prepare.isPending || autoFill.isPending}
-                    onClick={() => autoFill.mutate(posting)}
-                    aria-describedby="auto-fill-help"
+                    onClick={() => autoFill.mutate({ job: posting, dryRun })}
+                    aria-describedby="auto-fill-help dry-run-help"
                     className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken disabled:opacity-50"
                   >
-                    {autoFill.isPending ? "Filling application…" : "Auto-fill to review"}
+                    {autoFill.isPending
+                      ? dryRun
+                        ? "Running dry run…"
+                        : "Filling application…"
+                      : "Auto-fill to review"}
                   </button>
+                  <label
+                    htmlFor={`dry-run-${posting.id}`}
+                    className="flex items-center gap-2 text-sm text-secondary"
+                  >
+                    <input
+                      id={`dry-run-${posting.id}`}
+                      type="checkbox"
+                      checked={dryRun}
+                      onChange={(event) => setDryRun(event.target.checked)}
+                      aria-describedby="dry-run-help"
+                    />
+                    Dry run (never submits)
+                  </label>
+                  <p
+                    id="dry-run-help"
+                    className="w-full text-xs text-muted-safe"
+                    hidden={!dryRun}
+                  >
+                    The form is filled and the review page is screenshotted, then the run
+                    stops. Nothing is sent to the employer, so you can read exactly what
+                    would have been submitted before it is.
+                  </p>
                 </>
               )
             ) : null}

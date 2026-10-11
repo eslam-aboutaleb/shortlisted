@@ -186,6 +186,7 @@ export function applicationDetail(overrides: Partial<StartResponse> = {}): Start
     application_id: "app-1",
     status: "READY_FOR_REVIEW",
     mode: "REVIEW_AND_SUBMIT",
+    dry_run: false,
     plan: plan({ job_id: "job-1" }),
     checkpoint: null,
     pause: null,

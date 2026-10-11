@@ -457,6 +457,14 @@ class DiscoverySettings(_Group):
     liveness_enabled: bool = True
     liveness_timeout_seconds: float = Field(default=5.0, gt=0)
     liveness_max_retries: int = Field(default=1, ge=0, le=5)
+    #: Whether postings are read for work-authorization sponsorship and
+    #: the candidate's `sponsorship_policy` preference is applied. The
+    #: analysis is deterministic phrase matching over text the pipeline
+    #: already holds, so it costs nothing; this is the deployment-level
+    #: switch for the stage and its `jobagent_sponsorship_signals_total`
+    #: counter. Off is identical to every candidate answering `ignore`:
+    #: the stage becomes inert and the counter stops moving.
+    sponsorship_signals_enabled: bool = True
 
     @model_validator(mode="after")
     def _web_search_credentials(self) -> DiscoverySettings:

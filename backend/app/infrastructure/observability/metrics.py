@@ -206,6 +206,16 @@ MULTI_LABEL_SUFFIXES: Final[frozenset[str]] = frozenset(
 #: series than as a series per name.
 ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"localhost"})
 
+#: Postings by the work-authorization sponsorship tier their text states and
+#: the policy that read it. Both vocabularies are fixed and small - the tier is
+#: one of offer/refusal/silence and the policy one of ignore/require/prefer -
+#: so the series count is bounded by their product.
+SPONSORSHIP_SIGNALS = _counter(
+    "jobagent_sponsorship_signals_total",
+    "Postings by work-authorization sponsorship tier and the policy that read it.",
+    ("tier", "policy"),
+)
+
 #: A dotted-quad IPv4 literal. One host is not one site, and `1.1` is not a
 #: domain, so an address gets the shared bucket instead.
 _IPV4 = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
@@ -331,6 +341,7 @@ __all__ = [
     "OTHER_DOMAIN",
     "REGISTRY",
     "SOURCE_COMPLIANCE_DECISIONS",
+    "SPONSORSHIP_SIGNALS",
     "TASK_CRASHES",
     "USER_INTERVENTIONS",
     "WORKFLOWS_PAUSED",

@@ -132,6 +132,14 @@ PLANNING_EVENTS: Final[tuple[ApplicationEvent, ...]] = (
 #: The event that hands a filled form to the human.
 READY_FOR_REVIEW_EVENT: Final[ApplicationEvent] = ApplicationEvent.READY_FOR_REVIEW
 
+#: The event that ends a dry run at the review page.
+#:
+#: Its target is a status outside `SUBMITTABLE_STATES`, which is the whole
+#: point: a dry run stops where the candidate would review, without ever
+#: reaching the status the submit gate reads. No branch in this module -
+#: or anywhere else - clicks a vendor's submit control on this path.
+DRY_RUN_COMPLETED_EVENT: Final[ApplicationEvent] = ApplicationEvent.DRY_RUN_COMPLETED
+
 #: Origins whose value the engine types itself. Everything else is either a
 #: generated answer - filled in its own phase, after the deterministic ones -
 #: or the candidate's business.
@@ -263,6 +271,11 @@ class ExecutionRequest:
     truth (spec §29). `form` lets a prepare-only run plan a form that was
     extracted without a browser, which is the only way `PREPARE_ONLY` can
     produce a plan at all.
+
+    `dry_run` is the candidate's own choice for this run and nothing global:
+    it asks the engine to stop at the review page with the pre-submit
+    screenshot instead of handing back a form a submit may be issued against.
+    It is a per-request flag, so worker and batch runs are unaffected by it.
     """
 
     application_id: ApplicationId
@@ -279,6 +292,7 @@ class ExecutionRequest:
     signals: ATSSignals | None = None
     resume: ResumeInput | None = None
     trace_id: str | None = None
+    dry_run: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,6 +339,11 @@ class FillOutcome:
     review-and-submit one: both leave the same filled page in front of the
     candidate, and the submission controller re-checks the mode gate before it
     clicks anything.
+
+    `dry_run` records what the run was asked to do, and a dry run's status is
+    `DRY_RUN_COMPLETED` - so `can_submit` is false for it twice over: the mode
+    gate and the status. The flag is what lets an API answer "this was a dry
+    run" with the run's own word instead of inferring it from the status.
     """
 
     application_id: ApplicationId
@@ -340,6 +359,7 @@ class FillOutcome:
     screenshots: tuple[str, ...] = ()
     events: tuple[DomainEvent, ...] = ()
     pause: Pause | None = None
+    dry_run: bool = False
 
     @property
     def is_paused(self) -> bool:
@@ -577,14 +597,20 @@ class _ExecutionEngine:
 
         This is the only loop that drives the browser and it has no submit
         branch: a page that offers a submit control ends the walk, in every
-        mode.
+        mode. What the walk does *at* that page is what separates a dry run
+        from an ordinary one, and the difference is only where the run comes
+        to rest - the dry run transitions to `DRY_RUN_COMPLETED`, a status
+        nothing can submit from, and keeps the review screenshot it captured
+        on the way in. Neither branch clicks the submit control.
         """
         for _ in range(MAX_STEPS):
             checkpoint, finished = await self._step(walk, checkpoint)
             if finished is not None:
                 return finished
             if checkpoint.phase is ExecutionPhase.AT_REVIEW:
-                if walk.state.status is not ApplicationStatus.READY_FOR_REVIEW:
+                if walk.request.dry_run:
+                    await self._transition(walk.state, DRY_RUN_COMPLETED_EVENT)
+                elif walk.state.status is not ApplicationStatus.READY_FOR_REVIEW:
                     await self._transition(walk.state, READY_FOR_REVIEW_EVENT)
                 return self._outcome(walk, checkpoint)
         raise PermanentError(
@@ -1131,6 +1157,7 @@ class _ExecutionEngine:
             screenshots=tuple(state.screenshots),
             events=tuple(state.events),
             pause=pause,
+            dry_run=walk.request.dry_run,
         )
 
     def _adapter_for(self, url: str) -> ATSAdapter:
@@ -1374,6 +1401,7 @@ __all__ = [
     "APPLICATION_RESUMED",
     "APPLICATION_STATUS_CHANGED",
     "BROWSER_MODES",
+    "DRY_RUN_COMPLETED_EVENT",
     "MAX_STEPS",
     "PLANNING_EVENTS",
     "READY_FOR_REVIEW_EVENT",

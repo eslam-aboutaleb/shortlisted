@@ -46,6 +46,7 @@ from app.application.application.execute import (
     BrowserSessionFactory,
     ExecutionRequest,
     FillApplicationUseCase,
+    FillOutcome,
     StartApplicationUseCase,
     StartedRun,
     build_execution_engine,
@@ -341,12 +342,26 @@ class PausePayload(BaseModel):
     context: dict[str, Any]
 
 
+class StartRequest(BaseModel):
+    """What one start of a run is being asked to do.
+
+    `dry_run` is the candidate's own switch for this run, not a setting: it
+    asks the engine to fill the form, screenshot the review page and stop
+    there, ending the run in a status nothing may submit from. The default
+    is the ordinary run, so a caller that says nothing gets exactly the
+    behaviour it always got.
+    """
+
+    dry_run: bool = False
+
+
 class StartResponse(BaseModel):
     """The run's state after a start or a resume."""
 
     application_id: str
     status: str
     mode: str
+    dry_run: bool = False
     plan: PlanPayload
     checkpoint: dict[str, Any] | None = None
     pause: PausePayload | None = None
@@ -802,8 +817,24 @@ def _execution_request(
     user_answers: Mapping[str, str],
     url: str,
     resume: ResumeInput | None = None,
+    dry_run: bool = False,
+    status: ApplicationStatus | None = None,
 ) -> ExecutionRequest:
-    """The engine's request for one run."""
+    """The engine's request for one run.
+
+    `status` defaults to the row's: a status is re-read before every use case
+    runs (`?spec=29`), and a request that disagreed with the table would be
+    refused by it. `start_application` passes the status `start` actually
+    reached instead, because the two use cases in one request are one run: the
+    second would otherwise re-assert the row's status from before the first
+    one planned, and ask the table for events that have already been applied.
+
+    `dry_run` travels through unchanged rather than being defaulted here: it
+    is the candidate's switch for this run, and the engine is the only code
+    that knows what to stop doing when it is set. Nothing else in the request
+    depends on it, so a caller that says nothing gets exactly the run it
+    always got.
+    """
     return ExecutionRequest(
         application_id=record.id,
         candidate_id=record.candidate_id,
@@ -812,10 +843,11 @@ def _execution_request(
         job=job,
         url=url,
         mode=record.mode,
-        status=record.status,
+        status=record.status if status is None else status,
         resumes=resumes,
         user_answers=dict(user_answers),
         resume=resume,
+        dry_run=dry_run,
     )
 
 
@@ -960,6 +992,21 @@ def _utc(moment: datetime) -> datetime:
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
 
 
+def _dry_run_of(record: ApplicationRecord, outcome: FillOutcome | None) -> bool:
+    """Whether this application stands where a dry run leaves it.
+
+    The held run's own answer is preferred - it is what the engine was asked
+    to do - and the row is the fallback for a read with no run held, because
+    `DRY_RUN_COMPLETED` is a status only a dry run reaches. Both sources say
+    the same thing, and neither is allowed to say it alone: a field that
+    disagreed with the status would be a comfortable lie about whether
+    anything could still be sent.
+    """
+    if outcome is not None:
+        return outcome.dry_run
+    return record.status is ApplicationStatus.DRY_RUN_COMPLETED
+
+
 def _start_response(record: ApplicationRecord, entry: RunEntry | None) -> StartResponse:
     """The run's state, as the start endpoint returns it."""
     outcome = entry.outcome if entry is not None else None
@@ -969,6 +1016,7 @@ def _start_response(record: ApplicationRecord, entry: RunEntry | None) -> StartR
         application_id=str(record.id),
         status=(outcome.status if outcome is not None else record.status).value,
         mode=record.mode.value,
+        dry_run=_dry_run_of(record, outcome),
         plan=_plan_payload(plan) if plan is not None else _empty_plan(record),
         checkpoint=(outcome.checkpoint.to_payload() if outcome is not None else None),
         pause=_pause_payload(pause) if pause is not None else None,
@@ -1646,6 +1694,7 @@ async def get_application(
         application_id=str(record.id),
         status=record.status.value,
         mode=record.mode.value,
+        dry_run=_dry_run_of(record, outcome),
         plan=(
             _plan_payload(outcome.plan) if outcome is not None else _plan_from_rows(record, rows)
         ),
@@ -1672,6 +1721,7 @@ async def get_application(
 )
 async def start_application(
     application_id: str,
+    body: StartRequest | None = None,
     *,
     request: Request,
     principal: Any = Depends_principal,
@@ -1686,14 +1736,35 @@ async def start_application(
     URL. The walk stops at the review page in every mode -
     no endpoint fills past review, and only the submit
     endpoint may click the submit control.
+
+    `dry_run` is the candidate's own switch for this run
+    and nothing more. It asks the engine to stop at the
+    review page with the pre-submit screenshot and to end
+    the run in `DRY_RUN_COMPLETED`, which no endpoint can
+    submit from. Asking for a dry run on an application
+    that already holds a dry run's evidence *re-runs* it
+    rather than replaying the artifact: the candidate has
+    seen those screenshots, and what a start means now is
+    the run itself.
     """
     candidate_id = _candidate(principal)
+    dry_run = bool(body.dry_run) if body is not None else False
     async with uow:
         record = await _record(uow, candidate_id, application_id)
         if record is None:
             return _no_application(request, application_id)
         job = await _job(uow, candidate_id, str(record.job_id))
         entry = registry.get(record.id)
+        if entry is not None and entry.outcome is not None and entry.outcome.dry_run:
+            # A dry run leaves its outcome held on purpose: the review screen
+            # reads its screenshots from there. A start that arrives next is
+            # the candidate asking for the run itself, so the artifact is let
+            # go of here - the same release a skip performs - rather than
+            # answered with. Nothing else is touched: the answers and the
+            # plan the dry run filled are persisted rows, and the screenshots
+            # it captured are stored objects the review screen can still open.
+            await _release_the_run(registry, record.id, entry)
+            entry = None
         engine = await _engine(
             uow=uow,
             request=request,
@@ -1701,6 +1772,10 @@ async def start_application(
             candidate_id=candidate_id,
             target_host=_host_of(job.apply_url or ""),
         )
+        # Where the run stands after the start, so the fill below asserts the
+        # status the start reached rather than the row's from before it. One
+        # request is one run, and the two use cases in it are one walk.
+        planned_status = record.status
         if entry is None:
             started = await StartApplicationUseCase(engine).execute(
                 _execution_request(
@@ -1710,8 +1785,10 @@ async def start_application(
                     resumes=await _resumes(uow, candidate_id),
                     user_answers=await _user_answers(uow, candidate_id, record.id),
                     url=job.apply_url or "",
+                    dry_run=dry_run,
                 )
             )
+            planned_status = started.status
             if started.run is not None:
                 entry = RunEntry(run=started.run)
                 registry.put(record.id, entry)
@@ -1731,6 +1808,8 @@ async def start_application(
                 resumes=await _resumes(uow, candidate_id),
                 user_answers=await _user_answers(uow, candidate_id, record.id),
                 url=job.apply_url or "",
+                dry_run=dry_run,
+                status=planned_status,
             ),
             run=entry.run,
         )

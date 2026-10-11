@@ -132,6 +132,17 @@ it was sealed under. LLM egress is explicit and shown in the
 UI. The API is token-authenticated when a token is configured, and every
 failure is an RFC 7807 problem detail with a stable `code`.
 
+**Accounts (optional).** The default `local_single_user` mode is one local
+candidate with no login: the API answers on loopback and an optional shared
+token (`X-API-Token`) gates it. Setting `APP_AUTH__PROVIDER=accounts` switches
+to per-user sign-in — argon2id passwords, opaque session tokens, one candidate
+profile per account, registration of the first account always allowed and
+further registrations behind `APP_AUTH__REGISTRATION_OPEN`. The SPA shows
+`/login` only when the API says a credential is required, so a loopback install
+never sees a login screen. Profile and career-fact corrections made during
+onboarding are written to the API, and the review copy says plainly when a
+write was not persisted.
+
 ## Requirements
 
 | Tool | Version | Notes |

@@ -91,11 +91,14 @@ x-backend-env: &backend-env
   APP_SOURCES__ADZUNA__APP_KEY: ${APP_SOURCES__ADZUNA__APP_KEY:-}
   APP_SOURCES__USAJOBS__API_KEY: ${APP_SOURCES__USAJOBS__API_KEY:-}
   APP_SOURCES__USAJOBS__EMAIL: ${APP_SOURCES__USAJOBS__EMAIL:-}
-  # APP_AUTH__API_TOKEN, APP_SECURITY__REDACTION_PATTERNS and
+  # APP_AUTH__API_TOKEN, APP_AUTH__REGISTRATION_OPEN, APP_SECURITY__REDACTION_PATTERNS and
   # APP_FX__MANUAL_RATES_JSON are intentionally absent: their .env.example line
   # ends in an inline comment, so a pass-through would deliver that comment as
   # the value. Set them on the `command:` line or a service of your own if you
-  # need them, e.g. `-e APP_AUTH__API_TOKEN`.
+  # need them, e.g. `-e APP_AUTH__API_TOKEN`. The remaining auth settings
+  # (APP_AUTH__PROVIDER, APP_AUTH__SESSION_TTL_HOURS,
+  # APP_AUTH__MIN_PASSWORD_LENGTH) are safe to pass through; add them the same
+  # way when you run `accounts` mode.
 
 services:
   postgres:

@@ -548,8 +548,13 @@ function FailControl({
  * notice says so instead of leaving a link that 404s, and a retry is
  * the one transition that leaves the run alone, so after one the links
  * are still there.
+ *
+ * A dry run ends its run holding exactly this evidence, so the review
+ * screen reuses this component rather than a second rendering of it:
+ * the screenshots a candidate reads before the real run have to be the
+ * ones the run captured, by one piece of code (spec §43).
  */
-function RunEvidence({
+export function RunEvidence({
   screenshots,
   released,
 }: {

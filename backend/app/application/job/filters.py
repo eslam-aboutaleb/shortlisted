@@ -7,7 +7,9 @@ exclusion, employment type, location and remote scope,
 seniority floor, minimum experience, required
 technologies, complexity ceiling — and reports every
 reason a job was rejected, so the UI can answer "why
-was this excluded" without guessing.
+was this excluded" without guessing. The sponsorship
+policy is composed last, and is the one filter that is
+inert unless the candidate asked for it.
 
 The filters are deliberately deterministic and
 conservative: an unknown value (`posted_at`, seniority,
@@ -46,7 +48,9 @@ from app.domain.job_search.preferences import (
     EmploymentType,
     RemoteScope,
     SearchPreferences,
+    SponsorshipPolicy,
 )
+from app.domain.job_search.sponsorship import SponsorshipTier, analyze_sponsorship
 
 
 class FilterReason(StrEnum):
@@ -61,6 +65,7 @@ class FilterReason(StrEnum):
     EXPERIENCE_BELOW_MINIMUM = "experience_below_minimum"
     MISSING_TECHNOLOGY = "missing_technology"
     COMPLEXITY_ABOVE_CEILING = "complexity_above_ceiling"
+    SPONSORSHIP_REFUSED = "sponsorship_refused"
 
 
 #: How far ahead of the clock a posting may be dated and still count as
@@ -451,6 +456,45 @@ class ComplexityFilter(Specification):
 
 
 @dataclass(frozen=True)
+class SponsorshipFilter(Specification):
+    """The candidate's work-authorization sponsorship policy.
+
+    The tier is read deterministically from the posting's own text
+    (`domain/job_search/sponsorship.py`): an explicit offer, an
+    explicit refusal, or silence.
+
+    Two of the three policies filter nothing. `IGNORE` is the
+    behaviour a run had before this filter existed, and `PREFER`
+    asks for the signal without a veto — the tier still reaches the
+    `red_flags` scoring dimension, where a refusal is a red flag
+    rather than a rejection.
+
+    `REQUIRE` filters out every posting that does not sponsor,
+    silence included: a candidate who needs sponsorship is not
+    served by a posting that might not offer it, and a floor that
+    cannot be checked must not silently pass the ones that
+    contradict it. Silence is therefore a refusal here and only
+    here — it is the candidate's own answer to "sponsors or not",
+    not a default this filter invented.
+
+    `enabled` is the deployment-level switch for the stage; off is
+    identical to every candidate answering `IGNORE`.
+    """
+
+    policy: SponsorshipPolicy = SponsorshipPolicy.IGNORE
+    enabled: bool = True
+
+    @property
+    def reason(self) -> str:
+        return FilterReason.SPONSORSHIP_REFUSED
+
+    def is_satisfied_by(self, job: Job) -> bool:
+        if not self.enabled or self.policy is not SponsorshipPolicy.REQUIRE:
+            return True
+        return analyze_sponsorship(job).tier is SponsorshipTier.OFFER
+
+
+@dataclass(frozen=True)
 class Rejection:
     """A job the chain rejected, with every reason why."""
 
@@ -470,6 +514,10 @@ class HardFilterChain:
     clock: Clock
     company_registry: CompanyRegistry | None = None
     company_relation: MatchMode | None = None
+    #: Deployment switch for the sponsorship stage, read from settings.
+    #: Defaults to on because the stage is inert on its own: with the
+    #: default `IGNORE` policy nothing is filtered either way.
+    sponsorship_signals_enabled: bool = True
 
     def apply(
         self,
@@ -517,6 +565,7 @@ class HardFilterChain:
             ExperienceFilter(prefs.min_experience_years),
             TechnologyFilter(prefs.technologies),
             ComplexityFilter(prefs.complexity_ceiling),
+            SponsorshipFilter(prefs.sponsorship_policy, enabled=self.sponsorship_signals_enabled),
         )
 
 
@@ -600,5 +649,6 @@ __all__ = [
     "Rejection",
     "SeniorityFilter",
     "Specification",
+    "SponsorshipFilter",
     "TechnologyFilter",
 ]

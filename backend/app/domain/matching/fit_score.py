@@ -39,9 +39,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from app.domain.common.errors import PermanentError
+from app.domain.job_search.sponsorship import SponsorshipSignal, SponsorshipTier
 
 #: The score is a percentage of fit.
 MAX_FIT_SCORE = 100
@@ -67,9 +68,9 @@ SCORING_DIMENSIONS: frozenset[str] = frozenset(
     }
 )
 
-EVIDENCE_SUPPORTED = "supported"
-EVIDENCE_PARTIAL = "partial"
-EVIDENCE_UNKNOWN = "unknown"
+EVIDENCE_SUPPORTED: Final[Literal["supported"]] = "supported"
+EVIDENCE_PARTIAL: Final[Literal["partial"]] = "partial"
+EVIDENCE_UNKNOWN: Final[Literal["unknown"]] = "unknown"
 
 #: The closed set of evidence tiers.
 EVIDENCE_TIERS: frozenset[str] = frozenset({EVIDENCE_SUPPORTED, EVIDENCE_PARTIAL, EVIDENCE_UNKNOWN})
@@ -82,6 +83,16 @@ EVIDENCE_TIERS: frozenset[str] = frozenset({EVIDENCE_SUPPORTED, EVIDENCE_PARTIAL
 CONFIDENCE_LOW = 0.2
 CONFIDENCE_MEDIUM = 0.5
 CONFIDENCE_HIGH = 0.9
+
+#: The `red_flags` score each sponsorship tier earns. The dimension is
+#: an eligibility-gap dimension, so a posting that states it sponsors
+#: carries no eligibility gap at all and a posting that states it does
+#: not carries the largest one there is. Silence sits in the middle:
+#: it is not a gap the posting opened, it is a gap nobody closed, so
+#: it is scored unknown rather than good or bad.
+RED_FLAGS_SPONSORSHIP_OFFER = 5
+RED_FLAGS_SPONSORSHIP_REFUSAL = 1
+RED_FLAGS_SPONSORSHIP_SILENCE = 3
 
 
 def _clamp_score(value: int) -> int:
@@ -288,6 +299,60 @@ def aggregate_confidence(dimension_scores: Sequence[DimensionScore]) -> float:
     return CONFIDENCE_HIGH
 
 
+def red_flags_dimension(signal: SponsorshipSignal) -> DimensionScore:
+    """The `red_flags` dimension as one posting's sponsorship reads it.
+
+    The dimension's documented purpose already includes eligibility
+    gaps, and a posting's own statement about sponsoring
+    work authorization is exactly one: the score is 5 on an offer, 1
+    on a refusal, and 3 on silence, and the tier is `supported` for
+    the two the posting actually spoke about — each citing the phrase
+    it decided on — and `unknown` for the one it did not. An unchecked
+    dimension is never `supported`, so silence earns no evidence and
+    instead earns a gap.
+
+    Read this alongside the confidence derivation: `FitScore` computes
+    its confidence from the dimensions it carries, and an analysis
+    carrying only this one derives `CONFIDENCE_LOW`, because the other
+    four count as unchecked. Attach it to an analysis that carries the
+    full rubric, or be explicit that the confidence is low because the
+    rest is missing.
+    """
+    if signal.tier is SponsorshipTier.OFFER:
+        return DimensionScore(
+            dimension=DIMENSION_RED_FLAGS,
+            score=RED_FLAGS_SPONSORSHIP_OFFER,
+            evidence_tier=EVIDENCE_SUPPORTED,
+            evidence=(_sponsorship_citation(signal, "offers"),),
+        )
+    if signal.tier is SponsorshipTier.REFUSAL:
+        return DimensionScore(
+            dimension=DIMENSION_RED_FLAGS,
+            score=RED_FLAGS_SPONSORSHIP_REFUSAL,
+            evidence_tier=EVIDENCE_SUPPORTED,
+            evidence=(_sponsorship_citation(signal, "refuses"),),
+            gaps=("the posting states it does not sponsor work authorization",),
+        )
+    return DimensionScore(
+        dimension=DIMENSION_RED_FLAGS,
+        score=RED_FLAGS_SPONSORSHIP_SILENCE,
+        evidence_tier=EVIDENCE_UNKNOWN,
+        gaps=("the posting does not state whether it sponsors work authorization",),
+    )
+
+
+def _sponsorship_citation(signal: SponsorshipSignal, verb: str) -> str:
+    """The decisive phrase of `signal`, as a verbatim citation.
+
+    `analyze_sponsorship` always fills `phrase` for the two tiers that
+    matched something. A hand-built signal might not, so the tier's own
+    value stands in rather than rendering a `None` into a citation a
+    reviewer would read as text.
+    """
+    phrase = signal.phrase if signal.phrase is not None else signal.tier.value
+    return f'the posting {verb} work-authorization sponsorship: "{phrase}"'
+
+
 @dataclass(frozen=True, slots=True)
 class FitScore:
     """The structured fit analysis of one posting (spec §15).
@@ -414,8 +479,12 @@ __all__ = [
     "EVIDENCE_TIERS",
     "EVIDENCE_UNKNOWN",
     "MAX_FIT_SCORE",
+    "RED_FLAGS_SPONSORSHIP_OFFER",
+    "RED_FLAGS_SPONSORSHIP_REFUSAL",
+    "RED_FLAGS_SPONSORSHIP_SILENCE",
     "SCORING_DIMENSIONS",
     "DimensionScore",
     "FitScore",
     "aggregate_confidence",
+    "red_flags_dimension",
 ]

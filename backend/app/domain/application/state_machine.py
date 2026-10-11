@@ -35,6 +35,7 @@ class ApplicationEvent(StrEnum):
     START_VALIDATING = Event.START_VALIDATING
     START_PREPARING = Event.START_PREPARING
     READY_FOR_REVIEW = Event.READY_FOR_REVIEW
+    DRY_RUN_COMPLETED = Event.DRY_RUN_COMPLETED
     USER_APPROVED = Event.USER_APPROVED
     START_SUBMITTING = Event.START_SUBMITTING
     SUBMISSION_CONFIRMED = Event.SUBMISSION_CONFIRMED
@@ -72,6 +73,14 @@ class ApplicationEvent(StrEnum):
 #:
 #: Nothing else is legal from that status: `FAIL` would answer the
 #: uncertainty, and `SKIP` would call it resolved.
+#:
+#: `DRY_RUN_COMPLETED` is the other rest state a *working* run reaches: the
+#: form was filled, the review page was screenshotted, and the click never
+#: happened. It is reached from `PREPARING` and from `READY_FOR_REVIEW` -
+#: the two statuses a walk can be in when it arrives at the review page -
+#: and it is deliberately absent from `SUBMITTABLE_STATES`, so the dry-run
+#: stop is enforced by the same table that enforces the review gate rather
+#: than by a second check that could disagree with it.
 TRANSITIONS: Final[dict[ApplicationStatus, dict[ApplicationEvent, ApplicationStatus]]] = {
     ApplicationStatus.DISCOVERED: {
         ApplicationEvent.START_PLANNING: ApplicationStatus.PLANNING,
@@ -116,6 +125,7 @@ TRANSITIONS: Final[dict[ApplicationStatus, dict[ApplicationEvent, ApplicationSta
     },
     ApplicationStatus.PREPARING: {
         ApplicationEvent.READY_FOR_REVIEW: ApplicationStatus.READY_FOR_REVIEW,
+        ApplicationEvent.DRY_RUN_COMPLETED: ApplicationStatus.DRY_RUN_COMPLETED,
         ApplicationEvent.SKIP: ApplicationStatus.SKIPPED,
         ApplicationEvent.BLOCK: ApplicationStatus.BLOCKED,
         ApplicationEvent.EXPIRE: ApplicationStatus.EXPIRED,
@@ -125,11 +135,26 @@ TRANSITIONS: Final[dict[ApplicationStatus, dict[ApplicationEvent, ApplicationSta
     },
     ApplicationStatus.READY_FOR_REVIEW: {
         ApplicationEvent.USER_APPROVED: ApplicationStatus.SUBMITTING,
+        # A dry run asked for on an application that already stands at
+        # review - a re-fill after a retry, or a start after a restart -
+        # lands here too, so "stop at the review screenshot" is total
+        # over both statuses a walk can be in when it gets there. The
+        # edge points *away* from `SUBMITTING`, never into it.
+        ApplicationEvent.DRY_RUN_COMPLETED: ApplicationStatus.DRY_RUN_COMPLETED,
         ApplicationEvent.USER_DECLINED: ApplicationStatus.USER_DECLINED,
         ApplicationEvent.REJECT: ApplicationStatus.REJECTED,
         ApplicationEvent.SKIP: ApplicationStatus.SKIPPED,
         ApplicationEvent.EXPIRE: ApplicationStatus.EXPIRED,
         ApplicationEvent.FAIL: ApplicationStatus.FAILED,
+    },
+    #: Where a dry run comes to rest. `SKIP` and `FAIL` are not here: a dry
+    #: run that filled a form and screenshotted it did not fail and was not
+    #: declined, and either edge would let a candidate file a run that worked
+    #: as one that did not. `RETRY` is the one edge out, and it leads back to
+    #: `DISCOVERED` - the *real run* starts from the top of the lifecycle and
+    #: has to pass review again like any other.
+    ApplicationStatus.DRY_RUN_COMPLETED: {
+        ApplicationEvent.RETRY: ApplicationStatus.DISCOVERED,
     },
     ApplicationStatus.SUBMITTING: {
         ApplicationEvent.SUBMISSION_CONFIRMED: ApplicationStatus.SUBMITTED,
