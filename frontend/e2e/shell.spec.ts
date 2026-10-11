@@ -113,16 +113,13 @@ test.describe("shell", () => {
     expect(parseFloat(outline?.width ?? "0")).toBeGreaterThan(0);
   });
 
-  test("pause control toggles state", async ({ page }) => {
-    await page.goto("/");
-    const pause = page.getByRole("button", { name: /pause agent/i });
-    await expect(pause).toHaveAttribute("aria-pressed", "false");
-    await pause.click();
-    await expect(page.getByRole("button", { name: /resume agent/i })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-  });
+  // The dashboard's pause/resume toggle left with the operator stop switch
+  // (plan 31): a stopped system is now a switch in Settings, a banner on this
+  // page, and a BlockedError at every attempt - covered at the API level by
+  // backend/tests/integration/test_system_stop_toggle_api.py. The e2e backend
+  // configures no stop state file, so the banner is absent by design here;
+  // asserting a toggle this page no longer renders would only pin a lie.
+  // The agent's own state is still reported as text below.
 
   test("reports agent status as text", async ({ page }) => {
     await page.goto("/");
@@ -172,7 +169,10 @@ test.describe("api surface", () => {
   test("a scaffold route returns 501 with a stable problem body", async ({ request }) => {
     // `/api/jobs` is deliberately not here: that scaffold was replaced
     // by a real router, and the test below asserts it is gone.
-    const response = await request.get(`${API_BASE}/api/answer-bank`);
+    // `/api/answer-bank` joined them with plan 27's answer-bank router,
+    // which serves it for real; the resumes prefix carries the last
+    // declared-but-unbuilt GET.
+    const response = await request.get(`${API_BASE}/api/resumes/resume_id/versions`);
     expect(response.status()).toBe(501);
     const body = (await response.json()) as { code: string; type: string };
     expect(body.code).toBe("not_implemented");
@@ -180,7 +180,7 @@ test.describe("api surface", () => {
   });
 
   test("a replaced scaffold is served, not shadowed by a 501", async ({ request }) => {
-    for (const path of ["/api/jobs", "/api/dashboard/summary"]) {
+    for (const path of ["/api/jobs", "/api/dashboard/summary", "/api/answer-bank"]) {
       const response = await request.get(`${API_BASE}${path}`);
       expect(response.status(), path).toBe(200);
     }
@@ -201,8 +201,8 @@ test.describe("api surface", () => {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("/");
     await expect(page.getByRole("main")).toBeVisible();
-    // `/api/answer-bank` is still a declared-but-unbuilt scaffold, so a
-    // 501 there is expected; an unhandled throw is not.
-    expect(errors.filter((e) => !e.includes("501"))).toEqual([]);
+    // An unhandled throw is a defect; a console error naming a status the
+    // scaffold set still declares is not.
+    expect(errors).toEqual([]);
   });
 });

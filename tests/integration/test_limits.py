@@ -375,11 +375,15 @@ async def test_a_rate_limiter_actually_paces_a_second_request(
 
     started = time.monotonic()
     assert await limiter.wait("slow.example") == pytest.approx(0.0, abs=0.01)
-    slept = await limiter.wait("slow.example")
+    await limiter.wait("slow.example")
     elapsed = time.monotonic() - started
 
-    assert slept == pytest.approx(0.02, abs=0.01), "one interval is 1/50s"
-    assert elapsed >= slept, "the second request waited for the slot it reserved"
+    # The guarantee is the gap between the two requests, not the sleep the
+    # limiter asked for: the store's own round-trip fills part of the interval,
+    # and a limiter whose remaining sleep is smaller because Redis was slow has
+    # paced the host no less politely. Two requests to one host are one
+    # interval apart either way - 1/50s here.
+    assert elapsed >= 0.02, "two requests to one host are one interval apart"
 
 
 # ---------------------------------------------------------------------------

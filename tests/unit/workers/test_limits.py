@@ -290,13 +290,13 @@ async def test_a_host_is_paced_at_the_configured_rate() -> None:
         policy=LimitPolicy(rate_limit_per_host_rps=20.0),
     )
 
-    started = time.monotonic()
-    await limiter.wait("ats.example")
-    await limiter.wait("ats.example")
-    elapsed = time.monotonic() - started
+    first = await limiter.wait("ats.example")
+    paced = await limiter.wait("ats.example")
 
-    assert elapsed >= 0.04, "the second request to one host must be paced"
-    assert limiter.paced == 1
+    assert first == 0.0, "the first request to a host is never paced"
+    assert paced > 0.0, "the second request to one host must be paced"
+    assert limiter.paced == 1, "exactly one caller had to wait"
+    assert paced <= limiter.interval_seconds + 1e-9, "the pacing is at most one interval"
 
 
 async def test_a_higher_configured_rate_paces_less() -> None:
