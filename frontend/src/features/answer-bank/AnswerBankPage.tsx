@@ -8,11 +8,19 @@
  * reusable without the candidate saying so - an answer that
  * merely appeared in one application stays out of the bank.
  *
- * The backend exposes `GET /api/answer-bank` as a scaffold, so
- * against the real API this page renders the shared
- * not-implemented state rather than an invented empty bank. That
- * is the honest reading of a 501: "not available yet", not
- * "you have no saved answers".
+ * The second surface on this page is the triage queue (plan 27):
+ * the questions an application asked that no answer covered.
+ * They are the failure log as a to-do list, and the answer the
+ * candidate writes for one goes through the same gates as every
+ * other banked answer - so a question the bank cannot serve, an
+ * EEO question above all, is refused with the reason and stays
+ * in the queue rather than vanishing.
+ *
+ * The bank's own list is served by the real router; a 501 is
+ * still rendered honestly, because a deployment running an API
+ * without it cannot have an answer bank, and "you have no saved
+ * answers" would read as a fact about the candidate rather than
+ * about the feature.
  */
 
 import { useMemo, useState } from "react";
@@ -21,7 +29,7 @@ import { PageHeader } from "@/components/layout/AppShell";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiProblem, api, type BankedAnswer } from "@/lib/api";
+import { ApiProblem, api, type BankedAnswer, type TriageEntry } from "@/lib/api";
 
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
 
@@ -72,8 +80,25 @@ export function useAnswerBank() {
   });
 }
 
+/**
+ * The questions an application asked and no answer covered.
+ *
+ * Its own query key, because the two lists answer different
+ * questions and change at different times: banking one entry has
+ * to invalidate both, and a candidate watching the queue shrink
+ * should not have to re-read the bank to see it happen.
+ */
+export function useAnswerBankTriage() {
+  return useQuery({
+    queryKey: ["answer-bank-triage"],
+    queryFn: () => api.getAnswerBankTriage(),
+    staleTime: RESOURCE_STALE_MS,
+  });
+}
+
 export function AnswerBankPage() {
   const bank = useAnswerBank();
+  const triage = useAnswerBankTriage();
 
   const grouped = useMemo(() => {
     const answers = bank.data?.answers ?? [];
@@ -92,6 +117,8 @@ export function AnswerBankPage() {
       answers: byCategory.get(category) ?? [],
     }));
   }, [bank.data]);
+
+  const entries = triage.data?.entries ?? [];
 
   return (
     <>
@@ -138,8 +165,146 @@ export function AnswerBankPage() {
           </ul>
         </section>
       ))}
+
+      {/*
+        The triage queue comes last because it is the work the bank
+        has not done yet, and a candidate opening the page is here
+        for the answers they already have. A 501 there is not an
+        error worth showing: a deployment without the queue simply
+        has no failure log, which is the same as none to triage.
+      */}
+      {triage.isPending ? <LoadingState label="Loading unanswered questions" /> : null}
+      {triage.error && !isNotImplemented(triage.error) ? (
+        <ErrorState error={triage.error} />
+      ) : null}
+      {triage.data ? (
+        <section
+          aria-label="Unanswered questions"
+          className="mb-6 rounded-lg border border-border-subtle p-4"
+        >
+          <h2 className="text-sm font-semibold">Unanswered questions</h2>
+          <p className="mt-1 text-sm text-secondary">
+            A form asked these and no answer covered them. Writing an answer here banks it
+            for next time, under the same approval rules as every other answer.
+          </p>
+          {entries.length === 0 ? (
+            <p className="mt-3 text-sm text-secondary">
+              No unanswered questions right now.
+            </p>
+          ) : (
+            <ul className="mt-3 space-y-4">
+              {entries.map((entry) => (
+                <TriageRow key={entry.id} entry={entry} />
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
     </>
   );
+}
+
+function TriageRow({ entry }: { entry: TriageEntry }) {
+  const client = useQueryClient();
+  const [banking, setBanking] = useState(false);
+  const [value, setValue] = useState("");
+
+  const bank = useMutation({
+    mutationFn: () => api.bankTriageEntry(entry.id, { answer: value.trim() }),
+    onSuccess: () => {
+      // Both lists change: the entry leaves the queue and the answer
+      // arrives in the bank, and neither is this row's to guess at.
+      void client.invalidateQueries({ queryKey: ["answer-bank-triage"] });
+      void client.invalidateQueries({ queryKey: ["answer-bank"] });
+      setBanking(false);
+      setValue("");
+    },
+  });
+
+  return (
+    <li className="border-b border-border-subtle pb-4 last:border-b-0 last:pb-0">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <p className="font-medium">{entry.question}</p>
+        <StatusBadge status="action">{categoryLabel(entry.category)}</StatusBadge>
+      </div>
+      <p className="mt-1 text-xs text-secondary">
+        Asked as a {formatToken(entry.field_type)} field.
+      </p>
+
+      {banking ? (
+        <>
+          <label
+            htmlFor={`triage-${entry.id}`}
+            className="mt-2 block text-sm font-medium"
+          >
+            Your answer
+          </label>
+          <textarea
+            id={`triage-${entry.id}`}
+            value={value}
+            rows={3}
+            onChange={(event) => setValue(event.target.value)}
+            placeholder="Write the answer you would give a form that asked this."
+            className="mt-1 w-full rounded-md border border-input bg-input px-3 py-2 text-sm"
+          />
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              onClick={() => void bank.mutate()}
+              disabled={bank.isPending || value.trim().length === 0}
+              className="rounded-md border border-border px-2 py-1 text-sm font-medium hover:bg-surface-hover disabled:opacity-50"
+            >
+              {bank.isPending ? "Saving" : "Save to the bank"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setValue("");
+                setBanking(false);
+                bank.reset();
+              }}
+              className="rounded-md border border-border px-2 py-1 text-sm font-medium hover:bg-surface-hover"
+            >
+              Cancel
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="mt-2">
+          <button
+            type="button"
+            onClick={() => setBanking(true)}
+            className="rounded-md border border-border px-2 py-1 text-sm font-medium hover:bg-surface-hover"
+          >
+            Add to bank
+          </button>
+        </div>
+      )}
+
+      {/* A refused bank is shown as the backend wrote it: the detail
+          names the rule that refused it — an EEO question, an answer
+          carrying demographic content — and the entry stays in the
+          queue, because a refusal is a reason to try again rather than
+          a reason to forget the question. */}
+      {bank.error ? (
+        <div role="alert" className="mt-2 text-sm text-status-danger">
+          <p>{bank.error.message}</p>
+          {bank.error instanceof ApiProblem && bank.error.traceId ? (
+            <p className="mt-1 text-xs text-muted-safe">
+              Trace: <code>{bank.error.traceId}</code>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function isNotImplemented(error: unknown): boolean {
+  // A deployment running an API without the queue has no failure log,
+  // which reads as the same thing as no entries to triage. Only a
+  // real failure is worth a screen.
+  return error instanceof ApiProblem && error.isNotImplemented;
 }
 
 function BankedAnswerRow({ answer }: { answer: BankedAnswer }) {

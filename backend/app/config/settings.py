@@ -488,6 +488,31 @@ class ApplicationSettings(_Group):
     snapshot_enabled: bool = True
 
 
+class SystemSettings(_Group):
+    """The instant kill switch (spec §59, plan 31).
+
+    Two paths, either one enough to stop every application attempt:
+
+    * ``stop_file`` is the operator's switch - a path whose mere
+      *existence* blocks. ``touch`` it from a shell, a healthcheck or a
+      monitoring system and the next attempt is refused; nothing has to
+      be deployed, reloaded or restarted for that to be true. Empty
+      means the operator path is unconfigured.
+    * ``stop_state_file`` is where the settings-page toggle persists, so
+      the candidate can stop the system from the UI and have it stay
+      stopped across a restart. Its existence is the stopped state; the
+      policy never reads its contents.
+
+    Both are read by ``os.path.exists`` on every attempt and are never
+    cached: a stop has to be live at the moment it is checked, which is
+    what makes it an *instant* switch (spec §43,
+    ``constraint.submission_approval_freshness``).
+    """
+
+    stop_file: str = ""
+    stop_state_file: str = "var/system/stop.json"
+
+
 class TestSettings(_Group):
     container_image: str = "pgvector/pgvector:pg16"
     redis_image: str = "redis:7-alpine"
@@ -577,6 +602,7 @@ class Settings(BaseSettings):
     sse: SSESettings = Field(default_factory=SSESettings)
     discovery: DiscoverySettings = Field(default_factory=DiscoverySettings)
     applications: ApplicationSettings = Field(default_factory=ApplicationSettings)
+    system: SystemSettings = Field(default_factory=SystemSettings)
     test: TestSettings = Field(default_factory=TestSettings)
     sources: SourcesSettings = Field(default_factory=SourcesSettings)
     compliance: ComplianceSettings = Field(default_factory=ComplianceSettings)

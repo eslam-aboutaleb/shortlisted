@@ -357,7 +357,11 @@ def test_the_cards_declare_the_statuses_they_count(
     assert statuses["shortlisted"] == ["SHORTLISTED"]
     assert statuses["ready_to_apply"] == ["READY_FOR_REVIEW"]
     assert statuses["applied"] == ["SUBMITTED"]
-    assert set(statuses["needs_your_input"]) == {"BLOCKED", "SUBMISSION_UNCERTAIN"}
+    assert set(statuses["needs_your_input"]) == {
+        "BLOCKED",
+        "SUBMISSION_UNCERTAIN",
+        "DRY_RUN_COMPLETED",
+    }
 
 
 def test_a_failed_application_is_neither_applied_nor_your_input(
@@ -393,6 +397,36 @@ def test_an_awaiting_review_application_is_ready_not_your_input(
     body = api.get("/api/dashboard/summary").json()
     assert body["ready_to_apply"] == 1
     assert body["needs_your_input"] == 2
+
+
+def test_a_dry_run_needs_the_candidate_before_it_can_be_real(
+    settings: Settings,
+    candidate: CandidateId,
+    api: TestClient,
+) -> None:
+    # A dry run stopped exactly where the candidate would decide, and it is
+    # one retry away from the real run - so it waits on them. It is not
+    # "ready to apply" (nothing may be submitted from it) and not "applied"
+    # (nothing was), and a card that ignored it would leave the rehearsal
+    # invisible.
+    job = _job(candidate, title="Dry Run Role")
+    _store(
+        settings,
+        jobs=(job,),
+        applications=(
+            _application(
+                candidate,
+                job,
+                status=ApplicationStatus.DRY_RUN_COMPLETED,
+                idempotency_key="rehearsed-never-submitted",
+            ),
+        ),
+    )
+    body = api.get("/api/dashboard/summary").json()
+    assert body["needs_your_input"] == 1
+    assert body["ready_to_apply"] == 0
+    assert body["applied"] == 0
+    assert "DRY_RUN_COMPLETED" in body["card_statuses"]["needs_your_input"]
 
 
 # ---------------------------------------------------------------------------

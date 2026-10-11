@@ -26,7 +26,7 @@
  * come last.
  */
 
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -36,6 +36,37 @@ import { server } from "@/test/server";
 import { createGate, loadingNodes, renderAt, waitForRoute } from "@/test/render";
 
 import { problem, settings, settingsHandlers } from "./msw";
+
+/** The stop state every settings test starts from: running, both paths set. */
+const RUNNING_STOP_STATE = {
+  stopped: false,
+  trigger: null,
+  stop_file: "/opt/job-agent/STOP",
+  stop_state_file: "var/system/stop.json",
+};
+
+/**
+ * The stop state, answered on every mount.
+ *
+ * Registered in a `beforeEach` rather than at module scope because
+ * `@/test/render` resets the handlers after each test: a module-level
+ * handler would answer the first test's mount and nothing after it,
+ * leaving the page reading a stop state from the network.
+ */
+beforeEach(() => {
+  server.use(
+    http.get("/api/settings/system", () => HttpResponse.json(RUNNING_STOP_STATE)),
+    http.patch("/api/settings/system", async ({ request }) => {
+      const body = (await request.json()) as { stopped: boolean };
+      return HttpResponse.json({
+        stopped: body.stopped,
+        trigger: body.stopped ? "settings" : null,
+        stop_file: RUNNING_STOP_STATE.stop_file,
+        stop_state_file: RUNNING_STOP_STATE.stop_state_file,
+      });
+    }),
+  );
+});
 
 async function renderSettings() {
   renderAt("/settings");
@@ -456,5 +487,72 @@ describe("settings — accessibility", () => {
 
     const seniority = await screen.findByRole("group", { name: /seniority levels/i });
     expect(within(seniority).getByLabelText(/^senior$/i)).toBeInTheDocument();
+  });
+});
+
+describe("settings — the instant stop switch", () => {
+  it("shows the switch on the running system it reports", async () => {
+    server.use(...settingsHandlers());
+    await renderSettings();
+
+    const control = await screen.findByRole("switch", {
+      name: /stop every application attempt/i,
+    });
+    expect(control).not.toBeChecked();
+    expect(screen.queryByText(/applications are stopped/i)).toBeNull();
+  });
+
+  it("turns the stop on and reports the state it comes back in", async () => {
+    const writes: Array<{ stopped: boolean }> = [];
+    server.use(
+      http.patch("/api/settings/system", async ({ request }) => {
+        const body = (await request.json()) as { stopped: boolean };
+        writes.push(body);
+        return HttpResponse.json({
+          stopped: body.stopped,
+          trigger: body.stopped ? "settings" : null,
+          stop_file: "/opt/job-agent/STOP",
+          stop_state_file: "var/system/stop.json",
+        });
+      }),
+      ...settingsHandlers(),
+    );
+    const user = userEvent.setup();
+    await renderSettings();
+
+    await user.click(
+      await screen.findByRole("switch", { name: /stop every application attempt/i }),
+    );
+
+    await waitFor(() => expect(writes).toEqual([{ stopped: true }]));
+    const control = await screen.findByRole("switch", {
+      name: /stop every application attempt/i,
+    });
+    expect(control).toBeChecked();
+    const banner = await screen.findByRole("alert");
+    expect(banner).toHaveTextContent(/applications are stopped/i);
+    // The candidate's own toggle is clear about who can undo it.
+    expect(banner).toHaveTextContent(/you turned this on/i);
+  });
+
+  it("shows a stopped system that the operator stopped, without claiming it can be undone here", async () => {
+    server.use(
+      http.get("/api/settings/system", () =>
+        HttpResponse.json({
+          stopped: true,
+          trigger: "stop_file",
+          stop_file: "/opt/job-agent/STOP",
+          stop_state_file: "var/system/stop.json",
+        }),
+      ),
+      ...settingsHandlers(),
+    );
+    await renderSettings();
+
+    const banner = await screen.findByRole("alert");
+    expect(banner).toHaveTextContent(/applications are stopped/i);
+    // A switch that could clear someone else's file would be a lie: the
+    // banner says so instead.
+    expect(banner).toHaveTextContent(/only removing that file clears this one/i);
   });
 });

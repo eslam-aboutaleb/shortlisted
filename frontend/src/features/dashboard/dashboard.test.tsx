@@ -24,7 +24,7 @@
  * nobody took.
  */
 
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -34,6 +34,27 @@ import { createGate, loadingNodes, renderAt, waitForRoute } from "@/test/render"
 
 import { greetingFor } from "./greeting";
 import { dashboardHandlers, funnelAnalytics, problem } from "./msw";
+
+/**
+ * The stop state every dashboard test starts from: running.
+ *
+ * Registered in a `beforeEach` rather than at module scope because
+ * `@/test/render` resets the handlers after each test: a module-level
+ * handler would answer the first render and nothing after it, leaving
+ * the banner reading its state from the network.
+ */
+beforeEach(() => {
+  server.use(
+    http.get("/api/settings/system", () =>
+      HttpResponse.json({
+        stopped: false,
+        trigger: null,
+        stop_file: "/opt/job-agent/STOP",
+        stop_state_file: "var/system/stop.json",
+      }),
+    ),
+  );
+});
 
 /** The summary a dashboard test starts from, with one recommendation. */
 const SUMMARY = {
@@ -436,5 +457,94 @@ describe("dashboard — failures and health", () => {
     expect(alert).toHaveTextContent("A discovery run is already in progress.");
     expect(alert).toHaveTextContent("search.already_running");
     expect(screen.queryByText(/search started/i)).toBeNull();
+  });
+});
+
+describe("dashboard — the instant stop", () => {
+  it("shows no banner while the system is running", async () => {
+    server.use(...dashboardHandlers({ summary: SUMMARY }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    await screen.findByText("New matches");
+    expect(screen.queryByText(/applications are stopped/i)).toBeNull();
+  });
+
+  it("names the operator's stop file without promising it can be lifted here", async () => {
+    server.use(
+      http.get("/api/settings/system", () =>
+        HttpResponse.json({
+          stopped: true,
+          trigger: "stop_file",
+          stop_file: "/opt/job-agent/STOP",
+          stop_state_file: "var/system/stop.json",
+        }),
+      ),
+      ...dashboardHandlers({ summary: SUMMARY }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const banner = await screen.findByText(/applications are stopped/i);
+    const alert = banner.closest('[role="alert"]');
+    expect(alert).toHaveTextContent(/until that file is removed/i);
+    // The banner points at the switch instead of leaving the candidate
+    // to work out where a stop is undone.
+    expect(
+      within(alert as HTMLElement).getByRole("link", { name: /open instant stop/i }),
+    ).toHaveAttribute("href", "/settings");
+  });
+
+  it("names the candidate's own toggle, which they can lift themselves", async () => {
+    server.use(
+      http.get("/api/settings/system", () =>
+        HttpResponse.json({
+          stopped: true,
+          trigger: "settings",
+          stop_file: "/opt/job-agent/STOP",
+          stop_state_file: "var/system/stop.json",
+        }),
+      ),
+      ...dashboardHandlers({ summary: SUMMARY }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const alert = (await screen.findByText(/applications are stopped/i)).closest(
+      '[role="alert"]',
+    );
+    expect(alert).toHaveTextContent(/your instant stop is on/i);
+  });
+
+  it("reads the rule out of a refusal to start a search and says what it is", async () => {
+    server.use(
+      http.post("/api/search", () =>
+        problem(
+          403,
+          "blocked",
+          "The system is stopped: the operator's stop file is present.",
+          {
+            rule: "system_stopped",
+          },
+        ),
+      ),
+      ...dashboardHandlers({ summary: { ...SUMMARY, recommendations: [] } }),
+    );
+    const user = userEvent.setup();
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    await user.click(await screen.findByRole("button", { name: /start job search/i }));
+
+    // The refusal is the stop, said in the stop's own words rather than
+    // "blocked by policy": a stop has an identifiable cause and a place
+    // to lift it.
+    const refusal = await screen.findByText(/applications are stopped/i);
+    const alert = refusal.closest('[role="alert"]');
+    expect(alert).toHaveTextContent(/the operator's stop file is present/i);
+    expect(alert).toHaveTextContent("system_stopped");
+    expect(
+      within(alert as HTMLElement).getByRole("link", { name: /open instant stop/i }),
+    ).toHaveAttribute("href", "/settings");
   });
 });

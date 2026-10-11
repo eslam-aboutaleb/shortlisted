@@ -40,6 +40,10 @@ from app.infrastructure.db.migrations.versions.v0002_phase1_schema import (
     EMBEDDING_DIMENSIONS,
     JOB_STATUSES,
 )
+from app.infrastructure.db.migrations.versions.v0014_unmatched_questions import (
+    UNMATCHED_QUESTION_CATEGORIES,
+    UNMATCHED_QUESTION_FIELD_TYPES,
+)
 
 
 def _embedding() -> Vector:
@@ -658,6 +662,67 @@ class AnswerBank(_Stamped):
     is_eeo: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     embedding: Mapped[list[float] | None] = mapped_column(_embedding())
     times_used: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    #: When the candidate approved this answer, and None until they do: the
+    #: bank serves an approved answer and nothing else (spec §32). Added by
+    #: plan 27, which is the first writer that can record the approval on the
+    #: row the bank actually reads.
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: Other ways of asking the same question, matched under the normalizer.
+    variants: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")
+    #: The employer this answer was written for, and None when it is generic:
+    #: a company-specific answer is a draft to adapt, never text to copy.
+    company: Mapped[str | None] = mapped_column(Text)
+    #: The career facts the answer was grounded in, so a reviewer can see
+    #: which part of the CV it came from.
+    evidence_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")
+
+
+class UnmatchedQuestion(_Base):
+    """The unanswered-question triage queue (plan 27).
+
+    One row per question the answer pipeline could not match,
+    deduplicated by `(candidate_id, normalized_question)` - the
+    unique constraint is the dedupe, and it is in the database
+    rather than in Python because two runs asking the same
+    question at the same time must still produce one row.
+
+    `question_text` holds an AES-256-GCM envelope, not the
+    question: the repository seals and opens it, and the
+    plaintext exists only in the process that read the form.
+    `normalized_question` is the plaintext dedupe key, which
+    is a canonical form rather than the question itself.
+
+    There is deliberately no foreign key to `applications`: the
+    question outlives the application that asked it, because
+    the same question recurs and the row keeps the first one.
+    """
+
+    __tablename__ = "unmatched_questions"
+    __table_args__ = (
+        UniqueConstraint(
+            "candidate_id",
+            "normalized_question",
+            name="uq_unmatched_questions_candidate_id_normalized_question",
+        ),
+        CheckConstraint(
+            "category IN (" + ",".join(f"'{c}'" for c in UNMATCHED_QUESTION_CATEGORIES) + ")",
+            name="category",
+        ),
+        CheckConstraint(
+            "field_type IN (" + ",".join(f"'{f}'" for f in UNMATCHED_QUESTION_FIELD_TYPES) + ")",
+            name="field_type",
+        ),
+        Index("ix_unmatched_questions_candidate_id", "candidate_id"),
+        Index("ix_unmatched_questions_banked_at", "candidate_id", "banked_at"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    application_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    question_text: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_question: Mapped[str] = mapped_column(Text, nullable=False)
+    field_type: Mapped[str] = mapped_column(Text, default="UNKNOWN", server_default="UNKNOWN")
+    category: Mapped[str] = mapped_column(Text, default="unknown", server_default="unknown")
+    banked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class BrowserSession(_Stamped):
@@ -886,6 +951,7 @@ __all__ = [
     "Setting",
     "SourceComplianceOverride",
     "SourceConfig",
+    "UnmatchedQuestion",
     "User",
     "WorkflowEvent",
     "WorkflowRun",
