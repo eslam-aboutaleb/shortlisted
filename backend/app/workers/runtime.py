@@ -13,9 +13,10 @@ two processes is unavoidable — a `Request` does not cross a queue — but two
 *implementations* of the same wiring would be a defect.
 
 Explicit source, FX and scoring adapters take precedence. If they are omitted,
-the worker builds the same opt-in SerpAPI source as the API, the configured FX
-provider, and a scorer when an LLM key is present. With no configured source it
-still records an empty cycle; it does not reach for an unconfigured site.
+the worker builds the same sources as the API — its configured Greenhouse boards
+plus the opt-in SerpAPI source — the configured FX provider, and a scorer when
+an LLM key is present and `APP_SCORING__ENABLED` is on. With no configured source
+it still records an empty cycle; it does not reach for an unconfigured site.
 """
 
 from __future__ import annotations
@@ -111,22 +112,28 @@ def build_runtime(
 ) -> WorkerRuntime:
     """Wire the worker from injected adapters or the deployment's providers.
 
-    The API process already builds its configured SerpAPI source. The worker
-    used by Celery Beat must make the same choice: otherwise a scheduled
-    discovery task can report success while searching zero sources. Explicit
-    adapter arguments still take precedence, which keeps host deployments and
-    tests in control of their providers.
+    The API process already composes its configured sources: the Greenhouse
+    boards the deployment names plus the opt-in SerpAPI source, through
+    `build_configured_sources`. The worker used by Celery Beat must make the
+    same choice: otherwise a scheduled discovery task can report success while
+    searching zero sources. Explicit adapter arguments still take precedence,
+    which keeps host deployments and tests in control of their providers.
+
+    `APP_FX__ENABLED` is off by default, so a worker that the operator has not
+    switched on builds no rate provider and uses `UnavailableFXRateProvider`
+    instead — every cross-currency salary floor compares as `SALARY_UNKNOWN`
+    rather than against a rate no one asked a third party for. `APP_SCORING__ENABLED`
+    decides whether the pipeline scores what it discovers.
     """
     resolved = settings or get_settings()
     if sources is None:
-        from app.infrastructure.composition import build_serpapi_source, build_source_registry
+        from app.infrastructure.composition import build_configured_sources, build_source_registry
 
-        source = build_serpapi_source(resolved)
-        registry = build_source_registry(
+        source_registry = build_source_registry(
             resolved,
-            job_sources=(source,) if source is not None else (),
+            job_sources=build_configured_sources(resolved),
         )
-        sources = tuple(registry.job_sources())
+        sources = tuple(source_registry.job_sources())
     if fx_provider is None:
         from app.infrastructure.composition import build_fx_provider
 

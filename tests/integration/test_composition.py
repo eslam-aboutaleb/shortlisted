@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import os
 import subprocess
 import sys
@@ -42,7 +43,13 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.config.settings import ComplianceSettings, FXSettings, Settings
+from app.config.settings import (
+    ComplianceSettings,
+    FXSettings,
+    GreenhouseConfig,
+    ScoringSettings,
+    Settings,
+)
 from app.domain.candidate.career import CareerFact, FactCategory, FactOrigin
 from app.domain.common.clock import FrozenClock
 from app.domain.common.errors import PermanentError, TransientError
@@ -663,6 +670,164 @@ def test_build_greenhouse_sources_needs_a_board(settings: Settings) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Configured boards: both composition roots
+# ---------------------------------------------------------------------------
+
+#: A second board token, so "two configured boards" is a real list.
+SECOND_BOARD = "northwind-labs"
+
+
+def _with_boards(settings: Settings, *tokens: str) -> Settings:
+    """A copy of `settings` whose Greenhouse board list is `tokens`.
+
+    `model_copy` rather than a fresh `Settings`, so the session-scoped fixture -
+    its database URLs and its compliance allow-list - stays put and only the
+    list under test changes.
+    """
+    return settings.model_copy(
+        update={
+            "sources": settings.sources.model_copy(
+                update={"greenhouse": GreenhouseConfig(boards=tokens)}
+            )
+        }
+    )
+
+
+def _without_greenhouse(settings: Settings) -> Settings:
+    """A copy whose allow-list refuses Greenhouse, to prove default-deny."""
+    refused = tuple(name for name in settings.compliance.allowed_sources if name != "greenhouse")
+    return settings.model_copy(update={"compliance": ComplianceSettings(allowed_sources=refused)})
+
+
+def _worker_runtime(settings: Settings) -> Any:
+    """`build_runtime` with the worker's process-wide singleton put back.
+
+    `build_runtime` itself neither reads nor writes the module global, so the
+    runtime another test installed through `set_runtime` is untouched; it is
+    restored explicitly anyway, because the singleton is process-wide and this
+    file runs beside test files that do install one.
+    """
+    from app.workers import runtime as worker_runtime
+
+    previous = worker_runtime._runtime
+    try:
+        return worker_runtime.build_runtime(settings)
+    finally:
+        if previous is None:
+            worker_runtime.reset_runtime()
+        else:
+            worker_runtime.set_runtime(previous)
+
+
+def test_the_api_registers_the_configured_greenhouse_boards(settings: Settings) -> None:
+    """A real `POST /api/search` discovers the boards the deployment named.
+
+    `_publish_providers` runs while `create_app` builds, so what the API would
+    search is one attribute read - no lifespan, no request, and nothing that
+    reaches `boards-api.greenhouse.io`. The board reaches the registry through
+    the spec §11 allow-list like any other source.
+    """
+    configured = _with_boards(settings, BOARD)
+
+    app = create_app(configured)
+
+    registry = app.state.sources
+    assert registry is not None
+    registered = registry.job_sources()
+    assert [source.name for source in registered] == ["greenhouse"]
+    assert asyncio.run(registered[0].is_configured()) is True
+
+
+def test_the_api_registers_nothing_when_no_board_is_configured(settings: Settings) -> None:
+    """No boards and SerpAPI off is the state this factory has always been in.
+
+    The slot stays `None` rather than becoming an empty registry, because the
+    rest of the suite reads an absent registry as "no sources" and a search
+    with one records an empty cycle exactly as it did before boards were wired.
+    """
+    assert settings.sources.greenhouse.boards == ()
+    assert settings.discovery.web_search_enabled is False
+
+    app = create_app(settings)
+
+    assert app.state.sources is None
+
+
+def test_the_worker_registers_the_boards_the_api_would(settings: Settings) -> None:
+    """One configured list, two processes: the scheduled run finds the same boards.
+
+    `build_runtime` is the worker's composition root and it builds its sources
+    through the same `build_configured_sources` the API calls, so a Celery Beat
+    discovery task searches what a `POST /api/search` would. Both roots are read
+    from the same settings copy, because two implementations of this wiring are
+    exactly the defect the shared builder exists to prevent.
+    """
+    configured = _with_boards(settings, BOARD)
+
+    api = create_app(configured).state.sources
+    worker = _worker_runtime(configured)
+
+    assert api is not None
+    assert [source.name for source in api.job_sources()] == ["greenhouse"]
+    assert [source.name for source in worker.sources] == ["greenhouse"]
+
+
+def test_the_registry_holds_one_board_at_a_time(
+    settings: Settings,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Two configured boards register one source, and the second is logged.
+
+    `SourceRegistry` is keyed by name and every `GreenhouseSource` is named
+    `greenhouse`, so the second board is refused rather than stored.
+    `build_source_registry` treats that as the skip it is for any duplicate -
+    logged, not raised, so one extra board cannot stop the process from
+    starting - and the first board keeps its registration. Both composition
+    roots go through it, which is why they still agree.
+    """
+    configured = _with_boards(settings, BOARD, SECOND_BOARD)
+
+    with caplog.at_level(logging.WARNING, logger="app.infrastructure.composition"):
+        registry = build_source_registry(
+            configured,
+            job_sources=build_greenhouse_sources(configured, boards=(BOARD, SECOND_BOARD)),
+        )
+
+    assert [source.name for source in registry.job_sources()] == ["greenhouse"]
+    assert "already holds that name" in caplog.text
+    # The API and the worker compose the same list, so both hold the same one.
+    assert len(_worker_runtime(configured).sources) == 1
+
+
+def test_a_board_the_policy_forbids_is_left_unregistered(
+    settings: Settings,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Default-deny, across the whole composition root rather than one builder.
+
+    Greenhouse is absent from this deployment's allow-list, so the configured
+    board registers nothing - logged, with the source's name and no URL or
+    token - and the process still builds: an app that starts with no sources is
+    the honest state for a policy that forbids the only one configured.
+    """
+    refused = _without_greenhouse(_with_boards(settings, BOARD))
+    assert "greenhouse" not in refused.compliance.allowed_sources
+
+    with caplog.at_level(logging.WARNING, logger="app.infrastructure.composition"):
+        registry = build_source_registry(
+            refused,
+            job_sources=build_greenhouse_sources(refused, boards=refused.sources.greenhouse.boards),
+        )
+    assert list(registry.job_sources()) == []
+    assert "compliance policy refuses" in caplog.text
+
+    app = create_app(refused)
+
+    assert app.state.sources is not None, "the app must build with a forbidden board"
+    assert list(app.state.sources.job_sources()) == []
+
+
+# ---------------------------------------------------------------------------
 # Scoring
 # ---------------------------------------------------------------------------
 
@@ -738,24 +903,28 @@ def test_the_database_scorer_scores_against_the_stored_facts() -> None:
 
 
 def test_build_job_scorer_needs_both_model_ports(settings: Settings) -> None:
-    """Half a cascade is worse than none: a stage that prunes or fails, silently."""
+    """Half a cascade is worse than none: a stage that prunes or fails, silently.
 
+    Scoring is on by default, so with both ports present the two ports are the
+    only thing that can stand between the pipeline and a scorer.
+    """
+    enabled = settings.model_copy(update={"scoring": ScoringSettings(enabled=True)})
     without_llm = build_job_scorer(
-        settings,
+        enabled,
         llm=None,
         embeddings=FakeEmbeddingProvider(),
         uow_factory=lambda: None,
         candidate_id=SCORING_CANDIDATE,
     )
     without_embeddings = build_job_scorer(
-        settings,
+        enabled,
         llm=FakeLLMProvider(),
         embeddings=None,
         uow_factory=lambda: None,
         candidate_id=SCORING_CANDIDATE,
     )
     both = build_job_scorer(
-        settings,
+        enabled,
         llm=FakeLLMProvider(),
         embeddings=FakeEmbeddingProvider(),
         uow_factory=lambda: None,
@@ -767,19 +936,48 @@ def test_build_job_scorer_needs_both_model_ports(settings: Settings) -> None:
     assert both is not None
 
 
+def test_build_job_scorer_is_absent_when_scoring_is_switched_off(
+    settings: Settings,
+) -> None:
+    """The operator's switch, read before the ports are even looked at.
+
+    Both ports are supplied here and the scorer is still absent, so what decided
+    it was the switch and not a broken wiring. The same call with the switch on
+    builds one, which is what proves the rest of the LLM surface is untouched:
+    the ports are still usable, the pipeline simply is not scoring with them.
+    """
+    off = settings.model_copy(update={"scoring": ScoringSettings(enabled=False)})
+    on = settings.model_copy(update={"scoring": ScoringSettings(enabled=True)})
+    ports = {
+        "llm": FakeLLMProvider(),
+        "embeddings": FakeEmbeddingProvider(),
+        "uow_factory": lambda: None,
+        "candidate_id": SCORING_CANDIDATE,
+    }
+
+    assert off.scoring.enabled is False
+    assert build_job_scorer(off, **ports) is None
+    assert build_job_scorer(on, **ports) is not None
+
+
 # ---------------------------------------------------------------------------
 # Exchange rates
 # ---------------------------------------------------------------------------
 
 
 def test_build_fx_provider_returns_the_named_provider(settings: Settings) -> None:
-    """Frankfurter needs no credential, so it is built; the others are not faked."""
+    """Frankfurter needs no credential, so it is built; the others are not faked.
+
+    The switch is on here, because rates are off by default and a deployment
+    that wants them has to say so first.
+    """
     assert settings.fx.default_provider == "frankfurter"
+    enabled = settings.model_copy(update={"fx": FXSettings(enabled=True)})
     credentialed = settings.model_copy(
-        update={"fx": FXSettings(default_provider="openexchangerates")}
+        update={"fx": FXSettings(default_provider="openexchangerates", enabled=True)}
     )
 
-    provider = build_fx_provider(settings)
+    provider = build_fx_provider(enabled)
     unimplemented = build_fx_provider(credentialed)
 
     assert isinstance(provider, FrankfurterRateProvider)
@@ -787,6 +985,22 @@ def test_build_fx_provider_returns_the_named_provider(settings: Settings) -> Non
     assert unimplemented is None, (
         "an unimplemented provider must be absent, not a plausible-looking one"
     )
+
+
+def test_build_fx_provider_is_absent_when_the_switch_is_off(settings: Settings) -> None:
+    """Off is the default, and the off state is a real absence.
+
+    Nothing is built, so the FX slot stays unset and a cross-currency
+    comparison answers `SALARY_UNKNOWN` rather than being compared against a
+    rate no provider ever published. The switch is read before the provider,
+    so a deployment that never asked for rates gets no provider at all - and
+    the credential a named provider would need is never even looked at.
+    """
+    assert settings.fx.enabled is False
+    explicit = settings.model_copy(update={"fx": FXSettings(enabled=False)})
+
+    assert build_fx_provider(settings) is None
+    assert build_fx_provider(explicit) is None
 
 
 def _frankfurter(handler: Any) -> FrankfurterRateProvider:

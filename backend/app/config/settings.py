@@ -24,7 +24,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 ENV_PREFIX = "APP_"
 NESTED_DELIMITER = "__"
@@ -76,6 +76,47 @@ def _blank_to_empty_list(value: object) -> object:
 
 
 EnvList = Annotated[list[str], BeforeValidator(_blank_to_empty_list)]
+
+
+def _to_board_tokens(value: object) -> object:
+    """Normalise a board-token list, in either form the environment carries.
+
+    `NoDecode` on `BoardTokens` is what makes both forms work: without it
+    pydantic-settings JSON-decodes the raw string *first*, and
+    `APP_SOURCES__GREENHOUSE__BOARDS=acme,beta` is a startup error rather
+    than a list. So the JSON form (`["acme","beta"]`) is read here as well as
+    the comma-separated one, which is the shape a deployment naturally
+    reaches for.
+
+    The result is stripped, blank-free and de-duplicated in order: a board
+    listed twice is one board, and a blank token would register a source
+    that refuses every query.
+    """
+    import json
+
+    items: object
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return ()
+        try:
+            decoded = json.loads(text)
+        except json.JSONDecodeError:
+            items = text.split(",")
+        else:
+            # A JSON array is the documented list form; anything else that
+            # parses is a single value, so it is treated as one token.
+            items = decoded if isinstance(decoded, list) else text
+    elif isinstance(value, (list, tuple)):
+        items = value
+    else:
+        return value
+    return tuple(dict.fromkeys(str(item).strip() for item in items if str(item).strip()))
+
+
+#: Public board tokens a deployment names. See `_to_board_tokens` for why the
+#: decoder is disabled: it is the only way both list forms are accepted.
+BoardTokens = Annotated[tuple[str, ...], BeforeValidator(_to_board_tokens), NoDecode]
 
 
 class _Group(BaseModel):
@@ -209,6 +250,23 @@ class LLMSettings(_Group):
         return self
 
 
+class ScoringSettings(_Group):
+    """Whether the discovery pipeline scores the postings it discovers.
+
+    On whenever the model ports exist, because an operator who configured an
+    LLM key and the model roles has already decided to spend on the model:
+    scoring is the pipeline's own use of ports that are already paid for, and
+    leaving it off would make `job.scored` silently never happen - a shortlist
+    the candidate believes was ranked and was not.
+
+    Turning it off stops one thing: the fit-scoring cascade. The rest of the
+    LLM surface is untouched, so tailoring, answer generation, extraction and
+    notifications keep working on a deployment that only wants discovery.
+    """
+
+    enabled: bool = True
+
+
 class BrowserSettings(_Group):
     headless: bool = True
     profile_dir: Path = Path("var/browser/profile")
@@ -255,6 +313,15 @@ class StorageSettings(_Group):
 
 
 class FXSettings(_Group):
+    #: Whether exchange rates are fetched at all. Off by default: every
+    #: provider `FXProviderName` names is a third-party HTTP endpoint, so a
+    #: local-first deployment must not phone home unless the operator says
+    #: so. Off is a real off - `build_fx_provider` returns `None` and the FX
+    #: slot is left unset - and the salary policy then answers
+    #: `SALARY_UNKNOWN` (spec §56) for a cross-currency comparison. That is
+    #: the honest answer; a rate invented here would be a fabricated one no
+    #: test could disprove.
+    enabled: bool = False
     default_provider: FXProviderName = "frankfurter"
     base_currency: str = "USD"
     fallback_currency: str = "EGP"
@@ -526,6 +593,23 @@ class SourceConfig(_Group):
     remotive_base_url: str = "https://remotive.com/api"
 
 
+class GreenhouseConfig(_Group):
+    """The public Greenhouse boards a deployment watches.
+
+    A board token is a public board identifier rather than a credential -
+    Greenhouse's boards API needs no key - but it is still the deployment's
+    choice which boards to watch, so the empty default watches nothing. No
+    company's board is invented on a deployment's behalf: following a company
+    nobody asked about is a compliance question, not a convenience.
+
+    Blank entries are dropped and duplicates removed with the order kept, so
+    the same token listed twice is one board and both documented list forms
+    (`["acme","beta"]` and `acme,beta`) mean the same thing.
+    """
+
+    boards: BoardTokens = ()
+
+
 class SourcesSettings(_Group):
     """Per-source credentials. ``APP_SOURCES__ADZUNA__APP_ID`` -> ``adzuna.app_id``."""
 
@@ -536,6 +620,7 @@ class SourcesSettings(_Group):
     bamboohr: SourceConfig = Field(default_factory=SourceConfig)
     teamtailor: SourceConfig = Field(default_factory=SourceConfig)
     arbeitnow: SourceConfig = Field(default_factory=SourceConfig)
+    greenhouse: GreenhouseConfig = Field(default_factory=GreenhouseConfig)
 
 
 class ComplianceSettings(_Group):
@@ -591,6 +676,7 @@ class Settings(BaseSettings):
     auth: AuthSettings = Field(default_factory=AuthSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     llm: LLMSettings = Field(default_factory=LLMSettings)
+    scoring: ScoringSettings = Field(default_factory=ScoringSettings)
     browser: BrowserSettings = Field(default_factory=BrowserSettings)
     storage: StorageSettings = Field(default_factory=StorageSettings)
     fx: FXSettings = Field(default_factory=FXSettings)

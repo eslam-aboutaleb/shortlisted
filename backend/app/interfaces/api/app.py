@@ -7,12 +7,14 @@ to domain ports and stores them on `app.state`; nothing in `domain/` or
 Override any dependency by passing it to `create_app`. That is how the tests get
 a `FakeLLMProvider` and an in-memory event bus without patching module globals.
 
-**Providers are opt-in.** The default composition builds the SerpAPI Google
-Jobs source only when its explicit settings are enabled. Fit scoring is built
-when an LLM key and embeddings provider are available. Exchange-rate support is
-injected when available. Explicitly injected adapters take precedence. With no
-provider configuration, the app reports which capabilities are unavailable
-instead of claiming coverage it cannot provide.
+**Providers are opt-in.** The default composition registers the Greenhouse boards the
+deployment names and the SerpAPI Google Jobs source only when its explicit settings
+are enabled. Fit scoring is built when an LLM key and embeddings provider are
+available, unless `APP_SCORING__ENABLED` switches it off. Exchange-rate support is
+injected when available; with `APP_FX__ENABLED` off, which is the default, nothing
+fetches rates. Explicitly injected adapters take precedence. With no provider
+configuration, the app reports which capabilities are unavailable instead of
+claiming coverage it cannot provide.
 
 The factories that build these providers live in
 `infrastructure/composition.py`, one per capability
@@ -221,14 +223,19 @@ def _publish_providers(
 
     The providers themselves are built by `infrastructure/composition.py`; this
     only publishes what the caller was given.
+
+    A caller that supplies no registry still gets the sources this deployment
+    configured - its Greenhouse boards, and the opt-in SerpAPI source when its
+    own settings are enabled - through the same `build_configured_sources` the
+    worker runtime calls, so both composition roots register the same boards.
+    With no boards configured and SerpAPI off, there is nothing to register and
+    the slot stays `None`, exactly as it did before the boards were wired.
     """
     if sources is None:
-        from app.infrastructure.composition import build_serpapi_source, build_source_registry
+        from app.infrastructure.composition import build_configured_sources, build_source_registry
 
-        serpapi = build_serpapi_source(settings)
-        sources = (
-            build_source_registry(settings, job_sources=(serpapi,)) if serpapi is not None else None
-        )
+        job_sources = build_configured_sources(settings)
+        sources = build_source_registry(settings, job_sources=job_sources) if job_sources else None
     app.state.sources = sources
     app.state.scorer = scorer
     app.state.fx_provider = fx_provider
