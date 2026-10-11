@@ -1,0 +1,58 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "base_range",
+    "equity_notes",
+    "bonus_notes",
+    "leverage_points",
+    "scripts",
+    "walk_away_threshold",
+    "fact_ids"
+  ],
+  "properties": {
+    "base_range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min", "max", "currency"],
+      "properties": {
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string"
+        }
+      }
+    },
+    "equity_notes": {
+      "type": "string"
+    },
+    "bonus_notes": {
+      "type": "string"
+    },
+    "leverage_points": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "scripts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "walk_away_threshold": {
+      "type": "number"
+    },
+    "fact_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

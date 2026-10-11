@@ -102,7 +102,11 @@ class FitAnalysisAgent:
         evidence window, not the whole CV.
         """
         chunks = await self._retrieve(job)
-        prompt = get_prompt("job_matching")
+        # Pinned to v1: the v2 rubric (dimension_scores) is registered and
+        # schema-validated, but the cascade does not consume the dimension
+        # breakdown yet, and `FitAnalysis` forbids extra fields — so the
+        # production path stays on the prompt whose output it validates.
+        prompt = get_prompt("job_matching", version=1)
         request = LLMRequest(
             purpose=LLMPurpose.JOB_MATCHING,
             messages=[

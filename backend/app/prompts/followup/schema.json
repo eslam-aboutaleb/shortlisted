@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "subject",
+    "body_paragraphs",
+    "suggested_timing_days",
+    "channel",
+    "covered_fact_ids"
+  ],
+  "properties": {
+    "subject": {
+      "type": "string"
+    },
+    "body_paragraphs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "suggested_timing_days": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "channel": {
+      "type": "string",
+      "enum": ["email", "linkedin", "other"]
+    },
+    "covered_fact_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}
