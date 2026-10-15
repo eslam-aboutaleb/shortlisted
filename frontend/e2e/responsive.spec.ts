@@ -44,6 +44,7 @@ const WIDTHS = [
 const PAGES = [
   "/",
   "/jobs",
+  "/assistant",
   "/applications",
   "/profile",
   "/resumes",
@@ -258,6 +259,46 @@ test.describe("graceful degradation", () => {
           `horizontal overflow on ${path} at ${viewport.name}`,
         ).toBeLessThanOrEqual(0);
       }
+    }
+  });
+});
+
+test.describe("the application review", () => {
+  const reviewAnswers = (page: Page) =>
+    page.getByRole("table", { name: "Application fields" }).locator("tbody tr");
+
+  /**
+   * Serve the review gate from the shared fixtures.
+   *
+   * This suite otherwise runs against the real API, which holds no
+   * `app-1` on a fresh database: the route then answers with an error
+   * state rather than the screen this test is about, and the submit
+   * control is never rendered. Opting in is a navigation-scoped
+   * choice, so it is made for this route alone rather than for every
+   * page the suite visits.
+   */
+  async function useFixtures(page: Page): Promise<void> {
+    await page.addInitScript(() => {
+      window.localStorage.setItem("job-agent.msw", "on");
+    });
+  }
+
+  test("the application review does not overflow and keeps its submit control", async ({
+    page,
+  }) => {
+    await useFixtures(page);
+    for (const width of [1440, 834, 700, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/applications/app-1/review");
+      await expect(page.locator("h1")).toBeVisible();
+      await expect(reviewAnswers(page).first()).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Submit application" }),
+      ).toBeVisible();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      );
+      expect(overflow, `review overflow at ${width}px`).toBeLessThanOrEqual(0);
     }
   });
 });

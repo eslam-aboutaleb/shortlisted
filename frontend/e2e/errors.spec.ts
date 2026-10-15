@@ -16,7 +16,8 @@
  *
  * The F2/F4/F5 error codes (expired job, duplicate
  * application, submission-uncertain) are asserted
- * at the component level in `PageStates.test.tsx`
+ * at the component level in
+ * `src/components/ui/page-states.test.tsx`
  * because the pages that produce them do not exist
  * yet.
  */

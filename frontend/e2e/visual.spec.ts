@@ -142,6 +142,24 @@ const reviewReady: Readiness = async (page) => {
 };
 
 /**
+ * The resume list's own content.
+ *
+ * The wait is for the card the fixture holds, not for the shell: with
+ * only the shell's wait the shutter can fire while the list is still
+ * its loading skeleton, and the baseline records a frame rather than
+ * a screen. That is how the resumes baselines came to pin a skeleton
+ * while the page itself was one read away from its content.
+ */
+const resumesReady: Readiness = async (page) => {
+  await expect(
+    page.getByText("Eslam_CV_AI_Fullstack_GenAI-2.docx.pdf").first(),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "View rendered PDF" }).first(),
+  ).toBeVisible();
+};
+
+/**
  * Every page a baseline is recorded for, and what each one must show
  * first.
  *
@@ -169,7 +187,7 @@ const PAGES: readonly BaselinePage[] = [
   },
   { path: "/applications/app-1/browser", name: "application-browser" },
   { path: "/profile", name: "profile" },
-  { path: "/resumes", name: "resumes" },
+  { path: "/resumes", name: "resumes", ready: resumesReady },
   { path: "/answer-bank", name: "answer-bank" },
   { path: "/settings", name: "settings" },
   { path: "/onboarding/1", name: "onboarding-cv-upload" },
