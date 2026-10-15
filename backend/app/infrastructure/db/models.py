@@ -478,6 +478,34 @@ class JobMatch(_Base):
     scored_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class JobNotInterested(_Base):
+    """The candidate's own "not interested" decision (plan 41, workstream B).
+
+    Deliberately not a `jobs.status`: the employer's posting is unchanged
+    by the candidate's decision, so the two must not share a column. The
+    pair is unique per candidate, which makes a re-mark one row rather
+    than two, and the row's removal is the whole of "undo".
+    """
+
+    __tablename__ = "job_not_interested"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["job_id"], ["jobs.id"], name="fk_job_not_interested_job_id_jobs", ondelete="CASCADE"
+        ),
+        UniqueConstraint(
+            "candidate_id", "job_id", name="uq_job_not_interested_candidate_id_job_id"
+        ),
+        Index("ix_job_not_interested_candidate_id", "candidate_id"),
+        Index("ix_job_not_interested_job_id", "job_id"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    job_id: Mapped[Any] = mapped_column(UUID(as_uuid=True), nullable=False)
+    #: The candidate's own words, or `NULL` when they gave none. Never
+    #: an empty string: a blank field is no reason at all.
+    reason: Mapped[str | None] = mapped_column(Text)
+
+
 class Application(_Stamped):
     __tablename__ = "applications"
     __table_args__ = (
@@ -940,6 +968,7 @@ __all__ = [
     "IdempotencyKey",
     "Job",
     "JobMatch",
+    "JobNotInterested",
     "JobSource",
     "LLMCallLog",
     "Notification",

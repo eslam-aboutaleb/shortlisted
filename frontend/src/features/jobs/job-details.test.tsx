@@ -9,7 +9,9 @@
  *  - an unscored posting shown as "0% fit";
  *  - a posting with no stated salary shown as a number;
  *  - an application complexity invented before any application exists;
- *  - a backend refusal replaced with "something went wrong".
+ *  - a backend refusal replaced with "something went wrong";
+ *  - a dismissal that lived in this browser only, or a write the server
+ *    refused reported as though it had been saved.
  *
  * **Handler order matters.** MSW resolves a request against the
  * *first* matching handler in a `server.use(...)` list, so the specific
@@ -26,7 +28,15 @@ import type { ApplicationListResponse } from "@/lib/api";
 import { server } from "@/test/server";
 import { createGate, loadingNodes, renderAt, waitForRoute } from "@/test/render";
 
-import { jobDetail, problem, salary, unknownSalary } from "./msw";
+import type { Dismissals } from "./msw";
+import {
+  dismissals,
+  dismissalFor,
+  jobDetail,
+  problem,
+  salary,
+  unknownSalary,
+} from "./msw";
 
 const SETTINGS = {
   version: 4,
@@ -56,9 +66,70 @@ const NO_APPLICATION: ApplicationListResponse = {
   has_more: false,
 };
 
-function detailHandlers(options: { applications?: ApplicationListResponse } = {}) {
+/** One decision write the fake server saw, for the tests that assert on it. */
+interface DecisionWrite {
+  readonly method: "POST" | "DELETE";
+  readonly path: string;
+  /** The parsed request body, or `{}` when the request carried none. */
+  readonly body: Record<string, unknown>;
+}
+
+/**
+ * The endpoints this screen reads, and the two decision writes it makes,
+ * over the store a test owns.
+ *
+ * The store is the same shape `notInterestedHandlers` in ./msw keeps,
+ * because the decision is server state here too: a test seeds a
+ * dismissal before rendering and the page's dismissed state is read
+ * from the map the write would have changed, so nothing about the
+ * decision can be a flag the page kept to itself.
+ */
+function detailHandlers(
+  options: {
+    applications?: ApplicationListResponse;
+    dismissed?: Dismissals;
+    writes?: DecisionWrite[];
+  } = {},
+) {
+  const jobId = "example-job";
+  const dismissed = options.dismissed ?? dismissals();
+  const writes = options.writes;
   return [
-    http.get("/api/jobs/example-job", () => HttpResponse.json(jobDetail())),
+    http.get(`/api/jobs/${jobId}`, () =>
+      HttpResponse.json({
+        ...jobDetail(),
+        not_interested: dismissalFor(dismissed, jobId),
+      }),
+    ),
+    http.post(`/api/jobs/${jobId}/not-interested`, async ({ request }) => {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      writes?.push({
+        method: "POST",
+        path: `/api/jobs/${jobId}/not-interested`,
+        body,
+      });
+      // A blank reason is no reason at all, mirroring the backend.
+      const given = body.reason;
+      const reason =
+        typeof given === "string" && given.trim() !== "" ? given.trim() : null;
+      const stored = { reason, decided_at: "2026-10-15T09:00:00.000Z" };
+      dismissed.set(jobId, stored);
+      return HttpResponse.json({ job_id: jobId, not_interested: true, ...stored });
+    }),
+    http.delete(`/api/jobs/${jobId}/not-interested`, () => {
+      writes?.push({
+        method: "DELETE",
+        path: `/api/jobs/${jobId}/not-interested`,
+        body: {},
+      });
+      dismissed.delete(jobId);
+      return HttpResponse.json({
+        job_id: jobId,
+        not_interested: false,
+        reason: null,
+        decided_at: null,
+      });
+    }),
     http.get("/api/applications", () =>
       HttpResponse.json(options.applications ?? NO_APPLICATION),
     ),
@@ -327,7 +398,7 @@ describe("job details — an existing application", () => {
 });
 
 describe("job details — actions", () => {
-  it("offers prepare, open, skip and exclude company", async () => {
+  it("offers prepare, open, not interested and exclude company", async () => {
     server.use(...detailHandlers());
     await renderDetails();
 
@@ -337,22 +408,18 @@ describe("job details — actions", () => {
     expect(
       screen.getByRole("link", { name: /open external application/i }),
     ).toHaveAttribute("href", "https://boards.example.test/jobs/example-job/apply");
-    expect(screen.getByRole("button", { name: /^skip$/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /exclude company/i })).toBeInTheDocument();
-  });
-
-  it("says a skip changed this view only, and can be undone", async () => {
-    server.use(...detailHandlers());
-    const user = userEvent.setup();
-    await renderDetails();
-
-    await user.click(await screen.findByRole("button", { name: /^skip$/i }));
-
+    // The dismissal lives in its own block below the action row, and it
+    // is not a toggle: only the one action that is true now is offered.
+    const decision = screen.getByRole("region", {
+      name: /not interested in this posting/i,
+    });
     expect(
-      await screen.findByText(/the posting itself is unchanged/i),
+      within(decision).getByRole("button", {
+        name: /not interested in senior backend engineer at example labs/i,
+      }),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /put back in this list/i }));
-    expect(await screen.findByText(/put .* back in this list/i)).toBeInTheDocument();
+    expect(within(decision).queryByRole("button", { name: /restore/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /exclude company/i })).toBeInTheDocument();
   });
 
   it("adds the company to the excluded list through PATCH /api/settings", async () => {
@@ -511,5 +578,200 @@ describe("job details — actions", () => {
       "href",
       expect.stringContaining("/applications/app-9/review"),
     );
+  });
+});
+
+describe("job details — the not-interested decision", () => {
+  it("sends the reason the candidate typed with the dismissal", async () => {
+    const dismissed = dismissals();
+    const writes: DecisionWrite[] = [];
+    server.use(...detailHandlers({ dismissed, writes }));
+    const user = userEvent.setup();
+    await renderDetails();
+
+    await user.type(
+      screen.getByLabelText(/why is it not for you/i),
+      "The commute is too long",
+    );
+    await user.click(
+      screen.getByRole("button", {
+        name: /not interested in senior backend engineer at example labs/i,
+      }),
+    );
+
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({
+      method: "POST",
+      path: "/api/jobs/example-job/not-interested",
+    });
+    // The candidate's own words travel verbatim, and the server holds them.
+    expect(writes[0]?.body).toEqual({ reason: "The commute is too long" });
+    expect(dismissed.get("example-job")).toMatchObject({
+      reason: "The commute is too long",
+    });
+
+    // The dismissed state comes from the read the write invalidated,
+    // not from anything the page kept: the reason it quotes is the one
+    // that was sent.
+    expect(
+      await screen.findByText(/you marked this posting not interested/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Reason: The commute is too long.")).toBeInTheDocument();
+    expect(screen.getByText(/decided on oct 15, 2026/i)).toBeInTheDocument();
+    // One action at a time: the dismissal control is gone.
+    expect(
+      screen.queryByRole("button", {
+        name: /not interested in senior backend engineer at example labs/i,
+      }),
+    ).toBeNull();
+    expect(screen.queryByLabelText(/why is it not for you/i)).toBeNull();
+  });
+
+  it("sends no reason at all when the candidate gives none", async () => {
+    const dismissed = dismissals();
+    const writes: DecisionWrite[] = [];
+    server.use(...detailHandlers({ dismissed, writes }));
+    const user = userEvent.setup();
+    await renderDetails();
+
+    // Whitespace is the same as silence: neither is a reason.
+    await user.type(screen.getByLabelText(/why is it not for you/i), "   ");
+    await user.click(
+      screen.getByRole("button", {
+        name: /not interested in senior backend engineer at example labs/i,
+      }),
+    );
+
+    await waitFor(() => expect(writes).toHaveLength(1));
+    // A blank reason is no reason at all: the field is absent from the
+    // write rather than sent as an empty string.
+    expect(writes[0]?.body).toEqual({});
+    expect(dismissed.get("example-job")).toMatchObject({ reason: null });
+
+    // The decision is still recorded; it simply says no reason was given.
+    expect(
+      await screen.findByText(/you marked this posting not interested/i),
+    ).toBeInTheDocument();
+    const decision = screen.getByRole("region", {
+      name: /not interested in this posting/i,
+    });
+    expect(within(decision).queryByText(/^reason:/i)).toBeNull();
+    expect(within(decision).getByText(/decided on oct 15, 2026/i)).toBeInTheDocument();
+  });
+
+  it("shows a decision the server already holds, and restores the posting on request", async () => {
+    const dismissed = dismissals();
+    dismissed.set("example-job", {
+      reason: "The commuting is not worth the pay",
+      decided_at: "2026-10-14T09:00:00.000Z",
+    });
+    const writes: DecisionWrite[] = [];
+    server.use(...detailHandlers({ dismissed, writes }));
+    const user = userEvent.setup();
+    await renderDetails();
+
+    const decision = screen.getByRole("region", {
+      name: /not interested in this posting/i,
+    });
+    expect(
+      within(decision).getByText(/you marked this posting not interested/i),
+    ).toBeInTheDocument();
+    expect(
+      within(decision).getByText("Reason: The commuting is not worth the pay."),
+    ).toBeInTheDocument();
+    // The date is the server's own, formatted the way the header formats it.
+    expect(within(decision).getByText(/decided on oct 14, 2026/i)).toBeInTheDocument();
+    // The section states what the decision is and is not.
+    expect(
+      within(decision).getByText(/the server remembers the decision/i),
+    ).toBeInTheDocument();
+    expect(
+      within(decision).getByText(/the posting itself is unchanged/i),
+    ).toBeInTheDocument();
+    // The dismissal control is not on offer while a decision stands.
+    expect(
+      within(decision).queryByRole("button", {
+        name: /not interested in senior backend engineer at example labs/i,
+      }),
+    ).toBeNull();
+    expect(within(decision).queryByLabelText(/why is it not for you/i)).toBeNull();
+
+    await user.click(
+      within(decision).getByRole("button", {
+        name: /restore senior backend engineer at example labs/i,
+      }),
+    );
+
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({
+      method: "DELETE",
+      path: "/api/jobs/example-job/not-interested",
+    });
+    expect(dismissed.has("example-job")).toBe(false);
+
+    // The posting reads exactly as it did before the decision: the reason
+    // input is back and the decision block is gone.
+    expect(await screen.findByLabelText(/why is it not for you/i)).toBeInTheDocument();
+    expect(screen.queryByText(/you marked this posting not interested/i)).toBeNull();
+  });
+
+  it("says a refused dismissal saved nothing rather than claiming it worked", async () => {
+    server.use(
+      http.post("/api/jobs/example-job/not-interested", () =>
+        problem(500, "internal_error", "The decision could not be saved."),
+      ),
+      ...detailHandlers(),
+    );
+    const user = userEvent.setup();
+    await renderDetails();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: /not interested in senior backend engineer at example labs/i,
+      }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "That change could not be saved, so the posting is unchanged.",
+    );
+    // The backend's own wording is carried with the plain sentence.
+    expect(alert).toHaveTextContent("The decision could not be saved.");
+    // Nothing claims the posting was dismissed, and the control is still there.
+    expect(screen.queryByText(/you marked this posting not interested/i)).toBeNull();
+    expect(screen.getByLabelText(/why is it not for you/i)).toBeInTheDocument();
+  });
+
+  it("says a refused restore left the decision standing", async () => {
+    const dismissed = dismissals();
+    dismissed.set("example-job", {
+      reason: "Too senior for me",
+      decided_at: "2026-10-14T09:00:00.000Z",
+    });
+    server.use(
+      http.delete("/api/jobs/example-job/not-interested", () =>
+        problem(500, "internal_error", "The decision could not be removed."),
+      ),
+      ...detailHandlers({ dismissed }),
+    );
+    const user = userEvent.setup();
+    await renderDetails();
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: /restore senior backend engineer at example labs/i,
+      }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "That change could not be saved, so the posting is unchanged.",
+    );
+    // The decision the server still holds is the one still on screen.
+    expect(
+      screen.getByText(/you marked this posting not interested/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Reason: Too senior for me.")).toBeInTheDocument();
+    expect(dismissed.has("example-job")).toBe(true);
   });
 });

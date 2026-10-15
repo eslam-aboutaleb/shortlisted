@@ -120,6 +120,11 @@ class JobSummary(BaseModel):
     strengths: list[str] = Field(default_factory=list)
     gaps: list[str] = Field(default_factory=list)
 
+    #: The candidate's own "not interested" decision, when they made one.
+    #: A decision about the candidate, never a posting state: `status`
+    #: above is the employer's, and dismissing a posting does not move it.
+    not_interested: NotInterestedPayload | None = None
+
 
 class JobDetail(JobSummary):
     """One job in full: its text, its requirements, and why it scored as it did."""
@@ -149,6 +154,30 @@ class ShortlistResponse(BaseModel):
     shortlisted: bool
 
 
+class NotInterestedPayload(BaseModel):
+    """The candidate's own "not interested" decision about one posting."""
+
+    #: The candidate's own words, or null when they gave none.
+    reason: str | None = None
+    #: When the decision was recorded, as the store holds it.
+    decided_at: datetime | None = None
+
+
+class NotInterestedRequest(BaseModel):
+    """A dismissal, with the optional short reason the candidate typed."""
+
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class NotInterestedResponse(BaseModel):
+    """The stored decision after a write, or its removal."""
+
+    job_id: str
+    not_interested: bool
+    reason: str | None = None
+    decided_at: datetime | None = None
+
+
 __all__ = [
     "ConvertedSalaryPayload",
     "FitDimension",
@@ -159,6 +188,9 @@ __all__ = [
     "MoneyPayload",
     "MoneyRangePayload",
     "NormalizedSalaryPayload",
+    "NotInterestedPayload",
+    "NotInterestedRequest",
+    "NotInterestedResponse",
     "OriginalSalaryPayload",
     "SalaryPayload",
     "ShortlistResponse",

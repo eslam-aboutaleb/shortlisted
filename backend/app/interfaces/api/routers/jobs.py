@@ -32,6 +32,12 @@ status the job is actually in. The one thing this endpoint cannot
 report is *which* filter excluded a posting: spec §67's `FilterReason`
 codes are published on the `job.filtered` event and are not persisted
 per job, so naming one here would be inventing it.
+
+**A "not interested" is the candidate's, never the posting's.** It is
+stored in its own table and filtered out at read time, because the
+employer's posting is unchanged by it: `jobs.status` stays where the
+pipeline left it, and the listing and the dashboard's recommendations
+simply do not offer a dismissed posting until the decision is undone.
 """
 
 from __future__ import annotations
@@ -45,10 +51,16 @@ from fastapi import APIRouter, Depends, Request
 from fastapi import status as http_status
 from fastapi.responses import JSONResponse
 
+from app.application.job.interest import (
+    clear_not_interested,
+    dismissed_job_ids,
+    record_not_interested,
+)
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId, JobId
 from app.domain.common.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Cursor, clamp_page_size
 from app.domain.common.text_norm import JobStatus
+from app.domain.job.interest import NotInterestedDecision
 from app.domain.job.salary import MoneyRange, NormalizedSalary, SalaryInfo
 from app.domain.matching.fit_score import DimensionScore
 from app.domain.matching.ports import JobMatchRecord
@@ -66,6 +78,9 @@ from app.interfaces.api.schemas.jobs import (
     MoneyPayload,
     MoneyRangePayload,
     NormalizedSalaryPayload,
+    NotInterestedPayload,
+    NotInterestedRequest,
+    NotInterestedResponse,
     OriginalSalaryPayload,
     SalaryPayload,
     ShortlistResponse,
@@ -280,7 +295,11 @@ def _salary(salary: SalaryInfo | None) -> SalaryPayload | None:
     )
 
 
-def _job_fields(record: JobRecord, match: JobMatchRecord | None) -> dict[str, Any]:
+def _job_fields(
+    record: JobRecord,
+    match: JobMatchRecord | None,
+    not_interested: NotInterestedDecision | None = None,
+) -> dict[str, Any]:
     """Every field the listing and the detail share.
 
     The fit numbers are absent rather than zero when no analysis is stored:
@@ -311,6 +330,13 @@ def _job_fields(record: JobRecord, match: JobMatchRecord | None) -> dict[str, An
         "fit_dimension_scores": _dimensions(match),
         "strengths": (list(match.strengths) if match is not None else []),
         "gaps": (list(match.gaps) if match is not None else []),
+        "not_interested": (
+            None
+            if not_interested is None
+            else NotInterestedPayload(
+                reason=not_interested.reason, decided_at=not_interested.decided_at
+            )
+        ),
     }
 
 
@@ -374,6 +400,32 @@ async def _record(
 ) -> JobRecord | None:
     """The candidate's job, or None for "no such id" and "not yours" alike."""
     return await _repositories(uow).jobs.get(JobId(job_id), candidate_id=candidate_id)
+
+
+async def _decision(
+    uow: SqlAlchemyUnitOfWork, candidate_id: CandidateId, job_id: JobId
+) -> NotInterestedDecision | None:
+    """The candidate's "not interested" decision for one posting, if any."""
+    return await _repositories(uow).not_interested.get(job_id, candidate_id=candidate_id)
+
+
+async def _dismissed(
+    uow: SqlAlchemyUnitOfWork, candidate_id: CandidateId, records: list[JobRecord]
+) -> frozenset[str]:
+    """The job ids among `records` the candidate marked not interested.
+
+    A dismissal is the candidate's own decision and not a posting state,
+    so it is filtered out at read time from the decision store. The
+    question is asked of the rows the scan already produced, so a page
+    never pays for the candidate's whole dismissal history to answer
+    what twenty postings ask.
+    """
+    if not records:
+        return frozenset()
+    marked = await dismissed_job_ids(
+        uow=uow, candidate_id=candidate_id, job_ids=[record.id for record in records]
+    )
+    return frozenset(str(job_id) for job_id in marked)
 
 
 async def _matches_for(
@@ -535,6 +587,13 @@ async def list_jobs(
             cursor=(Cursor.decode(cursor) if cursor else None),
             limit=size,
         )
+        # A dismissed posting is dropped before the page is cut, exactly
+        # as a row the text filter discarded is: the cursor stays the
+        # position of the last row returned, so a dismissal between two
+        # pages is re-read and dropped again - never skipped, never
+        # repeated.
+        dismissed = await _dismissed(uow, candidate_id, rows)
+        rows = [record for record in rows if str(record.id) not in dismissed]
         page = rows[:size]
         # More rows either survived the merge past the page boundary, or a
         # status was still being read - and a status still being read may
@@ -544,6 +603,9 @@ async def list_jobs(
         await uow.commit()
     last = page[-1] if page else None
     return JobListResponse(
+        # Every row of the page is one the candidate has not dismissed,
+        # so `not_interested` stays null on a listing by construction and
+        # is not looked up per row.
         items=[JobSummary(**_job_fields(record, matches.get(str(record.id)))) for record in page],
         next_cursor=(
             Cursor(created_at=last.discovered_at, entity_id=str(last.id)).encode()
@@ -578,9 +640,10 @@ async def get_job(
         if record is None:
             return _no_job(request, job_id)
         match = await _repositories(uow).job_matches.get(job_id=record.id)
+        decision = await _decision(uow, candidate_id, record.id)
         await uow.commit()
     return JobDetail(
-        **_job_fields(record, match),
+        **_job_fields(record, match, decision),
         description_text=record.description_text,
         requirements=list(record.requirements),
         preferred_requirements=list(record.preferred_requirements),
@@ -650,6 +713,76 @@ async def unshortlist_job(
             await _repositories(uow).jobs.upsert(dataclasses.replace(record, status=target))
         await uow.commit()
     return ShortlistResponse(job_id=str(record.id), status=target.value, shortlisted=False)
+
+
+@router.post(
+    "/{job_id}/not-interested",
+    response_model=NotInterestedResponse,
+    summary="Record that a job does not interest the candidate",
+    responses={http_status.HTTP_404_NOT_FOUND: {"description": "No such job"}},
+)
+async def not_interested_job(
+    job_id: str,
+    *,
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+    payload: NotInterestedRequest | None = None,
+) -> NotInterestedResponse | JSONResponse:
+    """Dismiss one of the candidate's own postings, with an optional reason.
+
+    Nothing is written to the posting: `jobs.status` is the pipeline's
+    column, and a candidate's decision is not a statement about the
+    employer's listing. The decision is what makes the posting stop
+    appearing in this candidate's own listing and recommendations, and
+    undoing it brings the posting back exactly as it was.
+    """
+    candidate_id = _candidate(principal)
+    reason = payload.reason if payload is not None else None
+    async with uow:
+        record = await _record(uow, candidate_id, job_id)
+        if record is None:
+            return _no_job(request, job_id)
+        stored = await record_not_interested(
+            uow=uow,
+            candidate_id=candidate_id,
+            job_id=record.id,
+            reason=reason,
+        )
+    return NotInterestedResponse(
+        job_id=str(record.id),
+        not_interested=True,
+        reason=stored.reason,
+        decided_at=stored.decided_at,
+    )
+
+
+@router.delete(
+    "/{job_id}/not-interested",
+    response_model=NotInterestedResponse,
+    summary="Undo the candidate's not-interested decision",
+    responses={http_status.HTTP_404_NOT_FOUND: {"description": "No such job"}},
+)
+async def restore_interested_job(
+    job_id: str,
+    *,
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+) -> NotInterestedResponse | JSONResponse:
+    """Undo a dismissal, restoring the posting to the candidate's own views.
+
+    A dismissal that was never made is removed just as quietly: the
+    endpoint is a toggle a UI may fire twice, and "already interested"
+    is not a failure.
+    """
+    candidate_id = _candidate(principal)
+    async with uow:
+        record = await _record(uow, candidate_id, job_id)
+        if record is None:
+            return _no_job(request, job_id)
+        await clear_not_interested(uow=uow, candidate_id=candidate_id, job_id=record.id)
+    return NotInterestedResponse(job_id=str(record.id), not_interested=False)
 
 
 __all__ = [

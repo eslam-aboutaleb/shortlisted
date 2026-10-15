@@ -26,7 +26,10 @@ page size as if it were the total.
 Recommendations are the genuinely top-ranked postings the candidate has
 not acted on, ranked by the stored `weighted_score`. That read is bounded
 by `RECOMMENDATION_SCAN` rows: it is a ranked list, not a total, and the
-bound is named here rather than left to be discovered.
+bound is named here rather than left to be discovered. A posting the
+candidate has marked not interested is one they have acted on - their
+own decision, not the posting's status - so it is skipped here and stays
+skipped until they undo it.
 """
 
 from __future__ import annotations
@@ -269,19 +272,24 @@ async def _recommendations(
     """The top-ranked postings the candidate has not acted on.
 
     Ranked by the stored `weighted_score`, skipping analyses already
-    flagged shortlisted and postings the candidate has since shortlisted,
-    applied to, had rejected, expired or withdrawn. A posting with no
-    stored analysis has no score and is therefore not a recommendation:
-    there is nothing to rank it by.
+    flagged shortlisted, postings the candidate has since shortlisted,
+    applied to, had rejected, expired or withdrawn, and postings the
+    candidate marked not interested themselves - a decision that is
+    their own, so recommending the posting again would be noise rather
+    than advice. A posting with no stored analysis has no score and is
+    therefore not a recommendation: there is nothing to rank it by.
     """
     repositories = _repositories(uow)
     matches = await repositories.job_matches.list_for_candidate(
         candidate_id=candidate_id,
         limit=RECOMMENDATION_SCAN,
     )
+    dismissed = await repositories.not_interested.marked_job_ids(
+        candidate_id, [match.job_id for match in matches]
+    )
     recommended: list[RecommendedJob] = []
     for match in matches:
-        if match.is_shortlisted:
+        if match.is_shortlisted or match.job_id in dismissed:
             continue
         job = await repositories.jobs.get(match.job_id, candidate_id=candidate_id)
         if job is None or job.status in ACTED_ON_STATUSES:
