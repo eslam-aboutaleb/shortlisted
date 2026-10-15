@@ -17,6 +17,15 @@
  * postings arrive. A page that rendered no loading state at all would
  * fail the first assertion; a test that simply waited for the data
  * would pass against such a page and prove nothing.
+ *
+ * **A dismissal is tested by asking the fake server the same question
+ * twice.** `jobHandlers` serves its `pages` in request order, so a test
+ * that lists one page twice makes the initial read and the read after
+ * the write identical before filtering. The only thing that can move
+ * the card out of the list is then the server's own decision — which is
+ * exactly what makes "stays dismissed" a property of the server rather
+ * than of the page, and what a page that merely hid the row in a local
+ * set would fail.
  */
 
 import { describe, expect, it } from "vitest";
@@ -27,12 +36,33 @@ import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
 import { createGate, loadingNodes, renderAt, waitForRoute } from "@/test/render";
 
-import { jobHandlers, jobList, jobSummary, problem, unstatedJobSummary } from "./msw";
+import {
+  dismissalFor,
+  dismissals,
+  jobHandlers,
+  jobList,
+  jobSummary,
+  problem,
+  unstatedJobSummary,
+} from "./msw";
 import { jobPageState } from "./queries";
 
 async function renderJobs() {
   renderAt("/jobs");
   await waitForRoute("Jobs");
+}
+
+/**
+ * Two postings and the page that holds them twice.
+ *
+ * The second entry is what the server answers the re-read with: the
+ * same postings, minus whatever the candidate has since dismissed.
+ */
+function pageWithTwoPostings() {
+  return jobList([
+    jobSummary({ id: "example-job" }),
+    jobSummary({ id: "second-job", title: "Second Posting", company: "Other Labs" }),
+  ]);
 }
 
 describe("jobs list — states", () => {
@@ -110,6 +140,182 @@ describe("jobs list — states", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/api is unreachable/i);
   });
 });
+
+describe("jobs list — dismissing a posting", () => {
+  it("records the decision on the server, says what it did, and re-reads the list", async () => {
+    const writes: string[] = [];
+    const decided = dismissals();
+    const page = pageWithTwoPostings();
+    server.use(...jobHandlers({ writes, dismissals: decided, pages: [page, page] }));
+    const user = userEvent.setup();
+    await renderJobs();
+
+    const cards = await screen.findAllByRole("article");
+    await user.click(within(cards[0]!).getByRole("button", { name: /not interested/i }));
+
+    // The write went to the decision endpoint, exactly once.
+    await waitFor(() =>
+      expect(writes).toEqual(["POST /api/jobs/example-job/not-interested"]),
+    );
+    expect(dismissalFor(decided, "example-job")).not.toBeNull();
+    // The notice says what the dismissal did, what it changes, and what
+    // it leaves alone — and claims no timing it cannot see.
+    expect(await screen.findByText(/^dismissed/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /will not appear in your list or recommendations until you restore it/i,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/the posting itself was never changed/i)).toBeInTheDocument();
+    // The card leaves because the list re-read itself and the server no
+    // longer offers the posting; the other one is untouched.
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("heading", { name: "Senior Backend Engineer" }),
+      ).toBeNull(),
+    );
+    expect(screen.getByRole("heading", { name: "Second Posting" })).toBeInTheDocument();
+  });
+
+  it("retires the notice when another action or a filter runs", async () => {
+    const writes: string[] = [];
+    const page = pageWithTwoPostings();
+    // One page per read: the load, then the re-read after each dismissal.
+    server.use(...jobHandlers({ writes, pages: [page, page, page, page] }));
+    const user = userEvent.setup();
+    await renderJobs();
+
+    const cards = await screen.findAllByRole("article");
+    await user.click(within(cards[0]!).getByRole("button", { name: /not interested/i }));
+    expect(await screen.findByText(/^dismissed/i)).toBeInTheDocument();
+
+    // One honest status line at a time: the next write retires it.
+    const remaining = await screen.findByRole("article");
+    await user.click(
+      within(remaining).getByRole("button", { name: /prepare application/i }),
+    );
+    await waitFor(() =>
+      expect(writes.some((w) => w.includes("prepare second-job"))).toBe(true),
+    );
+    expect(
+      screen.queryByText(/will not appear in your list or recommendations/i),
+    ).toBeNull();
+
+    // And a new question retires it too: the list has been re-asked.
+    const last = await screen.findByRole("article");
+    await user.click(within(last).getByRole("button", { name: /not interested/i }));
+    expect(
+      await screen.findByText(/will not appear in your list or recommendations/i),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByLabelText(/filter by remote type/i));
+    await user.click(await screen.findByRole("option", { name: /^hybrid$/i }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/will not appear in your list or recommendations/i),
+      ).toBeNull(),
+    );
+  });
+
+  it("moves the posting out of the list by re-reading it, not by the page hiding a row", async () => {
+    const listQueries: string[] = [];
+    const decided = dismissals();
+    const page = pageWithTwoPostings();
+    server.use(...jobHandlers({ listQueries, dismissals: decided, pages: [page, page] }));
+    const user = userEvent.setup();
+    await renderJobs();
+
+    const cards = await screen.findAllByRole("article");
+    expect(cards).toHaveLength(2);
+    await user.click(within(cards[0]!).getByRole("button", { name: /not interested/i }));
+
+    // The same question, asked a second time: the list re-read itself
+    // after the write instead of the page deciding what to hide.
+    await waitFor(() => expect(listQueries).toHaveLength(2));
+    expect(listQueries[1]).toBe(listQueries[0]);
+    // The decision now lives on the server, and the page it served the
+    // second time is the filtered one.
+    expect(dismissalFor(decided, "example-job")).not.toBeNull();
+    expect(await screen.findAllByRole("article")).toHaveLength(1);
+    expect(
+      within(await screen.findByRole("article")).getByRole("heading", {
+        name: "Second Posting",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the posting on screen and repeats the refusal when the server refuses", async () => {
+    const writes: string[] = [];
+    server.use(
+      http.post("/api/jobs/example-job/not-interested", () =>
+        problem(409, "conflict", "This posting can no longer be dismissed.", {
+          rule: "jobs.not_interested_expired",
+        }),
+      ),
+      ...jobHandlers({ writes, pages: [jobList([jobSummary({ id: "example-job" })])] }),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    const cards = await screen.findAllByRole("article");
+    await user.click(within(cards[0]!).getByRole("button", { name: /not interested/i }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("This posting can no longer be dismissed.");
+    expect(alert).toHaveTextContent("jobs.not_interested_expired");
+    // Nothing was moved, so there is nothing to put back: the posting
+    // is still on screen and the page has claimed no dismissal.
+    expect(
+      screen.getByRole("heading", { name: "Senior Backend Engineer" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/will not appear in your list or recommendations/i),
+    ).toBeNull();
+  });
+
+  it("undoes a dismissal through the API and says the posting is back", async () => {
+    const writes: string[] = [];
+    const decided = dismissals();
+    server.use(
+      ...jobHandlers({
+        writes,
+        dismissals: decided,
+        pages: [
+          jobList([dismissedPosting()]),
+          jobList([jobSummary({ id: "example-job" })]),
+        ],
+      }),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    const card = await screen.findByRole("article");
+    await user.click(within(card).getByRole("button", { name: /restore/i }));
+
+    await waitFor(() =>
+      expect(writes).toEqual(["DELETE /api/jobs/example-job/not-interested"]),
+    );
+    expect(dismissalFor(decided, "example-job")).toBeNull();
+    expect(await screen.findByText(/restored/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/is back in your list and recommendations/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/the posting itself was never changed/i)).toBeInTheDocument();
+    // The posting is still on screen: the list re-read itself and the
+    // server offers it again.
+    expect(
+      screen.getByRole("heading", { name: "Senior Backend Engineer" }),
+    ).toBeInTheDocument();
+  });
+});
+
+/** A posting carrying the candidate's own decision, as a read would return it. */
+function dismissedPosting() {
+  return jobSummary({
+    id: "example-job",
+    not_interested: { reason: "Not my stack", decided_at: "2026-10-15T09:00:00.000Z" },
+  });
+}
 
 describe("jobs list — filters", () => {
   it("sends the filters the API supports as query parameters", async () => {
@@ -339,6 +545,34 @@ describe("jobs list — filters", () => {
     expect(screen.getByLabelText<HTMLInputElement>(/minimum salary/i).value).toBe("");
     expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
   });
+
+  it("says the filters hid everything rather than implying the list is empty", async () => {
+    server.use(
+      ...jobHandlers({
+        pages: [
+          jobList([
+            jobSummary({ id: "remote", remote_type: "REMOTE" }),
+            jobSummary({ id: "hybrid", remote_type: "HYBRID", title: "Hybrid Engineer" }),
+          ]),
+        ],
+      }),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    await user.click(screen.getByLabelText(/filter by remote type/i));
+    await user.click(await screen.findByRole("option", { name: /^onsite$/i }));
+
+    // Something *was* hidden, so the page must not claim the candidate
+    // has no jobs at all.
+    expect(screen.queryByRole("heading", { name: /no jobs discovered/i })).toBeNull();
+    expect(
+      screen.getByText(/no posting on this page matches these filters/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/configure your search on the settings page/i),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("jobs list — pagination", () => {
@@ -447,6 +681,59 @@ describe("jobs list — actions", () => {
     expect(writes).toEqual(["POST /api/jobs/example-job/shortlist"]);
   });
 
+  it("adds and drops a shortlist through the API, reading the list back after each", async () => {
+    const writes: string[] = [];
+    server.use(
+      // The shortlist endpoints are only served for a posting the
+      // feature handlers know in full, so the writes are recorded here.
+      http.post("/api/jobs/example-job/shortlist", () => {
+        writes.push("POST /api/jobs/example-job/shortlist");
+        return HttpResponse.json({
+          job_id: "example-job",
+          status: "SHORTLISTED",
+          shortlisted: true,
+        });
+      }),
+      http.delete("/api/jobs/example-job/shortlist", () => {
+        writes.push("DELETE /api/jobs/example-job/shortlist");
+        return HttpResponse.json({
+          job_id: "example-job",
+          status: "SCORED",
+          shortlisted: false,
+        });
+      }),
+      ...jobHandlers({
+        writes,
+        pages: [
+          jobList([jobSummary({ id: "example-job" })]),
+          jobList([jobSummary({ id: "example-job", status: "SHORTLISTED" })]),
+          jobList([jobSummary({ id: "example-job" })]),
+        ],
+      }),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    await user.click(await screen.findByRole("button", { name: /^shortlist$/i }));
+    await waitFor(() => expect(writes).toEqual(["POST /api/jobs/example-job/shortlist"]));
+    // The list is read back, so the stored status is what the card shows.
+    expect(
+      await screen.findByRole("button", { name: /remove from shortlist/i }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /remove from shortlist/i }));
+    await waitFor(() =>
+      expect(writes).toEqual([
+        "POST /api/jobs/example-job/shortlist",
+        "DELETE /api/jobs/example-job/shortlist",
+      ]),
+    );
+    expect(
+      await screen.findByRole("button", { name: /^shortlist$/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("prepares an application in PREPARE_ONLY and never submits", async () => {
     const modes: string[] = [];
     const writes: string[] = [];
@@ -464,7 +751,6 @@ describe("jobs list — actions", () => {
             job_id: body.job_id,
             application_id: "app-new",
             resume_id: "resume-1",
-            mode: body.mode,
             complexity: 2,
             warnings: [],
             fields: [],
@@ -511,55 +797,6 @@ describe("jobs list — actions", () => {
       "An application for this posting is already in progress.",
     );
     expect(alert).toHaveTextContent("applications.one_per_job");
-  });
-
-  it("shows what a skip did, and says it is only a view change", async () => {
-    server.use(...jobHandlers({ pages: [jobList([jobSummary({ id: "example-job" })])] }));
-    const user = userEvent.setup();
-    await renderJobs();
-
-    await user.click(
-      await screen.findByRole("button", {
-        name: "Skip Senior Backend Engineer at Example Labs",
-      }),
-    );
-
-    // Skipping is a client-side judgement, so the page says what it did
-    // rather than pretending a server call happened.
-    expect(await screen.findByText(/skipped .* from this list/i)).toBeInTheDocument();
-    expect(screen.getByText(/the posting itself is unchanged/i)).toBeInTheDocument();
-  });
-
-  it("removes a skipped posting from the list and can put it back", async () => {
-    server.use(...jobHandlers({ pages: [jobList([jobSummary({ id: "example-job" })])] }));
-    const user = userEvent.setup();
-    await renderJobs();
-
-    await user.click(
-      await screen.findByRole("button", {
-        name: "Skip Senior Backend Engineer at Example Labs",
-      }),
-    );
-
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("heading", { name: "Senior Backend Engineer" }),
-      ).toBeNull(),
-    );
-    // With nothing left, the page says the list is empty rather than
-    // leaving a blank region.
-    expect(
-      screen.getByText(/every posting on this page was skipped/i),
-    ).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /show skipped postings/i }));
-
-    expect(
-      await screen.findByRole("heading", { name: "Senior Backend Engineer" }),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/skipped in this browser/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /put .* back in this list/i }));
-    expect(screen.queryByText(/skipped in this browser/i)).toBeNull();
   });
 });
 

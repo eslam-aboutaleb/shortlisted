@@ -16,10 +16,12 @@
  * is not a posting that pays nothing, so a salary floor keeps it and
  * the card labels it "Salary not stated".
  *
- * Actions are the candidate's own. Preparing creates an application in
- * `PREPARE_ONLY` and cannot submit; skipping is a client-side
- * judgement about this view, and the page says so instead of implying
- * a server call it did not make.
+ * **"Not interested" is a decision the server keeps.** Dismissing a
+ * posting and undoing it are writes to their own endpoint, so the
+ * posting leaves the list because the server stops offering it — a
+ * dismissed card never arrives here, which is why this page holds no
+ * skip set of its own and filters nothing beyond what it already
+ * narrowed.
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -28,17 +30,18 @@ import { Link } from "@tanstack/react-router";
 import { PageHeader } from "@/components/layout/AppShell";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
-import type { ApiProblem, StartResponse } from "@/lib/api";
+import type { ApiProblem, JobSummary, StartResponse } from "@/lib/api";
 
 import { JobCard } from "./JobCard";
 import { JobFilterBar } from "./JobFilters";
 import {
   jobPageState,
   useAutoFillApplication,
+  useClearNotInterested,
   useJobPages,
+  useMarkNotInterested,
   usePrepareApplication,
   useShortlistJob,
-  useSkippedJobs,
   useUnshortlistJob,
 } from "./queries";
 import {
@@ -58,24 +61,21 @@ const SEARCH_DEBOUNCE_MS = 250;
 export function JobsPage() {
   const [filters, setFilters] = useState<JobFilters>(EMPTY_JOB_FILTERS);
   const [searchText, setSearchText] = useState("");
-  const skipped = useSkippedJobs();
   const [notice, setNotice] = useState<string | null>(null);
   const [autoFillResult, setAutoFillResult] = useState<StartResponse | null>(null);
-  const [showSkipped, setShowSkipped] = useState(false);
 
   const query = useJobPages(filters, PAGE_SIZE);
   const page = useMemo(() => jobPageState(query.pages), [query.pages]);
   const shortlist = useShortlistJob();
   const unshortlist = useUnshortlistJob();
+  const markNotInterested = useMarkNotInterested();
+  const restoreInterest = useClearNotInterested();
   const prepare = usePrepareApplication();
   const autoFill = useAutoFillApplication();
 
   const visible = useMemo(
-    () =>
-      page.items
-        .filter((job) => showSkipped || !skipped.ids.has(job.id))
-        .filter((job) => passesLocalFilters(job, filters)),
-    [page.items, skipped.ids, filters, showSkipped],
+    () => page.items.filter((job) => passesLocalFilters(job, filters)),
+    [page.items, filters],
   );
   const sources = useMemo(
     () => [...new Set(page.items.map((job) => job.source))].sort(),
@@ -89,9 +89,13 @@ export function JobsPage() {
   useEffect(() => {
     if (searchText === filters.search) return;
     const timer = window.setTimeout(() => {
+      if (filters.search === searchText) return;
       setFilters((current) =>
         current.search === searchText ? current : { ...current, search: searchText },
       );
+      // A new search is a new question, so the notice about the last
+      // write is no longer the answer to what is on screen.
+      setNotice(null);
     }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [searchText, filters.search]);
@@ -100,13 +104,13 @@ export function JobsPage() {
   // query waits for a pause. Clearing only `filters` would leave the
   // typed term in `searchText`, and the effect above would re-apply it
   // to `filters.search` the moment the debounce fired — the list would
-  // appear to clear and then silently re-filter. `showSkipped` is
-  // deliberately untouched: it is a view toggle over a client-side
-  // judgement, not a filter, and clearing it would un-hide postings
-  // the candidate deliberately chose to see.
+  // appear to clear and then silently re-filter.
   const resetFilters = () => {
     setFilters(EMPTY_JOB_FILTERS);
     setSearchText("");
+    // A cleared filter bar is a new question too, so the notice about
+    // the last write is retired with the filters it no longer matches.
+    setNotice(null);
   };
 
   // True only for the very first load of a query. A refetch — a filter
@@ -114,16 +118,23 @@ export function JobsPage() {
   // on screen and says it is updating, rather than replacing them with
   // a spinner the candidate did not ask for.
   const firstLoad = query.isPending;
+  // The decision writes are actions too: while one is in flight the
+  // card it is about is still on screen, and a second click would ask
+  // the server for a decision that is already recorded.
   const busy =
     shortlist.isPending ||
     unshortlist.isPending ||
+    markNotInterested.isPending ||
+    restoreInterest.isPending ||
     prepare.isPending ||
     autoFill.isPending;
   const writeError = (shortlist.error ??
     unshortlist.error ??
+    markNotInterested.error ??
+    restoreInterest.error ??
     prepare.error ??
     autoFill.error) as ApiProblem | null;
-  const localFiltering = hasLocalFilters(filters) || skipped.ids.size > 0;
+  const localFiltering = hasLocalFilters(filters);
 
   return (
     <>
@@ -149,7 +160,10 @@ export function JobsPage() {
             searchText={searchText}
             showReset={hasAnyFilter(filters)}
             onSearchTextChange={setSearchText}
-            onChange={(patch) => setFilters((current) => ({ ...current, ...patch }))}
+            onChange={(patch) => {
+              setFilters((current) => ({ ...current, ...patch }));
+              setNotice(null);
+            }}
             onReset={resetFilters}
           />
 
@@ -211,9 +225,9 @@ export function JobsPage() {
               role="status"
               className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-secondary"
             >
-              {skipped.ids.size > 0
-                ? "Every posting on this page was skipped. Skipped postings are filtered from this view only — they are still on your jobs page, and reloading brings them back."
-                : "No posting on this page matches these filters. Postings with no stated salary are kept, so try widening the salary floor."}
+              No posting on this page matches these filters. Postings with no stated
+              salary are kept, so try widening the salary floor, or configure your search
+              on the Settings page to widen what discovery returns.
             </p>
           ) : (
             <ul className="flex flex-col gap-4">
@@ -222,7 +236,21 @@ export function JobsPage() {
                   <JobCard
                     job={job}
                     busy={busy}
-                    skipped={skipped.ids.has(job.id)}
+                    onNotInterested={(target) => {
+                      setNotice(null);
+                      setAutoFillResult(null);
+                      markNotInterested.mutate(
+                        { jobId: target.id },
+                        { onSuccess: () => setNotice(dismissalNotice(target)) },
+                      );
+                    }}
+                    onRestoreInterest={(target) => {
+                      setNotice(null);
+                      setAutoFillResult(null);
+                      restoreInterest.mutate(target.id, {
+                        onSuccess: () => setNotice(restorationNotice(target)),
+                      });
+                    }}
                     onPrepare={(target) => {
                       setNotice(null);
                       setAutoFillResult(null);
@@ -252,37 +280,11 @@ export function JobsPage() {
                       setNotice(null);
                       unshortlist.mutate(target.id);
                     }}
-                    onSkip={(target) => {
-                      if (skipped.ids.has(target.id)) {
-                        setNotice(
-                          `Put ${target.title} back in this list. Nothing was changed on the posting.`,
-                        );
-                        skipped.unskip(target.id);
-                        return;
-                      }
-                      setNotice(
-                        `Skipped ${target.title} from this list. Skipped postings are filtered from this view only — the posting itself is unchanged, and reloading brings it back.`,
-                      );
-                      skipped.skip(target.id);
-                    }}
                   />
                 </li>
               ))}
             </ul>
           )}
-
-          {skipped.ids.size > 0 ? (
-            <div className="mt-4">
-              <button
-                type="button"
-                onClick={() => setShowSkipped((current) => !current)}
-                aria-pressed={showSkipped}
-                className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken"
-              >
-                {showSkipped ? "Hide skipped postings" : "Show skipped postings"}
-              </button>
-            </div>
-          ) : null}
 
           {localFiltering && page.items.length > 0 ? (
             <p className="mt-4 text-xs text-muted-safe">
@@ -312,6 +314,25 @@ export function JobsPage() {
       ) : null}
     </>
   );
+}
+
+/**
+ * What a dismissal earned, in the candidate's own reading of it.
+ *
+ * One sentence, three facts: what was dismissed, what it changes (the
+ * list and the recommendations, until the candidate restores it), and
+ * what it leaves alone (the posting). No timing is claimed — the list
+ * re-reads itself after the write and the server is what moves the card
+ * out of it, so "until you restore it" is a statement about the
+ * decision rather than a promise about when the row disappears.
+ */
+function dismissalNotice(job: JobSummary): string {
+  return `Dismissed ${job.title}. It will not appear in your list or recommendations until you restore it, and the posting itself was never changed.`;
+}
+
+/** What undoing a dismissal earned: the decision is gone, the posting is back. */
+function restorationNotice(job: JobSummary): string {
+  return `Restored ${job.title}. It is back in your list and recommendations, and the posting itself was never changed.`;
 }
 
 /** The heading a write refusal gets, from the code the backend chose. */

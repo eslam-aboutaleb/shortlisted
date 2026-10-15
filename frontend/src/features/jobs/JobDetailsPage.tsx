@@ -23,6 +23,12 @@
  *    company writes the preferences; if that write is refused, the
  *    screen repeats the `detail` and the `rule` and does not claim the
  *    company was excluded.
+ *  - **A dismissal is a decision about the candidate, never about the
+ *    posting.** "Not interested" is written to its own endpoint and the
+ *    reads that honour it are invalidated, so the decision belongs to
+ *    the server and survives a reload. The posting itself is unchanged,
+ *    and a write the server refuses says so rather than claiming the
+ *    posting was dismissed.
  */
 
 import { useState } from "react";
@@ -49,7 +55,12 @@ import {
   jobPhase,
   jobPhaseState,
 } from "./state";
-import { useAutoFillApplication, usePrepareApplication, useSkippedJobs } from "./queries";
+import {
+  useAutoFillApplication,
+  useClearNotInterested,
+  useMarkNotInterested,
+  usePrepareApplication,
+} from "./queries";
 
 export function JobDetailsPage() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -64,12 +75,10 @@ export function JobDetailsPage() {
   const prepare = usePrepareApplication();
   const autoFill = useAutoFillApplication();
   const [excluding, setExcluding] = useState(false);
-  const [skippedNotice, setSkippedNotice] = useState<string | null>(null);
   // The candidate's own switch for the next auto-fill: filled, screenshotted,
   // and stopped short of the submit control. Per request rather than a
   // preference, so nothing here remembers it after the run.
   const [dryRun, setDryRun] = useState(false);
-  const skipped = useSkippedJobs();
 
   if (jobId === null) {
     return (
@@ -125,12 +134,6 @@ export function JobDetailsPage() {
           />
           <RequirementsSection job={posting} />
           <DescriptionSection text={posting.description_text} />
-
-          {skippedNotice ? (
-            <p role="status" className="mt-4 rounded-md border border-border p-3 text-sm">
-              {skippedNotice}
-            </p>
-          ) : null}
 
           {prepare.error ? (
             <div
@@ -283,25 +286,6 @@ export function JobDetailsPage() {
                 </>
               )
             ) : null}
-            <button
-              type="button"
-              onClick={() => {
-                if (skipped.ids.has(posting.id)) {
-                  skipped.unskip(posting.id);
-                  setSkippedNotice(
-                    `Put ${posting.title} back in this list. Nothing was changed on the posting.`,
-                  );
-                  return;
-                }
-                skipped.skip(posting.id);
-                setSkippedNotice(
-                  `Skipped ${posting.title} from this list. Skipped postings are filtered from this view only — the posting itself is unchanged, and reloading brings it back.`,
-                );
-              }}
-              className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken"
-            >
-              {skipped.ids.has(posting.id) ? "Put back in this list" : "Skip"}
-            </button>
             {!linkedInApplication ? (
               <a
                 href={posting.apply_url ?? posting.url}
@@ -336,6 +320,8 @@ export function JobDetailsPage() {
               </p>
             )
           ) : null}
+
+          <NotInterestedSection job={posting} />
 
           <ExcludeCompanyDialog
             open={excluding}
@@ -654,6 +640,134 @@ function DescriptionSection({ text }: { text: string }) {
         // must never become markup.
         <p className="mt-1 whitespace-pre-wrap text-sm">{text}</p>
       )}
+    </section>
+  );
+}
+
+/**
+ * The candidate's own "not interested" decision about this posting.
+ *
+ * The decision is server state, not a filter over this browser's view:
+ * it is written to its own endpoint and the reads that honour it — the
+ * jobs list and the dashboard's recommendations — are invalidated, so a
+ * dismissal survives a reload and an undo puts the posting back exactly
+ * where it was. Nothing here removes a card locally, because a posting
+ * that vanished and then came back on a failed write would be a claim
+ * the server never made.
+ *
+ * One action is offered at a time, and which one is a fact read from
+ * the posting rather than a flag this screen keeps: `not_interested`
+ * is the decision as the server holds it.
+ */
+function NotInterestedSection({ job }: { job: Posting }) {
+  const [reason, setReason] = useState("");
+  const markNotInterested = useMarkNotInterested();
+  const restoreInterest = useClearNotInterested();
+  const decision = job.not_interested ?? null;
+  const error = markNotInterested.error ?? restoreInterest.error;
+  const pending = markNotInterested.isPending || restoreInterest.isPending;
+  const headingId = `not-interested-heading-${job.id}`;
+
+  return (
+    <section
+      aria-labelledby={headingId}
+      className="mt-4 rounded-md border border-border-subtle bg-surface-sunken p-4 text-sm"
+    >
+      <h3 id={headingId} className="text-sm font-semibold">
+        Not interested in this posting
+      </h3>
+
+      {decision === null ? (
+        <>
+          <p className="mt-2 text-secondary">
+            Dismissing a posting is your decision, and the server remembers it: the
+            posting stops appearing in your jobs list and the dashboard's recommendations,
+            and stays out until you restore it. The posting itself is unchanged.
+          </p>
+          <label
+            htmlFor={`not-interested-reason-${job.id}`}
+            className="mt-3 block font-medium"
+          >
+            Why is it not for you? (optional)
+          </label>
+          <input
+            id={`not-interested-reason-${job.id}`}
+            type="text"
+            value={reason}
+            maxLength={500}
+            onChange={(event) => setReason(event.target.value)}
+            aria-describedby={`not-interested-reason-help-${job.id}`}
+            className="mt-1 w-full rounded-md border border-border bg-raised px-3 py-1.5 text-sm"
+          />
+          <p
+            id={`not-interested-reason-help-${job.id}`}
+            className="mt-1 text-xs text-muted-safe"
+          >
+            The reason is stored with the decision. A blank answer records no reason at
+            all.
+          </p>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => {
+              // A blank reason is no reason at all, so it is left out of
+              // the write rather than sent as an empty string.
+              const trimmed = reason.trim();
+              markNotInterested.mutate(
+                { jobId: job.id, reason: trimmed === "" ? undefined : trimmed },
+                { onSuccess: () => setReason("") },
+              );
+            }}
+            className="mt-3 rounded-md border border-border bg-raised px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken disabled:opacity-50"
+          >
+            {markNotInterested.isPending
+              ? "Saving…"
+              : `Not interested in ${job.title} at ${job.company}`}
+          </button>
+        </>
+      ) : (
+        <div
+          role="status"
+          className="mt-2 rounded-md border border-border bg-raised p-3 text-sm"
+        >
+          <p className="font-semibold">You marked this posting not interested.</p>
+          {decision.reason !== null ? (
+            <p className="mt-1">Reason: {decision.reason}.</p>
+          ) : null}
+          {decision.decided_at !== null ? (
+            <p className="mt-1 text-secondary">
+              Decided on {formatDate(decision.decided_at)}.
+            </p>
+          ) : null}
+          <p className="mt-1 text-secondary">
+            The server remembers the decision, so this posting stays out of your jobs list
+            and the dashboard's recommendations until you restore it. The posting itself
+            is unchanged.
+          </p>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => restoreInterest.mutate(job.id)}
+            className="mt-3 rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken disabled:opacity-50"
+          >
+            {restoreInterest.isPending
+              ? "Restoring…"
+              : `Restore ${job.title} at ${job.company}`}
+          </button>
+        </div>
+      )}
+
+      {error ? (
+        <div
+          role="alert"
+          className="mt-3 rounded-md border border-status-danger bg-status-danger-surface p-3 text-sm"
+        >
+          <p className="font-semibold">
+            That change could not be saved, so the posting is unchanged.
+          </p>
+          {error instanceof ApiProblem ? <p className="mt-1">{error.message}</p> : null}
+        </div>
+      ) : null}
     </section>
   );
 }
