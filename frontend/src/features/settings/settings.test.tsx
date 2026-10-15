@@ -269,6 +269,87 @@ describe("settings — saving", () => {
   });
 });
 
+/**
+ * The save affordance.
+ *
+ * The page is long enough that the save control and its feedback used to
+ * be in different viewports, so the control now sits in a bar pinned to
+ * the bottom of the content. Two things about that are worth guarding
+ * rather than trusting: the bar is still part of the form — a `div`
+ * rendered outside it would need an `onClick` handler to submit at all,
+ * which is how a form quietly stops being a form — and the field count
+ * travels with the control rather than being stranded at the top of the
+ * page where nobody is looking.
+ */
+describe("settings — the sticky save bar", () => {
+  it("keeps the save button inside the form it submits", async () => {
+    server.use(...settingsHandlers());
+    await renderSettings();
+
+    const form = await screen.findByRole("form", { name: /search preferences/i });
+    const save = within(form).getByRole("button", { name: /save preferences/i });
+    // Native submission, not an `onClick` that calls `requestSubmit()`:
+    // the button is a descendant of the form and typed as a submit.
+    expect(form).toContainElement(save);
+    expect(save).toHaveAttribute("type", "submit");
+  });
+
+  it("travels with the field count into the pinned bar", async () => {
+    server.use(...settingsHandlers());
+    const user = userEvent.setup();
+    await renderSettings();
+
+    const form = await screen.findByRole("form", { name: /search preferences/i });
+    const discover = await screen.findByLabelText(/jobs to discover per cycle/i);
+    await user.clear(discover);
+    await user.type(discover, "900");
+    await user.click(within(form).getByRole("button", { name: /save preferences/i }));
+
+    const count = await screen.findByText(/1 field\(s\) need attention/i);
+    // Containment rather than position: jsdom cannot assert that the bar
+    // is pinned, only that the count and the control share it.
+    const bar = count.closest(".sticky");
+    expect(bar).not.toBeNull();
+    // The bar is the pinned one, and it is inside the form so saving
+    // still submits the document.
+    expect(bar).toHaveClass("sticky", "bottom-0");
+    const save = within(bar as HTMLElement).getByRole("button", {
+      name: /save preferences/i,
+    });
+    expect(save).toBeInTheDocument();
+    expect(form).toContainElement(bar as HTMLElement);
+  });
+
+  it("shows the refusal banner, not only the field count", async () => {
+    const patches: SettingsPayload[] = [];
+    server.use(
+      http.patch("/api/settings", () => {
+        // The body is irrelevant to this test; only the refusal and the
+        // attempt count are.
+        patches.push({} as SettingsPayload);
+        return problem(403, "blocked", "Settings are locked while a search is running.", {
+          rule: "settings.locked_during_run",
+          trace_id: "trace-settings-locked",
+        });
+      }),
+      ...settingsHandlers(),
+    );
+    const user = userEvent.setup();
+    await renderSettings();
+
+    await user.click(await screen.findByRole("button", { name: /save preferences/i }));
+
+    // The count says how many fields need attention; the refusal says why
+    // the write was refused. The bar replaces neither.
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Settings are locked while a search is running.");
+    expect(alert).toHaveTextContent("settings.locked_during_run");
+    expect(alert).toHaveTextContent("trace-settings-locked");
+    expect(alert.closest(".sticky")).toBeNull();
+    expect(patches).toHaveLength(1);
+  });
+});
+
 describe("settings — optimistic concurrency", () => {
   it("re-reads and retries once with the fresh version on a conflict", async () => {
     const patches: SettingsPayload[] = [];

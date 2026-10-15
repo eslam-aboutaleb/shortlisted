@@ -8,6 +8,10 @@
  * they are asserted here so the contract is pinned
  * before those phases land, and their e2e specs enable
  * then.
+ *
+ * That contract lives here, beside the component in
+ * `ui/page-states.tsx` it describes; the old layout
+ * re-export is gone.
  */
 
 import { render, screen } from "@testing-library/react";
@@ -15,7 +19,7 @@ import { describe, expect, it } from "vitest";
 
 import { ApiProblem, NetworkError } from "@/lib/api";
 
-import { ErrorState } from "./PageStates";
+import { ErrorState } from "./page-states";
 
 function problem(body: {
   status: number;

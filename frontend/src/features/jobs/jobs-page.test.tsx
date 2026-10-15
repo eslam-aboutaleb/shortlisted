@@ -58,7 +58,9 @@ describe("jobs list — states", () => {
 
     gate.release();
 
-    expect(await screen.findByRole("heading", { name: "Senior Backend Engineer" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Senior Backend Engineer" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("Quiet Harbor")).toBeInTheDocument();
     // And the loading state is gone, so the three states cannot be
     // confused with one another.
@@ -69,7 +71,9 @@ describe("jobs list — states", () => {
     server.use(...jobHandlers({ pages: [jobList([])] }));
     await renderJobs();
 
-    expect(screen.getByRole("heading", { name: /no jobs discovered/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: /no jobs discovered/i }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(loadingNodes()).toHaveLength(0);
     // The empty state says what to do next, not merely that there is
@@ -97,7 +101,10 @@ describe("jobs list — states", () => {
   });
 
   it("names the network problem when the API is unreachable", async () => {
-    server.use(http.get("/api/jobs", () => HttpResponse.error()), ...jobHandlers());
+    server.use(
+      http.get("/api/jobs", () => HttpResponse.error()),
+      ...jobHandlers(),
+    );
     await renderJobs();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/api is unreachable/i);
@@ -144,7 +151,9 @@ describe("jobs list — filters", () => {
 
     // A posting that never said what it pays is not a posting that
     // pays nothing, so the floor cannot filter it out.
-    expect(await screen.findByRole("heading", { name: "Platform Engineer" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Platform Engineer" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Paid Backend Engineer" })).toBeNull();
     expect(screen.getByText("Salary not stated")).toBeInTheDocument();
   });
@@ -175,7 +184,9 @@ describe("jobs list — filters", () => {
     await user.click(screen.getByLabelText(/filter by remote type/i));
     await user.click(await screen.findByRole("option", { name: /^hybrid$/i }));
 
-    expect(await screen.findByRole("heading", { name: "Hybrid Engineer" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Hybrid Engineer" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Senior Backend Engineer" })).toBeNull();
   });
 
@@ -189,7 +200,144 @@ describe("jobs list — filters", () => {
 
     // The list itself is empty, so the filter cannot have hidden
     // anything; the page says so instead of implying it did.
-    expect(screen.getByRole("heading", { name: /no jobs discovered/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: /no jobs discovered/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("offers the clear action the note asks for, and clears a local filter", async () => {
+    server.use(
+      ...jobHandlers({
+        pages: [
+          jobList([
+            jobSummary({ id: "paid", title: "Paid Backend Engineer" }),
+            unstatedJobSummary(),
+          ]),
+        ],
+      }),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    await user.type(screen.getByLabelText(/minimum salary/i), "200000");
+
+    expect(
+      await screen.findByRole("heading", { name: "Platform Engineer" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Paid Backend Engineer" })).toBeNull();
+    // The note tells the candidate to clear the filters; the action it
+    // asks for is now on screen rather than merely named.
+    expect(screen.getByText(/clear the filters to see everything/i)).toBeInTheDocument();
+    const clear = screen.getByRole("button", { name: "Clear filters" });
+
+    await user.click(clear);
+
+    expect(
+      await screen.findByRole("heading", { name: "Paid Backend Engineer" }),
+    ).toBeInTheDocument();
+    // With nothing applied there is nothing to clear, so the control
+    // is gone and the note is gone with it.
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    expect(screen.queryByText(/clear the filters to see everything/i)).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>(/minimum salary/i).value).toBe("");
+  });
+
+  it("offers the clear action for a filter the API itself narrowed the list with", async () => {
+    server.use(
+      ...jobHandlers({
+        listQueries: [],
+        pages: [jobList([jobSummary({ id: "example-job" })])],
+      }),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    await user.click(screen.getByLabelText(/filter by status/i));
+    await user.click(await screen.findByRole("option", { name: /^shortlisted$/i }));
+
+    // A status parameter is not a local filter, so a control gated on
+    // the local filters alone would be invisible in exactly the case
+    // the candidate most expects it: one filter, set by hand.
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
+    // The note explains *local* narrowing and stays out of this
+    // conversation: the API did this one itself.
+    expect(screen.queryByText(/clear the filters to see everything/i)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText(/filter by status/i)).toHaveTextContent(
+        "All statuses",
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+  });
+
+  it("offers no clear action when no filter is applied", async () => {
+    server.use(...jobHandlers());
+    await renderJobs();
+
+    expect(
+      await screen.findByRole("heading", { name: "Senior Backend Engineer" }),
+    ).toBeInTheDocument();
+    // Absence at the boundary is what keeps a clean filter bar clean.
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    expect(screen.queryByText(/clear the filters to see everything/i)).toBeNull();
+  });
+
+  it("keeps a cleared search cleared once the debounce window has passed", async () => {
+    const queries: string[] = [];
+    server.use(
+      http.get("/api/jobs", ({ request }) => {
+        const url = new URL(request.url);
+        queries.push(url.search);
+        // The endpoint honours `search`, so a re-applied term is
+        // observable in the rows as well as in the query string.
+        const search = url.searchParams.get("search");
+        return HttpResponse.json(
+          jobList(
+            search
+              ? [jobSummary({ id: "match", title: "Backend Match" })]
+              : [
+                  jobSummary({ id: "match", title: "Backend Match" }),
+                  jobSummary({ id: "other", title: "Frontend Engineer" }),
+                ],
+          ),
+        );
+      }),
+      ...jobHandlers(),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    expect(
+      await screen.findByRole("heading", { name: "Frontend Engineer" }),
+    ).toBeInTheDocument();
+
+    // A local filter is already applied, so the control is on screen
+    // from the first keystroke. The typed search term itself has not
+    // reached `filters.search` yet — it is still behind the 250 ms
+    // debounce, which is the state the trap lives in.
+    await user.type(screen.getByLabelText(/minimum salary/i), "100000");
+    await user.type(screen.getByLabelText(/search titles and companies/i), "backend");
+
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+
+    // Past the debounce window. Resetting only `filters` would leave
+    // the typed term in `searchText`, and the effect would re-apply it
+    // here: the list would clear and then silently re-filter.
+    await new Promise((resolve) => window.setTimeout(resolve, 400));
+
+    expect(
+      screen.getByRole("heading", { name: "Frontend Engineer" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Backend Match" })).toBeInTheDocument();
+    expect(queries.some((q) => q.includes("search=backend"))).toBe(false);
+    expect(
+      screen.getByLabelText<HTMLInputElement>(/search titles and companies/i).value,
+    ).toBe("");
+    expect(screen.getByLabelText<HTMLInputElement>(/minimum salary/i).value).toBe("");
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
   });
 });
 
@@ -212,12 +360,16 @@ describe("jobs list — pagination", () => {
     const user = userEvent.setup();
     await renderJobs();
 
-    expect(await screen.findByRole("heading", { name: "First Posting" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "First Posting" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Second Posting" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: /load more/i }));
 
-    expect(await screen.findByRole("heading", { name: "Second Posting" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Second Posting" }),
+    ).toBeInTheDocument();
     // The first page is still there: loading more appends.
     expect(screen.getByRole("heading", { name: "First Posting" })).toBeInTheDocument();
     // And there is nothing left to ask for.
@@ -239,9 +391,13 @@ describe("jobs list — pagination", () => {
     );
     await renderJobs();
 
-    expect(await screen.findByRole("heading", { name: "First Posting" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "First Posting" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /load more/i })).toBeNull();
-    expect(screen.getByText(/the api reported more postings but sent no cursor/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/the api reported more postings but sent no cursor/i),
+    ).toBeInTheDocument();
   });
 
   it("derives the same rule the page uses", () => {
@@ -249,12 +405,18 @@ describe("jobs list — pagination", () => {
     // is a pure function of the pages, so it can be asserted without a
     // browser and cannot drift from the page's copy of it.
     expect(
-      jobPageState([jobList([jobSummary({ id: "a" })], { next_cursor: "c2", has_more: true })]).canLoadMore,
+      jobPageState([
+        jobList([jobSummary({ id: "a" })], { next_cursor: "c2", has_more: true }),
+      ]).canLoadMore,
     ).toBe(true);
     expect(
-      jobPageState([jobList([jobSummary({ id: "a" })], { next_cursor: null, has_more: true })]).canLoadMore,
+      jobPageState([
+        jobList([jobSummary({ id: "a" })], { next_cursor: null, has_more: true }),
+      ]).canLoadMore,
     ).toBe(false);
-    expect(jobPageState([jobList([jobSummary({ id: "a" })], { has_more: false })]).canLoadMore).toBe(false);
+    expect(
+      jobPageState([jobList([jobSummary({ id: "a" })], { has_more: false })]).canLoadMore,
+    ).toBe(false);
   });
 });
 
@@ -328,9 +490,14 @@ describe("jobs list — actions", () => {
   it("names the reason a prepare was refused instead of a generic failure", async () => {
     server.use(
       http.post("/api/applications/prepare", () =>
-        problem(409, "conflict", "An application for this posting is already in progress.", {
-          rule: "applications.one_per_job",
-        }),
+        problem(
+          409,
+          "conflict",
+          "An application for this posting is already in progress.",
+          {
+            rule: "applications.one_per_job",
+          },
+        ),
       ),
       ...jobHandlers({ pages: [jobList([jobSummary({ id: "example-job" })])] }),
     );
@@ -340,7 +507,9 @@ describe("jobs list — actions", () => {
     await user.click(await screen.findByRole("button", { name: /prepare application/i }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("An application for this posting is already in progress.");
+    expect(alert).toHaveTextContent(
+      "An application for this posting is already in progress.",
+    );
     expect(alert).toHaveTextContent("applications.one_per_job");
   });
 
@@ -350,7 +519,9 @@ describe("jobs list — actions", () => {
     await renderJobs();
 
     await user.click(
-      await screen.findByRole("button", { name: "Skip Senior Backend Engineer at Example Labs" }),
+      await screen.findByRole("button", {
+        name: "Skip Senior Backend Engineer at Example Labs",
+      }),
     );
 
     // Skipping is a client-side judgement, so the page says what it did
@@ -365,19 +536,27 @@ describe("jobs list — actions", () => {
     await renderJobs();
 
     await user.click(
-      await screen.findByRole("button", { name: "Skip Senior Backend Engineer at Example Labs" }),
+      await screen.findByRole("button", {
+        name: "Skip Senior Backend Engineer at Example Labs",
+      }),
     );
 
     await waitFor(() =>
-      expect(screen.queryByRole("heading", { name: "Senior Backend Engineer" })).toBeNull(),
+      expect(
+        screen.queryByRole("heading", { name: "Senior Backend Engineer" }),
+      ).toBeNull(),
     );
     // With nothing left, the page says the list is empty rather than
     // leaving a blank region.
-    expect(screen.getByText(/every posting on this page was skipped/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/every posting on this page was skipped/i),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /show skipped postings/i }));
 
-    expect(await screen.findByRole("heading", { name: "Senior Backend Engineer" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Senior Backend Engineer" }),
+    ).toBeInTheDocument();
     expect(screen.getByText(/skipped in this browser/i)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /put .* back in this list/i }));
     expect(screen.queryByText(/skipped in this browser/i)).toBeNull();
@@ -397,6 +576,8 @@ describe("jobs list — structure", () => {
     expect(cards).toHaveLength(2);
     const first = cards[0];
     expect(first).toBeDefined();
-    expect(within(first!).getByRole("heading", { name: "Senior Backend Engineer" })).toBeInTheDocument();
+    expect(
+      within(first!).getByRole("heading", { name: "Senior Backend Engineer" }),
+    ).toBeInTheDocument();
   });
 });

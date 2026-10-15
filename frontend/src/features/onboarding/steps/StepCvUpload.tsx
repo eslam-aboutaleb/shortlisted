@@ -24,7 +24,17 @@ import type { FieldErrors } from "../validation";
 const ACCEPTED_EXTENSIONS = [".pdf", ".doc", ".docx"];
 
 const POLL_INTERVAL_MS = 500;
-const PARSE_TIMEOUT_MS = 30_000;
+/**
+ * How long the wizard waits for the profile before saying so.
+ *
+ * The extraction is one model call over the whole CV, plus the
+ * knowledge-base rebuild that follows it, and it takes about a minute
+ * and a half for a full-page CV - measured, not guessed. The ceiling is
+ * deliberately generous rather than tight: a wizard that gives up on an
+ * extraction which then succeeds on the Profile page has told the
+ * candidate something false.
+ */
+const PARSE_TIMEOUT_MS = 240_000;
 
 type UploadStatus = "idle" | "uploading" | "parsing" | "extracted" | "error";
 
@@ -95,7 +105,7 @@ export function StepCvUpload({
         if (!cancelled && Date.now() - startedAt > parseTimeoutMs) {
           setStatus("error");
           setUploadError(
-            "Parsing timed out. The extraction may still finish in the background — check the Profile page, or re-upload.",
+            "Reading your CV is taking longer than expected. The extraction may still finish in the background — check the Profile page, or re-upload the same file to retry.",
           );
         }
       }

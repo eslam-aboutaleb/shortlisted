@@ -47,7 +47,7 @@ export async function writeSystemStop(stopped: boolean): Promise<SystemStopState
 async function stopRequest(path: string, init?: RequestInit): Promise<SystemStopState> {
   let response: Response;
   try {
-    response = await fetch(path, { ...init, headers: jsonHeaders() });
+    response = await fetch(path, { ...init, headers: jsonHeaders(undefined, init) });
   } catch (cause) {
     throw new NetworkError(undefined, { cause });
   }

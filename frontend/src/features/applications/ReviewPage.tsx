@@ -24,6 +24,7 @@ import { Link } from "@tanstack/react-router";
 import { PageHeader } from "@/components/layout/AppShell";
 import { ErrorState, LoadingState } from "@/components/ui/page-states";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { StickyActionBar } from "@/components/ui/sticky-action-bar";
 import {
   Select,
   SelectContent,
@@ -515,61 +516,63 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
             <DraftSaveFailure error={draftNotice.error} />
           ) : null}
 
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setOutcome(null);
-                setDraftNotice(null);
-                // Both outcomes are reported: a saved draft and a
-                // refused one are different facts, and a save the
-                // candidate cannot see the result of is a save they
-                // will make again.
-                put.mutate(draftAnswers, {
-                  onSuccess: () => setDraftNotice({ kind: "saved" }),
-                  onError: (error) => setDraftNotice({ kind: "failed", error }),
-                });
-              }}
-              disabled={put.isPending}
-              className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-hover disabled:opacity-50"
-            >
-              {put.isPending ? "Saving" : "Save draft"}
-            </button>
-            <Link
-              to="/applications"
-              className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-hover"
-            >
-              Cancel
-            </Link>
-            {affordances.skip !== "refused" ? (
+          <StickyActionBar className="static -mx-4 -mt-2 border-t-0 px-0 lg:sticky lg:bottom-0 lg:mx-0 lg:mt-4 lg:border-t lg:px-0">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => void onTransition("skip")}
-                disabled={skip.isPending}
+                onClick={() => {
+                  setOutcome(null);
+                  setDraftNotice(null);
+                  // Both outcomes are reported: a saved draft and a
+                  // refused one are different facts, and a save the
+                  // candidate cannot see the result of is a save they
+                  // will make again.
+                  put.mutate(draftAnswers, {
+                    onSuccess: () => setDraftNotice({ kind: "saved" }),
+                    onError: (error) => setDraftNotice({ kind: "failed", error }),
+                  });
+                }}
+                disabled={put.isPending}
                 className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-hover disabled:opacity-50"
               >
-                {skip.isPending ? "Skipping…" : "Skip this application"}
+                {put.isPending ? "Saving" : "Save draft"}
               </button>
-            ) : null}
-            {affordances.retry !== "refused" ? (
+              <Link
+                to="/applications"
+                className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-hover"
+              >
+                Cancel
+              </Link>
+              {affordances.skip !== "refused" ? (
+                <button
+                  type="button"
+                  onClick={() => void onTransition("skip")}
+                  disabled={skip.isPending}
+                  className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-hover disabled:opacity-50"
+                >
+                  {skip.isPending ? "Skipping…" : "Skip this application"}
+                </button>
+              ) : null}
+              {affordances.retry !== "refused" ? (
+                <button
+                  type="button"
+                  onClick={() => void onTransition("retry")}
+                  disabled={retry.isPending}
+                  className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-hover disabled:opacity-50"
+                >
+                  {retry.isPending ? "Retrying…" : "Retry this application"}
+                </button>
+              ) : null}
               <button
                 type="button"
-                onClick={() => void onTransition("retry")}
-                disabled={retry.isPending}
-                className="rounded-md border border-border px-3 py-2 text-sm font-medium hover:bg-surface-hover disabled:opacity-50"
+                onClick={() => void onSubmit()}
+                disabled={!maySubmit || !selectedResume || submit.isPending}
+                className="rounded-md border border-status-action bg-status-action px-3 py-2 text-sm font-semibold text-primary disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {retry.isPending ? "Retrying…" : "Retry this application"}
+                {submit.isPending ? "Submitting" : "Submit application"}
               </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => void onSubmit()}
-              disabled={!maySubmit || !selectedResume || submit.isPending}
-              className="rounded-md border border-status-action bg-status-action px-3 py-2 text-sm font-semibold text-primary disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {submit.isPending ? "Submitting" : "Submit application"}
-            </button>
-          </div>
+            </div>
+          </StickyActionBar>
 
           {hiddenReasons(affordances, detail.data?.status ?? "", detail.data?.mode ?? "")
             .length > 0 ? (

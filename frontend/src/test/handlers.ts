@@ -19,7 +19,12 @@
 
 import { HttpResponse, http } from "msw";
 
-import type { SessionResponse } from "@/lib/api";
+import type {
+  DiscoveryRunSummary,
+  ResponseAnalytics,
+  SessionResponse,
+  WeeklyOutcome,
+} from "@/lib/api";
 
 /** The header a test uses to steer a handler into a failure mode. */
 export const SCENARIO_HEADER = "x-test-scenario";
@@ -271,6 +276,212 @@ const FUNNEL = {
   ],
   top: 10,
 };
+
+/**
+ * One ISO week bucket of `GET /api/analytics/responses`.
+ *
+ * `_iso_week` (`backend/app/interfaces/api/routers/analytics.py:472`)
+ * labels a bucket `YYYY-Wnn` from `isocalendar()` - which sorts
+ * chronologically as a string - and anchors it to its Monday, so
+ * `week_start` is a real instant rather than a display string.
+ *
+ * Two of the three rates are `null` in every bucket for the same
+ * structural reason the totals are: nothing in the schema records an
+ * employer reply or an interview. They are not zeros, and
+ * `unmeasured_rates` names them so the `null` is never ambiguous
+ * between "nothing happened" and "nothing can be measured". The
+ * rejection rate is the one measurable rate, so it is the only one
+ * that carries a number here.
+ */
+function week(
+  label: string,
+  monday: string,
+  applications: number,
+  rejections: number,
+): WeeklyOutcome {
+  return {
+    week: label,
+    week_start: monday,
+    applications,
+    rejections,
+    response_rate: null,
+    interview_rate: null,
+    rejection_rate: applications === 0 ? null : rejectionRate(applications, rejections),
+    unmeasured_rates: ["response_rate", "interview_rate"],
+  };
+}
+
+/**
+ * The one measurable weekly rate, to the backend's six decimal places
+ * and never above 1: rejections are counted out of the applications
+ * that were actually submitted.
+ */
+function rejectionRate(applications: number, rejections: number): number {
+  return Math.min(1, round(rejections / applications, 6));
+}
+
+/** Round to `places` decimals without exponent notation. */
+function round(value: number, places: number): number {
+  return Number(value.toFixed(places));
+}
+
+/**
+ * What `GET /api/analytics/responses` reports for a candidate
+ * mid-search: a handful of applications, some replies, and the two
+ * honest-null cases the page has to render correctly.
+ *
+ * `offers` is `count: null` with `supported: false` because nothing
+ * in the schema records an offer - the page must print "Not
+ * measurable" there rather than a 0, which would be a measurement
+ * nobody took. The same reasoning leaves `average_fit_score.value`
+ * measurable here, so the page shows its real value.
+ *
+ * `average_salary` is the four-branch range table: USD discloses
+ * both bounds, EGP only a floor, EUR only a ceiling. A posting may
+ * state half a range, and half a range is a real disclosure - the
+ * empty-table branch is exercised by a test override rather than by
+ * the default fixture, because plan-07's partial ranges are what
+ * this page most needs to keep rendering.
+ */
+export const RESPONSE_ANALYTICS: ResponseAnalytics = {
+  outcomes: {
+    applications: {
+      key: "applications",
+      count: 24,
+      supported: true,
+      statuses: ["SUBMITTED"],
+    },
+    responses: { key: "responses", count: 9, supported: true, statuses: ["RESPONDED"] },
+    interviews: { key: "interviews", count: 4, supported: true, statuses: ["INTERVIEW"] },
+    rejections: { key: "rejections", count: 6, supported: true, statuses: ["REJECTED"] },
+    offers: {
+      key: "offers",
+      count: null,
+      supported: false,
+      statuses: [],
+      note: "no offers have been recorded.",
+    },
+  },
+  rates: [
+    {
+      name: "Response rate",
+      value: 0.375,
+      numerator: 9,
+      denominator: 24,
+      supported: true,
+    },
+    {
+      name: "Interview rate",
+      value: 0.167,
+      numerator: 4,
+      denominator: 24,
+      supported: true,
+    },
+  ],
+  average_fit_score: {
+    column: "jobs.fit_score",
+    value: 71.4,
+    sample_size: 18,
+    supported: true,
+  },
+  average_salary: {
+    by_currency: [
+      {
+        currency: "USD",
+        postings: 12,
+        average_min_annual: "90000",
+        average_max_annual: "120000",
+      },
+      {
+        currency: "EGP",
+        postings: 7,
+        average_min_annual: "180000",
+        average_max_annual: null,
+      },
+      {
+        currency: "EUR",
+        postings: 3,
+        average_min_annual: null,
+        average_max_annual: "85000",
+      },
+    ],
+    sample_size: 22,
+  },
+  timeline: [
+    week("2026-W36", "2026-08-31", 3, 1),
+    week("2026-W37", "2026-09-07", 5, 2),
+    week("2026-W38", "2026-09-14", 4, 1),
+    week("2026-W39", "2026-09-21", 6, 3),
+    week("2026-W40", "2026-09-28", 5, 2),
+    week("2026-W41", "2026-10-05", 1, 0),
+  ],
+};
+
+/**
+ * One discovery run, as `GET /api/discovery/runs` returns it.
+ *
+ * `jobs_scored` is the counter the run row cannot hold for a cycle
+ * this process did not execute, so it is the one that is honestly
+ * nullable; the rest are written when the run finishes.
+ */
+export function discoveryRun(
+  overrides: Partial<DiscoveryRunSummary> = {},
+): DiscoveryRunSummary {
+  return {
+    run_id: "run-1",
+    run_key: "run-key-1",
+    status: "COMPLETED",
+    in_progress: false,
+    jobs_discovered: 12,
+    jobs_deduplicated: 11,
+    jobs_filtered_out: 6,
+    jobs_scored: 5,
+    created_at: "2026-10-03T08:00:00Z",
+    updated_at: "2026-10-03T08:04:00Z",
+    error: null,
+    ...overrides,
+  };
+}
+
+/** A UTC moment `days` before 4 October 2026, 08:00. */
+function isoDaysAgo(days: number): string {
+  return new Date(Date.UTC(2026, 9, 4, 8) - days * 86_400_000).toISOString();
+}
+
+/**
+ * The eight runs `GET /api/discovery/runs` answers with, newest
+ * first, in the order the API sends them.
+ *
+ * Eight is the smallest count that proves both halves of the
+ * dashboard's search-activity list: a "most recent six" cap has
+ * something to hide, and the line that states what it hid has both
+ * numbers to name. The row count is pinned here for the same reason
+ * the funnel's is - this endpoint had no handler at all before plan
+ * 03, so in MSW-mode e2e the request escaped past the worker to the
+ * real backend and the committed dashboard baselines encoded
+ * whichever database last regenerated them.
+ *
+ * Each run discovers a little more than the one before it and the
+ * rest of its funnel follows: one posting is a duplicate, six are
+ * filtered out, and what survives is what gets scored. A test can
+ * therefore name a run by what it scored, and the numbers on one
+ * card agree with each other.
+ */
+export const DISCOVERY_RUNS = Array.from({ length: 8 }, (_, index) => {
+  const discovered = 12 + 2 * index;
+  const deduplicated = discovered - 1;
+  const filteredOut = 6;
+  return discoveryRun({
+    run_id: `run-${index + 1}`,
+    run_key: `run-key-${index + 1}`,
+    jobs_discovered: discovered,
+    jobs_deduplicated: deduplicated,
+    jobs_filtered_out: filteredOut,
+    jobs_scored: deduplicated - filteredOut,
+    created_at: isoDaysAgo(index),
+    updated_at: isoDaysAgo(index),
+  });
+});
 
 const APPLICATION_SUMMARIES = [
   {
@@ -534,6 +745,39 @@ export const handlers = [
     }
   }),
 
+  // The selection screen's read. Every other page these baselines
+  // record against is mocked; this one was not, so the list came from
+  // the developer's live Postgres - a database whose contents change
+  // every time a test run uploads a resume, and a visual baseline is
+  // a picture of whatever was there when the shutter fired. The kinds
+  // are lower-case because that is what the API returns
+  // (`ResumeKind`'s values, via `routers/resumes.py:_summary`); the
+  // page's upper-case `KIND_LABELS` are a separate, pre-existing gap.
+  http.get("/api/resumes", () =>
+    HttpResponse.json([
+      {
+        id: "resume-original",
+        label: "Eslam_CV_AI_Fullstack_GenAI-2.docx.pdf",
+        kind: "original",
+        filename: "Eslam_CV_AI_Fullstack_GenAI-2.docx.pdf",
+        content_hash: "e2e-fixture-original-hash",
+        size_bytes: 124379,
+        is_scanned: false,
+        page_count: 2,
+      },
+      {
+        id: "resume-tailored-1",
+        label: "Tailored for Example Labs",
+        kind: "tailored",
+        filename: "Eslam_CV_AI_Fullstack_GenAI-2.docx.pdf",
+        content_hash: "e2e-fixture-tailored-hash",
+        size_bytes: 118904,
+        is_scanned: false,
+        page_count: 2,
+      },
+    ]),
+  ),
+
   http.post("/api/resumes", ({ request }) => {
     if (scenario(request) === "resume-blocked") {
       return problem(403, "blocked", "The upload was refused by policy.", {
@@ -664,6 +908,10 @@ export const handlers = [
   ),
 
   http.get("/api/analytics/funnel", () => HttpResponse.json(FUNNEL)),
+
+  http.get("/api/analytics/responses", () => HttpResponse.json(RESPONSE_ANALYTICS)),
+
+  http.get("/api/discovery/runs", () => HttpResponse.json({ items: DISCOVERY_RUNS })),
 
   http.get("/api/applications", () =>
     HttpResponse.json({

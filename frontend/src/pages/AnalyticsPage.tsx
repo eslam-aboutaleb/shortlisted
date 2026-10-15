@@ -1,4 +1,5 @@
 import { PageHeader } from "@/components/layout/AppShell";
+import { GroupedBarChart } from "@/components/ui/bar-chart";
 import { ErrorState, LoadingState } from "@/components/ui/page-states";
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
 import { api, type MeasuredCount, type ResponseAnalytics } from "@/lib/api";
@@ -6,6 +7,56 @@ import { useQuery } from "@tanstack/react-query";
 
 function formatRate(value: number | null): string {
   return value === null ? "Not measurable" : `${Math.round(value * 100)}%`;
+}
+
+/**
+ * A disclosed range, or the half of it that was disclosed.
+ *
+ * A posting may state only a floor or only a ceiling, and half a range
+ * is a real disclosure rather than a missing value. Rendering the
+ * absent half as a hyphen leaves the reader with "50000 - -", which
+ * reads as a rendering fault instead of as "the employer named a floor
+ * and no ceiling" - the same confusion "Salary not stated" exists to
+ * avoid one section up the page.
+ *
+ * The bounds arrive as decimal strings, not numbers: a binary float
+ * cannot hold a currency amount, so `_money_mean`
+ * (`backend/app/interfaces/api/routers/analytics.py:635`) returns a
+ * quantized string and the amount is printed exactly as it was
+ * measured - no `Intl.NumberFormat` grouping that would change
+ * `90000` into `90,000` here while every other count on this page
+ * stays ungrouped.
+ */
+function formatSalaryRange(
+  min: string | null | undefined,
+  max: string | null | undefined,
+): string {
+  // An absent key and an explicit null are the same disclosure: none.
+  const floor = min ?? null;
+  const ceiling = max ?? null;
+  if (floor === null && ceiling === null) return "Not stated";
+  if (floor === null) return `Up to ${ceiling}`;
+  if (ceiling === null) return `From ${floor}`;
+  return `${floor} - ${ceiling}`;
+}
+
+/**
+ * The shortest unambiguous x-axis label for a weekly bucket.
+ *
+ * `_iso_week` (`backend/app/interfaces/api/routers/analytics.py:472`)
+ * builds the label from `isocalendar()` as `YYYY-Wnn` - zero-padded,
+ * so the field is always two digits and every label in a timeline is
+ * the same width. The year is redundant on the axis: the bucket's
+ * `week_start` sits in the table below and names it, and an axis that
+ * spans a year boundary says so for itself when the week number
+ * resets to W01 on the other side of it. So the axis carries the
+ * trailing segment alone, and anything that is not that shape is
+ * passed through untouched, because the frontend does not own the
+ * backend's label format.
+ */
+function shortWeekLabel(week: string): string {
+  const match = /^(\d{4})-W(\d{2})$/.exec(week);
+  return match ? `W${match[2]}` : week;
 }
 
 function CountCard({ label, metric }: { label: string; metric: MeasuredCount }) {
@@ -98,8 +149,10 @@ function AnalyticsContent({ data }: { data: ResponseAnalytics }) {
                       {salary.currency}
                     </th>
                     <td className="px-3 py-2">
-                      {salary.average_min_annual ?? "-"} -{" "}
-                      {salary.average_max_annual ?? "-"}
+                      {formatSalaryRange(
+                        salary.average_min_annual,
+                        salary.average_max_annual,
+                      )}
                     </td>
                     <td className="px-3 py-2">{salary.postings}</td>
                   </tr>
@@ -119,31 +172,53 @@ function AnalyticsContent({ data }: { data: ResponseAnalytics }) {
             No application activity yet.
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-lg border border-border">
-            <table className="w-full text-sm">
-              <caption className="sr-only">Weekly applications and rejections</caption>
-              <thead>
-                <tr>
-                  <th className="px-3 py-2 text-left">Week</th>
-                  <th className="px-3 py-2 text-left">Applications</th>
-                  <th className="px-3 py-2 text-left">Rejections</th>
-                  <th className="px-3 py-2 text-left">Rejection rate</th>
-                </tr>
-              </thead>
-              <tbody>
-                {timeline.map((week) => (
-                  <tr key={week.week} className="border-t border-border-subtle">
-                    <th scope="row" className="px-3 py-2 text-left">
-                      {week.week}
-                    </th>
-                    <td className="px-3 py-2">{week.applications}</td>
-                    <td className="px-3 py-2">{week.rejections}</td>
-                    <td className="px-3 py-2">{formatRate(week.rejection_rate)}</td>
+          <>
+            <GroupedBarChart
+              className="mb-4"
+              describedById="weekly-figures"
+              title="Applications and rejections per week"
+              data={timeline.map((week) => ({
+                label: shortWeekLabel(week.week),
+                values: { applications: week.applications, rejections: week.rejections },
+              }))}
+              series={[
+                {
+                  key: "applications",
+                  label: "Applications",
+                  color: "var(--accent-default)",
+                },
+                { key: "rejections", label: "Rejections", color: "var(--status-danger)" },
+              ]}
+            />
+            <div className="overflow-x-auto rounded-lg border border-border">
+              <table id="weekly-figures" className="w-full text-sm">
+                <caption className="sr-only">
+                  The exact weekly figures behind the chart above: applications and
+                  rejections per ISO week, with the rejection rate.
+                </caption>
+                <thead>
+                  <tr>
+                    <th className="px-3 py-2 text-left">Week</th>
+                    <th className="px-3 py-2 text-left">Applications</th>
+                    <th className="px-3 py-2 text-left">Rejections</th>
+                    <th className="px-3 py-2 text-left">Rejection rate</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {timeline.map((week) => (
+                    <tr key={week.week} className="border-t border-border-subtle">
+                      <th scope="row" className="px-3 py-2 text-left">
+                        {week.week}
+                      </th>
+                      <td className="px-3 py-2">{week.applications}</td>
+                      <td className="px-3 py-2">{week.rejections}</td>
+                      <td className="px-3 py-2">{formatRate(week.rejection_rate)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </>

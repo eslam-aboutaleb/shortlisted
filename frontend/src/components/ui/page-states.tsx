@@ -1,10 +1,10 @@
 /**
  * Shared page states (plan F1, Task 4).
  *
- * Moved here from `components/layout/PageStates.tsx`
- * so the composed patterns live next to the primitives
- * they build on. `components/layout/PageStates.tsx`
- * re-exports them, so existing importers keep working.
+ * They live here, alongside the primitives and
+ * composed patterns they build on. The old layout
+ * re-export shim is gone, so every importer - pages
+ * and router included - names this path directly.
  *
  * Every route renders real loading, empty and error
  * states from the start, so the shell is never a blank
