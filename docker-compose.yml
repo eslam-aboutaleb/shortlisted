@@ -91,6 +91,19 @@ x-backend-env: &backend-env
   APP_SOURCES__ADZUNA__APP_KEY: ${APP_SOURCES__ADZUNA__APP_KEY:-}
   APP_SOURCES__USAJOBS__API_KEY: ${APP_SOURCES__USAJOBS__API_KEY:-}
   APP_SOURCES__USAJOBS__EMAIL: ${APP_SOURCES__USAJOBS__EMAIL:-}
+  # The zero-auth board-wide feeds. Switched off by default, because a
+  # deployment that named none of the board lists still gets *some*
+  # search the moment one of these is true - the switch is the
+  # deployment's decision, and .env is where it makes it. Without the
+  # pass-through, .env says one thing and the container searches for
+  # another.
+  APP_SOURCES__REMOTIVE__ENABLED: ${APP_SOURCES__REMOTIVE__ENABLED:-false}
+  APP_SOURCES__ARBEITNOW__ENABLED: ${APP_SOURCES__ARBEITNOW__ENABLED:-false}
+  APP_SOURCES__GREENHOUSE__BOARDS: ${APP_SOURCES__GREENHOUSE__BOARDS:-}
+  APP_SOURCES__ASHBY__BOARDS: ${APP_SOURCES__ASHBY__BOARDS:-}
+  APP_SOURCES__LEVER__COMPANIES: ${APP_SOURCES__LEVER__COMPANIES:-}
+  APP_SOURCES__BAMBOOHR__TENANTS: ${APP_SOURCES__BAMBOOHR__TENANTS:-}
+  APP_SOURCES__TEAMTAILOR__BOARDS: ${APP_SOURCES__TEAMTAILOR__BOARDS:-}
   # APP_AUTH__API_TOKEN, APP_AUTH__REGISTRATION_OPEN, APP_SECURITY__REDACTION_PATTERNS and
   # APP_FX__MANUAL_RATES_JSON are intentionally absent: their .env.example line
   # ends in an inline comment, so a pass-through would deliver that comment as
@@ -145,17 +158,17 @@ services:
     image: job-agent-frontend
     container_name: job-agent-frontend
     environment:
-      # uvicorn binds 127.0.0.1 on the host; Docker Desktop (macOS/Windows)
-      # resolves host.docker.internal to the host loopback. On plain Linux it
-      # resolves to the bridge gateway, which a loopback-bound uvicorn ignores
-      # - there, start the API with APP_SERVER__HOST=0.0.0.0 and
-      # APP_SERVER__ALLOW_REMOTE_BIND=true instead.
-      #
-      # That is what the backend service below does, so once it is up this
-      # default reaches it through the published port. Point API_UPSTREAM at
-      # http://backend:8000 instead if you never run the API on the host and
-      # want the proxy to skip the host round-trip.
-      API_UPSTREAM: http://host.docker.internal:${APP_SERVER__PORT:-8000}
+      # The backend service, not host.docker.internal:
+      # `host.docker.internal` resolves to *both* an IPv4 and an IPv6
+      # address on Docker Desktop, and nginx resolves the name once at
+      # startup - when it picks the IPv6 side the proxy fails every
+      # /api call with "Network unreachable" until the container is
+      # recreated. The compose service name is stable and internal to
+      # the stack's own network, so the proxy never depends on host
+      # name resolution or on which host port the API happens to
+      # publish. Override with API_UPSTREAM=http://host.docker.internal:<port>
+      # only when the API runs on the host rather than in this stack.
+      API_UPSTREAM: http://backend:${APP_SERVER__PORT:-8000}
     ports:
       # Overridable: the Vite dev server may already hold 5173.
       - "127.0.0.1:${FRONTEND_PORT:-5173}:80"
