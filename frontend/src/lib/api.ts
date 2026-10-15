@@ -840,6 +840,18 @@ export const api = {
     request<SettingsResponse>("/settings", { method: "PUT", body: JSON.stringify(body) }),
   getProfile: () => request<CandidateProfile>("/profile"),
   listCareerFacts: () => request<CareerFact[]>("/profile/facts"),
+  updateProfile: (payload: ProfileEditPayload) =>
+    request<CandidateProfile>("/profile", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  updateCareerFact: (factId: string, payload: FactEditPayload) =>
+    request<CareerFact>(`/profile/facts/${factId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteCareerFact: (factId: string) =>
+    request<unknown>(`/profile/facts/${factId}`, { method: "DELETE" }),
   listResumes: () => request<ResumeSummary[]>("/resumes"),
   createResumeVersion: (resumeId: string, label: string) =>
     request<ResumeSummary>(`/resumes/${resumeId}/versions`, {
@@ -1198,6 +1210,49 @@ export interface CandidateProfile {
   links: string[];
   original_resume_id: string | null;
   extracted_at: string | null;
+}
+
+/**
+ * The candidate's own corrections to the extracted profile.
+ *
+ * `full_name` and `email` are required because the domain object has
+ * no form without them, so a payload that dropped either would be
+ * asking for a profile with no identity. Every other field is
+ * nullable because this is a full replacement PUT: what arrives
+ * replaces what is stored, so an empty field means "the candidate
+ * does not have one of these" rather than "leave it alone", and the
+ * caller has to send the whole profile back.
+ */
+export interface ProfileEditPayload {
+  full_name: string;
+  email: string;
+  phone: string | null;
+  location_city: string | null;
+  location_country: string | null;
+  headline: string | null;
+  summary: string | null;
+  links: string[];
+}
+
+/**
+ * The candidate's corrections to one career fact.
+ *
+ * Every member is optional because `PATCH` is a partial update: an
+ * omitted field is left alone, an empty string clears a text field,
+ * and an explicit null clears a date or duration. `category`,
+ * `evidence`, `origin` and `confidence` are absent on purpose, so a
+ * write through here cannot move a fact between categories or
+ * re-point the evidence it is grounded in.
+ */
+export interface FactEditPayload {
+  title?: string | null;
+  organization?: string | null;
+  description?: string | null;
+  started_on?: string | null;
+  ended_on?: string | null;
+  months_duration?: number | null;
+  allowed_for_application?: boolean;
+  is_current?: boolean;
 }
 
 /* -------------------------------------------------------------------------- */
