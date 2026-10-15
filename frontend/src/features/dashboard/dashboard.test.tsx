@@ -39,6 +39,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { server } from "@/test/server";
+import { PROFILE, SETTINGS } from "@/test/handlers";
 import { createGate, loadingNodes, renderAt, waitForRoute } from "@/test/render";
 import { discoveryRun } from "@/test/handlers";
 
@@ -456,9 +457,20 @@ describe("dashboard — failures and health", () => {
     renderAt("/");
     await waitForRoute("Dashboard");
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The dashboard summary could not be read.");
-    expect(alert).toHaveTextContent("trace-dashboard-500");
+    // The attention area refuses on its own, scoped to its own section, so
+    // the same failure is named twice: once for the page's read and once
+    // for the part of the page that could not be counted. Neither of them
+    // blanks the rest of it.
+    const alerts = await screen.findAllByRole("alert");
+    const messages = alerts.map((node) => node.textContent ?? "");
+    expect(
+      messages.filter((text) =>
+        text.includes("The dashboard summary could not be read."),
+      ),
+    ).toHaveLength(2);
+    expect(alerts.some((node) => node.textContent?.includes("trace-dashboard-500"))).toBe(
+      true,
+    );
     // No counts: five zeroes would be five claims nobody made.
     expect(screen.queryByText("New matches")).toBeNull();
   });
@@ -637,5 +649,220 @@ describe("dashboard — the instant stop", () => {
     expect(
       within(alert as HTMLElement).getByRole("link", { name: /open instant stop/i }),
     ).toHaveAttribute("href", "/settings");
+  });
+});
+
+describe("dashboard — the first run", () => {
+  /** A deployment where no CV has been uploaded and no role has been named. */
+  function noSetup() {
+    return [
+      http.get("/api/profile", () =>
+        // The backend's own answer when nothing has been extracted yet.
+        problem(404, "profile", "no profile yet; upload a CV first"),
+      ),
+      http.get("/api/settings", () =>
+        HttpResponse.json({ ...SETTINGS, included_roles: [] }),
+      ),
+    ];
+  }
+
+  it("names the setup steps that are left, above the search box", async () => {
+    server.use(...noSetup(), ...dashboardHandlers({ summary: SUMMARY, runs: [] }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const panel = await screen.findByRole("region", { name: /finish setting up/i });
+    // Both missing steps are named, each at the wizard step that answers it.
+    expect(
+      within(panel).getByRole("link", { name: "Step 1: Upload your CV" }),
+    ).toHaveAttribute("href", "/onboarding/1");
+    expect(
+      within(panel).getByRole("link", { name: "Step 2: Target roles" }),
+    ).toHaveAttribute("href", "/onboarding/2");
+    expect(
+      within(panel).getByRole("link", { name: /start with step 1/i }),
+    ).toHaveAttribute("href", "/onboarding/1");
+    // An offer, not a gate: the box is still there, and searchable.
+    expect(
+      screen.getByRole("searchbox", { name: /describe the job/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /search jobs/i })).toBeEnabled();
+
+    // The same offer reaches the empty states: the candidate looking at
+    // nothing is the one who most needs to be told what is missing.
+    const activity = await screen.findByRole("region", { name: /search activity/i });
+    expect(
+      within(activity).getByRole("link", { name: /finish setting up/i }),
+    ).toHaveAttribute("href", "/onboarding/1");
+  });
+
+  it("disappears once the profile and a target role exist", async () => {
+    server.use(...noSetup(), ...dashboardHandlers({ summary: SUMMARY, runs: [] }));
+    const unfinished = renderAt("/");
+    await waitForRoute("Dashboard");
+    expect(
+      await screen.findByRole("region", { name: /finish setting up/i }),
+    ).toBeInTheDocument();
+    unfinished.unmount();
+
+    server.use(
+      http.get("/api/profile", () => HttpResponse.json(PROFILE)),
+      http.get("/api/settings", () =>
+        HttpResponse.json({ ...SETTINGS, included_roles: ["Backend Engineer"] }),
+      ),
+      ...dashboardHandlers({ summary: SUMMARY, runs: [] }),
+    );
+    // A fresh render reads the finished setup: the panel is gone, and it
+    // takes the empty-state link with it.
+    renderAt("/");
+    await waitForRoute("Dashboard");
+    expect(
+      await screen.findByRole("region", { name: /search activity/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /finish setting up/i })).toBeNull();
+    const activity = await screen.findByRole("region", { name: /search activity/i });
+    expect(
+      within(activity).queryByRole("link", { name: /finish setting up/i }),
+    ).toBeNull();
+  });
+
+  it("claims nothing is unfinished when the setup read fails", async () => {
+    server.use(
+      // A stopped API is not a candidate who never uploaded a CV.
+      http.get("/api/profile", () =>
+        problem(500, "internal_error", "the profile store is unreachable"),
+      ),
+      ...dashboardHandlers({ summary: SUMMARY }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+    expect(
+      await screen.findByRole("region", { name: /search activity/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /finish setting up/i })).toBeNull();
+  });
+});
+
+describe("dashboard — what needs your attention", () => {
+  it("counts the work the summary counts, and says what each number counts", async () => {
+    server.use(...dashboardHandlers({ summary: SUMMARY }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const area = await screen.findByRole("region", {
+      name: /what needs your attention/i,
+    });
+    const review = within(area).getByText(/application(s)? ready to apply/i);
+    expect(review).toHaveTextContent("1");
+    expect(within(area).getByText("Counts: READY_FOR_REVIEW")).toBeInTheDocument();
+    // The row is a deep link, not a decoration.
+    expect(
+      within(area).getAllByRole("link", { name: /applications/i })[0],
+    ).toHaveAttribute("href", "/applications");
+
+    // Blocked and uncertain work are published under one number, so they
+    // are named inside one row rather than counted twice.
+    const input = within(area).getByText(/application(s)? needs your input/i);
+    expect(input).toHaveTextContent("1");
+    expect(
+      within(area).getByText("Counts: BLOCKED, SUBMISSION_UNCERTAIN"),
+    ).toBeInTheDocument();
+  });
+
+  it("lists only the cards that have something in them", async () => {
+    server.use(
+      ...dashboardHandlers({
+        summary: {
+          ...SUMMARY,
+          ready_to_apply: 2,
+          needs_your_input: 0,
+        },
+      }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const area = await screen.findByRole("region", {
+      name: /what needs your attention/i,
+    });
+    expect(within(area).getByText(/applications ready to apply/i)).toHaveTextContent("2");
+    // Nothing is waiting: the row is absent rather than rendered as a zero.
+    expect(within(area).queryByText(/needs your input/i)).toBeNull();
+    expect(within(area).queryByText("Counts: BLOCKED, SUBMISSION_UNCERTAIN")).toBeNull();
+  });
+
+  it("shows a calm state when nothing is waiting", async () => {
+    server.use(
+      ...dashboardHandlers({
+        summary: { ...SUMMARY, ready_to_apply: 0, needs_your_input: 0 },
+      }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    expect(await screen.findByText(/nothing needs you right now/i)).toBeInTheDocument();
+  });
+
+  it("shows a loading state rather than an empty list while the summary is read", async () => {
+    const gate = createGate();
+    server.use(
+      http.get("/api/dashboard/summary", async () => {
+        await gate.wait();
+        return HttpResponse.json(SUMMARY);
+      }),
+      ...dashboardHandlers(),
+    );
+    renderAt("/");
+
+    expect(
+      await screen.findByText(/loading what needs your attention/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/nothing needs you right now/i)).toBeNull();
+
+    gate.release();
+    expect(await screen.findByText(/what needs your attention/i)).toBeInTheDocument();
+  });
+
+  it("names the failure rather than listing nothing to do", async () => {
+    server.use(
+      http.get("/api/dashboard/summary", () =>
+        problem(500, "internal_error", "The dashboard summary could not be read.", {
+          trace_id: "trace-dashboard-500",
+        }),
+      ),
+      ...dashboardHandlers(),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const area = await screen.findByRole("region", {
+      name: /what needs your attention/i,
+    });
+    const refusal = within(area).getByRole("alert");
+    expect(refusal).toHaveTextContent(/could not be read/i);
+    expect(refusal).toHaveTextContent("trace-dashboard-500");
+    // "There is nothing to do" and "the number could not be read" are
+    // opposite situations for a candidate, so the calm state is not shown.
+    expect(within(area).queryByText(/nothing needs you right now/i)).toBeNull();
+  });
+
+  it("says a status the summary did not publish is not stated, rather than inventing one", async () => {
+    server.use(
+      ...dashboardHandlers({
+        summary: {
+          ...SUMMARY,
+          // The backend counts work under this card but published no
+          // statuses for it, so the row says what it does not know.
+          card_statuses: { ...SUMMARY.card_statuses, needs_your_input: [] },
+        },
+      }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const area = await screen.findByRole("region", {
+      name: /what needs your attention/i,
+    });
+    expect(within(area).getByText("Counts not stated by the API")).toBeInTheDocument();
   });
 });

@@ -21,6 +21,13 @@
  *  - **An unhealthy API does not blank the page.** The readiness
  *    notice names the failure while the page's own data still shows,
  *    because the two are independent.
+ *  - **A first run is offered, never enforced.** The panel above the
+ *    search box names the setup steps that are left and links into the
+ *    wizard; it disappears when setup is done, and it sits above the box
+ *    rather than in front of it, so searching still works.
+ *  - **"What needs your attention" counts nothing of its own.** The area
+ *    copies the summary's numbers and the statuses behind them, and a
+ *    status the summary does not publish produces no row at all.
  */
 
 import { useRef, useEffect, useState } from "react";
@@ -41,6 +48,8 @@ import { JobSearchBar } from "@/features/jobs/JobSearchBar";
 import { readSystemStop, type SystemStopState } from "@/features/settings/system-stop";
 
 import { greetingAt } from "./greeting";
+import { FirstRunPanel, SetupHint } from "./FirstRunPanel";
+import { AttentionArea, AttentionLoading, AttentionRefusal } from "./AttentionArea";
 
 export interface DashboardPageProps {
   /**
@@ -67,6 +76,14 @@ export function DashboardPage({ now = new Date() }: DashboardPageProps = {}) {
       <ReadinessNotice />
 
       <SystemStopNotice />
+
+      {/*
+        The first run goes here, above the search: a candidate who has not
+        finished setup is told what is left before they are asked to
+        search, and the box stays exactly where it was for the candidate
+        who has.
+      */}
+      <FirstRunPanel />
 
       {/*
         The search is the page's first action, not a button in the corner of
@@ -130,6 +147,15 @@ export function DashboardPage({ now = new Date() }: DashboardPageProps = {}) {
       {summary.isPending ? <LoadingState label="Loading dashboard" /> : null}
       {summary.error ? <ErrorState error={summary.error} /> : null}
 
+      {/*
+        The attention area reads the same query, so it carries its own
+        loading, refusal and content rather than borrowing the page's: the
+        page's summary error names the failure for the whole read, and this
+        one says which part of the page could not be counted.
+      */}
+      {summary.isPending ? <AttentionLoading /> : null}
+      {summary.error ? <AttentionRefusal error={summary.error} /> : null}
+
       {startSearch.error ? <SearchRefusal error={startSearch.error} /> : null}
       {startSearch.data ? (
         <p
@@ -156,6 +182,8 @@ export function DashboardPage({ now = new Date() }: DashboardPageProps = {}) {
               ))}
             </ul>
           </section>
+
+          <AttentionArea summary={summary.data} />
 
           <RecommendedJobs recommendations={summary.data.recommendations} />
           <SearchActivity />
@@ -210,9 +238,15 @@ function SearchActivity() {
       {runs.isPending ? <LoadingState label="Loading search activity" /> : null}
       {runs.error ? <DiscoveryActivityError error={runs.error} /> : null}
       {runs.data && runs.data.items.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-border p-5 text-sm text-secondary">
-          No searches yet. Start one above to fetch jobs that match your preferences.
-        </p>
+        // The empty state carries the setup link as well: a candidate who
+        // has run nothing yet may simply not have finished setup, and
+        // "no searches yet" is a truer sentence when it also says why.
+        <>
+          <p className="rounded-xl border border-dashed border-border p-5 text-sm text-secondary">
+            No searches yet. Start one above to fetch jobs that match your preferences.
+          </p>
+          <SetupHint />
+        </>
       ) : null}
       {runs.data && runs.data.items.length > 0 ? (
         <ul className="grid gap-3 md:grid-cols-2">
@@ -361,10 +395,15 @@ function RecommendedJobs({
       </p>
 
       {recommendations.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-secondary">
-          No recommendations yet. Start a job search and the strongest matches appear
-          here.
-        </p>
+        // "No recommendations yet" is what a candidate who has not
+        // finished setup sees, so it offers the rest of the setup.
+        <>
+          <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-secondary">
+            No recommendations yet. Start a job search and the strongest matches appear
+            here.
+          </p>
+          <SetupHint />
+        </>
       ) : (
         <ul className="flex flex-col gap-3">
           {recommendations.map((job) => (
