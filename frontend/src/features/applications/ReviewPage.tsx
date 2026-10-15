@@ -46,6 +46,7 @@ import type {
   AnswerPayload,
   CareerFact,
   FieldPayload,
+  FitDimension,
   ResumeSummary,
   StartResponse,
   TransitionEvent,
@@ -103,6 +104,53 @@ const EEO_OPTIONS = [
     label: "This form asked no EEO or legal question",
   },
 ] as const;
+
+/**
+ * What each of the five rubric dimensions is called, in the vocabulary
+ * the candidate reads.
+ *
+ * The map is presentation, not invention: the backend validates every
+ * dimension name against its own closed set (`SCORING_DIMENSIONS`), so a
+ * name outside this table cannot arrive — and one that ever did would
+ * render by its stored id, exactly the way an unknown status renders by
+ * its own name, rather than being mapped to a guess.
+ */
+const DIMENSION_LABELS: Readonly<Record<string, string>> = {
+  cv_match: "CV match",
+  target_alignment: "Target alignment",
+  compensation: "Compensation",
+  cultural_signals: "Cultural signals",
+  red_flags: "Red flags",
+};
+
+/** The badge tone an evidence tier reads as. `unknown` never reads as bad. */
+function evidenceTierTone(tier: string): "success" | "uncertain" | "neutral" {
+  switch (tier) {
+    case "supported":
+      return "success";
+    case "partial":
+      return "uncertain";
+    default:
+      return "neutral";
+  }
+}
+
+/**
+ * The stored rubric, or none.
+ *
+ * The field is additive and a deployment that predates it serves jobs
+ * without it; an absent list carries no rubric, which is the same
+ * statement an empty one makes. Reading it straight off the payload
+ * without this guard turned such a job into a screen that cannot render
+ * at all, and a screen that crashes is worse than a screen that says
+ * the analysis stored no dimensions.
+ */
+function dimensionScores(job: {
+  fit_dimension_scores?: unknown;
+}): readonly FitDimension[] {
+  const stored = job.fit_dimension_scores;
+  return Array.isArray(stored) ? (stored as readonly FitDimension[]) : [];
+}
 
 export function ReviewPage({ applicationId }: { applicationId: string }) {
   const detail = useApplicationDetail(applicationId);
@@ -320,6 +368,22 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
                     <dd>{fitScoreLabel(job.data.fit_score)}</dd>
                   </div>
                 </dl>
+                {/*
+                  The five dimensions behind that number, in the rubric's
+                  own vocabulary: each dimension's score, the tier its
+                  evidence earned, and the evidence or the gaps that
+                  could move it. An analysis that carried no rubric says
+                  so; inventing five zeroes for one that did not would be
+                  a verdict nobody made.
+                */}
+                {dimensionScores(job.data).length > 0 ? (
+                  <FitDimensions dimensions={dimensionScores(job.data)} />
+                ) : (
+                  <p className="mt-3 text-sm text-secondary">
+                    The stored analysis carried no five-dimension rubric, so there is
+                    nothing to show beside the score.
+                  </p>
+                )}
                 {job.data.strengths.length > 0 ? (
                   <ul aria-label="Strengths" className="mt-2 flex flex-col gap-1 text-sm">
                     {job.data.strengths.map((strength) => (
@@ -768,6 +832,55 @@ function OutcomeBanner({ outcome }: { outcome: Outcome | null }) {
       <p className="mt-1">
         {error instanceof Error ? error.message : "An unexpected error occurred."}
       </p>
+    </div>
+  );
+}
+
+/**
+ * The five dimensions behind the fit score, as the analysis stored
+ * them.
+ *
+ * Each dimension carries its own score (the rubric's 1-5 judgment), the
+ * tier its evidence earned, and the two lists that make the judgment
+ * checkable: the evidence it traces to and the gaps that could move it.
+ * The tier is the trust boundary, so it is rendered as a badge rather
+ * than folded into the score — a dimension scored `unknown` on no
+ * evidence is a different claim from one scored `supported`.
+ */
+function FitDimensions({ dimensions }: { dimensions: readonly FitDimension[] }) {
+  return (
+    <div className="mt-3">
+      <h3 className="text-sm font-semibold">Fit dimensions</h3>
+      <ul aria-label="Fit dimensions" className="mt-2 flex flex-col gap-3">
+        {dimensions.map((dimension) => {
+          const label = DIMENSION_LABELS[dimension.dimension] ?? dimension.dimension;
+          return (
+            <li key={dimension.dimension} className="text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{label}</span>
+                <span className="text-secondary">{dimension.score} of 5</span>
+                <StatusBadge status={evidenceTierTone(dimension.evidence_tier)}>
+                  {dimension.evidence_tier}
+                </StatusBadge>
+              </div>
+              {dimension.evidence.length > 0 ? (
+                <ul aria-label={`${label} evidence`} className="mt-1 flex flex-col gap-1">
+                  {dimension.evidence.map((item) => (
+                    <li key={item}>✓ Evidence: {item}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {dimension.gaps.length > 0 ? (
+                <ul aria-label={`${label} gaps`} className="mt-1 flex flex-col gap-1">
+                  {dimension.gaps.map((item) => (
+                    <li key={item}>⚠ Gap check: {item}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
