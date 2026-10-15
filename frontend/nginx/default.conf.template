@@ -27,8 +27,20 @@ server {
     # proxy_buffering off: the agent streams SSE, and a buffered proxy would
     # deliver the whole stream at disconnect instead of frame by frame - the
     # exact failure vite.config.ts guards against in development.
+    #
+    # The upstream address is re-resolved from Docker's embedded DNS on a
+    # TTL, and the resolver is what makes that possible: with a literal
+    # `proxy_pass http://backend:8000` nginx resolves the container name once
+    # at startup and caches that address for the life of the worker, so every
+    # backend recreate (`docker compose up -d backend`, a new image, a config
+    # change) leaves the proxy dialling an address nothing answers - 502 on
+    # every /api call until this container is recreated too. A variable
+    # upstream is resolved per request through `resolver` instead, and
+    # ipv6=off keeps the choice on the network's A record.
     location /api {
-        proxy_pass ${API_UPSTREAM};
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        set $api_upstream "${API_UPSTREAM}";
+        proxy_pass $api_upstream;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
