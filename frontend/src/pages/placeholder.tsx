@@ -7,7 +7,7 @@
  * the real pages; the states and the banner carry over.
  */
 
-import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
 import { PageHeader } from "@/components/layout/AppShell";
 import type { ReadinessResponse } from "@/lib/api";
 import type { UseQueryOptions } from "@tanstack/react-query";

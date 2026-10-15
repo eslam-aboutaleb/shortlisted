@@ -5,10 +5,9 @@
  * metric card, a status badge that never relies on
  * colour alone, and a confirmation dialog with
  * destructive and neutral actions. The page states
- * moved here from `components/layout/PageStates.tsx`;
- * their deep error contract stays pinned in
- * `layout/PageStates.test.tsx`, which now runs
- * through the compatibility re-export.
+ * live beside them in `page-states.tsx`; their deep
+ * error contract stays pinned in
+ * `page-states.test.tsx`.
  */
 
 import { render, screen, waitFor } from "@testing-library/react";

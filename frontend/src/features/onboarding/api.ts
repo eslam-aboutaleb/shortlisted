@@ -36,7 +36,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: jsonHeaders(init?.headers as Record<string, string> | undefined),
+      headers: jsonHeaders(init?.headers as Record<string, string> | undefined, init),
     });
   } catch (cause) {
     // The browser's own message ("Failed to fetch") is

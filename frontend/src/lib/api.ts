@@ -125,9 +125,23 @@ export function streamHeaders(): Record<string, string> {
  * clients that build their own requests (for example an
  * `XMLHttpRequest` upload) must use these, or every
  * call fails on a token-protected backend.
+ *
+ * A string `init.body` is JSON, so it also carries
+ * `Content-Type: application/json` - without it the backend
+ * reads the body as an opaque scalar and refuses every write
+ * with a model validation error. A `FormData` body is the
+ * exception: the browser has to set that content type
+ * itself, or the multipart boundary is lost.
  */
-export function jsonHeaders(extra?: Record<string, string>): Record<string, string> {
-  return headers(extra);
+export function jsonHeaders(
+  extra?: Record<string, string>,
+  init?: RequestInit,
+): Record<string, string> {
+  const merged = headers(extra);
+  if (typeof init?.body === "string" && !("Content-Type" in merged)) {
+    merged["Content-Type"] = "application/json";
+  }
+  return merged;
 }
 
 /** The AG-UI run input message subset used by the search assistant. */
@@ -239,7 +253,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: headers(init?.headers as Record<string, string> | undefined),
+      headers: jsonHeaders(init?.headers as Record<string, string> | undefined, init),
     });
   } catch (cause) {
     // The browser's own message ("Failed to fetch") is
@@ -503,6 +517,36 @@ export interface SearchRunResponse {
   replayed: boolean;
 }
 
+/**
+ * One free-text query, and what the model read out of it.
+ *
+ * The overrides are this search's own filters and follow
+ * `POST /search`'s contract: a field the query does not name is absent,
+ * so the saved preference stands. `understood` is false when the model
+ * named nothing usable - the box says so rather than running a search
+ * that filters nothing out and looks broken.
+ */
+export interface SearchOverrides {
+  included_roles?: string[];
+  locations?: string[];
+  workplace_types?: string[];
+  seniority_levels?: string[];
+  technologies?: string[];
+  employment_types?: string[];
+  industries?: string[];
+}
+
+export interface SearchParseRequest {
+  query: string;
+}
+
+export interface SearchParseResponse {
+  query: string;
+  understood: boolean;
+  overrides: SearchOverrides;
+  summary: string;
+}
+
 export interface DiscoveryRunSummary {
   run_id: string;
   run_key: string;
@@ -641,7 +685,12 @@ export const api = {
     request<ShortlistResponse>(`/jobs/${jobId}/shortlist`, { method: "POST" }),
   unshortlistJob: (jobId: string) =>
     request<ShortlistResponse>(`/jobs/${jobId}/shortlist`, { method: "DELETE" }),
-  startSearch: (body: { idempotency_key: string }) =>
+  parseSearchQuery: (body: SearchParseRequest) =>
+    request<SearchParseResponse>("/search/parse", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  startSearch: (body: { idempotency_key: string; overrides?: SearchOverrides }) =>
     request<SearchRunResponse>("/search", {
       method: "POST",
       body: JSON.stringify(body),

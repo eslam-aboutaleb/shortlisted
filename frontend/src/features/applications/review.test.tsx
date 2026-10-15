@@ -341,6 +341,19 @@ describe("application review screen", () => {
     expect(recorded).toEqual([]);
   });
 
+  it("keeps the submit control inside the sticky action bar", async () => {
+    server.use(...readyHandlers());
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    const submit = await screen.findByRole("button", {
+      name: /submit application/i,
+    });
+    const bar = submit.closest('[class*="sticky"]');
+    expect(bar).not.toBeNull();
+    expect(bar).toHaveClass("static", "lg:sticky", "bottom-0", "z-20");
+  });
+
   it("submits only after readiness is complete and Submit is pressed", async () => {
     const recorded: RecordedRequest[] = [];
     server.use(...readyHandlers(recorded));
