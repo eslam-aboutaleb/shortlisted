@@ -334,6 +334,20 @@ export interface FitExplanation {
   text: string;
 }
 
+/**
+ * One dimension of the stored five-dimension rubric. `evidence` is what
+ * the judgment traces to — career-fact ids or verbatim posting quotes —
+ * and `gaps` are the checks that could move the score; both arrive as
+ * the analysis reported them and neither is derived at read time.
+ */
+export interface FitDimension {
+  dimension: string;
+  score: number;
+  evidence_tier: string;
+  evidence: string[];
+  gaps: string[];
+}
+
 export interface JobSummary {
   id: string;
   title: string;
@@ -357,6 +371,8 @@ export interface JobSummary {
   fit_weighted_score: number | null;
   strengths: string[];
   gaps: string[];
+
+  fit_dimension_scores: FitDimension[];
 }
 
 export interface JobDetail extends JobSummary {
