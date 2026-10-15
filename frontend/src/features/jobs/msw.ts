@@ -64,9 +64,7 @@ export function unknownSalary(): JobSalary {
 }
 
 /** One posting in a list, as the API returns it. */
-export function jobSummary(
-  overrides: Partial<JobSummary> & { id: string },
-): JobSummary {
+export function jobSummary(overrides: Partial<JobSummary> & { id: string }): JobSummary {
   return {
     title: "Senior Backend Engineer",
     company: "Example Labs",
@@ -88,6 +86,7 @@ export function jobSummary(
     fit_weighted_score: 0.86,
     strengths: ["Python", "PostgreSQL"],
     gaps: ["Kubernetes"],
+    fit_dimension_scores: [],
     ...overrides,
   };
 }
@@ -133,7 +132,10 @@ export function jobDetail(overrides: Partial<JobDetail> = {}): JobDetail {
     fit_model_version: "fit-1",
     fit_prompt_version: null,
     explanations: [
-      { kind: "strength", text: "Strong Python match: 6 years of production Python in the CV." },
+      {
+        kind: "strength",
+        text: "Strong Python match: 6 years of production Python in the CV.",
+      },
       { kind: "reason", text: "PostgreSQL appears in 3 career facts." },
       { kind: "gap", text: "Kubernetes is not in the CV." },
     ],
@@ -163,9 +165,19 @@ export interface JobHandlerOptions {
   /** Recorded `POST`/`DELETE` paths. */
   readonly writes?: string[];
   /** The problem the shortlist write returns, or `null` to succeed. */
-  readonly shortlistRefusal?: { status: number; code: string; detail: string; rule?: string };
+  readonly shortlistRefusal?: {
+    status: number;
+    code: string;
+    detail: string;
+    rule?: string;
+  };
   /** The problem `POST /api/applications/prepare` returns. */
-  readonly prepareRefusal?: { status: number; code: string; detail: string; rule?: string };
+  readonly prepareRefusal?: {
+    status: number;
+    code: string;
+    detail: string;
+    rule?: string;
+  };
   readonly prepared?: Array<{ applicationId: string }>;
 }
 
@@ -198,7 +210,9 @@ export function jobHandlers(options: JobHandlerOptions = {}) {
             options.shortlistRefusal.status,
             options.shortlistRefusal.code,
             options.shortlistRefusal.detail,
-            options.shortlistRefusal.rule ? { rule: options.shortlistRefusal.rule } : undefined,
+            options.shortlistRefusal.rule
+              ? { rule: options.shortlistRefusal.rule }
+              : undefined,
           );
         }
         return HttpResponse.json({
