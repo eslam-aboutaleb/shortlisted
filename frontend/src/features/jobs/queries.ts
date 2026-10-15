@@ -104,52 +104,45 @@ export function useJobPages(filters: JobFilters, pageSize: number) {
 }
 
 /**
- * The postings this browser has skipped, and the action that changes it.
+ * Record that a posting does not interest the candidate.
  *
- * Skipping is a judgement about *this view*, not a write: the jobs API
- * has no "skip" endpoint, and `REJECTED` is a status the discovery
- * pipeline's own filters set, not one a candidate can assign from a
- * screen. So the set lives in the query cache — shared by the list and
- * the details screen, and gone on reload — and every surface that
- * offers to skip says so.
- *
- * It is deliberately *not* persisted: writing it anywhere would make
- * "skip" look like something the system remembers about the candidate,
- * which it is not.
+ * This is server state, not a view filter: the decision has its own
+ * endpoint, so a dismissal survives a reload and the listing and the
+ * dashboard's recommendations stop offering the posting. The mutation
+ * commits to the server and then invalidates the reads that honour it —
+ * no optimistic removal, because a card that vanishes and then comes
+ * back on a failure would be a lie about what the candidate asked for.
  */
-const SKIPPED_KEY = ["jobs-skipped"] as const;
-
-export interface SkippedJobs {
-  readonly ids: ReadonlySet<string>;
-  readonly skip: (jobId: string) => void;
-  readonly unskip: (jobId: string) => void;
+export function useMarkNotInterested() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ jobId, reason }: { jobId: string; reason?: string }) =>
+      api.markNotInterested(jobId, reason),
+    onSuccess: (_stored, variables) => {
+      void client.invalidateQueries({ queryKey: ["jobs"] });
+      void client.invalidateQueries({ queryKey: ["dashboard-summary"] });
+      void client.invalidateQueries({ queryKey: jobKeys.detail(variables.jobId) });
+    },
+  });
 }
 
-const NO_SKIPS: ReadonlySet<string> = new Set<string>();
-
-export function useSkippedJobs(): SkippedJobs {
+/**
+ * Undo a dismissal, which is what puts the posting back.
+ *
+ * Undoing a decision that was never made answers "not interested:
+ * false" rather than failing: the endpoint is a toggle a candidate may
+ * fire twice, exactly like the shortlist.
+ */
+export function useClearNotInterested() {
   const client = useQueryClient();
-  // Subscribed through `useQuery`, not `getQueryData`: a component
-  // that only reads the cache is not re-rendered when it changes, so
-  // "skip" would update the set and leave the screen showing the
-  // posting it was asked to hide.
-  const { data } = useQuery({
-    queryKey: SKIPPED_KEY,
-    queryFn: () => NO_SKIPS,
-    initialData: NO_SKIPS,
-    staleTime: Infinity,
-    gcTime: Infinity,
-  });
-  const ids = data ?? NO_SKIPS;
-  return {
-    ids,
-    skip: (jobId: string) => client.setQueryData(SKIPPED_KEY, new Set(ids).add(jobId)),
-    unskip: (jobId: string) => {
-      const next = new Set(ids);
-      next.delete(jobId);
-      client.setQueryData(SKIPPED_KEY, next);
+  return useMutation({
+    mutationFn: (jobId: string) => api.clearNotInterested(jobId),
+    onSuccess: (_stored, jobId) => {
+      void client.invalidateQueries({ queryKey: ["jobs"] });
+      void client.invalidateQueries({ queryKey: ["dashboard-summary"] });
+      void client.invalidateQueries({ queryKey: jobKeys.detail(jobId) });
     },
-  };
+  });
 }
 
 /** Shortlist a posting. The response is the stored status, not the request. */

@@ -11,12 +11,84 @@
  * a test that steers a scenario is steering the real contract.
  */
 
-import { http, HttpResponse } from "msw";
+import { http, HttpResponse, type RequestHandler } from "msw";
 
-import type { JobDetail, JobListResponse, JobSalary, JobSummary } from "@/lib/api";
+import type {
+  JobDetail,
+  JobListResponse,
+  JobSalary,
+  JobSummary,
+  NotInterestedPayload,
+} from "@/lib/api";
 import { problem } from "@/test/handlers";
 
 export { problem };
+
+/**
+ * The dismissals one fake server remembers, by job id.
+ *
+ * The decision is server state, so the fake keeps it in a map that
+ * outlives a single response: a dismissal recorded by one request is
+ * missing from the next list read, which is exactly what the real
+ * server does and what makes "stays dismissed across a reload" a
+ * property of the server rather than of the page.
+ */
+export type Dismissals = Map<string, NotInterestedPayload>;
+
+/** A fresh, empty decision store for one test. */
+export function dismissals(): Dismissals {
+  return new Map();
+}
+
+/** The decision the store holds for one posting, or null. */
+export function dismissalFor(
+  dismissed: Dismissals,
+  jobId: string,
+): NotInterestedPayload | null {
+  return dismissed.get(jobId) ?? null;
+}
+
+/**
+ * The decision endpoints, over the store a test owns.
+ *
+ * Passed the same store as `jobHandlers`, so a list read, a detail read
+ * and a write all agree on which postings are dismissed — and a test
+ * can seed a store with a dismissal before it renders anything.
+ */
+export function notInterestedHandlers(
+  dismissed: Dismissals,
+  ids: readonly string[],
+  writes?: string[],
+): RequestHandler[] {
+  return ids.flatMap((id) => [
+    http.post(`/api/jobs/${id}/not-interested`, async ({ request }) => {
+      writes?.push(`POST /api/jobs/${id}/not-interested`);
+      const body = (await request.json().catch(() => ({}))) as { reason?: string | null };
+      // A blank reason is no reason at all, mirroring the backend.
+      const reason = body.reason?.trim() ? body.reason.trim() : null;
+      const stored: NotInterestedPayload = {
+        reason,
+        decided_at: "2026-10-15T09:00:00.000Z",
+      };
+      dismissed.set(id, stored);
+      return HttpResponse.json({
+        job_id: id,
+        not_interested: true,
+        ...stored,
+      });
+    }),
+    http.delete(`/api/jobs/${id}/not-interested`, () => {
+      writes?.push(`DELETE /api/jobs/${id}/not-interested`);
+      dismissed.delete(id);
+      return HttpResponse.json({
+        job_id: id,
+        not_interested: false,
+        reason: null,
+        decided_at: null,
+      });
+    }),
+  ]);
+}
 
 /** A money amount as the API sends it: a decimal string in a currency. */
 export function money(amount: string, currency = "USD") {
@@ -87,6 +159,7 @@ export function jobSummary(overrides: Partial<JobSummary> & { id: string }): Job
     strengths: ["Python", "PostgreSQL"],
     gaps: ["Kubernetes"],
     fit_dimension_scores: [],
+    not_interested: null,
     ...overrides,
   };
 }
@@ -179,15 +252,26 @@ export interface JobHandlerOptions {
     rule?: string;
   };
   readonly prepared?: Array<{ applicationId: string }>;
+  /**
+   * The decision store this fake server reads and writes. Owned by the
+   * test when it wants to seed a dismissal or assert what changed;
+   * fresh per `jobHandlers()` call otherwise.
+   */
+  readonly dismissals?: Dismissals;
 }
 
 export function jobHandlers(options: JobHandlerOptions = {}) {
   const pages = options.pages ?? [jobList([jobSummary({ id: "example-job" })])];
   const listQueries = options.listQueries;
   const writes = options.writes;
+  const dismissed = options.dismissals ?? dismissals();
+  const known = new Set<string>(
+    pages.flatMap((page) => page.items.map((item) => item.id)),
+  );
+  for (const id of Object.keys(options.details ?? {})) known.add(id);
   let served = 0;
 
-  const handlers = [
+  const handlers: RequestHandler[] = [
     http.get("/api/jobs", ({ request }) => {
       const url = new URL(request.url);
       listQueries?.push(url.search);
@@ -196,13 +280,24 @@ export function jobHandlers(options: JobHandlerOptions = {}) {
       // it: a test can choose any cursor value it likes.
       const page = pages[served] ?? jobList([]);
       served += 1;
-      return HttpResponse.json(page);
+      // The server, not the page, leaves a dismissed posting out — so a
+      // dismissal made after this handler list was built is still gone
+      // from the next read.
+      return HttpResponse.json({
+        ...page,
+        items: page.items.filter((item) => !dismissed.has(item.id)),
+      });
     }),
   ];
 
   for (const [id, detail] of Object.entries(options.details ?? {})) {
     handlers.push(
-      http.get(`/api/jobs/${id}`, () => HttpResponse.json(detail)),
+      http.get(`/api/jobs/${id}`, () =>
+        HttpResponse.json({
+          ...detail,
+          not_interested: dismissalFor(dismissed, id),
+        }),
+      ),
       http.post(`/api/jobs/${id}/shortlist`, () => {
         writes?.push(`POST /api/jobs/${id}/shortlist`);
         if (options.shortlistRefusal) {
@@ -227,6 +322,8 @@ export function jobHandlers(options: JobHandlerOptions = {}) {
       }),
     );
   }
+
+  handlers.push(...notInterestedHandlers(dismissed, [...known], writes));
 
   handlers.push(
     http.post("/api/applications/prepare", async ({ request }) => {

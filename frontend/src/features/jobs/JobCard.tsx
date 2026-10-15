@@ -18,9 +18,10 @@
  * know renders as its own name rather than being guessed into a
  * phase that would claim the candidate has not looked at it yet.
  *
- * **An action says what it does to this posting.** "Skip" alone on a
- * list of twenty is ambiguous; "Skip Senior Backend Engineer at
- * Example Labs" is not, and it is what a screen reader announces.
+ * **An action says what it does to this posting.** "Not interested"
+ * alone on a list of twenty is ambiguous; "Not interested in Senior
+ * Backend Engineer at Example Labs" is not, and it is what a screen
+ * reader announces.
  */
 
 import { Link } from "@tanstack/react-router";
@@ -48,15 +49,12 @@ export interface JobCardProps {
   readonly onAutoFill?: (job: JobSummary) => void;
   readonly onShortlist?: (job: JobSummary) => void;
   readonly onUnshortlist?: (job: JobSummary) => void;
-  readonly onSkip?: (job: JobSummary) => void;
+  /** Records the candidate's own "not interested" decision on the server. */
+  readonly onNotInterested: (job: JobSummary) => void;
+  /** Undoes that decision, putting the posting back in the list and recommendations. */
+  readonly onRestoreInterest: (job: JobSummary) => void;
   /** True while an action is in flight; disables every action. */
   readonly busy?: boolean;
-  /**
-   * True when this browser has skipped the posting. A skipped posting
-   * is still on the candidate's jobs page — only this card's view
-   * changed — so the card says so and offers to undo it.
-   */
-  readonly skipped?: boolean;
 }
 
 export function JobCard({
@@ -65,19 +63,24 @@ export function JobCard({
   onAutoFill,
   onShortlist,
   onUnshortlist,
-  onSkip,
+  onNotInterested,
+  onRestoreInterest,
   busy = false,
-  skipped = false,
 }: JobCardProps) {
-  const phase = skipped ? "SKIPPED" : jobPhase(job.status);
+  // The phase is the posting's own: a dismissal is the candidate's
+  // decision, remembered by the server, and it never rewrites what the
+  // employer published.
+  const phase = jobPhase(job.status);
   const state = phase ? jobPhaseState(phase) : describeUnrecognisedStatus(job.status);
   const offers = state.actions;
   const analysed = job.strengths.length > 0 || job.gaps.length > 0;
   const linkedInApplication = isLinkedInApplication(job);
+  const decision = job.not_interested ?? null;
 
   return (
     <article
       aria-labelledby={`job-${job.id}-title`}
+      aria-describedby={decision === null ? undefined : `job-${job.id}-not-interested`}
       className="rounded-lg border border-border bg-raised p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -95,6 +98,9 @@ export function JobCard({
         </div>
         <div className="flex flex-col items-end gap-1">
           <StatusBadge status={state.tone}>{state.label}</StatusBadge>
+          {decision === null ? null : (
+            <StatusBadge status="neutral">Not interested</StatusBadge>
+          )}
           <span className="text-sm font-medium">{fitScoreLabel(job.fit_score)}</span>
         </div>
       </div>
@@ -206,26 +212,25 @@ export function JobCard({
             Remove from shortlist
           </button>
         ) : null}
-        {offers.includes("SKIP") ? (
+        {decision === null ? (
           <button
             type="button"
             disabled={busy}
-            onClick={() => onSkip?.(job)}
+            onClick={() => onNotInterested(job)}
             className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken disabled:opacity-50"
           >
-            {`Skip ${job.title} at ${job.company}`}
+            {`Not interested in ${job.title} at ${job.company}`}
           </button>
-        ) : null}
-        {offers.includes("RESTORE") ? (
+        ) : (
           <button
             type="button"
             disabled={busy}
-            onClick={() => onSkip?.(job)}
+            onClick={() => onRestoreInterest(job)}
             className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken disabled:opacity-50"
           >
-            {`Put ${job.title} back in this list`}
+            {`Restore ${job.title} at ${job.company}`}
           </button>
-        ) : null}
+        )}
       </div>
 
       {linkedInApplication ? (
@@ -236,12 +241,20 @@ export function JobCard({
         </p>
       ) : null}
 
-      {skipped ? (
-        <p className="mt-3 text-xs text-secondary">
-          Skipped in this browser. The posting itself is unchanged and still on your jobs
-          page; skipping filters this view, and it lasts until you reload.
-        </p>
-      ) : null}
+      {decision === null ? null : (
+        <div className="mt-3 flex flex-col gap-1 text-xs text-secondary">
+          <p id={`job-${job.id}-not-interested`}>
+            {decision.reason === null
+              ? "You marked this not interested."
+              : `You marked this not interested: ${decision.reason}.`}
+          </p>
+          <p>
+            The server remembers the decision across reloads, the posting itself is
+            unchanged, and undoing it puts the posting back in your list and
+            recommendations.
+          </p>
+        </div>
+      )}
     </article>
   );
 }

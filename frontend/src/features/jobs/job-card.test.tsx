@@ -11,7 +11,9 @@
  *  - a posting with no stated salary rendered as a number claims the
  *    vendor quoted one;
  *  - a status conveyed by colour alone is invisible in monochrome and
- *    silent to a screen reader.
+ *    silent to a screen reader;
+ *  - a dismissal rendered as a posting status claims the employer's
+ *    posting moved when only the candidate's own decision did.
  *
  * Each of those is asserted as a distinct state, not as an absence.
  */
@@ -28,23 +30,27 @@ import { jobSummary, unstatedJobSummary } from "./msw";
 async function renderCard(job = jobSummary({ id: "example-job" }), props = {}) {
   const onPrepare = vi.fn();
   const onShortlist = vi.fn();
-  const onSkip = vi.fn();
+  const onNotInterested = vi.fn();
+  const onRestoreInterest = vi.fn();
   await renderInRouter(
     <JobCard
       job={job}
       onPrepare={onPrepare}
       onShortlist={onShortlist}
-      onSkip={onSkip}
+      onNotInterested={onNotInterested}
+      onRestoreInterest={onRestoreInterest}
       {...props}
     />,
   );
-  return { onPrepare, onShortlist, onSkip };
+  return { onPrepare, onShortlist, onNotInterested, onRestoreInterest };
 }
 
 describe("job card — what it says", () => {
   it("shows the title, the company and location with employment type", async () => {
     await renderCard();
-    expect(screen.getByRole("heading", { name: "Senior Backend Engineer" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Senior Backend Engineer" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("Example Labs")).toBeInTheDocument();
     // Location and employment type are one fact about the posting, so
     // they read as one line.
@@ -88,14 +94,18 @@ describe("job card — what it says", () => {
   it("marks gaps as warnings that name what is missing", async () => {
     await renderCard();
     const gaps = screen.getByRole("list", { name: /potential gaps/i });
-    expect(within(gaps).getAllByRole("listitem").map((i) => i.textContent)).toEqual([
-      "⚠ Gap: Kubernetes",
-    ]);
+    expect(
+      within(gaps)
+        .getAllByRole("listitem")
+        .map((i) => i.textContent),
+    ).toEqual(["⚠ Gap: Kubernetes"]);
   });
 
   it("says a posting has no stored strengths and no stored gaps rather than rendering empty lists", async () => {
     await renderCard(unstatedJobSummary());
-    expect(screen.getByText("No fit analysis stored for this posting yet.")).toBeInTheDocument();
+    expect(
+      screen.getByText("No fit analysis stored for this posting yet."),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: /strengths/i })).not.toBeInTheDocument();
   });
 });
@@ -113,6 +123,11 @@ describe("job card — status", () => {
     expect(screen.getByText("Teleported")).toBeInTheDocument();
     expect(screen.queryByText("New")).not.toBeInTheDocument();
   });
+
+  it("shows the shortlisted badge on a shortlisted posting", async () => {
+    await renderCard(jobSummary({ id: "example-job", status: "SHORTLISTED" }));
+    expect(screen.getByText("Shortlisted")).toBeInTheDocument();
+  });
 });
 
 describe("job card — actions", () => {
@@ -124,8 +139,12 @@ describe("job card — actions", () => {
     await user.click(screen.getByRole("button", { name: /prepare application/i }));
     await user.click(screen.getByRole("button", { name: /shortlist/i }));
 
-    expect(onPrepare).toHaveBeenCalledWith(expect.objectContaining({ id: "example-job" }));
-    expect(onShortlist).toHaveBeenCalledWith(expect.objectContaining({ id: "example-job" }));
+    expect(onPrepare).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "example-job" }),
+    );
+    expect(onShortlist).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "example-job" }),
+    );
   });
 
   it("links the view action at this posting's own route", async () => {
@@ -140,15 +159,141 @@ describe("job card — actions", () => {
     await renderCard(jobSummary({ id: "example-job", status: "SHORTLISTED" }));
     // Preparing is still offered: shortlisting is what a candidate
     // shortlists *in order to* prepare. Shortlisting again is not.
-    expect(screen.getByRole("button", { name: /prepare application/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /remove from shortlist/i })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^shortlist$/i })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /prepare application/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /remove from shortlist/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^shortlist$/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("disables every action while one is in flight, so a double click cannot double-apply", async () => {
     await renderCard(jobSummary({ id: "example-job" }), { busy: true });
     expect(screen.getByRole("button", { name: /prepare application/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /shortlist/i })).toBeDisabled();
+  });
+});
+
+describe("job card — the candidate's own decision", () => {
+  it("names the not-interested action for this posting and calls back with it", async () => {
+    const user = userEvent.setup();
+    const { onNotInterested } = await renderCard();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Not interested in Senior Backend Engineer at Example Labs",
+      }),
+    );
+
+    expect(onNotInterested).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "example-job" }),
+    );
+  });
+
+  it("offers no restore before a decision was made", async () => {
+    await renderCard();
+    expect(screen.queryByRole("button", { name: /^restore /i })).not.toBeInTheDocument();
+  });
+
+  it("calls restore with the posting, which puts it back in the list", async () => {
+    const user = userEvent.setup();
+    const { onRestoreInterest } = await renderCard(
+      jobSummary({
+        id: "example-job",
+        not_interested: {
+          reason: "Hiring freeze",
+          decided_at: "2026-10-15T09:00:00.000Z",
+        },
+      }),
+    );
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Restore Senior Backend Engineer at Example Labs",
+      }),
+    );
+
+    expect(onRestoreInterest).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "example-job" }),
+    );
+  });
+
+  it("says the decision in words, and quotes the reason the candidate gave", async () => {
+    await renderCard(
+      jobSummary({
+        id: "example-job",
+        not_interested: {
+          reason: "Hiring freeze",
+          decided_at: "2026-10-15T09:00:00.000Z",
+        },
+      }),
+    );
+    // The badge carries its label in words: a hue alone is invisible in
+    // monochrome and silent to a screen reader.
+    expect(screen.getByText("Not interested")).toBeInTheDocument();
+    expect(
+      screen.getByText("You marked this not interested: Hiring freeze."),
+    ).toBeInTheDocument();
+  });
+
+  it("says the decision without a reason, without inventing one", async () => {
+    await renderCard(
+      jobSummary({
+        id: "example-job",
+        not_interested: { reason: null, decided_at: null },
+      }),
+    );
+    expect(screen.getByText("Not interested")).toBeInTheDocument();
+    expect(screen.getByText("You marked this not interested.")).toBeInTheDocument();
+    expect(screen.queryByText(/You marked this not interested:/)).not.toBeInTheDocument();
+  });
+
+  it("says the decision is the server's to remember and can be undone", async () => {
+    await renderCard(
+      jobSummary({
+        id: "example-job",
+        not_interested: { reason: null, decided_at: null },
+      }),
+    );
+    expect(
+      screen.getByText(/the server remembers the decision across reloads/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/the posting itself is unchanged/i)).toBeInTheDocument();
+    expect(screen.queryByText(/lasts until you reload/i)).not.toBeInTheDocument();
+  });
+
+  it("offers restore instead of not-interested once a decision was made", async () => {
+    await renderCard(
+      jobSummary({
+        id: "example-job",
+        not_interested: { reason: null, decided_at: null },
+      }),
+    );
+    expect(
+      screen.getByRole("button", {
+        name: "Restore Senior Backend Engineer at Example Labs",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /not interested in/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the posting's own phase badge while the card is dismissed", async () => {
+    // The employer's posting is unchanged by the candidate's decision,
+    // so a shortlisted posting still reads as shortlisted.
+    await renderCard(
+      jobSummary({
+        id: "example-job",
+        status: "SHORTLISTED",
+        not_interested: { reason: null, decided_at: null },
+      }),
+    );
+    expect(screen.getByText("Shortlisted")).toBeInTheDocument();
+    expect(screen.getByText("Not interested")).toBeInTheDocument();
   });
 });
 
@@ -172,7 +317,9 @@ describe("job card — accessibility", () => {
   it("gives each action a name that says what it does to this posting", async () => {
     await renderCard(jobSummary({ id: "example-job" }));
     expect(
-      screen.getByRole("button", { name: "Skip Senior Backend Engineer at Example Labs" }),
+      screen.getByRole("button", {
+        name: "Not interested in Senior Backend Engineer at Example Labs",
+      }),
     ).toBeInTheDocument();
   });
 });

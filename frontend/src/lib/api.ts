@@ -373,6 +373,15 @@ export interface JobSummary {
   gaps: string[];
 
   fit_dimension_scores: FitDimension[];
+  /**
+   * The candidate's own "not interested" decision, or null when they never
+   * made one. Optional because the server predates it on some fixtures and
+   * because an absent field means the same as an empty one: no decision.
+   * A decision about the candidate, never a posting state: the `status`
+   * above is the employer's, and dismissing a posting leaves it exactly
+   * where the pipeline put it.
+   */
+  not_interested?: NotInterestedPayload | null;
 }
 
 export interface JobDetail extends JobSummary {
@@ -395,6 +404,28 @@ export interface ShortlistResponse {
   job_id: string;
   status: string;
   shortlisted: boolean;
+}
+
+/**
+ * The candidate's own "not interested" decision about one posting.
+ *
+ * Deliberately not a status: the employer's posting is unchanged by it,
+ * and an undo removes the decision outright rather than flagging it, so a
+ * restored posting reads exactly as it did before.
+ */
+export interface NotInterestedPayload {
+  /** The candidate's own words, or null when they gave none. */
+  reason: string | null;
+  /** When the decision was recorded, as the server holds it. */
+  decided_at: string | null;
+}
+
+/** What a write to the decision left behind, or removed. */
+export interface NotInterestedResponse {
+  job_id: string;
+  not_interested: boolean;
+  reason: string | null;
+  decided_at: string | null;
 }
 
 export interface RecommendedJob {
@@ -701,6 +732,16 @@ export const api = {
     request<ShortlistResponse>(`/jobs/${jobId}/shortlist`, { method: "POST" }),
   unshortlistJob: (jobId: string) =>
     request<ShortlistResponse>(`/jobs/${jobId}/shortlist`, { method: "DELETE" }),
+  markNotInterested: (jobId: string, reason?: string) =>
+    request<NotInterestedResponse>(`/jobs/${jobId}/not-interested`, {
+      method: "POST",
+      // Sent only when there is one: an omitted reason and an empty one
+      // are the same statement to the backend, and sending the empty
+      // string would make the request lie about the candidate's words.
+      ...(reason ? { body: JSON.stringify({ reason }) } : {}),
+    }),
+  clearNotInterested: (jobId: string) =>
+    request<NotInterestedResponse>(`/jobs/${jobId}/not-interested`, { method: "DELETE" }),
   parseSearchQuery: (body: SearchParseRequest) =>
     request<SearchParseResponse>("/search/parse", {
       method: "POST",
