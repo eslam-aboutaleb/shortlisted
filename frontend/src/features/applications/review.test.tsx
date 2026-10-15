@@ -16,6 +16,8 @@ import { http, HttpResponse } from "msw";
 
 import { server } from "@/test/server";
 
+import type { FitDimension } from "@/lib/api";
+
 import {
   answer,
   answersResponse,
@@ -140,6 +142,173 @@ describe("application review screen", () => {
     expect(within(summary).getByText("Location not stated")).toBeInTheDocument();
     expect(within(summary).getByText("Not scored yet")).toBeInTheDocument();
     expect(within(summary).queryByText(/0% fit/)).toBeNull();
+  });
+
+  /**
+   * The five-dimension rubric (plan 40), rendered beside the fit score
+   * the candidate is deciding on.
+   *
+   * The fixture is the backend's own vocabulary, one dimension of each
+   * evidence tier, so the panel is asserted to carry all three tiers
+   * rather than the one that happens to look best. The evidence lines
+   * are the career-fact ids the analysis traced to and the verbatim
+   * quotes it cited; both travel as the analysis stored them, and
+   * neither is derived in the browser.
+   */
+  const RUBRIC: FitDimension[] = [
+    {
+      dimension: "cv_match",
+      score: 5,
+      evidence_tier: "supported",
+      evidence: ["fact-python", "3 years of production FastAPI"],
+      gaps: [],
+    },
+    {
+      dimension: "target_alignment",
+      score: 4,
+      evidence_tier: "partial",
+      evidence: ["posting asks for distributed systems ownership"],
+      gaps: ["the posting names no target seniority to check against"],
+    },
+    {
+      dimension: "compensation",
+      score: 3,
+      evidence_tier: "unknown",
+      evidence: [],
+      gaps: ["the posting states no salary band, so nothing was checked"],
+    },
+    {
+      dimension: "cultural_signals",
+      score: 4,
+      evidence_tier: "partial",
+      evidence: ["the team description names code review as a practice"],
+      gaps: [],
+    },
+    {
+      dimension: "red_flags",
+      score: 5,
+      evidence_tier: "supported",
+      evidence: ["the posting states it sponsors visas"],
+      gaps: [],
+    },
+  ];
+
+  it("shows the five dimensions beside the fit score, with their tiers and evidence", async () => {
+    server.use(
+      http.get("/api/jobs/:id", () =>
+        HttpResponse.json(job({ fit_score: 87, fit_dimension_scores: RUBRIC })),
+      ),
+      ...readyHandlers(),
+    );
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    const summary = screen.getByRole("region", { name: /^job$/i });
+    const dimensions = within(summary).getByRole("list", { name: /fit dimensions/i });
+    // Scoped to the dimension rows: a dimension's own evidence and gap
+    // lists nest inside it, and counting every listitem underneath
+    // would count the evidence rather than the five judgments.
+    expect(dimensions.querySelectorAll(":scope > li")).toHaveLength(5);
+
+    // The five dimensions, in the rubric's own vocabulary, with the
+    // score and the tier each one stored.
+    const cvMatch = within(dimensions).getByText("CV match").closest("li")!;
+    expect(within(cvMatch).getByText("5 of 5")).toBeInTheDocument();
+    expect(within(cvMatch).getByText("supported")).toBeInTheDocument();
+    expect(
+      within(cvMatch).getByRole("list", { name: /cv match evidence/i }),
+    ).toHaveTextContent("fact-python");
+    expect(
+      within(cvMatch).getByRole("list", { name: /cv match evidence/i }),
+    ).toHaveTextContent("3 years of production FastAPI");
+
+    // Every tier is rendered as its own word: a dimension scored on no
+    // evidence is not dressed as one that was.
+    for (const label of [
+      "Target alignment",
+      "Compensation",
+      "Cultural signals",
+      "Red flags",
+    ]) {
+      expect(within(dimensions).getByText(label)).toBeInTheDocument();
+    }
+    expect(within(dimensions).getByText("unknown")).toBeInTheDocument();
+    expect(within(dimensions).getAllByText("partial")).toHaveLength(2);
+
+    // What a dimension's evidence is: career-fact ids and verbatim
+    // posting quotes, as the analysis reported them.
+    const compensation = within(dimensions).getByText("Compensation").closest("li")!;
+    expect(
+      within(compensation).getByRole("list", { name: /compensation gaps/i }),
+    ).toHaveTextContent("the posting states no salary band, so nothing was checked");
+  });
+
+  it("names the checks that could move a dimension beside its score", async () => {
+    server.use(
+      http.get("/api/jobs/:id", () =>
+        HttpResponse.json(job({ fit_score: 87, fit_dimension_scores: RUBRIC })),
+      ),
+      ...readyHandlers(),
+    );
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    const summary = screen.getByRole("region", { name: /^job$/i });
+    const dimensions = within(summary).getByRole("list", { name: /fit dimensions/i });
+    const target = within(dimensions).getByText("Target alignment").closest("li")!;
+    // The evidence the judgement traces to...
+    expect(
+      within(target).getByRole("list", { name: /target alignment evidence/i }),
+    ).toHaveTextContent("posting asks for distributed systems ownership");
+    // ...and the checks that could move it. A score without the checks
+    // is a verdict the candidate cannot question.
+    expect(
+      within(target).getByRole("list", { name: /target alignment gaps/i }),
+    ).toHaveTextContent("the posting names no target seniority to check against");
+  });
+
+  it("says the analysis carried no rubric rather than inventing five dimensions", async () => {
+    // A v1 analysis stores no rubric, so the projection answers with an
+    // empty list. Five invented zeroes would be a verdict nobody made;
+    // the screen states the fact instead.
+    server.use(
+      http.get("/api/jobs/:id", () =>
+        HttpResponse.json(job({ fit_score: 87, fit_dimension_scores: [] })),
+      ),
+      ...readyHandlers(),
+    );
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    const summary = screen.getByRole("region", { name: /^job$/i });
+    expect(
+      within(summary).getByText(/the stored analysis carried no five-dimension rubric/i),
+    ).toBeInTheDocument();
+    // Not one dimension, not one tier, not one zero invented for it.
+    expect(within(summary).queryByRole("list", { name: /fit dimensions/i })).toBeNull();
+    expect(within(summary).queryByText(/of 5/)).toBeNull();
+    expect(within(summary).queryByText(/supported|partial|unknown/)).toBeNull();
+  });
+
+  it("reads a job that predates the field as no rubric, not as a crash", async () => {
+    // The field is additive, and a deployment that predates it serves
+    // jobs without it. An absent list is the same statement an empty
+    // one makes; the screen says so rather than failing to render the
+    // most important screen in the product.
+    const legacy = job({ fit_score: 87 });
+    delete (legacy as Partial<typeof legacy>).fit_dimension_scores;
+    server.use(
+      http.get("/api/jobs/:id", () => HttpResponse.json(legacy)),
+      ...readyHandlers(),
+    );
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    const summary = screen.getByRole("region", { name: /^job$/i });
+    expect(
+      within(summary).getByText(/the stored analysis carried no five-dimension rubric/i),
+    ).toBeInTheDocument();
+    expect(within(summary).getByText("87% fit")).toBeInTheDocument();
   });
 
   it("marks a salary the pipeline itself no longer trusts as possibly stale", async () => {

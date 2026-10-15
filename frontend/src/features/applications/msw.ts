@@ -479,6 +479,7 @@ export function job(overrides: Partial<JobDetail> = {}): JobDetail {
     fit_weighted_score: 0.91,
     strengths: ["Python/FastAPI experience"],
     gaps: ["Kubernetes"],
+    fit_dimension_scores: [],
     description_text: "Builds distributed systems.",
     requirements: ["Python", "FastAPI"],
     preferred_requirements: ["Kubernetes"],
