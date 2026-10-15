@@ -207,6 +207,7 @@ async def discover(
             scorer=deps.scorer,
             liveness=liveness,
             carry=repositories.search_runs,
+            match_store=repositories.job_matches,
             sponsorship_signals_enabled=deps.settings.discovery.sponsorship_signals_enabled,
         ).execute(
             candidate_id=request.candidate_id,

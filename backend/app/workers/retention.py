@@ -396,11 +396,25 @@ class RetentionDeps:
     @classmethod
     def of(cls, runtime: WorkerRuntime) -> RetentionDeps:
         """The production wiring, from the worker runtime."""
+        from app.infrastructure.crypto.cipher import (
+            AesGcmCipher,
+            EnvMasterKeyProvider,
+        )
         from app.infrastructure.storage.local import LocalStorage
+
+        def storage_factory(settings: Settings) -> LocalStorage:
+            # The cipher the API's `get_storage` builds: storage is
+            # encrypted at rest with the deployment's master key, so a
+            # worker handed the bare `LocalStorage` class cannot build
+            # one - the dataclass requires both `root` and `cipher`.
+            return LocalStorage(
+                root=settings.storage.local_root,
+                cipher=AesGcmCipher(EnvMasterKeyProvider(settings.security.master_key)),
+            )
 
         return cls(
             uow_factory=runtime.uow_factory,
-            storage_factory=LocalStorage,
+            storage_factory=storage_factory,
             settings=runtime.settings,
             clock=runtime.clock,
         )

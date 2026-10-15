@@ -161,7 +161,7 @@ class TestComposition:
     def test_the_filter_is_appended_last_with_the_candidates_policy(self) -> None:
         chain = HardFilterChain(clock=FrozenClock(start=NOW))
         specifications = chain.specifications(_prefs(SponsorshipPolicy.REQUIRE))
-        assert len(specifications) == 9
+        assert len(specifications) == 10
         last = specifications[-1]
         assert isinstance(last, SponsorshipFilter)
         assert last.policy is SponsorshipPolicy.REQUIRE

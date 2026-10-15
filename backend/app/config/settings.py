@@ -368,6 +368,10 @@ class QueueConcurrency(_Group):
     enrichment: int = Field(default=4, ge=1)
     scoring: int = Field(default=2, ge=1)
     applications: int = Field(default=1, ge=1)
+    #: Profile extraction: one CV at a time per worker, and a candidate has
+    #: one CV. Discovered like every other queue, so the worker consumes it
+    #: without a second `-Q` flag anywhere.
+    profiles: int = Field(default=2, ge=1)
 
 
 class QueueSettings(_Group):

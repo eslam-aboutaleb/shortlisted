@@ -13,6 +13,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from app.domain.common.text_norm import Seniority
+from app.domain.job.job import RemoteType
 from app.domain.job_search.preferences import (
     DEFAULT_DISCOVER,
     DEFAULT_MAX_AGE_DAYS,
@@ -57,6 +58,10 @@ class SearchPreferencesSchema(BaseModel):
     remote_scope: RemoteScope = RemoteScope.UNKNOWN
     employment_types: list[EmploymentType] = Field(default_factory=list)
     seniority_levels: list[Seniority] = Field(default_factory=list)
+    #: The work arrangements the candidate accepts. Empty accepts every
+    #: arrangement, which is the behaviour a candidate who never saw the
+    #: option expects. The vocabulary is the posting's own.
+    workplace_types: list[RemoteType] = Field(default_factory=list)
     min_experience_years: int = 0
     #: Keys are `CURRENCY/PERIOD`, e.g. `EGP/MONTH`.
     salary_floors: dict[str, int] = Field(default_factory=dict)

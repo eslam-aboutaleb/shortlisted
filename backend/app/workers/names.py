@@ -29,6 +29,9 @@ SCORING_TASK: Final[str] = "app.workers.scoring.score_jobs"
 APPLICATIONS_QUEUE: Final[str] = "applications"
 APPLICATIONS_TASK: Final[str] = "app.workers.applications.execute_application"
 
+PROFILES_QUEUE: Final[str] = "profiles"
+PROFILES_TASK: Final[str] = "app.workers.profiles.extract_profile"
+
 #: The retention sweep is named under the applications queue on purpose: the
 #: routing table is built from the keys of `QueueConcurrency`, and a task on the
 #: default `celery` queue would sit unconsumed by `make dev-worker`.
@@ -45,6 +48,7 @@ ALL_TASK_NAMES: Final[tuple[str, ...]] = (
     SCORING_TASK,
     APPLICATIONS_TASK,
     RETENTION_TASK,
+    PROFILES_TASK,
 )
 
 
@@ -57,6 +61,8 @@ __all__ = [
     "DISCOVERY_TASK",
     "ENRICHMENT_QUEUE",
     "ENRICHMENT_TASK",
+    "PROFILES_QUEUE",
+    "PROFILES_TASK",
     "RETENTION_TASK",
     "SCORING_QUEUE",
     "SCORING_TASK",

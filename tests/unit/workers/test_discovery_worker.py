@@ -104,6 +104,7 @@ class FakeUnitOfWork:
         self.search_runs = _SearchRunStore()
         self.search_matrix = _MatrixStore()
         self.job_store = _JobStore()
+        self.job_matches = _MatchStore()
         self.settings = _SettingsStore()
         self._bucket = _Bucket(self)
         self.repositories = _Bucket(self)
@@ -184,6 +185,17 @@ class _JobStore:
         discovered_at: datetime,
     ) -> None:
         self.saved.append(list(jobs))
+
+
+@dataclass
+class _MatchStore:
+    """The `job_matches` port, recording what the cycle stored."""
+
+    records: list[Any] = field(default_factory=list)
+
+    async def upsert(self, record: Any) -> Any:
+        self.records.append(record)
+        return record
 
 
 @dataclass
