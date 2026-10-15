@@ -279,7 +279,7 @@ export function SearchCopilotPage() {
         />
       </section>
 
-      <div className="overflow-hidden rounded-2xl border border-border-subtle bg-raised shadow-sm">
+      <div className="flex max-h-[80vh] flex-col overflow-hidden rounded-2xl border border-border-subtle bg-raised shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle px-5 py-4">
           <div>
             <h2 className="font-semibold">Your search conversation</h2>
@@ -319,7 +319,10 @@ export function SearchCopilotPage() {
             ) : null}
 
             <div
-              className="max-h-[58vh] min-h-64 space-y-5 overflow-y-auto px-4 py-5 sm:px-6"
+              // min-h-0 is required: a flex child defaults to min-height: auto and
+              // will not shrink below its content, so without it the messages region
+              // refuses to shrink and the card overflows its max-h-[80vh] ceiling.
+              className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-6"
               aria-live="polite"
               aria-label="Assistant messages"
             >

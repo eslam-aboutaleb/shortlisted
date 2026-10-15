@@ -136,7 +136,35 @@ export function passesLocalFilters(job: JobSummary, filters: JobFilters): boolea
   return !Number.isFinite(amount) || amount >= parsed;
 }
 
-/** Whether any local filter is narrowing the page. */
+/**
+ * Whether any *local* filter is narrowing the page.
+ *
+ * Local means the two filters the endpoint has no parameter for, so
+ * they are applied to the pages the browser already holds.
+ */
 export function hasLocalFilters(filters: JobFilters): boolean {
   return filters.remoteType.length > 0 || filters.salaryFloor.trim().length > 0;
+}
+
+/**
+ * Whether **any** filter is narrowing the list, server-side or local.
+ *
+ * The two predicates answer different questions and are deliberately
+ * kept apart. `hasLocalFilters` asks *"could the API have done this
+ * itself?"* — the question behind the note explaining why the page
+ * holds fewer postings than the list returned. `hasAnyFilter` asks
+ * *"is anything visibly applied?"* — the question behind a "clear
+ * filters" control, which must clear what the candidate can see is
+ * applied, including the status, source and search terms that
+ * travelled as query parameters. Widening `hasLocalFilters` would make
+ * that note speak about server-side narrowing it was never written to
+ * explain.
+ */
+export function hasAnyFilter(filters: JobFilters): boolean {
+  return (
+    filters.status.length > 0 ||
+    filters.source.length > 0 ||
+    filters.search.trim().length > 0 ||
+    hasLocalFilters(filters)
+  );
 }

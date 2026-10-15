@@ -15,7 +15,7 @@ import { PageHeader } from "@/components/layout/AppShell";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useQuery } from "@tanstack/react-query";
-import { api, type CareerFact } from "@/lib/api";
+import { api, ApiProblem, type CareerFact } from "@/lib/api";
 
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
 
@@ -49,6 +49,16 @@ export function formatMonth(value: string | null): string | null {
   });
 }
 
+/**
+ * The 404 the API answers a profile read with before a CV has been
+ * uploaded: "no profile yet; upload a CV first" is the documented
+ * empty state, not a failure, so the page renders its own empty
+ * guidance instead of an error the candidate cannot act on.
+ */
+function isNoProfileYet(error: unknown): boolean {
+  return error instanceof ApiProblem && error.status === 404 && error.code === "profile";
+}
+
 export function ProfilePage() {
   const profile = useProfile();
   const facts = useFacts();
@@ -72,7 +82,7 @@ export function ProfilePage() {
     );
   }
 
-  if (profile.error) {
+  if (profile.error && !isNoProfileYet(profile.error)) {
     return (
       <>
         <PageHeader title="Profile" description="Your profile could not be loaded." />

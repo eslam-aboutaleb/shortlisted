@@ -27,7 +27,7 @@
 import { useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/layout/AppShell";
-import { ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { ErrorState, LoadingState } from "@/components/ui/page-states";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Label } from "@/components/ui/label";
 import { useEventStream, type DomainEvent } from "@/lib/events";

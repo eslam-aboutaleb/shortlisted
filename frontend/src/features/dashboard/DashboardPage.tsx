@@ -31,10 +31,11 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-state
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiProblem, api } from "@/lib/api";
+import { ApiProblem, api, type SearchOverrides } from "@/lib/api";
 
 import { fitScoreLabel, funnelStageView, sentenceCase } from "@/features/jobs/state";
 import { dashboardCards, type DashboardCardView } from "@/features/jobs/types";
+import { JobSearchBar } from "@/features/jobs/JobSearchBar";
 // Its own module, not `SettingsPage`: a page module imported by another page
 // cannot be code-split, so the dashboard's chunk would carry the settings form.
 import { readSystemStop, type SystemStopState } from "@/features/settings/system-stop";
@@ -61,21 +62,23 @@ export function DashboardPage({ now = new Date() }: DashboardPageProps = {}) {
     <>
       <PageHeader
         title="Dashboard"
-        description="Discovery funnel, applications in flight, and anything waiting on you."
-        actions={
-          <button
-            type="button"
-            disabled={startSearch.isPending}
-            onClick={() => startSearch.mutate()}
-            className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:opacity-50"
-          >
-            {startSearch.isPending ? "Starting…" : "Start job search"}
-          </button>
-        }
+        description="Search for a job, then watch it move from discovered to submitted."
       />
       <ReadinessNotice />
 
       <SystemStopNotice />
+
+      {/*
+        The search is the page's first action, not a button in the corner of
+        a header: a candidate arriving to find work starts by describing the
+        work, so the box takes the space the header button used to.
+      */}
+      <div className="mb-6">
+        <JobSearchBar
+          onSearch={(overrides) => startSearch.mutate(overrides)}
+          isSearching={startSearch.isPending}
+        />
+      </div>
 
       <p className="mb-4 text-sm text-secondary">{greetingAt(now)}.</p>
 
@@ -163,6 +166,18 @@ export function DashboardPage({ now = new Date() }: DashboardPageProps = {}) {
   );
 }
 
+/**
+ * How many runs the section lists before it states what it hid.
+ *
+ * Someone who has run discovery every day for a month should not
+ * have to scroll past a year of runs to reach the funnel, so the
+ * list stops at three rows of the grid. The stop is *stated* rather
+ * than silent for the same reason the funnel's unmeasurable stage
+ * says "Not measurable": a list that simply ends reads as "these are
+ * all of them", which is a claim about the world nobody checked.
+ */
+const SHOWN_RUNS = 6;
+
 /** The latest scheduled and manually started discovery cycles. */
 function SearchActivity() {
   const runs = useQuery({
@@ -201,7 +216,7 @@ function SearchActivity() {
       ) : null}
       {runs.data && runs.data.items.length > 0 ? (
         <ul className="grid gap-3 md:grid-cols-2">
-          {runs.data.items.slice(0, 4).map((run) => (
+          {runs.data.items.slice(0, SHOWN_RUNS).map((run) => (
             <li
               key={run.run_id}
               className="rounded-xl border border-border bg-raised p-4"
@@ -237,6 +252,14 @@ function SearchActivity() {
             </li>
           ))}
         </ul>
+      ) : null}
+      {/* What the cap hid, said in the numbers a reader can check. It
+          is a fact about the list rather than something to act on, so
+          it is published as a status and never as an alert. */}
+      {runs.data && runs.data.items.length > SHOWN_RUNS ? (
+        <p role="status" className="mt-3 text-sm text-secondary">
+          {`Showing the ${SHOWN_RUNS} most recent of ${runs.data.items.length} runs. Older runs are not listed on this page.`}
+        </p>
       ) : null}
     </section>
   );
@@ -517,20 +540,22 @@ function FunnelRefusal({ error }: { error: unknown }) {
 /**
  * Start a discovery run.
  *
- * The idempotency key is stable for the page's lifetime so a double
- * click — or a click after a network error the candidate retries —
- * joins the same run rather than starting a second one. That is the
- * backend's contract for `POST /api/search`, not a guess.
+ * The idempotency key is stable for the submission's lifetime so a double
+ * click - or a click after a network error the candidate retries - joins
+ * the same run rather than starting a second one. That is the backend's
+ * contract for `POST /api/search`, not a guess. A fresh search starts a
+ * fresh key, because the overrides differ: the same key would replay the
+ * first search's outcome and the new one would never run.
  */
 function useSearchMutation() {
   const client = useQueryClient();
   const key = useRef<string | null>(null);
   return useMutation({
-    mutationFn: () => {
+    mutationFn: (overrides: SearchOverrides) => {
       // Keep the key if the response is lost so retrying joins the same run;
-      // mint a fresh one after success so a later click really starts a search.
+      // mint a fresh one after success so a later search really starts one.
       key.current ??= `search:${createSearchKey()}`;
-      return api.startSearch({ idempotency_key: key.current });
+      return api.startSearch({ idempotency_key: key.current, overrides });
     },
     onSuccess: () => {
       key.current = null;

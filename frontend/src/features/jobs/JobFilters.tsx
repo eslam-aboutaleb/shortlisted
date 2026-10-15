@@ -62,6 +62,10 @@ export interface JobFilterBarProps {
   readonly onSearchTextChange: (value: string) => void;
   /** The sources present in the loaded pages, so the list is not a guess. */
   readonly sources?: readonly string[];
+  /** Whether a "clear filters" action is worth offering. */
+  readonly showReset?: boolean;
+  /** Clears every filter, not only the local ones. */
+  readonly onReset?: () => void;
 }
 
 export function JobFilterBar({
@@ -70,6 +74,8 @@ export function JobFilterBar({
   searchText,
   onSearchTextChange,
   sources = [],
+  showReset = false,
+  onReset,
 }: JobFilterBarProps) {
   const sourceOptions = sources.length > 0 ? sources : SOURCE_OPTIONS;
 
@@ -146,7 +152,9 @@ export function JobFilterBar({
           </label>
           <Select
             value={filters.source === "" ? ANY : filters.source}
-            onValueChange={(value) => onChange({ source: value === ANY ? "" : String(value) })}
+            onValueChange={(value) =>
+              onChange({ source: value === ANY ? "" : String(value) })
+            }
           >
             <SelectTrigger id="jobs-source">
               <SelectValue placeholder="All sources" />
@@ -176,6 +184,21 @@ export function JobFilterBar({
             onChange={(event) => onChange({ salaryFloor: event.target.value })}
           />
         </div>
+
+        {/* The action the page's own note asks for. Offered only when
+            something is applied, so a clean bar stays clean, and it
+            clears every filter rather than the client-side ones alone. */}
+        {showReset && onReset ? (
+          <div className="flex items-end">
+            <button
+              type="button"
+              onClick={onReset}
+              className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-hover"
+            >
+              Clear filters
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <p className="mt-2 text-xs text-muted-safe">

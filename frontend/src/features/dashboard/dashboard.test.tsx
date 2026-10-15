@@ -22,6 +22,15 @@
  * filtered-out posting — so it arrives with `count: null` and
  * `supported: false`. Rendering a 0 there would claim a measurement
  * nobody took.
+ *
+ * The search-activity tests are the first to exercise
+ * `SearchActivity`, which reads an endpoint nothing handled until the
+ * fixture landed: in vitest the request was unhandled and escaped
+ * past MSW into `DiscoveryActivityError`, and in MSW-mode e2e it
+ * reached the real backend, so the dashboard baselines used to encode
+ * whichever database regenerated them. None of the three could have
+ * passed against that hole, which is what makes them evidence the
+ * handler exists.
  */
 
 import { beforeEach, describe, expect, it } from "vitest";
@@ -31,9 +40,10 @@ import { http, HttpResponse } from "msw";
 
 import { server } from "@/test/server";
 import { createGate, loadingNodes, renderAt, waitForRoute } from "@/test/render";
+import { discoveryRun } from "@/test/handlers";
 
 import { greetingFor } from "./greeting";
-import { dashboardHandlers, funnelAnalytics, problem } from "./msw";
+import { dashboardHandlers, discoveryRuns, funnelAnalytics, problem } from "./msw";
 
 /**
  * The stop state every dashboard test starts from: running.
@@ -136,6 +146,19 @@ const FUNNEL = funnelAnalytics({
     },
   ],
 });
+
+/**
+ * Four runs: one short of the cap, so the section hides nothing.
+ *
+ * The boundary case is what stops the truncation line from becoming
+ * furniture — a page with two searches must not tell its reader that
+ * older runs are not listed.
+ */
+const FOUR_RUNS = discoveryRuns(
+  Array.from({ length: 4 }, (_, index) =>
+    discoveryRun({ run_id: `run-${index + 1}`, run_key: `run-key-${index + 1}` }),
+  ),
+);
 
 describe("the greeting", () => {
   it("follows the time of day", () => {
@@ -352,6 +375,74 @@ describe("dashboard — the funnel", () => {
   });
 });
 
+describe("dashboard — search activity", () => {
+  it("lists the six most recent runs and states how many it did not list", async () => {
+    // The default fixture: the same eight runs the visual baselines
+    // are captured with, so what this pins is what the baseline
+    // shows.
+    server.use(...dashboardHandlers({ summary: SUMMARY }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const activity = await screen.findByRole("region", { name: /search activity/i });
+    // No read failure: a request that 404'd or escaped the worker
+    // would render the section's error branch instead of any card.
+    expect(screen.queryByText("Search activity could not be loaded")).toBeNull();
+
+    // Six cards — the cap — and six real runs inside them, so the
+    // count is also the proof the handler answered.
+    const cards = within(activity).getAllByRole("listitem");
+    expect(cards).toHaveLength(6);
+    expect(within(activity).getAllByText("Search complete")).toHaveLength(6);
+
+    // The six kept are the newest six. The fixture scores a different
+    // number on every run, so the two that are hidden are named by
+    // what they scored and asserted absent — a cap that dropped the
+    // oldest instead would render those and drop these.
+    expect(within(activity).getByText("5 matches scored")).toBeInTheDocument();
+    expect(within(activity).queryByText("17 matches scored")).toBeNull();
+    expect(within(activity).queryByText("19 matches scored")).toBeNull();
+
+    // What the cap hid, in both numbers a reader can check: what is
+    // shown, and how many runs exist. A list that simply stopped
+    // would read as "these are all of them".
+    const truncation = await within(activity).findByText(
+      /Showing the 6 most recent of 8 runs\. Older runs are not listed on this page\./,
+    );
+    // A fact about the list, not a failure: published politely, and
+    // never announced as an alert.
+    expect(truncation).toHaveAttribute("role", "status");
+    expect(truncation.closest('[role="alert"]')).toBeNull();
+  });
+
+  it("says nothing about truncation when every run is listed", async () => {
+    // Four runs, one short of the cap.
+    server.use(...dashboardHandlers({ summary: SUMMARY, runs: FOUR_RUNS }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const activity = await screen.findByRole("region", { name: /search activity/i });
+    expect(within(activity).getAllByRole("listitem")).toHaveLength(4);
+    // The absence at the boundary is the assertion: the line belongs
+    // to a list that hid something, and nowhere else.
+    expect(within(activity).queryByText(/Showing the/)).toBeNull();
+    expect(within(activity).queryByText(/not listed on this page/)).toBeNull();
+  });
+
+  it("says there have been no searches rather than showing an empty grid", async () => {
+    server.use(...dashboardHandlers({ summary: SUMMARY, runs: [] }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const activity = await screen.findByRole("region", { name: /search activity/i });
+    expect(within(activity).getByText(/no searches yet/i)).toBeInTheDocument();
+    // An empty grid with a "start one above" answer is the empty
+    // state; the cap and its line have nothing to say about it.
+    expect(within(activity).queryAllByRole("listitem")).toHaveLength(0);
+    expect(within(activity).queryByText(/Showing the/)).toBeNull();
+  });
+});
+
 describe("dashboard — failures and health", () => {
   it("names the backend's reason when the summary cannot be read", async () => {
     server.use(
@@ -418,7 +509,7 @@ describe("dashboard — failures and health", () => {
     renderAt("/");
     await waitForRoute("Dashboard");
 
-    await user.click(await screen.findByRole("button", { name: /start job search/i }));
+    await user.click(await screen.findByRole("button", { name: /search jobs/i }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
     // The key is stable per page, so a retried click joins the same run
@@ -445,7 +536,7 @@ describe("dashboard — failures and health", () => {
     renderAt("/");
     await waitForRoute("Dashboard");
 
-    await user.click(await screen.findByRole("button", { name: /start job search/i }));
+    await user.click(await screen.findByRole("button", { name: /search jobs/i }));
 
     // The page carries more than one alert region: the search activity
     // panel reports its own read failure in an alert of its own. The
@@ -534,7 +625,7 @@ describe("dashboard — the instant stop", () => {
     renderAt("/");
     await waitForRoute("Dashboard");
 
-    await user.click(await screen.findByRole("button", { name: /start job search/i }));
+    await user.click(await screen.findByRole("button", { name: /search jobs/i }));
 
     // The refusal is the stop, said in the stop's own words rather than
     // "blocked by policy": a stop has an identifiable cause and a place

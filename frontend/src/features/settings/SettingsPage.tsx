@@ -38,6 +38,7 @@ import {
   type SettingsPayload,
   type SettingsResponse,
 } from "@/lib/api";
+import { StickyActionBar } from "@/components/ui/sticky-action-bar";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -231,7 +232,12 @@ export function SettingsPage() {
       ) : null}
 
       {!query.isPending && !query.error && draft ? (
-        <form aria-label="Search preferences" onSubmit={onSubmit} noValidate>
+        <form
+          aria-label="Search preferences"
+          onSubmit={onSubmit}
+          noValidate
+          className="pb-20"
+        >
           <StringList
             legend="Target roles"
             listName="target roles"
@@ -581,23 +587,25 @@ export function SettingsPage() {
             </div>
           </section>
 
-          <div className="mt-6 flex items-center gap-3 border-t border-border-subtle pt-4">
-            <button
-              type="submit"
-              disabled={save.isPending}
-              className="rounded-md bg-accent px-4 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:opacity-50"
-            >
-              {save.isPending ? "Saving…" : "Save preferences"}
-            </button>
-            {Object.keys(errors).length > 0 ? (
-              // The count, not the messages: each message is already
-              // rendered beside its own field, and repeating them here
-              // would make every failed save announce itself twice.
-              <p role="alert" className="text-sm text-status-danger-label">
-                {`${Object.keys(errors).length} field(s) need attention before this can be saved.`}
-              </p>
-            ) : null}
-          </div>
+          <StickyActionBar className="-mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8">
+            <div className="flex items-center gap-3">
+              <button
+                type="submit"
+                disabled={save.isPending}
+                className="rounded-md bg-accent px-4 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:opacity-50"
+              >
+                {save.isPending ? "Saving…" : "Save preferences"}
+              </button>
+              {Object.keys(errors).length > 0 ? (
+                // The count, not the messages: each message is already
+                // rendered beside its own field, and repeating them here
+                // would make every failed save announce itself twice.
+                <p role="alert" className="text-sm text-status-danger-label">
+                  {`${Object.keys(errors).length} field(s) need attention before this can be saved.`}
+                </p>
+              ) : null}
+            </div>
+          </StickyActionBar>
         </form>
       ) : null}
     </>

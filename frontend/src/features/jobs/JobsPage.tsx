@@ -43,6 +43,7 @@ import {
 } from "./queries";
 import {
   EMPTY_JOB_FILTERS,
+  hasAnyFilter,
   hasLocalFilters,
   passesLocalFilters,
   type JobFilters,
@@ -95,6 +96,19 @@ export function JobsPage() {
     return () => window.clearTimeout(timer);
   }, [searchText, filters.search]);
 
+  // Search lives in two places: the box shows every keystroke, the
+  // query waits for a pause. Clearing only `filters` would leave the
+  // typed term in `searchText`, and the effect above would re-apply it
+  // to `filters.search` the moment the debounce fired — the list would
+  // appear to clear and then silently re-filter. `showSkipped` is
+  // deliberately untouched: it is a view toggle over a client-side
+  // judgement, not a filter, and clearing it would un-hide postings
+  // the candidate deliberately chose to see.
+  const resetFilters = () => {
+    setFilters(EMPTY_JOB_FILTERS);
+    setSearchText("");
+  };
+
   // True only for the very first load of a query. A refetch — a filter
   // changing, a shortlist write invalidating the list — keeps the rows
   // on screen and says it is updating, rather than replacing them with
@@ -133,8 +147,10 @@ export function JobsPage() {
             filters={filters}
             sources={sources}
             searchText={searchText}
+            showReset={hasAnyFilter(filters)}
             onSearchTextChange={setSearchText}
             onChange={(patch) => setFilters((current) => ({ ...current, ...patch }))}
+            onReset={resetFilters}
           />
 
           {writeError ? (
