@@ -12,6 +12,7 @@ Two things happen here, and both are security-relevant:
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import re
 import sys
@@ -121,14 +122,19 @@ class Redactor:
         for message in messages:
             if hasattr(message, "model_dump"):
                 data = message.model_dump()
-                data["content"] = self.text(str(data.get("content", "")))
-                out.append(data)
+            elif dataclasses.is_dataclass(message) and not isinstance(message, type):
+                # `LLMMessage` is a dataclass, so it has no `model_dump`.
+                # Flattening it here - rather than stringifying the whole
+                # object - keeps the role/content shape the caller sent and
+                # redacts only the content.
+                data = dataclasses.asdict(message)
             elif isinstance(message, dict):
                 data = dict(message)
-                data["content"] = self.text(str(data.get("content", "")))
-                out.append(data)
             else:
                 out.append(self.text(str(message)))
+                continue
+            data["content"] = self.text(str(data.get("content", "")))
+            out.append(data)
         return out
 
 
@@ -146,8 +152,19 @@ def configure_logging(*, level: str = "INFO", fmt: str = "json") -> None:
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
     ]
+    # The chain is replaced *in place*, never by assignment. `structlog.configure`
+    # swaps the list object, and a module-level `structlog.get_logger()` proxy
+    # that has already logged is bound to the list that was current when it
+    # bound: keeping the old object pins that logger to the old renderer, so a
+    # reconfiguration (the console format, a different level, a redaction
+    # pattern) never reaches it. One list for the process is what makes
+    # "Idempotent" true, and it is also what lets `structlog.testing.capture_logs`
+    # - which mutates whichever list is current - see a module's log lines.
+    processors = structlog.get_config()["processors"]
+    processors.clear()
+    processors.extend([*shared, renderer])
     structlog.configure(
-        processors=[*shared, renderer],
+        processors=processors,
         wrapper_class=structlog.make_filtering_bound_logger(
             getattr(logging, level.upper(), logging.INFO)
         ),

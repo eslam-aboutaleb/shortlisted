@@ -587,16 +587,24 @@ class HostRateLimiter:
         """How many callers had to wait."""
         return self._paced
 
-    async def reserve(self, host: str) -> int:
+    async def reserve(self, host: str, *, now_ms: int | None = None) -> int:
         """Reserve this caller's moment on `host`, in epoch milliseconds.
 
         Separate from `wait` so a caller that needs the moment rather than the
         pause — a batch that wants to know its own schedule — can have it, and so
         the reservation can be asserted without sleeping through one.
+
+        `now_ms` is read once, here, unless the caller already has one: `wait`
+        reads the clock and then asks for the reservation, and two reads that
+        straddle a millisecond boundary would reserve a moment one millisecond
+        in the caller's future — a phantom pause of 1 ms the caller never asked
+        for, paid by the first request to a host.
         """
+        if now_ms is None:
+            now_ms = self._now_ms()
         return await self._store.reserve_moment(
             key=self._key(host),
-            now_ms=self._now_ms(),
+            now_ms=now_ms,
             interval_ms=self._interval_ms(),
             ttl_seconds=_seconds_until_midnight(self._clock),
         )
@@ -608,7 +616,7 @@ class HostRateLimiter:
         one host's pacing never delays another host's request.
         """
         now_ms = self._now_ms()
-        delay_ms = await self.reserve(host) - now_ms
+        delay_ms = await self.reserve(host, now_ms=now_ms) - now_ms
         if delay_ms <= 0:
             return 0.0
         self._paced += 1

@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -68,6 +69,7 @@ from typing import Any, Final, Protocol, runtime_checkable
 from app.application.job.dedup import dedup
 from app.application.job.filters import HardFilterChain
 from app.application.job.search_matrix import SearchMatrix, expand, fetch_limit
+from app.application.matching.ranking import JobRanker
 from app.domain.common.clock import (
     Clock,
     IdGenerator,
@@ -122,6 +124,8 @@ from app.domain.job.salary_parser import parse_salary_text
 from app.domain.job.salary_policy import SalaryOutcome, evaluate
 from app.domain.job_search.preferences import MAX_DISCOVER, SearchLimits, SearchPreferences
 from app.domain.job_search.sponsorship import analyze_sponsorship
+from app.domain.matching.fit_score import FitScore
+from app.domain.matching.ports import JobMatchRepository
 from app.domain.matching.requirements import JobRequirements, parse_requirements
 from app.domain.ports import (
     CompliancePolicy,
@@ -134,6 +138,8 @@ from app.domain.ports import (
     LivenessProbe,
     RawJob,
 )
+
+logger = logging.getLogger(__name__)
 
 #: HTML tags are stripped with a pattern, not a parser:
 #: the domain layer is framework-free, and a posting's
@@ -463,6 +469,11 @@ class DiscoverJobsUseCase:
     #: own budget and records what it left behind, so wiring the read
     #: later cannot change what a cycle that never had it did.
     carry: DiscoverCarryStore | None = None
+    #: Writes the analyses this cycle produced. `None` — the default —
+    # scores and publishes but stores nothing: a deployment that never
+    # had the read surface wired keeps the behaviour it had, rather
+    # than gaining a store nobody reads.
+    match_store: JobMatchRepository | None = None
     #: Deployment switch for the sponsorship stage. Defaults to on
     #: because the stage is inert on its own: under the default `IGNORE`
     #: policy it filters nothing either way.
@@ -632,18 +643,15 @@ class DiscoverJobsUseCase:
         shortlist = kept[: preferences.limits.shortlist]
 
         scored = 0
+        analysed: dict[JobId, FitScore] = {}
         if self.scorer is not None:
-            for job in shortlist:
-                outcome = await self.scorer.score(job, preferences=preferences)
-                scored += 1
-                await self.event_bus.publish(
-                    self._scored_event(
-                        candidate_id=candidate_id,
-                        job=job,
-                        outcome=outcome,
-                        trace_id=trace_id,
-                    )
-                )
+            scored, analysed = await self._score_shortlist(
+                shortlist,
+                scorer=self.scorer,
+                preferences=preferences,
+                candidate_id=candidate_id,
+                trace_id=trace_id,
+            )
 
         discovered_at = self.clock.now()
         await self.job_store.save_discovered(
@@ -651,6 +659,24 @@ class DiscoverJobsUseCase:
             jobs=shortlist,
             discovered_at=discovered_at,
         )
+
+        # The analyses are stored here, in the transaction that just wrote
+        # the postings they describe - and nowhere else. Written earlier
+        # they reference a job row this transaction has not committed, and
+        # the foreign key refuses; written later, by another transaction,
+        # they can land after a rollback that took the posting with them.
+        # `job_matches` is the only read path for a fit analysis: the Jobs
+        # list, the job's fit page, the dashboard's recommendations and the
+        # analytics all read it, so an analysis that is published but never
+        # stored leaves every one of them reporting "not scored yet" for
+        # ever, with the model call already paid for.
+        if analysed:
+            await JobRanker(
+                clock=self.clock,
+                random_source=SystemRandomSource(),
+                candidate_id=candidate_id,
+                job_match_store=self.match_store,
+            ).rank(jobs=shortlist, fits=analysed, preferences=preferences)
 
         window_end = self.clock.now()
         await self.search_run_store.insert_run(
@@ -818,6 +844,61 @@ class DiscoverJobsUseCase:
                 )
             )
         return tuple(survivors), len(probe_urls), dropped
+
+    async def _score_shortlist(
+        self,
+        shortlist: Sequence[Job],
+        *,
+        scorer: JobScorer,
+        preferences: SearchPreferences,
+        candidate_id: CandidateId,
+        trace_id: str | None,
+    ) -> tuple[int, dict[JobId, FitScore]]:
+        """Score the shortlist, publishing one `job.scored` per posting.
+
+        Fail-open per posting: one the scorer refuses costs only itself.
+        Forty analysed postings are worth more than one unanalysable one,
+        which is the rule the liveness probe already follows - a posting
+        that cannot be confirmed dead is kept. The refused posting is
+        published with a zero and no rubric, and the count is logged, so
+        a reader can tell "scored zero" from "could not be scored"
+        without any posting text or payload in the log (spec §8).
+
+        Every posting refusing is the opposite case: that is a scorer
+        that is unavailable, not a bad posting, and a cycle that scores
+        nothing is a failed cycle rather than a successful empty one.
+
+        Returns the count and the analyses that can be stored: a posting
+        the hook answered without an analysis has nothing to store, and
+        the ranking store keeps only what it was told.
+        """
+        refusals = 0
+        analysed: dict[JobId, FitScore] = {}
+        for job in shortlist:
+            try:
+                outcome = await scorer.score(job, preferences=preferences)
+            except PermanentError:
+                refusals += 1
+                logger.warning(
+                    "discovery cycle carried %d postings unscored: the scoring hook refused them",
+                    refusals,
+                )
+                outcome = ScoreOutcome(score=0, details={"error": "fit_analysis_unavailable"})
+            else:
+                fit = _fit_from_details(outcome)
+                if fit is not None:
+                    analysed[job.id] = fit
+            await self.event_bus.publish(
+                self._scored_event(
+                    candidate_id=candidate_id,
+                    job=job,
+                    outcome=outcome,
+                    trace_id=trace_id,
+                )
+            )
+        if refusals and refusals == len(shortlist):
+            raise PermanentError("every shortlisted posting failed to score")
+        return len(shortlist), analysed
 
     def _scored_event(
         self,
@@ -994,6 +1075,23 @@ def _source_skipped(
         },
         trace_id=trace_id,
     )
+
+
+def _fit_from_details(outcome: ScoreOutcome) -> FitScore | None:
+    """The analysis a scoring outcome reported, or `None` it reported none.
+
+    `ScoreOutcome.details` is the hook's free-form projection - the
+    cascade sends the whole `FitScore` as a dict, a hook with no
+    analysis sends nothing. A hook that reports no analysis has
+    nothing to store, which is not the same claim as a zero.
+    """
+    if not outcome.details or outcome.details.get("error"):
+        return None
+    try:
+        return FitScore.from_dict(outcome.details)
+    except Exception:
+        logger.warning("a scoring outcome could not be read back as an analysis", exc_info=True)
+        return None
 
 
 def normalize_raw_job(raw: RawJob, *, id_generator: IdGenerator) -> Job:

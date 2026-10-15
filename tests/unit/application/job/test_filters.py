@@ -22,6 +22,7 @@ from app.application.job.filters import (
     LocationFilter,
     SeniorityFilter,
     TechnologyFilter,
+    WorkplaceFilter,
 )
 from app.domain.common.clock import FrozenClock
 from app.domain.common.ids import JobId
@@ -480,6 +481,60 @@ async def test_the_location_filter_is_usable_standalone() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Workplace arrangement
+# ---------------------------------------------------------------------------
+
+
+async def test_a_remote_preference_keeps_remote_and_drops_the_rest() -> None:
+    prefs = _prefs(workplace_types=(RemoteType.REMOTE,))
+    remote = _job(id=JobId("remote"), remote_type=RemoteType.REMOTE)
+    hybrid = _job(id=JobId("hybrid"), remote_type=RemoteType.HYBRID)
+    onsite = _job(id=JobId("onsite"), remote_type=RemoteType.ONSITE)
+    kept, rejected = _apply([remote, hybrid, onsite], prefs)
+    assert kept == (remote,)
+    assert [job.id for job, _ in rejected] == [
+        JobId("hybrid"),
+        JobId("onsite"),
+    ]
+    assert all(reasons == (FilterReason.WORKPLACE_NOT_OFFERED,) for _, reasons in rejected)
+
+
+async def test_an_unstated_arrangement_never_satisfies_a_remote_preference() -> None:
+    prefs = _prefs(workplace_types=(RemoteType.REMOTE,))
+    unknown = _job(id=JobId("unknown"), remote_type=RemoteType.UNKNOWN)
+    kept, rejected = _apply([unknown], prefs)
+    assert kept == ()
+    assert rejected[0][1] == (FilterReason.WORKPLACE_NOT_OFFERED,)
+
+
+async def test_a_hybrid_or_remote_preference_admits_both() -> None:
+    prefs = _prefs(workplace_types=(RemoteType.REMOTE, RemoteType.HYBRID))
+    remote = _job(id=JobId("remote"), remote_type=RemoteType.REMOTE)
+    hybrid = _job(id=JobId("hybrid"), remote_type=RemoteType.HYBRID)
+    kept, _ = _apply([remote, hybrid], prefs)
+    assert kept == (remote, hybrid)
+
+
+async def test_no_workplace_preference_keeps_every_arrangement() -> None:
+    prefs = _prefs()
+    jobs = [
+        _job(id=JobId("remote"), remote_type=RemoteType.REMOTE),
+        _job(id=JobId("hybrid"), remote_type=RemoteType.HYBRID),
+        _job(id=JobId("onsite"), remote_type=RemoteType.ONSITE),
+        _job(id=JobId("unknown"), remote_type=RemoteType.UNKNOWN),
+    ]
+    kept, _ = _apply(jobs, prefs)
+    assert kept == tuple(jobs)
+
+
+async def test_the_workplace_filter_is_usable_standalone() -> None:
+    spec = WorkplaceFilter((RemoteType.REMOTE,))
+    assert spec.is_satisfied_by(_job(remote_type=RemoteType.REMOTE))
+    assert not spec.is_satisfied_by(_job(remote_type=RemoteType.ONSITE))
+    assert spec.reason == FilterReason.WORKPLACE_NOT_OFFERED
+
+
+# ---------------------------------------------------------------------------
 # Seniority floor
 # ---------------------------------------------------------------------------
 
@@ -801,6 +856,6 @@ async def test_the_chain_partitions_its_input() -> None:
 async def test_the_chain_is_empty_without_preferences() -> None:
     chain = _chain()
     assert chain.specifications(_prefs()) != ()
-    # Eight spec §67 filters plus the sponsorship policy, which is
+    # Nine spec §67 filters plus the sponsorship policy, which is
     # composed last and is inert under the default `ignore`.
-    assert len(chain.specifications(_prefs())) == 9
+    assert len(chain.specifications(_prefs())) == 10

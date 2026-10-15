@@ -49,9 +49,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 from collections.abc import AsyncIterator, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -65,14 +66,28 @@ from app.domain.common.clock import Clock, IdGenerator, SystemClock, UuidGenerat
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId
 from app.domain.common.pagination import DEFAULT_PAGE_SIZE
+from app.domain.common.text_norm import Seniority
 from app.domain.job.events import (
     JOB_DISCOVERED,
     JOB_FILTERED,
     JOB_SCORED,
     JobScorer,
 )
-from app.domain.job_search.preferences import SearchPreferences
-from app.domain.ports import DomainEvent, EventBus, FXRate, FXRateProvider, JobSource
+from app.domain.job.job import RemoteType
+from app.domain.job_search.preferences import (
+    EmploymentType,
+    RemoteScope,
+    SearchPreferences,
+)
+from app.domain.ports import (
+    DomainEvent,
+    EventBus,
+    FXRate,
+    FXRateProvider,
+    JobSource,
+    LLMMessage,
+    LLMRequest,
+)
 from app.infrastructure.db.models import SearchRun as SearchRunModel
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.observability.metrics import SPONSORSHIP_SIGNALS
@@ -227,12 +242,37 @@ Depends_fx_provider = Depends(get_fx_provider)
 # ---------------------------------------------------------------------------
 
 
+class SearchOverrides(BaseModel):
+    """The search filters one query names, each optional.
+
+    Every field defaults to `None`, which means "leave the saved preference
+    alone": a query that says nothing about salary must not reset the salary
+    floor the candidate saved.
+    """
+
+    included_roles: list[str] | None = None
+    locations: list[str] | None = None
+    remote_scope: RemoteScope | None = None
+    seniority_levels: list[Seniority] | None = None
+    technologies: list[str] | None = None
+    employment_types: list[EmploymentType] | None = None
+    industries: list[str] | None = None
+    #: "Remote", "hybrid", "on-site" as the query stated them.
+    workplace_types: list[RemoteType] | None = None
+
+
 class SearchRequest(BaseModel):
     """Ask for a discovery cycle.
 
     `idempotency_key` is the run's identity: it is stored as `run_key`, which
     is unique, and a repeat with the same key joins the run that key already
     names rather than starting a second one.
+
+    The `overrides` are this search's own filters — the fields the candidate
+    named in the search box rather than their saved preferences. They replace
+    those preferences for this cycle only; a query search never rewrites what
+    is saved, and an omitted field leaves the saved preference in place. Parse
+    the free text with `POST /search/parse` first, then send what it understood.
     """
 
     idempotency_key: str = Field(
@@ -240,6 +280,7 @@ class SearchRequest(BaseModel):
         max_length=200,
         description="Stable id for this run; a repeat returns the same run.",
     )
+    overrides: SearchOverrides = Field(default_factory=SearchOverrides)
 
 
 class SearchRunResponse(BaseModel):
@@ -307,6 +348,11 @@ class _LiveRun:
     #: must not get past the gap between the claim and the task.
     finished: bool = False
     task: asyncio.Task[DiscoverySummary | None] | None = None
+    #: The query search's own filters, `{}` for a saved-preferences cycle.
+    #: Carried on the run rather than re-read at execute time: what a cycle
+    #: searches must be fixed when it is claimed, so a preference saved while
+    #: the cycle is in flight cannot change what it is already searching for.
+    overrides: dict[str, Any] = field(default_factory=dict)
 
     @property
     def in_progress(self) -> bool:
@@ -349,7 +395,14 @@ class _RunRegistry:
     def _key(candidate_id: CandidateId, run_key: str) -> tuple[str, str]:
         return (str(candidate_id), run_key)
 
-    def claim(self, candidate_id: CandidateId, run_key: str, *, now: datetime) -> _LiveRun | None:
+    def claim(
+        self,
+        candidate_id: CandidateId,
+        run_key: str,
+        *,
+        now: datetime,
+        overrides: dict[str, Any] | None = None,
+    ) -> _LiveRun | None:
         """Reserve a run key for this process, or `None` when it is taken.
 
         The second of two concurrent posts with one key gets `None` and answers
@@ -366,6 +419,7 @@ class _RunRegistry:
             status=STATUS_RUNNING,
             started_at=now,
             updated_at=now,
+            overrides=dict(overrides or {}),
         )
         self._runs[key] = run
         self._evict()
@@ -631,6 +685,13 @@ async def _execute_run(
             repositories = _repositories(uow)
             stored = await repositories.settings.get(run.candidate_id)
             preferences = stored[0] if stored is not None else SearchPreferences.defaults()
+            if run.overrides:
+                # The query's own filters, for this cycle only. `replace`
+                # rather than a mutation, so the saved object is untouched
+                # and `__post_init__` re-normalises the result - an override
+                # that contradicts the domain's rules is a 422 on the way
+                # in, not an invalid preference on the way out.
+                preferences = dataclasses.replace(preferences, **run.overrides)
             liveness = (
                 HttpLivenessProbe(
                     timeout_seconds=settings.discovery.liveness_timeout_seconds,
@@ -651,6 +712,11 @@ async def _execute_run(
                 scorer=scorer,
                 liveness=liveness,
                 carry=repositories.search_runs,
+                # The analyses this cycle produces are written by the
+                # pipeline itself, in the same transaction that just saved
+                # the postings they describe: a separate write would
+                # reference a job row this transaction has not committed.
+                match_store=repositories.job_matches,
                 sponsorship_signals_enabled=settings.discovery.sponsorship_signals_enabled,
             ).execute(
                 candidate_id=run.candidate_id,
@@ -659,10 +725,13 @@ async def _execute_run(
                 trace_id=trace_id,
             )
             await uow.commit()
-    except PermanentError:
+    except PermanentError as exc:
         # `run_key` is unique, so a writer in another process can win the race
         # this one started. The row decides whether the run happened; the
-        # exception is only how this process learns it lost.
+        # exception is only how this process learns it lost. A lost race
+        # always leaves a row behind, so a permanent refusal with no row is
+        # the pipeline itself refusing mid-cycle - report that as the failure
+        # it is, rather than blaming the recording step for it.
         recorded = await _recorded_row(uow_factory, run)
         if recorded is not None:
             run.completed(
@@ -670,7 +739,7 @@ async def _execute_run(
                 now=clock.now(),
             )
             return None
-        _mark_failed(run, "the run could not be recorded", clock=clock)
+        _mark_failed(run, "the run failed", clock=clock, failure=type(exc).__name__)
         return None
     except Exception as exc:
         _mark_failed(run, "the run failed", clock=clock, failure=type(exc).__name__)
@@ -772,7 +841,12 @@ async def start_search(
             status=str(recorded["status"]),
             replayed=True,
         )
-    run = registry.claim(candidate_id, run_key, now=clock.now())
+    run = registry.claim(
+        candidate_id,
+        run_key,
+        now=clock.now(),
+        overrides=body.overrides.model_dump(exclude_none=True),
+    )
     if run is None:
         held = registry.get(candidate_id, run_key)
         return SearchRunResponse(
@@ -805,6 +879,157 @@ async def start_search(
         status=STATUS_RUNNING,
         replayed=False,
     )
+
+
+class SearchParseRequest(BaseModel):
+    """What the candidate typed into the search box."""
+
+    query: str = Field(min_length=1, max_length=500)
+
+
+class ParsedSearchResponse(BaseModel):
+    """What the model understood, as overrides `POST /search` accepts.
+
+    `understood` is false when the model named nothing the search can use —
+    a greeting, a question about the tool, a refusal. It is the box's cue
+    to say so and to keep whatever the candidate had already typed in the
+    fields, rather than to run an empty search and look broken.
+    """
+
+    query: str
+    understood: bool
+    overrides: SearchOverrides
+    summary: str = ""
+
+
+def _bounded_terms(values: object, *, cap: int = 24, length: int = 80) -> list[str]:
+    """Bounded, de-duplicated, non-blank terms — the model's output clamped."""
+    if not isinstance(values, list):
+        return []
+    seen: set[str] = set()
+    terms: list[str] = []
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        term = value.strip()[:length]
+        if not term:
+            continue
+        key = term.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        terms.append(term)
+        if len(terms) >= cap:
+            break
+    return terms
+
+
+def _accepted_members(values: object, enum: Any) -> list[Any]:
+    """Members of `enum` the model named, in the enum's own vocabulary.
+
+    Anything outside it is dropped rather than rejected: a model's stray
+    "MANAGER" is a term to ignore, not a reason to fail a search the
+    candidate asked for.
+    """
+    if not isinstance(values, list):
+        return []
+    allowed = {member.name: member for member in enum if member.name != "UNKNOWN"}
+    accepted: list[Any] = []
+    for value in values:
+        member = allowed.get(str(value).strip().upper())
+        if member is not None and member not in accepted:
+            accepted.append(member)
+    return accepted
+
+
+@router.post(
+    "/search/parse",
+    response_model=ParsedSearchResponse,
+    summary="Understand one free-text search query",
+)
+async def parse_search(
+    body: SearchParseRequest,
+    request: Request,
+    principal: Any = Depends_principal,  # noqa: ARG001 - the parse is not candidate-scoped
+) -> ParsedSearchResponse:
+    """Read one free-text query into the filters it names.
+
+    The model's answer is clamped the way the search assistant's proposals
+    are: bounded, de-duplicated terms, and only the enums' own members.
+    A call that fails — no gateway, no key, a model that answers with
+    nothing usable — answers `understood: false` instead of failing the
+    search: the box still knows what the candidate typed, which is more
+    than enough to run the search they asked for.
+    """
+    llm = getattr(request.app.state, "llm", None)
+    if llm is None:
+        return ParsedSearchResponse(query=body.query, understood=False, overrides=SearchOverrides())
+    try:
+        from app.prompts.registry import get_prompt
+
+        prompt = get_prompt("search_query")
+        response = await llm.complete_structured(
+            LLMRequest(
+                purpose="job_matching",
+                messages=[
+                    LLMMessage(role="system", content=prompt.content),
+                    LLMMessage(role="user", content=body.query.strip()),
+                ],
+                prompt_version=prompt.version_label,
+            ),
+            prompt.output_schema,
+        )
+    except Exception:
+        return ParsedSearchResponse(query=body.query, understood=False, overrides=SearchOverrides())
+
+    parsed = response.parsed if isinstance(response.parsed, dict) else {}
+    roles = _bounded_terms(parsed.get("roles"))
+    locations = _bounded_terms(parsed.get("locations"))
+    technologies = _bounded_terms(parsed.get("technologies"))
+    workplace_types = _accepted_members(parsed.get("workplace_types"), RemoteType)
+    seniority = _accepted_members(parsed.get("seniority_levels"), Seniority)
+    employment = _accepted_members(parsed.get("employment_types"), EmploymentType)
+    overrides = SearchOverrides(
+        included_roles=roles or None,
+        locations=locations or None,
+        workplace_types=workplace_types or None,
+        seniority_levels=seniority or None,
+        technologies=technologies or None,
+        employment_types=employment or None,
+    )
+    understood = any(
+        (
+            roles,
+            locations,
+            technologies,
+            workplace_types,
+            seniority,
+            employment,
+        )
+    )
+    return ParsedSearchResponse(
+        query=body.query,
+        understood=bool(understood),
+        overrides=overrides,
+        summary=_override_summary(overrides),
+    )
+
+
+def _override_summary(overrides: SearchOverrides) -> str:
+    """The parse in the candidate's own words: what the search will do."""
+    parts: list[str] = []
+    if overrides.included_roles:
+        parts.append(" or ".join(overrides.included_roles[:3]))
+    if overrides.workplace_types:
+        parts.append(" or ".join(item.value.capitalize() for item in overrides.workplace_types[:3]))
+    if overrides.seniority_levels:
+        levels = " or ".join(item.value.capitalize() for item in overrides.seniority_levels[:3])
+        parts.append(levels)
+    if overrides.locations:
+        parts.append("in " + " or ".join(overrides.locations[:3]))
+    if overrides.employment_types:
+        parts.append(", ".join(item.value.capitalize() for item in overrides.employment_types[:3]))
+    return " · ".join(parts)
 
 
 @router.get(

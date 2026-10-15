@@ -20,6 +20,7 @@ or download without a second round trip.
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Annotated, Any
 
 from fastapi import (
@@ -64,6 +65,8 @@ from app.interfaces.api.routers.deps import Depends_principal
 
 router = APIRouter(prefix="/resumes", tags=["resumes"])
 
+logger = logging.getLogger(__name__)
+
 #: The upload field, as a type alias: an `Annotated`
 #: marker keeps the `File(...)` call out of the
 #: endpoint's argument defaults, where it would trip
@@ -74,6 +77,45 @@ UploadFileField = Annotated[UploadFile, File()]
 def get_uow() -> UnitOfWork:
     """FastAPI dependency: a transaction boundary."""
     return SqlAlchemyUnitOfWork()
+
+
+def _enqueue_extraction(
+    *,
+    candidate_id: str,
+    resume_id: str,
+    user_id: str | None,
+) -> None:
+    """Publish the profile extraction this upload is waiting on.
+
+    The upload commits the document and returns; the extraction runs on the
+    worker so the wizard's poll sees the profile when the model call has
+    finished, and an upload that outlives the browser session still extracts.
+
+    A broker that refuses the publish is logged, not raised: the CV is stored
+    either way, and failing a successful upload would tell the candidate their
+    file was rejected when it was not. The router re-enqueues on a re-upload.
+    """
+    from app.workers.names import PROFILES_TASK
+
+    try:
+        from app.infrastructure.queue.celery_app import celery_app
+
+        celery_app.send_task(
+            PROFILES_TASK,
+            kwargs={
+                "payload": {
+                    "candidate_id": candidate_id,
+                    "resume_id": resume_id,
+                    "user_id": user_id,
+                }
+            },
+        )
+    except Exception:
+        logger.warning(
+            "profile extraction could not be enqueued; re-upload the CV to retry",
+            exc_info=True,
+            extra={"resume_id": resume_id},
+        )
 
 
 def get_storage(request: Request) -> Storage:
@@ -245,7 +287,17 @@ async def upload_resume(
     if result.already_stored:
         # A duplicate is a success, not a creation: the
         # candidate already has these bytes.
+        _enqueue_extraction(
+            candidate_id=str(principal.candidate_id),
+            resume_id=str(document.id),
+            user_id=principal.user_id,
+        )
         return JSONResponse(status_code=status.HTTP_200_OK, content=payload.model_dump())
+    _enqueue_extraction(
+        candidate_id=str(principal.candidate_id),
+        resume_id=str(document.id),
+        user_id=principal.user_id,
+    )
     return JSONResponse(status_code=status.HTTP_201_CREATED, content=payload.model_dump())
 
 

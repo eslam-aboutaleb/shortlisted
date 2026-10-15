@@ -25,14 +25,11 @@ from app.domain.common.ids import JobId
 from app.domain.common.text_norm import Seniority
 from app.domain.job.salary import SalaryInfo
 
-
-class RemoteType(StrEnum):
-    """Where the work happens. `UNKNOWN` never satisfies a remote filter."""
-
-    REMOTE = "REMOTE"
-    HYBRID = "HYBRID"
-    ONSITE = "ONSITE"
-    UNKNOWN = "UNKNOWN"
+# The arrangement vocabulary lives below both layers that use it - the
+# posting field here and the candidate's accepted arrangements in
+# `SearchPreferences` - so it is re-exported rather than owned. The import
+# stays: everything in the tree imports `RemoteType` from here.
+from app.domain.job.workplace import RemoteType
 
 
 class EmploymentType(StrEnum):
