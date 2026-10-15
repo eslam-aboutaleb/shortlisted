@@ -61,6 +61,7 @@ class FilterReason(StrEnum):
     EXCLUDED_COMPANY = "excluded_company"
     EMPLOYMENT_TYPE_MISMATCH = "employment_type_mismatch"
     LOCATION_OUT_OF_SCOPE = "location_out_of_scope"
+    WORKPLACE_NOT_OFFERED = "workplace_not_offered"
     SENIORITY_BELOW_FLOOR = "seniority_below_floor"
     EXPERIENCE_BELOW_MINIMUM = "experience_below_minimum"
     MISSING_TECHNOLOGY = "missing_technology"
@@ -299,6 +300,33 @@ class LocationFilter(Specification):
             self.locations,
             exact=self.remote_scope is RemoteScope.SITE_ONLY,
         )
+
+
+@dataclass(frozen=True)
+class WorkplaceFilter(Specification):
+    """The arrangements the candidate will work in: remote, hybrid, on-site.
+
+    `workplace_types` is a set, not a floor: a candidate happy anywhere
+    leaves it empty and no job is rejected on arrangement, while one who
+    wants remote work only keeps exactly the postings offering it. An
+    `UNKNOWN` arrangement never satisfies the set, for the same reason it
+    never satisfies a scope - a posting that does not say where the work
+    happens has not answered the question the candidate asked - and it is
+    dropped with its own reason rather than counted as a location miss.
+    """
+
+    workplace_types: tuple[RemoteType, ...]
+
+    @property
+    def reason(self) -> str:
+        return FilterReason.WORKPLACE_NOT_OFFERED
+
+    def is_satisfied_by(self, job: Job) -> bool:
+        if not self.workplace_types:
+            return True
+        if job.remote_type is RemoteType.UNKNOWN:
+            return False
+        return job.remote_type in self.workplace_types
 
 
 @dataclass(frozen=True)
@@ -561,6 +589,7 @@ class HardFilterChain:
             ),
             EmploymentTypeFilter(prefs.employment_types),
             LocationFilter(prefs.locations, prefs.remote_scope),
+            WorkplaceFilter(prefs.workplace_types),
             SeniorityFilter(prefs.seniority_levels),
             ExperienceFilter(prefs.min_experience_years),
             TechnologyFilter(prefs.technologies),

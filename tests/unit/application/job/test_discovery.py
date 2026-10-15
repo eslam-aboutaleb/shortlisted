@@ -267,6 +267,33 @@ class FakeScorer:
         return ScoreOutcome(score=self.fixed_score)
 
 
+class FakeMatchStore:
+    """`job_matches` persistence, recording what was written."""
+
+    def __init__(self) -> None:
+        self.records: list[Any] = []
+
+    async def upsert(self, record: Any) -> Any:
+        self.records.append(record)
+        return record
+
+
+#: The `FitScore` projection a scoring hook reports, small enough to read
+#: and complete enough for the ranking store to accept.
+SCRIPTED_FIT: dict[str, Any] = {
+    "fit_score": 72,
+    "confidence": 0.8,
+    "strengths": ("python",),
+    "gaps": (),
+    "hard_failures": (),
+    "required_match": 0.75,
+    "preferred_match": 0.5,
+    "explanations": ("scripted analysis",),
+    "evidence_fact_ids": (),
+    "dimension_scores": (),
+}
+
+
 class FakeFXRateProvider:
     """An FX provider returning one fixed rate of a given age."""
 
@@ -696,6 +723,88 @@ async def test_without_a_scorer_no_scoring_happens() -> None:
 
     assert summary.scored == 0
     assert harness.bus.by_name(JOB_SCORED) == []
+
+
+async def test_one_refused_posting_costs_only_itself() -> None:
+    """A posting the scorer refuses must not discard the cycle's work."""
+
+    class RefusingOne(FakeScorer):
+        async def score(self, job: Job, *, preferences: SearchPreferences) -> ScoreOutcome:
+            if job.source_job_id == "ext-0":
+                raise PermanentError("the model refused this posting")
+            return await super().score(job, preferences=preferences)
+
+    source = FakeSource(jobs=[_raw_job(index=i) for i in range(3)])
+    harness = Harness(source, scorer=RefusingOne(score=42))
+
+    summary = await harness.run()
+
+    # The cycle kept its work: every posting was scored, the refused one
+    # carrying a zero with no rubric rather than failing the run.
+    assert summary.scored == 3
+    events = harness.bus.by_name(JOB_SCORED)
+    assert len(events) == 3
+    refused = [event for event in events if event.payload["score"] == 0]
+    assert len(refused) == 1
+    assert refused[0].payload.get("dimension_scores") is None
+    scored = [event for event in events if event.payload["score"] == 42]
+    assert len(scored) == 2
+
+
+async def test_a_scorer_that_refuses_everything_fails_the_cycle() -> None:
+    """Every posting refused is a systemic failure, not one bad posting."""
+
+    class RefusingAll(FakeScorer):
+        async def score(self, job: Job, *, preferences: SearchPreferences) -> ScoreOutcome:
+            raise PermanentError("the model is unavailable")
+
+    source = FakeSource(jobs=[_raw_job(index=i) for i in range(3)])
+    harness = Harness(source, scorer=RefusingAll())
+
+    with pytest.raises(PermanentError):
+        await harness.run()
+
+
+async def test_a_wired_match_store_receives_the_analyses() -> None:
+    """The analysis lands where the pages read it, or it lands nowhere.
+
+    `job_matches` is the only read path for a fit analysis: without the
+    store wired, a cycle pays for the model call, publishes the event, and
+    leaves the Jobs page reporting "not scored yet" for ever.
+    """
+
+    class AnalysingScorer(FakeScorer):
+        async def score(self, job: Job, *, preferences: SearchPreferences) -> ScoreOutcome:
+            outcome = await super().score(job, preferences=preferences)
+            return ScoreOutcome(score=outcome.score, details=dict(SCRIPTED_FIT))
+
+    source = FakeSource(jobs=[_raw_job(index=i) for i in range(2)])
+    store = FakeMatchStore()
+    harness = Harness(source, scorer=AnalysingScorer(), match_store=store)
+
+    summary = await harness.run()
+
+    assert summary.scored == 2
+    assert len(store.records) == 2
+    # The stored score is the analysis's own, not the projection's: the
+    # ranker persists what the hook actually reported.
+    assert {record.score for record in store.records} == {SCRIPTED_FIT["fit_score"]}
+
+
+async def test_without_a_match_store_the_analysis_stays_unstored() -> None:
+    """The default path: a deployment that never wired the read surface."""
+
+    class AnalysingScorer(FakeScorer):
+        async def score(self, job: Job, *, preferences: SearchPreferences) -> ScoreOutcome:
+            return ScoreOutcome(score=80, details=dict(SCRIPTED_FIT))
+
+    source = FakeSource(jobs=[_raw_job(index=i) for i in range(2)])
+    harness = Harness(source, scorer=AnalysingScorer())
+
+    summary = await harness.run()
+
+    assert summary.scored == 2
+    assert len(harness.bus.by_name(JOB_SCORED)) == 2
 
 
 # ---------------------------------------------------------------------------

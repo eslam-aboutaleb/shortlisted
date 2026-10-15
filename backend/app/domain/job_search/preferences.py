@@ -32,6 +32,7 @@ from typing import Any, Final
 from app.domain.common.errors import PermanentError
 from app.domain.common.money import SalaryPeriod, validate_currency
 from app.domain.common.text_norm import Seniority
+from app.domain.job.workplace import RemoteType
 
 #: Default per-cycle discovery budget.
 DEFAULT_DISCOVER: Final[int] = 50
@@ -393,6 +394,14 @@ class SearchPreferences:
     remote_scope: RemoteScope = RemoteScope.UNKNOWN
     employment_types: tuple[EmploymentType, ...] = ()
     seniority_levels: tuple[Seniority, ...] = ()
+    #: The work arrangements the candidate accepts: remote, hybrid,
+    #: on-site. Empty — the default — accepts every arrangement, so a
+    #: configuration that never heard of the option keeps the behaviour it
+    #: always had. The vocabulary is the posting's own `RemoteType`, so a
+    #: query that says "remote only" maps onto the same words a source used.
+    #: `UNKNOWN` is deliberately not accepted: a posting that does not say
+    #: where the work happens has not offered an arrangement.
+    workplace_types: tuple[RemoteType, ...] = ()
     #: Minimum years of experience required of a posting.
     min_experience_years: int = 0
     #: Salary floors keyed by ``(ISO-4217 currency, SalaryPeriod)``.
@@ -461,6 +470,15 @@ class SearchPreferences:
             "seniority_levels",
             tuple(
                 _coerce_member(item, Seniority, "seniority level") for item in self.seniority_levels
+            ),
+        )
+        object.__setattr__(
+            self,
+            "workplace_types",
+            tuple(
+                _coerce_member(item, RemoteType, "workplace type")
+                for item in self.workplace_types
+                if item not in (None, RemoteType.UNKNOWN, "UNKNOWN")
             ),
         )
         object.__setattr__(
@@ -542,6 +560,7 @@ class SearchPreferences:
             "remote_scope": self.remote_scope.value,
             "employment_types": [item.value for item in self.employment_types],
             "seniority_levels": [item.value for item in self.seniority_levels],
+            "workplace_types": [item.value for item in self.workplace_types],
             "min_experience_years": self.min_experience_years,
             "salary_floors": {
                 f"{currency}/{period}": floor
@@ -588,6 +607,11 @@ class SearchPreferences:
             seniority_levels=tuple(
                 _coerce_member(item, Seniority, "seniority level")
                 for item in _string_tuple(data.get("seniority_levels", ()), "seniority_levels")
+            ),
+            workplace_types=tuple(
+                _coerce_member(item, RemoteType, "workplace type")
+                for item in _string_tuple(data.get("workplace_types", ()), "workplace_types")
+                if item not in (RemoteType.UNKNOWN, RemoteType.UNKNOWN.value)
             ),
             min_experience_years=data.get("min_experience_years", 0),
             salary_floors=_salary_floors(data.get("salary_floors", {})),

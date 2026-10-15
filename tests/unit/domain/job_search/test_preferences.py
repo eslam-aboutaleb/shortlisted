@@ -18,6 +18,7 @@ from hypothesis import strategies as st
 from app.domain.common.errors import PermanentError
 from app.domain.common.money import SalaryPeriod
 from app.domain.common.text_norm import Seniority
+from app.domain.job.workplace import RemoteType
 from app.domain.job_search.preferences import (
     DEFAULT_MAX_AGE_DAYS,
     MAX_DISCOVER,
@@ -114,6 +115,14 @@ def _preferences() -> st.SearchStrategy[SearchPreferences]:
                 st.sampled_from(list(EmploymentType)), max_size=4, unique=True
             ),
             "seniority_levels": st.lists(st.sampled_from(list(Seniority)), max_size=4, unique=True),
+            # `UNKNOWN` is excluded because the normaliser drops it: a
+            # generated value that the constructor does not keep is a value
+            # no round trip can reproduce.
+            "workplace_types": st.lists(
+                st.sampled_from([m for m in RemoteType if m is not RemoteType.UNKNOWN]),
+                max_size=3,
+                unique=True,
+            ),
             "min_experience_years": st.integers(min_value=0, max_value=40),
             "salary_floors": st.dictionaries(
                 st.tuples(_currency(), _period()),
@@ -139,6 +148,7 @@ def _preferences() -> st.SearchStrategy[SearchPreferences]:
             remote_scope=data["remote_scope"],
             employment_types=tuple(data["employment_types"]),
             seniority_levels=tuple(data["seniority_levels"]),
+            workplace_types=tuple(data["workplace_types"]),
             min_experience_years=data["min_experience_years"],
             salary_floors=data["salary_floors"],
             require_disclosed_salary=data["require_disclosed_salary"],
@@ -164,6 +174,7 @@ def _full_preferences() -> SearchPreferences:
         remote_scope=RemoteScope.COUNTRY,
         employment_types=(EmploymentType.FULL_TIME, EmploymentType.CONTRACT),
         seniority_levels=(Seniority.MID, Seniority.SENIOR),
+        workplace_types=(RemoteType.REMOTE, RemoteType.HYBRID),
         min_experience_years=3,
         salary_floors={("USD", "YEAR"): 120_000, ("EUR", "MONTH"): 8_000},
         require_disclosed_salary=True,

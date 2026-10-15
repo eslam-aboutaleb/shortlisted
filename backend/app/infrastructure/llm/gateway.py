@@ -15,6 +15,7 @@ model. Two consequences that matter:
 from __future__ import annotations
 
 import contextlib
+import re
 import time
 from decimal import Decimal
 from typing import Any
@@ -214,13 +215,29 @@ class LiteLLMGateway:
     # -- internals ---------------------------------------------------------
 
     def _prepare(self, request: LLMRequest) -> list[dict[str, Any]]:
-        """Redact, then flatten to the provider's message shape."""
-        messages = (
+        """Redact, then flatten to the provider's message shape.
+
+        The redactor may hand back either the `LLMMessage` objects it was
+        given or flattened dicts, so the shape is normalised here rather
+        than assumed: indexing a dataclass as a dict is a `TypeError`, and
+        it used to take the whole call - assistant, extraction, scoring -
+        down with it whenever a redactor was configured.
+        """
+        redacted = (
             self._redactor.messages(request.messages)
             if self._redactor is not None
-            else [{"role": m.role, "content": m.content} for m in request.messages]
+            else request.messages
         )
-        return [{"role": m["role"], "content": m["content"]} for m in messages]
+        prepared: list[dict[str, Any]] = []
+        for message in redacted:
+            if isinstance(message, dict):
+                role = message.get("role")
+                content = message.get("content", "")
+            else:
+                role = getattr(message, "role", None)
+                content = getattr(message, "content", "")
+            prepared.append({"role": role, "content": str(content)})
+        return prepared
 
     async def _invoke(self, model: str, messages: list[dict[str, Any]], request: LLMRequest) -> Any:
         import litellm
@@ -241,11 +258,21 @@ class LiteLLMGateway:
         if request.max_tokens is not None:
             kwargs["max_tokens"] = request.max_tokens
         if request.response_schema is not None:
-            kwargs["response_format"] = {"type": "json_object"}
+            kwargs["response_format"] = _structured_response_format(request)
 
         if self._settings.llm.gateway_mode == "proxy":
             kwargs["base_url"] = self._settings.llm.proxy_url
-        return await litellm.acompletion(**kwargs)
+        try:
+            return await litellm.acompletion(**kwargs)
+        except Exception as exc:
+            if "response_format" not in kwargs or not _rejects_schema_mode(exc):
+                raise
+            # Some OpenAI-compatible endpoints accept only `json_object`.
+            # One retry on the weaker mode keeps the call working there: the
+            # schema is lost, but a parseable answer beats a refused one, and
+            # `complete_structured` still rejects a wrong shape downstream.
+            kwargs["response_format"] = {"type": "json_object"}
+            return await litellm.acompletion(**kwargs)
 
     async def _record(
         self,
@@ -364,6 +391,34 @@ def _classify(exc: Exception, request: LLMRequest) -> Exception:
     if "context" in message.lower() and "token" in message.lower():
         return PermanentError(f"{request.purpose}: prompt exceeded the context window")
     return UnknownError(f"{request.purpose}: provider call failed ({name})")
+
+
+def _structured_response_format(request: LLMRequest) -> dict[str, Any]:
+    """The provider's schema-aware JSON mode for one request's schema.
+
+    `json_object` only promises *parseable* JSON: the model is never shown
+    the schema, so it answers with the shape it invented - and
+    `complete_structured` then refuses a perfectly valid answer as
+    "missing required keys". The schema-aware mode sends the very schema
+    the caller validated against, which is what makes a structured call
+    arrive in the shape the domain expects.
+
+    `strict` stays `false` on purpose: the schemas in this app carry
+    optional fields, and strict mode requires every property to be
+    required. The gateway validates the result either way.
+    """
+    schema = dict(request.response_schema or {})
+    name = re.sub(r"[^a-zA-Z0-9_-]", "-", request.purpose or "response")
+    return {
+        "type": "json_schema",
+        "json_schema": {"name": name, "schema": schema, "strict": False},
+    }
+
+
+def _rejects_schema_mode(exc: BaseException) -> bool:
+    """Whether `exc` is a provider refusing the schema-aware JSON mode."""
+    text = str(exc).lower()
+    return "response_format" in text or "json_schema" in text
 
 
 def _get(raw: Any, key: str) -> Any:

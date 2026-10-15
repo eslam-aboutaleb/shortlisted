@@ -1,0 +1,65 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "roles",
+    "locations",
+    "workplace_types",
+    "seniority_levels",
+    "technologies",
+    "employment_types"
+  ],
+  "properties": {
+    "roles": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "locations": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "workplace_types": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["REMOTE", "HYBRID", "ONSITE"]
+      }
+    },
+    "seniority_levels": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "INTERN",
+          "ENTRY",
+          "JUNIOR",
+          "MID",
+          "SENIOR",
+          "STAFF",
+          "PRINCIPAL",
+          "LEAD",
+          "DIRECTOR",
+          "EXECUTIVE"
+        ]
+      }
+    },
+    "technologies": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "employment_types": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "FULL_TIME",
+          "PART_TIME",
+          "CONTRACT",
+          "FREELANCE",
+          "TEMPORARY",
+          "INTERNSHIP"
+        ]
+      }
+    }
+  }
+}

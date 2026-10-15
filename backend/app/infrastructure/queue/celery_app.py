@@ -28,6 +28,7 @@ _TASK_MODULES: tuple[str, ...] = (
     "app.workers.scoring",
     "app.workers.applications",
     "app.workers.retention",
+    "app.workers.profiles",
 )
 
 
