@@ -22,6 +22,7 @@ import { HttpResponse, http } from "msw";
 import type {
   DiscoveryRunSummary,
   ResponseAnalytics,
+  ResumeReplacement,
   SessionResponse,
   WeeklyOutcome,
 } from "@/lib/api";
@@ -686,6 +687,51 @@ function illegalTransition(event: string, status: string, mode: string) {
     : `submission is not permitted in ${mode} mode: cannot apply ${event} while in ${status}`;
 }
 
+/**
+ * The stored document `GET /api/resumes/{id}/file` answers with.
+ *
+ * Real bytes rather than a placeholder, because the page hands the
+ * body straight to `URL.createObjectURL`: it is opened, never parsed,
+ * so the payload only has to be something a browser can display in a
+ * tab. `content-disposition: inline` is the contract's, not decoration.
+ */
+const RESUME_FILE_BYTES = new Blob(["%PDF-1.4 fixture document"], {
+  type: "application/pdf",
+});
+
+/**
+ * The stored summary a successful replace answers with.
+ *
+ * The id rides along from the path, so the row the candidate replaced
+ * is the row the re-read reports. The uploaded name is echoed where
+ * the platform lets the handler read it: jsdom's `XMLHttpRequest`
+ * does not set the multipart content type, so the body is unreadable
+ * there and the fixed fallback stands in (see `onboarding.test.tsx`).
+ */
+async function replacedResume(
+  resumeId: string,
+  request: Request,
+): Promise<ResumeReplacement> {
+  const form = await request.formData().catch(() => null);
+  const uploaded = form?.get("file");
+  const filename = uploaded instanceof File ? uploaded.name : "replacement.pdf";
+  return {
+    id: resumeId,
+    label: filename,
+    kind: "original",
+    filename,
+    content_hash: "e2e-fixture-replaced-hash",
+    size_bytes: RESUME_FILE_BYTES.size,
+    is_scanned: false,
+    page_count: 2,
+    // The summary the endpoint answers with now: what the parser noticed,
+    // and whether the bytes were already there. Both are empty and false
+    // here, because this fixture stands for the ordinary replacement.
+    warnings: [],
+    already_stored: false,
+  };
+}
+
 export const handlers = [
   http.get("/api/auth/session", () => HttpResponse.json(session())),
 
@@ -795,6 +841,62 @@ export const handlers = [
       warnings: [],
       already_stored: false,
     });
+  }),
+
+  // The three resume-management calls the Resumes page makes: the
+  // stored document, the replace that swaps it, and the delete that
+  // removes it. Both refusals are the backend's own, in its own
+  // words: a resume with derived versions can be neither replaced nor
+  // deleted until those are gone (409), and a file the store cannot
+  // take is refused before anything is written (422 unsupported or
+  // empty, 413 over the cap). The detail is what the page shows, so
+  // it says what the candidate has to do next.
+  http.get("/api/resumes/:resumeId/file", ({ request, params }) => {
+    if (scenario(request) === "resume-file-missing") {
+      return problem(
+        404,
+        "not_found",
+        `No resume with id ${String(params.resumeId)} belongs to you.`,
+      );
+    }
+    return new HttpResponse(RESUME_FILE_BYTES, {
+      headers: {
+        "content-type": "application/pdf",
+        "content-disposition": "inline",
+      },
+    });
+  }),
+
+  http.put("/api/resumes/:resumeId", async ({ request, params }) => {
+    switch (scenario(request)) {
+      case "resume-replace-unsupported":
+        return problem(422, "permanent", "Only PDF, DOC and DOCX files can be stored.");
+      case "resume-replace-too-large":
+        return problem(
+          413,
+          "permanent",
+          "The file is larger than the upload size limit.",
+        );
+      case "resume-replace-blocked":
+        return problem(
+          409,
+          "permanent",
+          "This resume has versions made from it, or another resume already holds those bytes. Delete those versions first.",
+        );
+      default:
+        return HttpResponse.json(await replacedResume(String(params.resumeId), request));
+    }
+  }),
+
+  http.delete("/api/resumes/:resumeId", ({ request, params }) => {
+    if (scenario(request) === "resume-delete-blocked") {
+      return problem(
+        409,
+        "permanent",
+        `Resume ${String(params.resumeId)} has versions made from it. Delete those first.`,
+      );
+    }
+    return new HttpResponse(null, { status: 204 });
   }),
 
   http.get("/api/profile", () => HttpResponse.json(PROFILE)),

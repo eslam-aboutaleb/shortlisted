@@ -36,7 +36,7 @@ const POLL_INTERVAL_MS = 500;
  */
 const PARSE_TIMEOUT_MS = 240_000;
 
-type UploadStatus = "idle" | "uploading" | "parsing" | "extracted" | "error";
+type UploadStatus = "idle" | "checking" | "uploading" | "parsing" | "extracted" | "error";
 
 interface StepCvUploadProps {
   readonly draft: OnboardingDraft;
@@ -54,12 +54,26 @@ export function StepCvUpload({
   pollIntervalMs = POLL_INTERVAL_MS,
   parseTimeoutMs = PARSE_TIMEOUT_MS,
 }: StepCvUploadProps) {
+  const queryClient = useQueryClient();
+  const savedResumes = useQuery({
+    queryKey: ["resumes"],
+    queryFn: () => onboardingApi.listResumes(),
+    staleTime: 30_000,
+  });
   const [status, setStatus] = useState<UploadStatus>(() =>
-    draft.profile ? "extracted" : draft.resumeId ? "parsing" : "idle",
+    draft.resumeId
+      ? draft.profile?.original_resume_id === draft.resumeId
+        ? "extracted"
+        : "parsing"
+      : "idle",
   );
+  const [resumeIdBeingParsed, setResumeIdBeingParsed] = useState(draft.resumeId);
   const [progress, setProgress] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(draft.resumeFilename);
+  const selectableResumes = (savedResumes.data ?? []).filter(
+    (resume) => resume.kind.toLowerCase() === "original" && !resume.is_scanned,
+  );
 
   const handleFile = useCallback(
     async (file: File) => {
@@ -77,14 +91,69 @@ export function StepCvUpload({
       setFileName(file.name);
       try {
         const upload = await onboardingApi.uploadResume(file, setProgress);
-        onUpdate({ resumeId: upload.id, resumeFilename: file.name });
+        setResumeIdBeingParsed(upload.id);
+        onUpdate({ resumeId: upload.id, resumeFilename: file.name, profile: null });
+        void queryClient.invalidateQueries({ queryKey: ["resumes"] });
         setStatus("parsing");
       } catch (error) {
         setStatus("error");
         setUploadError(describeError(error));
       }
     },
-    [onUpdate],
+    [onUpdate, queryClient],
+  );
+
+  const selectSavedResume = useCallback(
+    (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const resumeId = event.target.value;
+      if (!resumeId) {
+        setResumeIdBeingParsed(null);
+        setFileName(null);
+        setUploadError(null);
+        onUpdate({ resumeId: null, resumeFilename: null, profile: null });
+        setStatus("idle");
+        return;
+      }
+      const selected = selectableResumes.find((resume) => resume.id === resumeId);
+      if (!selected) return;
+
+      setFileName(selected.filename);
+      setUploadError(null);
+      setResumeIdBeingParsed(selected.id);
+      onUpdate({
+        resumeId: selected.id,
+        resumeFilename: selected.filename,
+        profile: null,
+      });
+      setStatus("checking");
+
+      void (async () => {
+        try {
+          let profile: CandidateProfile | null = null;
+          try {
+            profile = await onboardingApi.getProfile();
+          } catch (error) {
+            if (!(error instanceof ApiProblem && error.code === "profile")) {
+              throw error;
+            }
+          }
+
+          if (profile?.original_resume_id === selected.id) {
+            onUpdate({ profile });
+            setStatus("extracted");
+            void queryClient.invalidateQueries({ queryKey: ["career-facts"] });
+            return;
+          }
+
+          await onboardingApi.extractProfileFromResume(selected.id);
+          setStatus("parsing");
+        } catch (error) {
+          setStatus("error");
+          setUploadError(describeError(error));
+        }
+      })();
+    },
+    [onUpdate, queryClient, selectableResumes],
   );
 
   // Parse-status polling: the extraction runs server-side, so the
@@ -97,15 +166,25 @@ export function StepCvUpload({
     const poll = async () => {
       try {
         const profile = await onboardingApi.getProfile();
+        if (resumeIdBeingParsed && profile.original_resume_id !== resumeIdBeingParsed) {
+          if (!cancelled && Date.now() - startedAt > parseTimeoutMs) {
+            setStatus("error");
+            setUploadError(
+              "Reading your CV is taking longer than expected. Extraction may still finish in the background. Check Profile, or choose the CV again to retry.",
+            );
+          }
+          return;
+        }
         if (!cancelled) {
           onUpdate({ profile });
           setStatus("extracted");
+          void queryClient.invalidateQueries({ queryKey: ["career-facts"] });
         }
       } catch {
         if (!cancelled && Date.now() - startedAt > parseTimeoutMs) {
           setStatus("error");
           setUploadError(
-            "Reading your CV is taking longer than expected. The extraction may still finish in the background — check the Profile page, or re-upload the same file to retry.",
+            "Reading your CV is taking longer than expected. Extraction may still finish in the background. Check Profile, or choose the CV again to retry.",
           );
         }
       }
@@ -116,7 +195,14 @@ export function StepCvUpload({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [status, pollIntervalMs, parseTimeoutMs, onUpdate]);
+  }, [
+    status,
+    resumeIdBeingParsed,
+    pollIntervalMs,
+    parseTimeoutMs,
+    onUpdate,
+    queryClient,
+  ]);
 
   const onDrop = useCallback(
     (event: React.DragEvent<HTMLDivElement>) => {
@@ -146,6 +232,49 @@ export function StepCvUpload({
         extracted profile is shown here for review before you continue.
       </p>
 
+      <div className="mb-4 rounded-lg border border-border-subtle p-4">
+        <label htmlFor="saved-cv" className="mb-2 block text-sm font-medium text-primary">
+          Choose an uploaded CV
+        </label>
+        <select
+          id="saved-cv"
+          value={draft.resumeId ?? ""}
+          onChange={selectSavedResume}
+          aria-invalid={errors.resume ? true : undefined}
+          aria-describedby={errors.resume ? "resume-error" : undefined}
+          disabled={
+            savedResumes.isPending ||
+            status === "checking" ||
+            status === "uploading" ||
+            status === "parsing"
+          }
+          className="w-full rounded-md border border-border bg-input-background px-3 py-2 text-sm"
+        >
+          <option value="">Select a saved CV</option>
+          {selectableResumes.map((resume) => (
+            <option key={resume.id} value={resume.id}>
+              {resume.label || resume.filename}
+            </option>
+          ))}
+        </select>
+        {savedResumes.isPending ? (
+          <p role="status" className="mt-2 text-xs text-secondary">
+            Loading your saved CVs…
+          </p>
+        ) : null}
+        {savedResumes.error ? (
+          <p role="alert" className="mt-2 text-xs text-status-danger-label">
+            Saved CVs could not be loaded. You can still upload one below.
+          </p>
+        ) : null}
+        {savedResumes.data && selectableResumes.length === 0 ? (
+          <p className="mt-2 text-xs text-secondary">
+            No readable original CVs are saved yet. Upload a CV below or add one on the
+            Resumes page.
+          </p>
+        ) : null}
+      </div>
+
       {status === "idle" || status === "error" ? (
         <DropZone
           onDrop={onDrop}
@@ -163,6 +292,12 @@ export function StepCvUpload({
             Uploading {fileName}… {progress}%
           </p>
         </div>
+      ) : null}
+
+      {status === "checking" ? (
+        <p role="status" aria-live="polite" className="mb-4 text-sm text-secondary">
+          Checking the selected CV and preparing its profile…
+        </p>
       ) : null}
 
       {status === "parsing" ? (

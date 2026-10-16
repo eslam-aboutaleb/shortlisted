@@ -42,7 +42,7 @@ from app.domain.common.ids import CandidateId
 from app.domain.job.job import Job
 from app.domain.job_search.preferences import SearchPreferences
 from app.domain.matching.fit_score import DimensionScore
-from app.domain.ports import DomainEvent
+from app.domain.ports import DomainEvent, JobRecord
 
 #: A posting was normalized from a source payload.
 JOB_DISCOVERED: Final[str] = "job.discovered"
@@ -236,8 +236,16 @@ class JobStore(Protocol):
         candidate_id: CandidateId,
         jobs: Sequence[Job],
         discovered_at: datetime,
-    ) -> None:
-        """Upsert `jobs` as discovered postings for the candidate."""
+    ) -> Sequence[JobRecord]:
+        """Upsert `jobs`, returning the records as they were stored.
+
+        The stored identity, not the offered one: `(candidate_id,
+        fingerprint)` is the dedup authority, so a posting an
+        earlier cycle already stored keeps the id its analyses
+        are keyed by. A caller that writes those analyses needs
+        the id the row carries, which is why the records come
+        back rather than nothing.
+        """
         ...
 
 

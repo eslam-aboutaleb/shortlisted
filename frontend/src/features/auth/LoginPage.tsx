@@ -21,6 +21,7 @@ import { useCallback, useState, type FormEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
 
 import { Button } from "@/components/ui/button";
+import { Sparkles } from "@/components/ui/icons";
 import { Input } from "@/components/ui/input";
 import { ApiProblem, NetworkError } from "@/lib/api";
 import { applySession, consumeDestination } from "@/lib/auth";
@@ -89,10 +90,16 @@ export function LoginPage() {
       id="main-content"
       className="flex min-h-screen items-center justify-center bg-canvas px-4 py-10"
     >
-      <div className="w-full max-w-sm rounded-lg border border-border-subtle bg-raised p-6">
-        <h1 className="text-xl font-semibold tracking-tight">Sign in</h1>
-        <p className="mt-1 text-sm text-secondary">
-          The account your applications belong to.
+      <div className="w-full max-w-md rounded-lg border border-border-subtle bg-raised p-6 shadow-sm sm:p-8">
+        <div className="mb-6 flex h-11 w-11 items-center justify-center rounded-lg bg-accent text-accent-text shadow-sm">
+          <Sparkles className="h-5 w-5" />
+        </div>
+        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-accent">
+          Welcome back to Job Agent
+        </p>
+        <h1 className="mt-2 text-2xl font-semibold tracking-tight">Sign in</h1>
+        <p className="mt-2 text-sm leading-6 text-secondary">
+          Sign in to continue managing your job search and applications.
         </p>
 
         {refusal ? (

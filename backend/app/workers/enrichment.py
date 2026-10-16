@@ -169,15 +169,20 @@ async def enrich(
         repositories = uow.repositories
         if repositories is None:
             raise PermanentError("the UnitOfWork is not active")
-        await repositories.job_store.save_discovered(
+        # The id the row already carries, which is the one a
+        # re-fetch of a stored posting is answered with: the
+        # analysis and the applications key off it, not off the
+        # id this fetch minted.
+        stored = await repositories.job_store.save_discovered(
             candidate_id=request.candidate_id,
             jobs=(job,),
             discovered_at=deps.clock.now(),
         )
         await uow.commit()
+    stored_id = str(stored[0].id) if stored else str(job.id)
     return EnrichmentResult(
         job_url=request.job_url,
-        job_id=str(job.id),
+        job_id=stored_id,
         description_length=len(job.description),
         workflow_run_id=run_id,
     )

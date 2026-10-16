@@ -34,7 +34,7 @@ from typing import Any, Protocol, runtime_checkable
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId, ResumeId
 from app.domain.ports import Storage, StoredObject, UnitOfWork
-from app.domain.resume import ContentBlock, ResumeVersionRecord, extract_blocks
+from app.domain.resume import ContentBlock, ResumeVersionRecord, apply_operations, extract_blocks
 
 
 @runtime_checkable
@@ -76,8 +76,10 @@ async def render_resume_pdf(
     ats_validator: AtsArtifactValidator,
     candidate_id: CandidateId,
     resume_id: ResumeId,
+    version_id: str | None = None,
+    title_override: str | None = None,
 ) -> RenderResult:
-    """Render the latest tailored version of a resume to PDF.
+    """Render a tailored version of a resume to PDF.
 
     The render is grounded in the version's own
     tailored text - never in the original upload - so
@@ -100,15 +102,33 @@ async def render_resume_pdf(
             "this resume has no tailored version yet; run tailoring before rendering a PDF",
             details={"resume_id": str(resume_id)},
         )
-    latest = versions[-1]
-    if not latest.tailored_text.strip():
+    version = (
+        next((item for item in versions if item.id == version_id), None)
+        if version_id is not None
+        else versions[-1]
+    )
+    if version is None:
         raise PermanentError(
-            "the latest version has no tailored text; run tailoring before rendering a PDF",
-            details={"resume_id": str(resume_id), "version_id": latest.id},
+            "this tailored version does not belong to the selected resume",
+            details={"resume_id": str(resume_id), "version_id": version_id},
+        )
+    if not version.tailored_text.strip():
+        raise PermanentError(
+            "this version has no tailored text; run tailoring before rendering a PDF",
+            details={"resume_id": str(resume_id), "version_id": version.id},
         )
 
-    blocks = extract_blocks(latest.tailored_text)
-    title = document.label or document.filename or "Resume"
+    blocks = extract_blocks(version.tailored_text)
+    if version.operations:
+        # The text column is the durable output, while the operation list also
+        # carries presentation metadata such as project emphasis. Reconstruct
+        # the operations against the immutable source and use them only when
+        # their text exactly matches the recorded output.
+        reconstructed = apply_operations(extract_blocks(document.text), version.operations)
+        reconstructed_text = "\n\n".join(block.rendered for block in reconstructed)
+        if reconstructed_text == version.tailored_text:
+            blocks = reconstructed
+    title = title_override or document.label or document.filename or "Resume"
     pdf_bytes = await renderer.render_pdf(blocks, title=title)
 
     # The label may already carry an extension; never double it.
@@ -119,7 +139,7 @@ async def render_resume_pdf(
             "the rendered PDF failed ATS format validation",
             details={
                 "resume_id": str(resume_id),
-                "version_id": latest.id,
+                "version_id": version.id,
                 "violations": list(ats_report.get("violations") or ()),
             },
         )
@@ -134,11 +154,11 @@ async def render_resume_pdf(
     # version's validation record; the ATS verdict joins it
     # under its own key, so both gates are auditable.
     validation_report: dict[str, Any] = {
-        **latest.validation_report,
+        **version.validation_report,
         "ats": ats_report,
     }
     version = await uow.repositories.resumes.record_pdf_object(
-        latest.id,
+        version.id,
         candidate_id=candidate_id,
         pdf_object_id=stored.object_id,
         is_ats_safe=True,
@@ -147,7 +167,7 @@ async def render_resume_pdf(
     if version is None:
         raise PermanentError(
             "the tailored version changed while it was being rendered",
-            details={"resume_id": str(resume_id), "version_id": latest.id},
+            details={"resume_id": str(resume_id), "version_id": version_id or versions[-1].id},
         )
     await uow.commit()
     return RenderResult(

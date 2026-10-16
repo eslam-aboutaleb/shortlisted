@@ -166,7 +166,13 @@ export function SelectField({
 }
 
 /** A step-level error summary, announced as an alert. */
-export function ErrorSummary({ errors }: { errors: Record<string, string> }) {
+export function ErrorSummary({
+  errors,
+  onFixResume,
+}: {
+  errors: Record<string, string>;
+  onFixResume?: () => void;
+}) {
   const messages = Object.values(errors);
   if (messages.length === 0) return null;
   return (
@@ -186,6 +192,15 @@ export function ErrorSummary({ errors }: { errors: Record<string, string> }) {
           <li key={message}>{message}</li>
         ))}
       </ul>
+      {errors.resume && onFixResume ? (
+        <button
+          type="button"
+          onClick={onFixResume}
+          className="mt-3 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover"
+        >
+          Choose or upload a CV
+        </button>
+      ) : null}
     </div>
   );
 }

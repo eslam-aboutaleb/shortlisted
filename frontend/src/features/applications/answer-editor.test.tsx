@@ -340,6 +340,7 @@ describe("answer editor", () => {
                 step_index: 0,
                 section: null,
                 note: null,
+                draft: "",
               },
             ],
           }),

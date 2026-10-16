@@ -9,6 +9,7 @@ in both implementations.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -50,16 +51,25 @@ class InMemoryJobRepository(MemoryRepository):
         return record
 
     async def upsert(self, record: JobRecord) -> JobRecord:
-        """Insert or update by fingerprint. Returns the stored record."""
+        """Insert or update by fingerprint. Returns the stored record.
+
+        Same identity rule as the SQL repository: a re-discovered
+        posting keeps the id it was first stored under, so the
+        record handed back is the stored one rather than the
+        offered one.
+        """
         match = {
             "candidate_id": str(record.candidate_id),
             "fingerprint": record.fingerprint,
         }
-        if await self._find(**match) is None:
+        existing = await self._find(**match)
+        if existing is None:
             self._session.stage(self.table, _to_row(record))
-        else:
-            await self._replace(match, _to_row(record))
-        return record
+            return record
+        stored: JobRecord = existing["record"]
+        merged = _stored_as(record, stored)
+        await self._replace(match, _to_row(merged))
+        return merged
 
     async def list_by_status(
         self,
@@ -122,6 +132,16 @@ def _to_row(record: JobRecord) -> dict[str, Any]:
         "discovered_at": record.discovered_at,
         "record": record,
     }
+
+
+def _stored_as(offered: JobRecord, stored: JobRecord) -> JobRecord:
+    """`offered` re-stamped with the identity the row already carries.
+
+    The mutable columns come from the offered record; `id` and
+    `discovered_at` stay the stored row's, which is the same
+    rule `apply_record_to_model` applies on the SQL side.
+    """
+    return replace(offered, id=stored.id, discovered_at=stored.discovered_at)
 
 
 def _record_of(row: dict[str, Any] | None) -> JobRecord | None:

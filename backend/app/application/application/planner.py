@@ -14,7 +14,7 @@ A reviewer who cannot tell whether a sentence came from their CV or
 from a model cannot check it, and an uncheckable sentence is an
 invented one.
 
-Three rules shape the composition:
+Four rules shape the composition:
 
 * **Nothing is filled to be filled.** A required field with no
   grounded answer is flagged, never padded with a plausible value.
@@ -29,6 +29,10 @@ Three rules shape the composition:
   A generated answer that names no evidence is routed to the user
   for the same reason: a sentence a reviewer cannot trace is a
   sentence nobody approved.
+* **A draft is not an answer.** When the agent writes text for a
+  question the documents could not answer, the text travels as
+  `draft` and never as `answer`, so every gate that decides what
+  may be sent keeps deciding no.
 * **Attachments are identifiers.** A FILE field carries the selected
   `ResumeId` and never a path: the browser attaches a stored object,
   and the planner has no business knowing where it lives.
@@ -156,6 +160,15 @@ class PlannedField:
     filled into a text control the moment a form and a plan met.
     `note` carries the reason a field needs the user, so the review
     screen can say *why* rather than only *what*.
+
+    `draft` is the agent's own text for a question the documents
+    could not answer, and it is deliberately *not* an answer: it
+    lives beside `answer` rather than in it, so every rule that
+    asks "is this field answered?" - `is_answered`, the submission
+    checklist, the pause a run takes for an unanswered question -
+    keeps answering no. A draft is something the candidate reads,
+    edits and confirms; a draft in `answer` would be text the
+    system was willing to send.
     """
 
     field_id: str
@@ -172,11 +185,17 @@ class PlannedField:
     step_index: int = 0
     section: str | None = None
     note: str | None = None
+    draft: str = ""
 
     @property
     def is_answered(self) -> bool:
         """Whether the field carries a value the engine could send."""
         return bool(self.answer.strip()) or self.resume_id is not None
+
+    @property
+    def is_draft(self) -> bool:
+        """Whether the agent drafted text the candidate has not confirmed."""
+        return bool(self.draft.strip())
 
     @property
     def needs_user(self) -> bool:
@@ -243,6 +262,18 @@ class ApplicationPlan:
     def needs_user(self) -> tuple[PlannedField, ...]:
         """Fields that are the candidate's decision, answered or not."""
         return tuple(planned for planned in self.fields if planned.needs_user)
+
+    @property
+    def drafts(self) -> tuple[PlannedField, ...]:
+        """Fields carrying the agent's unconfirmed draft.
+
+        Every one of them is also in `needs_user` and, when required, in
+        `required_unanswered`: a draft answers nothing, which is why the
+        submission checklist and the run's own pause both still treat it
+        as missing. The separate view exists for the review screen, which
+        has to show the text rather than only the fact that it is absent.
+        """
+        return tuple(planned for planned in self.fields if planned.is_draft)
 
     @property
     def origins(self) -> Mapping[str, FieldOrigin]:
@@ -451,6 +482,8 @@ class ApplicationPlanner:
     ) -> PlannedField:
         """Turn a generated answer into a planned field, or route it to the user."""
         if generated.needs_user_review:
+            if _is_draft(generated):
+                return _draft_user(field, question, generated.answer)
             return _needs_user(
                 field,
                 question,
@@ -460,17 +493,21 @@ class ApplicationPlanner:
         if generated.origin is AnswerOrigin.GENERATED and not generated.evidence_ids:
             # A generated sentence that names no evidence is one no reviewer
             # can check, so it is the candidate's decision however confident
-            # its text looks.
-            return _needs_user(
+            # its text looks. The text rides along as a draft: it is never an
+            # answer, and it is never trimmed, because a trimmed draft is
+            # still a draft the candidate never read.
+            return _draft_user(
                 field,
                 question,
+                generated.answer,
                 note="a generated answer must name the evidence it drew on",
             )
         unsupported = await self._unsupported_claims(generated)
         if unsupported:
-            return _needs_user(
+            return _draft_user(
                 field,
                 question,
+                generated.answer,
                 note=f"unsupported claims: {'; '.join(unsupported)}",
             )
         return _planned(
@@ -550,6 +587,51 @@ def _needs_user(
         step_index=field.page_step,
         section=field.section,
         note=note or None,
+    )
+
+
+def _is_draft(generated: GeneratedAnswer) -> bool:
+    """Whether a flagged answer is model-written text for the candidate.
+
+    A draft is the one shape a `needs_user_review` answer can take that
+    still says something: model-written (`GENERATED`), and carrying text.
+    Everything else flagged for review is a request, not a proposal - a
+    banked answer below the exact band is the candidate's own words and
+    stays in `answer`, and an empty flag has nothing to propose at all.
+    """
+    return generated.origin is AnswerOrigin.GENERATED and bool(generated.answer.strip())
+
+
+def _draft_user(
+    field: ApplicationField,
+    question: ApplicationQuestion,
+    draft: str,
+    *,
+    note: str = "",
+) -> PlannedField:
+    """A field the agent drafted for, with the reason it is not an answer.
+
+    `answer` stays empty on purpose: the draft is a proposal, and every
+    gate that asks whether a field may be sent still has to answer no.
+    What the candidate does with it is theirs - editing the row stores
+    their words as `USER_PROVIDED`, and the field stops being a draft
+    because a person is standing behind it.
+    """
+    return PlannedField(
+        field_id=field.field_id,
+        label=field.label,
+        kind=field.kind,
+        required=field.required,
+        category=question.category,
+        origin=FieldOrigin.NEEDS_USER,
+        confidence=0.0,
+        options=field.options,
+        step_index=field.page_step,
+        section=field.section,
+        note=note
+        or "the agent drafted this because your documents could not answer it; "
+        "confirm, correct or replace it before submitting",
+        draft=draft,
     )
 
 

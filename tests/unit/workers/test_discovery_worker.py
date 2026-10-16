@@ -43,8 +43,9 @@ from app.domain.common.errors import (
 from app.domain.common.ids import CandidateId
 from app.domain.job.events import ScoreOutcome
 from app.domain.job_search.preferences import SearchLimits, SearchPreferences
-from app.domain.ports import FXRate, JobQuery, RawJob
+from app.domain.ports import FXRate, JobQuery, JobRecord, RawJob
 from app.infrastructure.browser.checkpoint_store import InMemorySessionCheckpointStore
+from app.infrastructure.db.mappers.job import job_to_record
 from app.workers.checkpoints import (
     STATUS_FAILED,
     STATUS_SUCCEEDED,
@@ -183,8 +184,12 @@ class _JobStore:
         candidate_id: CandidateId,
         jobs: Sequence[Any],
         discovered_at: datetime,
-    ) -> None:
+    ) -> list[JobRecord]:
         self.saved.append(list(jobs))
+        return [
+            job_to_record(job, candidate_id=candidate_id, discovered_at=discovered_at)
+            for job in jobs
+        ]
 
 
 @dataclass

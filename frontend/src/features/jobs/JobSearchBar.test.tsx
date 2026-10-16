@@ -125,6 +125,27 @@ describe("JobSearchBar", () => {
     expect(screen.getByLabelText(/^role$/i)).toHaveValue("Backend Engineer");
   });
 
+  it("sends the engagement kind in the vocabulary the API spells out", async () => {
+    const calls: SearchOverrides[] = [];
+    const onSearch = (overrides: SearchOverrides) => calls.push(overrides);
+    const user = userEvent.setup();
+    await renderInRouter(<JobSearchBar onSearch={onSearch} isSearching={false} />);
+
+    await user.type(screen.getByLabelText(/describe the job/i), "ai engineer");
+    await user.selectOptions(screen.getByLabelText(/^employment$/i), "full_time");
+    await user.click(screen.getByRole("button", { name: /search jobs/i }));
+
+    // The search's own vocabulary spells the engagement kinds out in
+    // lower case, unlike the arrangements and levels: sending the
+    // constant instead had the API refuse the whole search with a 422
+    // before it ever started.
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toEqual({
+      included_roles: ["ai engineer"],
+      employment_types: ["full_time"],
+    });
+  });
+
   it("says so when the typed query named nothing usable", async () => {
     parseHandler({
       query: "hello there",

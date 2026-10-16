@@ -61,15 +61,52 @@ class SqlSearchRunStore:
         return _to_mapping(row) if row is not None else None
 
     async def insert_run(self, *, run: Mapping[str, Any]) -> None:
-        """Insert one run row; a duplicate `run_key` is rejected."""
+        """Insert one run row; a duplicate `run_key` is rejected.
+
+        Only the run key's own refusal is named as one. The flush
+        writes every change the surrounding transaction staged, so
+        an integrity failure here can belong to any of them; calling
+        a foreign-key violation "a duplicate run key" sends a reader
+        looking for the wrong thing.
+        """
         try:
             self._session.add(_to_model(run))
             await self._session.flush()
         except IntegrityError as exc:
             raise PermanentError(
-                "a search run with this run_key already exists",
-                details={"run_key": str(run["run_key"])},
+                "the discovery cycle could not be recorded",
+                details=_integrity_details(exc, run_key=str(run["run_key"])),
             ) from exc
+
+
+#: The constraint that makes `run_key` unique, and the only integrity
+#: failure this store owns.
+RUN_KEY_CONSTRAINT = "uq_search_runs_run_key"
+
+
+def _integrity_details(exc: IntegrityError, *, run_key: str) -> dict[str, Any]:
+    """What refused the write: the run key, or whatever else it was.
+
+    A duplicate `run_key` is the documented replay and keeps the
+    message the port promises. Anything else — a foreign key from a
+    row this cycle staged, say — is reported as itself so the run
+    row carries the constraint that actually refused it.
+    """
+    original = getattr(exc, "orig", None)
+    constraint = getattr(original, "constraint_name", None) or getattr(
+        getattr(original, "diag", None), "constraint_name", None
+    )
+    if constraint == RUN_KEY_CONSTRAINT:
+        return {
+            "run_key": run_key,
+            "reason": "duplicate_run_key",
+            "constraint": constraint,
+        }
+    return {
+        "run_key": run_key,
+        "reason": "integrity_violation",
+        "constraint": str(constraint) if constraint else type(original).__name__,
+    }
 
 
 def _to_model(run: Mapping[str, Any]) -> SearchRunModel:

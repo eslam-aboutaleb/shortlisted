@@ -26,6 +26,7 @@ from app.domain.job.salary import (
 )
 from app.domain.ports import JobRecord, JobStatus
 from app.infrastructure.db.mappers.job import (
+    apply_record_to_model,
     job_to_record,
     model_to_record,
     record_to_job,
@@ -217,3 +218,32 @@ def test_record_to_model_without_salary() -> None:
     assert model.salary_state == "SALARY_UNKNOWN"
     round_tripped = model_to_record(model)
     assert round_tripped.salary is None
+
+
+def test_applying_a_record_leaves_the_row_identity_alone() -> None:
+    """A re-discovered posting keeps the id its row was written with.
+
+    The upsert path re-stamps only the mutable columns. Rewriting
+    `id` would repoint every `job_matches` row that cites the old
+    one and refuse the write, which is how a whole discovery
+    cycle used to fail the moment it re-saw a posting it had
+    already analysed.
+    """
+    first = record_to_model(job_to_record(_job(), candidate_id=CANDIDATE, discovered_at=DISCOVERED))
+    later = job_to_record(
+        Job(
+            id=JobId(str(uuid.uuid4())),
+            source=_job().source,
+            source_job_id=_job().source_job_id,
+            title="Staff Engineer",
+            company=_job().company,
+            company_normalized=_job().company_normalized,
+            fingerprint=_job().fingerprint,
+        ),
+        candidate_id=CANDIDATE,
+        discovered_at=DISCOVERED,
+    )
+    apply_record_to_model(first, later)
+    assert first.id == uuid.UUID(str(JOB_ID))
+    assert first.title == "Staff Engineer"
+    assert first.fingerprint == _job().fingerprint

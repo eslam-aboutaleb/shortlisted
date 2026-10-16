@@ -5,10 +5,12 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { PageHeader } from "@/components/layout/AppShell";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
 import { useSaveSettings, useSettings } from "@/features/settings/queries";
@@ -17,10 +19,24 @@ import {
   streamAGUIRun,
   type AGUIEvent,
   type AGUIRunMessage,
-  type SearchSettings,
   type SettingsPayload,
   type SettingsResponse,
 } from "@/lib/api";
+import type { AppRoutePath } from "@/router";
+import { AssistantCommandCard } from "./AssistantCommandCard";
+import {
+  assistantConversationStorageKey,
+  compactTitle,
+  createAssistantConversation,
+  isAssistantCommand,
+  readAssistantConversations,
+  writeAssistantConversations,
+  type AssistantChatMessage,
+  type AssistantCommand,
+  type AssistantPage,
+  type PreferenceProposal,
+  type PreferenceUpdates,
+} from "./conversations";
 
 const REMOTE_SCOPES = ["global", "country", "region", "site_only", "unknown"] as const;
 const SENIORITY_LEVELS = [
@@ -41,33 +57,16 @@ const STARTER_PROMPTS = [
   "Help me focus my search on the skills in my CV",
   "Look for jobs in Cairo and nearby remote roles",
 ];
-
-type PreferenceUpdates = Partial<
-  Pick<
-    SearchSettings,
-    | "included_roles"
-    | "locations"
-    | "remote_scope"
-    | "seniority_levels"
-    | "technologies"
-    | "industries"
-  >
->;
-
-interface PreferenceProposal {
-  updates: PreferenceUpdates;
-  reasoning: string;
-  evidence: Array<{ id: string; title: string; category: string }>;
-  clarifyingQuestions: string[];
-}
-
-interface ChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  proposal?: PreferenceProposal;
-  error?: boolean;
-}
+const PAGE_PATHS = {
+  dashboard: "/",
+  jobs: "/jobs",
+  applications: "/applications",
+  analytics: "/analytics",
+  profile: "/profile",
+  resumes: "/resumes",
+  "answer-bank": "/answer-bank",
+  settings: "/settings",
+} satisfies Record<AssistantPage, AppRoutePath>;
 
 function createId(): string {
   return (
@@ -104,6 +103,24 @@ function parseLines(value: string): string[] {
 }
 
 export function SearchCopilotPage() {
+  const [initialHistory] = useState(() => {
+    const key = assistantConversationStorageKey();
+    const stored = readAssistantConversations(key);
+    return {
+      key,
+      conversations: stored.length > 0 ? stored : [createAssistantConversation()],
+    };
+  });
+  const [conversations, setConversations] = useState(initialHistory.conversations);
+  const [activeConversationId, setActiveConversationId] = useState(
+    () => initialHistory.conversations[0]!.id,
+  );
+  const [historySaved, setHistorySaved] = useState(true);
+  const [clearHistoryOpen, setClearHistoryOpen] = useState(false);
+  const activeConversation =
+    conversations.find((conversation) => conversation.id === activeConversationId) ??
+    conversations[0]!;
+  const messages = activeConversation.messages;
   const settings = useSettings();
   const facts = useQuery({
     queryKey: ["career-facts"],
@@ -112,13 +129,16 @@ export function SearchCopilotPage() {
   });
   const saveSettings = useSaveSettings();
   const queryClient = useQueryClient();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
-  const threadId = useRef(createId());
   const endOfChat = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    setHistorySaved(writeAssistantConversations(initialHistory.key, conversations));
+  }, [initialHistory.key, conversations]);
 
   useEffect(() => {
     endOfChat.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -126,36 +146,86 @@ export function SearchCopilotPage() {
 
   useEffect(() => () => controller.current?.abort(), []);
 
+  const updateMessages = (
+    conversationId: string,
+    update: (current: AssistantChatMessage[]) => AssistantChatMessage[],
+  ) => {
+    setConversations((current) =>
+      current
+        .map((conversation) => {
+          if (conversation.id !== conversationId) return conversation;
+          const nextMessages = update(conversation.messages).slice(-80);
+          const firstPrompt = nextMessages.find(
+            (message) => message.role === "user",
+          )?.content;
+          return {
+            ...conversation,
+            messages: nextMessages,
+            title: firstPrompt ? compactTitle(firstPrompt) : "New conversation",
+            updatedAt: Date.now(),
+          };
+        })
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, 15),
+    );
+  };
+
+  const startNewConversation = () => {
+    if (busy) return;
+    if (activeConversation.messages.length === 0) return;
+    const conversation = createAssistantConversation();
+    setConversations((current) => [conversation, ...current].slice(0, 15));
+    setActiveConversationId(conversation.id);
+    setDraft("");
+    setNotice(null);
+  };
+
+  const clearHistory = () => {
+    const conversation = createAssistantConversation();
+    setConversations([conversation]);
+    setActiveConversationId(conversation.id);
+    setDraft("");
+    setNotice(null);
+  };
+
   const submit = async (value: string) => {
     const content = value.trim();
     if (!content || busy) return;
+    const conversationId = activeConversation.id;
+    const threadId = activeConversation.threadId;
     setDraft("");
     setNotice(null);
-    const userMessage: ChatMessage = { id: createId(), role: "user", content };
-    const assistantMessage: ChatMessage = {
+    const userMessage: AssistantChatMessage = { id: createId(), role: "user", content };
+    const assistantMessage: AssistantChatMessage = {
       id: createId(),
       role: "assistant",
       content: "",
     };
     const history = [...messages, userMessage];
-    setMessages([...history, assistantMessage]);
+    updateMessages(conversationId, () => [...history, assistantMessage]);
     setBusy(true);
     const abort = new AbortController();
     controller.current = abort;
-    const wireMessages: AGUIRunMessage[] = history
-      .slice(-11)
-      .map(({ id, role, content: text }) => ({
-        id,
-        role,
-        content: text,
-      }));
+    const wireMessages: AGUIRunMessage[] = history.slice(-11).map((message) => ({
+      id: message.id,
+      role: message.role,
+      // Feed executed tool outcomes back into later turns so references
+      // such as "open that application" have the right conversation state.
+      content: [
+        message.content,
+        message.commandResult ? `Action result: ${message.commandResult}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n")
+        .slice(-2_000),
+    }));
 
     try {
       await streamAGUIRun(
-        { threadId: threadId.current, runId: createId(), messages: wireMessages },
+        { threadId, runId: createId(), messages: wireMessages },
         (event: AGUIEvent) => {
           if (event.type === "TEXT_MESSAGE_CONTENT" && typeof event.delta === "string") {
-            setMessages((current) =>
+            updateMessages(conversationId, (current) =>
               current.map((message) =>
                 message.id === assistantMessage.id
                   ? { ...message, content: message.content + event.delta }
@@ -168,7 +238,7 @@ export function SearchCopilotPage() {
             event.name === "job_search_proposal" &&
             isProposal(event.value)
           ) {
-            setMessages((current) =>
+            updateMessages(conversationId, (current) =>
               current.map((message) =>
                 message.id === assistantMessage.id
                   ? { ...message, proposal: event.value as PreferenceProposal }
@@ -176,8 +246,21 @@ export function SearchCopilotPage() {
               ),
             );
           }
+          if (
+            event.type === "CUSTOM" &&
+            event.name === "assistant_command" &&
+            isAssistantCommand(event.value)
+          ) {
+            updateMessages(conversationId, (current) =>
+              current.map((message) =>
+                message.id === assistantMessage.id
+                  ? { ...message, command: event.value as AssistantCommand }
+                  : message,
+              ),
+            );
+          }
           if (event.type === "RUN_ERROR") {
-            setMessages((current) =>
+            updateMessages(conversationId, (current) =>
               current.map((message) =>
                 message.id === assistantMessage.id
                   ? { ...message, error: true }
@@ -191,7 +274,7 @@ export function SearchCopilotPage() {
     } catch (error) {
       const wasStopped = error instanceof DOMException && error.name === "AbortError";
       if (wasStopped) {
-        setMessages((current) =>
+        updateMessages(conversationId, (current) =>
           current.map((message) =>
             message.id === assistantMessage.id
               ? {
@@ -202,7 +285,7 @@ export function SearchCopilotPage() {
           ),
         );
       } else {
-        setMessages((current) =>
+        updateMessages(conversationId, (current) =>
           current.map((message) =>
             message.id === assistantMessage.id
               ? {
@@ -253,6 +336,32 @@ export function SearchCopilotPage() {
 
   const ready = settings.isSuccess && facts.isSuccess;
 
+  const completeCommand = (
+    conversationId: string,
+    messageId: string,
+    result: string,
+    link?: { label: string; href: string },
+  ) => {
+    updateMessages(conversationId, (current) =>
+      current.map((message) =>
+        message.id === messageId
+          ? {
+              ...message,
+              commandResult: result,
+              ...(link ? { commandLink: link } : {}),
+            }
+          : message,
+      ),
+    );
+  };
+
+  const openPage = (page: AssistantPage) => {
+    void navigate({ to: PAGE_PATHS[page] });
+  };
+  const openJob = (jobId: string) => {
+    void navigate({ to: `/jobs/${jobId}` as never });
+  };
+
   return (
     <>
       <PageHeader
@@ -279,12 +388,72 @@ export function SearchCopilotPage() {
         />
       </section>
 
+      <section
+        aria-label="Conversation history"
+        className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-border-subtle bg-raised p-3"
+      >
+        <div className="mr-1 min-w-0 flex-1">
+          <p className="text-xs font-semibold">Recent conversations</p>
+          <p className="mt-0.5 text-[11px] text-secondary">
+            {historySaved
+              ? "History is saved in this browser on this device."
+              : "Browser storage is unavailable; this history may not survive a refresh."}
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={busy || activeConversation.messages.length === 0}
+          onClick={startNewConversation}
+        >
+          New chat
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={
+            busy ||
+            conversations.every((conversation) => conversation.messages.length === 0)
+          }
+          onClick={() => setClearHistoryOpen(true)}
+        >
+          Clear history
+        </Button>
+        <div className="flex w-full gap-2 overflow-x-auto pt-1" role="list">
+          {conversations.map((conversation) => (
+            <button
+              key={conversation.id}
+              type="button"
+              role="listitem"
+              aria-pressed={conversation.id === activeConversation.id}
+              disabled={busy}
+              onClick={() => {
+                setActiveConversationId(conversation.id);
+                setDraft("");
+                setNotice(null);
+              }}
+              className={[
+                "max-w-56 shrink-0 truncate rounded-full border px-3 py-1.5 text-xs transition",
+                conversation.id === activeConversation.id
+                  ? "border-accent bg-accent-subtle font-semibold text-primary"
+                  : "border-border text-secondary hover:bg-surface-sunken",
+              ].join(" ")}
+              title={conversation.title}
+            >
+              {conversation.title}
+            </button>
+          ))}
+        </div>
+      </section>
+
       <div className="flex max-h-[80vh] flex-col overflow-hidden rounded-2xl border border-border-subtle bg-raised shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle px-5 py-4">
           <div>
             <h2 className="font-semibold">Your search conversation</h2>
             <p className="mt-1 text-xs text-secondary">
-              AG-UI live assistant · search changes always require your approval
+              AG-UI assistant · recent turns are included as chat memory
             </p>
           </div>
           <span className="inline-flex items-center gap-2 rounded-full bg-accent-subtle px-3 py-1 text-xs font-medium text-primary">
@@ -383,6 +552,19 @@ export function SearchCopilotPage() {
                         onStartSearch={startSearch}
                       />
                     ) : null}
+                    {message.command ? (
+                      <AssistantCommandCard
+                        command={message.command}
+                        result={message.commandResult}
+                        resultLink={message.commandLink}
+                        searchSettings={settings.data}
+                        onNavigate={openPage}
+                        onOpenJob={openJob}
+                        onComplete={(result, link) =>
+                          completeCommand(activeConversation.id, message.id, result, link)
+                        }
+                      />
+                    ) : null}
                   </div>
                 ))
               )}
@@ -457,6 +639,15 @@ export function SearchCopilotPage() {
           </>
         ) : null}
       </div>
+      <ConfirmDialog
+        open={clearHistoryOpen}
+        onOpenChange={setClearHistoryOpen}
+        title="Clear assistant history?"
+        description="This removes saved conversations from this browser on this device. It does not change your jobs, filters, or applications."
+        confirmLabel="Clear history"
+        variant="destructive"
+        onConfirm={clearHistory}
+      />
     </>
   );
 }

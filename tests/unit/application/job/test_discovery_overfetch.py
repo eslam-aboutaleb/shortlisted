@@ -50,7 +50,8 @@ from app.domain.job_search.preferences import (
     SearchLimits,
     SearchPreferences,
 )
-from app.domain.ports import DomainEvent, FXRate, JobQuery, RawJob
+from app.domain.ports import DomainEvent, FXRate, JobQuery, JobRecord, RawJob
+from app.infrastructure.db.mappers.job import job_to_record
 from app.infrastructure.sources.serpapi import PAGE_SIZE, SerpApiGoogleJobsSource
 
 pytestmark = pytest.mark.unit
@@ -207,9 +208,12 @@ class FakeJobStore:
         candidate_id: CandidateId,
         jobs: Sequence[Job],
         discovered_at: datetime,
-    ) -> None:
-        del candidate_id, discovered_at
+    ) -> list[JobRecord]:
         self.saved.append(list(jobs))
+        return [
+            job_to_record(job, candidate_id=candidate_id, discovered_at=discovered_at)
+            for job in jobs
+        ]
 
 
 class FakeScorer:

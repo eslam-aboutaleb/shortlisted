@@ -8,12 +8,23 @@
  * than per screen, because a candidate who disagrees with one
  * answer must be able to fix that answer without being invited
  * to rewrite the form.
+ *
+ * A field that keeps Submit shut is marked in red and named in
+ * words, so the table answers "what is still missing?" without
+ * the candidate cross-referencing the readiness panel. The
+ * agent's draft, when a question got one, sits in the same row:
+ * it is the only thing there is to read on a question the
+ * documents could not answer, and it is labelled as a draft
+ * because it is a proposal the candidate still has to stand
+ * behind.
  */
 
 import { StatusBadge } from "@/components/ui/status-badge";
+import { cn } from "@/lib/utils";
 import type { AnswerPayload, CareerFact, FieldPayload } from "@/lib/api";
 
 import {
+  effectiveDraft,
   effectiveOrigin,
   effectiveValue,
   isAnswered,
@@ -35,19 +46,23 @@ export function AnswerRow({
   facts,
   onEdit,
   editing,
+  blocked = null,
 }: {
   field: FieldPayload;
   persisted: AnswerPayload | null;
   facts: Map<string, CareerFact>;
   onEdit: (field: FieldPayload) => void;
   editing: boolean;
+  /** Why this row keeps Submit shut, or null when it does not. */
+  blocked?: string | null;
 }) {
   const origin = effectiveOrigin(field, persisted);
   const value = effectiveValue(field, persisted);
   const displayValue = formatFieldValue(field.kind, value);
   const badge = originBadge(origin);
   const answered = isAnswered(field, persisted);
-  const source = sourceLine(field, origin, facts);
+  const draft = effectiveDraft(field, persisted);
+  const source = sourceLine(field, origin, facts, draft);
   // The question as the form words it, when the stored answer
   // carries one that says something the label does not. A
   // repeated line is noise, and noise in a column the candidate
@@ -60,8 +75,10 @@ export function AnswerRow({
     question.length > 0;
 
   return (
-    <tr>
-      <td className="align-top">
+    <tr className={blocked !== null ? "bg-status-danger-surface" : undefined}>
+      <td
+        className={cn("align-top", blocked !== null && "border-l-2 border-status-danger")}
+      >
         <span className="font-medium">{field.label}</span>
         {field.required ? (
           <span className="ml-1 text-xs text-muted-safe">(required)</span>
@@ -69,8 +86,33 @@ export function AnswerRow({
         {showQuestion ? <p className="mt-1 text-xs text-muted-safe">{question}</p> : null}
       </td>
       <td className="align-top">
-        <span className="block">{answered ? displayValue : "No answer yet"}</span>
+        {answered ? (
+          <span className="block">{displayValue}</span>
+        ) : (
+          <span
+            className={cn(
+              "block",
+              blocked !== null ? "font-medium text-status-danger" : undefined,
+            )}
+          >
+            No answer yet
+          </span>
+        )}
+        {draft ? (
+          <div className="mt-2 rounded-md border border-status-danger p-2">
+            <p className="text-xs font-semibold text-status-danger">
+              Draft from the agent — not your answer
+            </p>
+            <p className="mt-1 text-sm">{draft}</p>
+            {field.note ? (
+              <p className="mt-1 text-xs text-secondary">{field.note}</p>
+            ) : null}
+          </div>
+        ) : null}
         <p className="mt-1 text-xs text-secondary">{source}</p>
+        {blocked !== null ? (
+          <p className="mt-1 text-xs font-medium text-status-danger">{blocked}</p>
+        ) : null}
       </td>
       <td className="align-top">
         <StatusBadge status={BADGE_TONE[badge.tone]}>{badge.label}</StatusBadge>

@@ -14,6 +14,7 @@
  */
 
 import { StatusBadge } from "@/components/ui/status-badge";
+import { cn } from "@/lib/utils";
 
 import type { ReadinessCheck } from "./types";
 
@@ -40,11 +41,18 @@ export function ReadinessPanel({
           <li key={check.id} className="text-sm">
             <div className="flex items-start justify-between gap-2">
               <span className="font-medium">{check.label}</span>
-              <StatusBadge status={check.passed ? "success" : "action"}>
+              <StatusBadge status={check.passed ? "success" : "danger"}>
                 {check.passed ? "Met" : "Not met"}
               </StatusBadge>
             </div>
-            <p className="mt-1 text-secondary">{check.detail}</p>
+            <p
+              className={cn(
+                "mt-1",
+                check.passed ? "text-secondary" : "text-status-danger",
+              )}
+            >
+              {check.detail}
+            </p>
           </li>
         ))}
       </ul>

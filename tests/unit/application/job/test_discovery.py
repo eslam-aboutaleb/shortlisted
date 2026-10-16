@@ -68,8 +68,12 @@ from app.domain.ports import (
     DomainEvent,
     FXRate,
     JobQuery,
+    JobRecord,
     RawJob,
 )
+from app.infrastructure.db.mappers.job import job_to_record
+from app.infrastructure.db.repositories.in_memory._base import MemorySession
+from app.infrastructure.db.repositories.in_memory.job_store import InMemoryJobStore
 
 pytestmark = pytest.mark.unit
 
@@ -251,8 +255,12 @@ class FakeJobStore:
         candidate_id: CandidateId,
         jobs: Sequence[Job],
         discovered_at: datetime,
-    ) -> None:
+    ) -> list[JobRecord]:
         self.saved.append((str(candidate_id), list(jobs), discovered_at))
+        return [
+            job_to_record(job, candidate_id=candidate_id, discovered_at=discovered_at)
+            for job in jobs
+        ]
 
 
 class FakeScorer:
@@ -791,8 +799,58 @@ async def test_a_wired_match_store_receives_the_analyses() -> None:
     assert {record.score for record in store.records} == {SCRIPTED_FIT["fit_score"]}
 
 
+async def test_a_rediscovered_posting_is_analysed_under_its_stored_id() -> None:
+    """A re-seen posting is analysed under the id it was first stored with.
+
+    `(candidate_id, fingerprint)` is the dedup authority, so the second
+    cycle updates the row the first one wrote rather than inserting a
+    new one. Ranking under the ids this cycle minted would leave the
+    stored analysis keyed by a job row that does not exist and write a
+    second analysis beside it — and while the primary key was being
+    rewritten on the way in, it refused the write and took the whole
+    cycle with it.
+    """
+
+    class AnalysingScorer(FakeScorer):
+        async def score(self, job: Job, *, preferences: SearchPreferences) -> ScoreOutcome:
+            outcome = await super().score(job, preferences=preferences)
+            return ScoreOutcome(score=outcome.score, details=dict(SCRIPTED_FIT))
+
+    session = MemorySession()
+    source = FakeSource(jobs=[_raw_job(index=i) for i in range(2)])
+    store = FakeMatchStore()
+    harness = Harness(
+        source,
+        scorer=AnalysingScorer(),
+        job_store=InMemoryJobStore(session),
+        match_store=store,
+    )
+
+    first = await harness.use_case.execute(
+        candidate_id=CANDIDATE, preferences=_prefs(), run_key="cycle-1"
+    )
+    await session.commit()
+    stored_ids_after_first = {str(record.job_id) for record in store.records}
+
+    second = await harness.use_case.execute(
+        candidate_id=CANDIDATE, preferences=_prefs(), run_key="cycle-2"
+    )
+    await session.commit()
+
+    assert first.scored == 2
+    assert second.scored == 2
+    # Two postings, two rows: the second cycle updated the pair the
+    # first one wrote rather than adding a second pair.
+    rows = session.committed_rows("jobs")
+    assert len(rows) == 2
+    # And every analysis is keyed by one of those two rows, under the
+    # same ids in both cycles — so `job_matches`' unique constraint on
+    # `job_id` replaces the analysis instead of orphaning the old one.
+    assert {str(record.job_id) for record in store.records} == {row["id"] for row in rows}
+    assert {str(record.job_id) for record in store.records} == stored_ids_after_first
+
+
 async def test_without_a_match_store_the_analysis_stays_unstored() -> None:
-    """The default path: a deployment that never wired the read surface."""
 
     class AnalysingScorer(FakeScorer):
         async def score(self, job: Job, *, preferences: SearchPreferences) -> ScoreOutcome:
@@ -1130,6 +1188,83 @@ def test_normalization_records_no_requirement_for_a_posting_that_states_none() -
     assert job.preferred_requirements == ()
 
 
+def test_normalization_drops_a_requirement_the_posting_negates() -> None:
+    """ "German is not required" is not a requirement.
+
+    A clause that takes its own signal back names a skill the employer
+    said it does *not* want, so listing it as a demand would veto a
+    candidate over nothing. The real "Python required" clause survives.
+    """
+    raw = _raw_job(
+        index=1,
+        description_html=(
+            "<p>German is not required. 5+ years of Python required. No degree needed.</p>"
+        ),
+    )
+
+    job = normalize_raw_job(raw, id_generator=SequentialGenerator(prefix="job"))
+
+    assert job.requirements == ("5+ years of Python required",)
+
+
+def test_normalization_leaves_benefits_out_of_the_requirements() -> None:
+    """A perk that names a requirement word is still a perk.
+
+    "If needed, we can also provide you an ergonomic chair" describes
+    what the company gives, not what it asks, so the stray "needed"
+    must not turn it into a requirement. The genuine demand is kept.
+    """
+    raw = _raw_job(
+        index=1,
+        description_html=(
+            "<p>If needed, we can also provide you with a chair. "
+            "You can look forward to flexible hours. "
+            "Kubernetes is required.</p>"
+        ),
+    )
+
+    job = normalize_raw_job(raw, id_generator=SequentialGenerator(prefix="job"))
+
+    assert job.requirements == ("Kubernetes is required",)
+
+
+def test_normalization_keeps_a_real_requirement_that_mentions_no() -> None:
+    """A "no" that never reaches a signal never negates the requirement.
+
+    The negation match is bounded to the clause; here "no" frames the
+    working style and the demand is stated plainly, so it survives.
+    """
+    raw = _raw_job(
+        index=1,
+        description_html="<p>You have no fixed desk. Python required.</p>",
+    )
+
+    job = normalize_raw_job(raw, id_generator=SequentialGenerator(prefix="job"))
+
+    assert job.requirements == ("Python required",)
+
+
+def test_the_negation_and_perk_guards_are_bounded_to_their_patterns() -> None:
+    """The two new guards fire only on the phrasings they name.
+
+    A direct assertion, so the regexes cannot quietly widen under a
+    wording change: "X is not required" negates, "X required" does not,
+    "we can provide" is a perk, "you will need" is a demand.
+    """
+    from app.application.job.discovery import _is_negated, _is_perk, _is_required
+
+    assert _is_negated("german is not required") is True
+    assert _is_negated("no degree needed") is True
+    assert _is_negated("experience not necessary for juniors") is True
+    assert _is_required("python required") is True
+
+    assert _is_perk("if needed, we can also provide you with a chair") is True
+    assert _is_perk("you can look forward to flexible hours") is True
+    assert _is_required("you will need 5 years of experience") is True
+    assert _is_negated("you will need 5 years of experience") is False
+    assert _is_perk("python required") is False
+
+
 def test_normalization_coerces_a_naive_posted_at_to_utc() -> None:
     """A JSON-LD `datePosted` arrives naive.
 
@@ -1202,6 +1337,31 @@ async def test_shortlisted_postings_are_persisted_as_discovered() -> None:
     assert candidate_id == str(CANDIDATE)
     assert jobs == list(summary.shortlist)
     assert discovered_at == NOW
+
+
+async def test_every_surviving_posting_is_persisted_not_only_the_shortlist() -> None:
+    """The candidate sees what the searchers returned, filtered and all.
+
+    A posting that cleared the salary policy, hard filters and liveness
+    probe is persisted even when it falls past the shortlist cap; the cap
+    bounds only the scored budget, and scoring is pinned to it. Persisting
+    just the cap would hide every real posting below it — a narrower view
+    than the candidate asked for.
+    """
+    source = FakeSource(jobs=[_raw_job(index=i, company=f"c{i}") for i in range(30)])
+    harness = Harness(source, scorer=FakeScorer())
+
+    summary = await harness.run()
+
+    assert summary.unique_live == 30
+    assert summary.shortlisted == 25
+    assert summary.scored == 25
+    assert len(harness.job_store.saved) == 1
+    _, jobs, _ = harness.job_store.saved[0]
+    # Persisted in the survivors' own order, of which the shortlist is the
+    # scored prefix; the nine past the cap are still here, just unscored.
+    assert len(jobs) == 30
+    assert jobs[:25] == list(summary.shortlist)
 
 
 # ---------------------------------------------------------------------------

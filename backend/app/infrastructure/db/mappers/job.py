@@ -139,13 +139,17 @@ def apply_record_to_model(row: JobModel, record: JobRecord) -> None:
     """Overwrite a row's mutable columns from a record.
 
     The upsert path reuses this so an insert and an update
-    cannot drift apart: identity (`candidate_id`,
+    cannot drift apart: identity (`id`, `candidate_id`,
     `fingerprint`) and `discovered_at` are the row's anchor
-    and are never rewritten here.
+    and are never rewritten here. A re-discovered posting
+    therefore keeps the id it was first stored under, which
+    is the id every analysis of it is keyed by; rewriting
+    the primary key instead would orphan those rows and
+    break the `job_matches` foreign key. The insert path
+    sets the id once, from the record, in `record_to_model`.
     """
     salary = record.salary
     original = salary.original if salary is not None else None
-    row.id = uuid.UUID(str(record.id))
     row.source = record.source
     row.external_id = record.external_id
     row.url = record.url

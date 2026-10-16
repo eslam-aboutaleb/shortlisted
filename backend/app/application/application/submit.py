@@ -11,14 +11,14 @@ fills and gated three times over:
   plan's own data - origins, required flags, warnings - rather than
   trusted from a flag somebody set earlier. A checklist that reads
   the data it guards cannot be satisfied by a stale claim.
-* **The human.** No approval event, no submission. The decision is
-  data the API carries, and the EEO/LEGAL disposition is part of
-  it, because "the model handled the demographic questions" is not
-  a decision a human ever made.
+* **The candidate.** No explicit candidate authorization, no submission.
+  The decision is data the API carries, and the EEO/LEGAL disposition
+  is part of it, because "the model handled the demographic questions"
+  is not a decision a candidate ever made.
 
 **And the stop gate, which outranks all three at the moment of the
-click.** A human's approval was given against the system as it was
-when they read the review screen; the switch that now says stop was
+click.** The candidate's authorization was given against the system
+as it was when they chose to submit; the switch that now says stop was
 thrown after that. So `execute` asks the live question - a STOP file
 or the settings toggle, read fresh from the filesystem - immediately
 before `_submit_once`, and a stopped system refuses with
@@ -107,10 +107,10 @@ from app.domain.ports import (
     OperationMode,
 )
 
-#: The dispositions a human can take on the EEO/LEGAL block.
+#: The dispositions a candidate can take on the EEO/LEGAL block.
 #:
-#: Two, no third: either the human approved the block, or the form
-#: asked nothing and the human skipped it. "The system decided" is
+#: Two, no third: either the candidate approved the block, or the form
+#: asked nothing and the candidate skipped it. "The system decided" is
 #: not a disposition, which is why it is not a member.
 APPROVED: Final[str] = "approved"
 SKIPPED: Final[str] = "skipped"
@@ -120,18 +120,24 @@ _EEO_DISPOSITIONS: Final[frozenset[str]] = frozenset({APPROVED, SKIPPED})
 _PROTECTED_CATEGORIES: Final[frozenset[QuestionCategory]] = frozenset(
     {QuestionCategory.SALARY, QuestionCategory.EEO, QuestionCategory.LEGAL}
 )
+_YOLO_REQUIRES_REVIEW_CATEGORIES: Final[frozenset[QuestionCategory]] = (
+    _PROTECTED_CATEGORIES
+    | frozenset({QuestionCategory.WORK_AUTHORIZATION, QuestionCategory.SPONSORSHIP})
+)
+_APPROVAL_SOURCES: Final[frozenset[str]] = frozenset({"review", "assistant_yolo"})
 
 
 class ApprovalDecision:
-    """The human's explicit decision to submit (spec §30).
+    """The candidate's explicit decision to submit (spec §30).
 
     `approved` is the decision itself. `eeo_legal` records what the
-    human did with the EEO/LEGAL block - approved it, or skipped it
-    because the form asked nothing - so an audit trail can show the
-    human saw the block rather than infer it from a checkbox state.
+    candidate did with the EEO/LEGAL block - approved it, or skipped it
+    because the form asked nothing. The decision can come from the review
+    screen or from explicit one-posting Assistant YOLO consent; `source`
+    and `notes` record which path was used.
     """
 
-    __slots__ = ("approved", "eeo_legal", "notes")
+    __slots__ = ("approved", "eeo_legal", "notes", "source")
 
     def __init__(
         self,
@@ -139,18 +145,28 @@ class ApprovalDecision:
         approved: bool,
         eeo_legal: str = SKIPPED,
         notes: str = "",
+        source: str = "review",
     ) -> None:
         if eeo_legal not in _EEO_DISPOSITIONS:
             raise PermanentError(
                 "the EEO/LEGAL disposition must be approved or skipped",
                 details={"eeo_legal": eeo_legal},
             )
+        if source not in _APPROVAL_SOURCES:
+            raise PermanentError(
+                "the submission authorization source is not supported",
+                details={"source": source},
+            )
         self.approved = approved
         self.eeo_legal = eeo_legal
         self.notes = notes
+        self.source = source
 
     def __repr__(self) -> str:
-        return f"ApprovalDecision(approved={self.approved!r}, eeo_legal={self.eeo_legal!r})"
+        return (
+            f"ApprovalDecision(approved={self.approved!r}, "
+            f"eeo_legal={self.eeo_legal!r}, source={self.source!r})"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,10 +284,10 @@ class SubmissionOutcome:
 
 
 class SubmitApplicationUseCase:
-    """Submit a reviewed application, once, with proof.
+    """Submit an explicitly authorized application, once, with proof.
 
     The order is the contract: mode gate, the row's own status, the
-    stop gate, human decision, checklist, idempotent approval, click,
+    stop gate, candidate decision, checklist, idempotent approval, click,
     confirmation, compare-and-set. Each stage refuses before the next
     one does any work, so a refused submission never touches a
     vendor's form.
@@ -284,9 +300,9 @@ class SubmitApplicationUseCase:
 
     The stop gate is asked *here*, inside `execute` and immediately
     before `_submit_once`, because a stop is only worth what it is
-    worth at the instant it is checked. The approval the request
-    carries was given by a human minutes ago against a system that may
-    have been stopped since, so the gate re-asks the live question
+    worth at the instant it is checked. The authorization the request
+    carries may have been given before the system was stopped, so the
+    gate re-asks the live question
     instead of trusting that earlier decision (spec §43,
     `constraint.submission_approval_freshness`). A caller that wires
     no policy gets the configured one, which means the gate can never
@@ -385,7 +401,17 @@ class SubmitApplicationUseCase:
             if unanswerable:
                 raise NeedsUserActionError(
                     f"the application is not ready to submit: {_named(unanswerable)}",
-                    prompt=("Answer the fields the submission is waiting on, then submit again."),
+                    prompt=(
+                        (
+                            "Review the salary, demographic, legal, work authorization, "
+                            "or sponsorship questions, then submit explicitly."
+                        )
+                        if any(
+                            failure.code == "assistant_yolo_requires_review"
+                            for failure in unanswerable
+                        )
+                        else "Answer the fields the submission is waiting on, then submit again."
+                    ),
                     details={
                         "application_id": str(request.application_id),
                         "failures": [asdict(failure) for failure in unanswerable],
@@ -428,12 +454,12 @@ class SubmitApplicationUseCase:
     # -- the checklist ---------------------------------------------------
 
     def _approval(self, request: SubmissionRequest) -> ApprovalDecision:
-        """The human's decision, or a refusal that names what is missing."""
+        """The candidate's decision, or a refusal naming what is missing."""
         approval = request.approval
         if approval is None or not approval.approved:
             raise NeedsUserActionError(
                 "submission needs an explicit approval from the candidate",
-                prompt="Review the application, then approve submission.",
+                prompt="Review the application or explicitly authorize submission.",
                 details={"application_id": str(request.application_id)},
             )
         return approval
@@ -462,6 +488,25 @@ class SubmitApplicationUseCase:
                 )
             )
         for planned in plan.fields:
+            if (
+                request.approval is not None
+                and request.approval.source == "assistant_yolo"
+                and (
+                    planned.category in _YOLO_REQUIRES_REVIEW_CATEGORIES
+                    or _mentions_salary(planned)
+                )
+            ):
+                failures.append(
+                    ChecklistFailure(
+                        code="assistant_yolo_requires_review",
+                        detail=(
+                            f"{planned.label} needs a personal decision; "
+                            "YOLO mode cannot submit this application"
+                        ),
+                        field_id=planned.field_id,
+                    )
+                )
+                continue
             if (
                 not planned.is_answered
                 or planned.origin is FieldOrigin.USER_PROVIDED
@@ -710,11 +755,11 @@ class SubmitApplicationUseCase:
     def _persisted_evidence(
         self, confirmation: Confirmation, approval: ApprovalDecision
     ) -> dict[str, Any]:
-        """The confirmation, carrying the human's EEO/LEGAL disposition.
+        """The confirmation, carrying the candidate's EEO/LEGAL disposition.
 
         §53 makes the disposition part of the decision, and the audit
-        trail has to show the candidate saw the block rather than infer
-        it from a checkbox state. The compare-and-set is already writing
+        trail records the authorization path rather than inferring it
+        from a checkbox state. The compare-and-set is already writing
         the confirmed submission's evidence in one statement, so the
         disposition rides with it: durable, atomic with the status
         change, and no second store to keep in step. An event would not
@@ -725,6 +770,7 @@ class SubmitApplicationUseCase:
             "approval": {
                 "approved": approval.approved,
                 "eeo_legal": approval.eeo_legal,
+                "source": approval.source,
                 "notes": approval.notes,
             },
         }

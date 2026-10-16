@@ -40,6 +40,11 @@ up: ## Start Postgres + Redis
 	@$(COMPOSE) up -d
 	@$(COMPOSE) ps
 
+.PHONY: up-browser
+up-browser: ## Start stack with Playwright Chromium (autofill/submission)
+	@BACKEND_BUILD_TARGET=browser $(COMPOSE) up -d --build
+	@$(COMPOSE) ps
+
 .PHONY: down
 down: ## Stop services (keeps volumes)
 	@$(COMPOSE) down

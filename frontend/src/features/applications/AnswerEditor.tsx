@@ -13,6 +13,10 @@
  * the API exposes no other way to store a value the planner
  * never persisted.
  *
+ * A field the agent drafted opens with that draft in the box: it
+ * is the best text on offer for a question the documents could
+ * not answer, and confirming it is a save like any other.
+ *
  * A refusal is shown in the backend's own words. When the 422 names
  * this field in its `errors[]`, that message is bound to the control
  * it is about, so a screen reader reaches it from the textarea rather
@@ -30,7 +34,7 @@ import {
   type FieldPayload,
 } from "@/lib/api";
 
-import { effectiveOrigin, effectiveValue, originBadge } from "./types";
+import { effectiveDraft, effectiveOrigin, effectiveValue, originBadge } from "./types";
 
 export function AnswerEditor({
   field,
@@ -46,7 +50,13 @@ export function AnswerEditor({
   onSave: (value: string) => Promise<void>;
 }) {
   const fieldId = useId();
-  const [value, setValue] = useState(() => effectiveValue(field, persisted));
+  // The agent's draft is the starting text when there is nothing else:
+  // confirming a draft the candidate agrees with should be one save, not
+  // a blank box they have to paste into. Saving marks the answer theirs
+  // either way, which is what takes the field out of the draft state.
+  const [value, setValue] = useState(
+    () => effectiveValue(field, persisted) || effectiveDraft(field, persisted),
+  );
   const [error, setError] = useState<string | null>(null);
   // The 422's `errors[]` entry for *this* field, when the backend sent
   // one. `ApiProblem` parses those into `fieldErrors`, and a refusal
@@ -96,6 +106,12 @@ export function AnswerEditor({
       <p className="mt-1 text-xs text-secondary">
         {originBadge(origin).label} · editing makes this answer yours
       </p>
+      {effectiveDraft(field, persisted) ? (
+        <p className="mt-1 text-xs text-secondary">
+          Started from the agent&rsquo;s draft, which your documents could not confirm.
+          Saving makes this answer yours.
+        </p>
+      ) : null}
 
       {grounded && evidence.length > 0 ? (
         <section

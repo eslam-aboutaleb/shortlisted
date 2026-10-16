@@ -61,9 +61,9 @@ function shortWeekLabel(week: string): string {
 
 function CountCard({ label, metric }: { label: string; metric: MeasuredCount }) {
   return (
-    <li className="rounded-lg border border-border bg-canvas p-4">
-      <p className="text-sm text-secondary">{label}</p>
-      <p className="mt-1 text-2xl font-semibold">
+    <li className="rounded-lg border border-border-subtle bg-raised p-5 shadow-sm">
+      <p className="text-sm font-medium text-secondary">{label}</p>
+      <p className="mt-2 text-3xl font-semibold tracking-tight">
         {metric.supported && metric.count !== null ? metric.count : "Not measurable"}
       </p>
       <p className="mt-2 text-xs text-muted-safe">
@@ -97,7 +97,7 @@ function AnalyticsContent({ data }: { data: ResponseAnalytics }) {
           Rates and averages
         </h2>
         <div className="grid gap-4 md:grid-cols-2">
-          <div className="rounded-lg border border-border p-4">
+          <div className="rounded-lg border border-border-subtle bg-raised p-5 shadow-sm">
             <h3 className="font-medium">Rates</h3>
             <dl className="mt-3 space-y-2 text-sm">
               {rates.map((rate) => (
@@ -108,9 +108,9 @@ function AnalyticsContent({ data }: { data: ResponseAnalytics }) {
               ))}
             </dl>
           </div>
-          <div className="rounded-lg border border-border p-4">
+          <div className="rounded-lg border border-border-subtle bg-raised p-5 shadow-sm">
             <h3 className="font-medium">Fit score</h3>
-            <p className="mt-3 text-2xl font-semibold">
+            <p className="mt-3 text-3xl font-semibold tracking-tight">
               {average_fit_score.value === null
                 ? "Not measurable"
                 : average_fit_score.value.toFixed(1)}

@@ -79,7 +79,14 @@ class SqlJobRepository:
         return record
 
     async def upsert(self, record: JobRecord) -> JobRecord:
-        """Insert or update by fingerprint. Returns the stored record."""
+        """Insert or update by fingerprint. Returns the stored record.
+
+        The stored record, not the offered one: a re-discovered
+        posting is stored under the id it was first written
+        with, so the caller is told which identity the write
+        actually landed on. Handing the record back would
+        report an id the row does not carry.
+        """
         row = (
             await self._session.execute(
                 select(JobModel).where(
@@ -90,9 +97,9 @@ class SqlJobRepository:
         ).scalar_one_or_none()
         if row is None:
             self._session.add(record_to_model(record))
-        else:
-            apply_record_to_model(row, record)
-        return record
+            return record
+        apply_record_to_model(row, record)
+        return model_to_record(row)
 
     async def list_by_status(
         self,

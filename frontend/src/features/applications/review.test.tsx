@@ -631,8 +631,12 @@ describe("application review screen", () => {
     submit.focus();
     expect(submit).not.toHaveFocus();
 
-    // Walk the whole tab order and activate whatever takes focus.
-    for (let index = 0; index < 40; index += 1) {
+    // Walk the tab order within the review controls and activate whatever takes focus.
+    const first = await screen.findByRole("radio", {
+      name: /prefer not to answer/i,
+    });
+    first.focus();
+    for (let index = 0; index < 5; index += 1) {
       await user.tab();
     }
     await user.keyboard("{Enter} ");
@@ -1185,5 +1189,212 @@ describe("skip and retry on the review screen", () => {
     expect(recorded[0]).toMatchObject({
       path: "/api/applications/app-1/skip",
     });
+  });
+});
+
+/**
+ * The questions the agent could not answer from the candidate's
+ * documents, and the fields still missing.
+ *
+ * The agent writes for those questions anyway - as a draft the
+ * candidate confirms, corrects or replaces - because a blank is a
+ * worse review than a paragraph to fix. What a draft never does
+ * is settle anything: it is not an answer, it clears no readiness
+ * rule, and the row it sits in is red until a person stands
+ * behind it.
+ */
+describe("drafts and missing fields on the review screen", () => {
+  const DRAFT_TEXT =
+    "This posting emphasises its billing work; [add the project where you did this].";
+  const DRAFT_NOTE =
+    "the agent drafted this because your documents could not answer it; confirm, correct or replace it before submitting";
+
+  /**
+   * The default plan with its one generated answer demoted to a
+   * draft: nothing in the CV could ground "why this role", so the
+   * agent wrote for it and flagged what it wrote.
+   */
+  function draftedPlan() {
+    return plan({
+      job_id: "job-1",
+      application_id: "app-1",
+      resume_id: "resume-1",
+      warnings: ["Desired salary requires your decision."],
+      fields: [
+        field({
+          field_id: "f-role",
+          label: "Current title",
+          answer: "Backend Engineer",
+          origin: "CV_FACT",
+          confidence: 0.97,
+          evidence_ids: ["fact-python"],
+        }),
+        field({
+          field_id: "f-why",
+          label: "Why do you want to work at Acme?",
+          required: true,
+          draft: DRAFT_TEXT,
+          note: DRAFT_NOTE,
+        }),
+        field({
+          field_id: "f-salary",
+          label: "Desired salary",
+          category: "salary",
+          required: true,
+        }),
+        field({
+          field_id: "f-auth",
+          label: "Are you authorized to work in this country?",
+          kind: "CHECKBOX",
+          category: "work_authorization",
+          required: true,
+        }),
+      ],
+    });
+  }
+
+  /** The row of the question the agent drafted for. */
+  function draftedRow() {
+    return screen.getByText("Why do you want to work at Acme?").closest("tr")!;
+  }
+
+  it("shows the draft the agent wrote, named as a draft", async () => {
+    server.use(...reviewHandlers({ detail: applicationDetail({ plan: draftedPlan() }) }));
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    const table = await screen.findByRole("table");
+    const row = within(table).getByRole("row", {
+      name: /why do you want to work at acme/i,
+    });
+    const scoped = within(row);
+    expect(scoped.getByText(DRAFT_TEXT)).toBeInTheDocument();
+    expect(
+      scoped.getByText(/draft from the agent — not your answer/i),
+    ).toBeInTheDocument();
+    // The note says why it is there, in the backend's own words.
+    expect(scoped.getByText(DRAFT_NOTE)).toBeInTheDocument();
+    // The row does not claim an answer exists: the badge, the source
+    // line and the count all say unanswered.
+    expect(scoped.getByText("No answer yet")).toBeInTheDocument();
+    expect(
+      scoped.getByText(
+        /no answer yet — the agent drafted text below for you to confirm/i,
+      ),
+    ).toBeInTheDocument();
+    expect(scoped.queryByText(/^generated$/i)).toBeNull();
+  });
+
+  it("marks the fields that keep Submit shut in red, and names the reason", async () => {
+    server.use(...reviewHandlers({ detail: applicationDetail({ plan: draftedPlan() }) }));
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    const draft = draftedRow();
+    expect(draft).toHaveClass("bg-status-danger-surface");
+    expect(draft.querySelector("td")).toHaveClass("border-status-danger");
+    expect(
+      within(draft).getByText(/required and unanswered — the draft below/i),
+    ).toBeInTheDocument();
+
+    // A plain gap is red for the same reason, and an answered field
+    // is not: the highlight tracks the rule, not the row.
+    const table = await screen.findByRole("table");
+    const salary = within(table).getByText("Desired salary").closest("tr")!;
+    expect(salary).toHaveClass("bg-status-danger-surface");
+    expect(within(salary).getByText("Required and unanswered")).toBeInTheDocument();
+    const title = within(table).getByText("Current title").closest("tr")!;
+    expect(title).not.toHaveClass("bg-status-danger-surface");
+  });
+
+  it("holds a draft to the readiness rules it clears nothing of", async () => {
+    server.use(...reviewHandlers({ detail: applicationDetail({ plan: draftedPlan() }) }));
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    const panel = await screen.findByRole("region", { name: /application readiness/i });
+    // All three required fields still count as unanswered, the drafted
+    // one included.
+    expect(
+      within(panel).getByText(
+        /3 required field\(s\) have no answer: Why do you want to work at Acme\?/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /submit application/i })).toBeDisabled();
+  });
+
+  it("starts an edited answer from the draft, and saving makes it the candidate's", async () => {
+    const recorded: RecordedRequest[] = [];
+    server.use(
+      ...reviewHandlers({
+        detail: applicationDetail({ plan: draftedPlan() }),
+        recorded,
+      }),
+    );
+    const user = userEvent.setup();
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    await user.click(
+      within(draftedRow()).getByRole("button", {
+        name: /edit why do you want to work at acme\?/i,
+      }),
+    );
+
+    const editor = screen.getByRole("region", { name: /edit why do you want/i });
+    // Confirming a draft the candidate agrees with is one save: the
+    // box opens with the agent's text rather than empty.
+    expect(within(editor).getByRole("textbox", { name: /your answer/i })).toHaveValue(
+      DRAFT_TEXT,
+    );
+    expect(
+      within(editor).getByText(/saving makes this answer yours/i),
+    ).toBeInTheDocument();
+
+    await user.click(within(editor).getByRole("button", { name: /save answer/i }));
+
+    await waitFor(() => expect(recorded).toHaveLength(1));
+    expect(recorded[0]).toMatchObject({
+      method: "PUT",
+      path: "/api/applications/app-1/answers",
+      body: {
+        answers: {
+          "f-role": "Backend Engineer",
+          "f-why": DRAFT_TEXT,
+        },
+      },
+    });
+  });
+
+  it("stops showing a draft the moment the candidate has answered", async () => {
+    server.use(
+      ...reviewHandlers({
+        detail: applicationDetail({ plan: draftedPlan() }),
+        answers: answersResponse("app-1", [
+          answer({
+            id: "a-why",
+            field_id: "f-why",
+            question_text: "Why do you want to work at Acme?",
+            value: "I want the billing work.",
+            origin: "USER_PROVIDED",
+            edited_by_user: true,
+          }),
+        ]),
+      }),
+    );
+    renderAt("/applications/app-1/review");
+    await waitForRoute(/Senior Backend Engineer/i);
+
+    const table = await screen.findByRole("table");
+    const row = within(table)
+      .getByText("Why do you want to work at Acme?")
+      .closest("tr")!;
+    expect(within(row).getByText("I want the billing work.")).toBeInTheDocument();
+    expect(within(row).queryByText(DRAFT_TEXT)).toBeNull();
+    expect(within(row).queryByText(/draft from the agent/i)).toBeNull();
+    // The row is still red - the salary and the check remain - but
+    // not for this question any more.
+    expect(row).not.toHaveClass("bg-status-danger-surface");
+    expect(within(row).getByText(/^typed by you$/i)).toBeInTheDocument();
   });
 });

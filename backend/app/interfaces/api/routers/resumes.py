@@ -15,6 +15,17 @@ renders, validates and stores the artifact, and the
 endpoint returns the PDF bytes with the render's
 identity in response headers, so the UI can preview
 or download without a second round trip.
+
+The management surface does the three things a candidate
+does to a resume they already own: read the stored
+document, replace the file behind it, and delete it.
+Each is scoped by construction - the id comes from the
+path, the candidate comes from the principal - and a
+refusal says which of the two it is. A 404 never
+distinguishes an unknown id from somebody else's, and the
+409 is reserved for what still depends on the document,
+because that is the only kind of refusal that clears
+itself without a new file.
 """
 
 from __future__ import annotations
@@ -38,6 +49,8 @@ from pydantic import BaseModel, Field
 from app.application.candidate.ingest_cv import (
     upload_resume as upload_resume_use_case,
 )
+from app.application.resume.conflict import ResumeConflictError, ResumeNotFoundError
+from app.application.resume.delete_resume import delete_resume
 from app.application.resume.render import (
     AtsArtifactValidator,
     ResumeRenderer,
@@ -45,12 +58,15 @@ from app.application.resume.render import (
 from app.application.resume.render import (
     render_resume_pdf as render_resume_pdf_use_case,
 )
+from app.application.resume.replace_resume import replace_resume
 from app.application.resume.variants import (
     create_resume_variant as create_resume_variant_use_case,
 )
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import ResumeId
 from app.domain.ports import Storage, UnitOfWork
+from app.domain.resume.resume import ResumeKind
+from app.infrastructure.crypto.document_parser import SUPPORTED_CONTENT_TYPES
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.resume.ats_validation import (
     validate_ats_artifact,
@@ -209,6 +225,29 @@ class ResumeSummaryResponse(BaseModel):
     page_count: int | None = None
 
 
+class ProfileExtractionResponse(BaseModel):
+    """The selected original CV was accepted for profile extraction."""
+
+    resume_id: str
+
+
+class ReplaceResponse(ResumeSummaryResponse):
+    """What the replacement left behind, plus what the caller should say.
+
+    The same summary the selection screen reads, with the parser's notes
+    and the "these bytes were already stored" flag. The upload endpoint
+    answers with both on its own response; a replacement that kept them
+    silent would tell a candidate nothing when the file they chose was
+    the one already there, or when it had no text layer.
+    """
+
+    #: Parser notes, e.g. no text layer was detected.
+    warnings: list[str] = Field(default_factory=list)
+    #: True when the same bytes were already stored, so
+    #: nothing was duplicated.
+    already_stored: bool = False
+
+
 class VariantCreateRequest(BaseModel):
     """The label for a new variant (spec §27: General AI,
     AI Backend, AI Fullstack, ...)."""
@@ -242,26 +281,8 @@ async def upload_resume(
     anything is written.
     """
     data = await file.read()
-    max_bytes = request.app.state.settings.storage.max_upload_mb * 1024 * 1024
-    if len(data) > max_bytes:
-        # Refused before parsing or storage: an
-        # oversize upload is a client error with a
-        # precise, quotable body.
-        return JSONResponse(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            content=problem(
-                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                title="File too large",
-                detail=(f"the upload is {len(data)} bytes, over the {max_bytes} byte cap"),
-                code="upload_too_large",
-                trace_id=trace_id_of(request),
-                extra={
-                    "size_bytes": len(data),
-                    "max_bytes": max_bytes,
-                },
-            ),
-            media_type=PROBLEM_TYPE,
-        )
+    if len(data) > _max_upload_bytes(request):
+        return _too_large(request, len(data))
     async with uow:
         result = await upload_resume_use_case(
             uow=uow,
@@ -318,6 +339,41 @@ async def list_resumes(
             candidate_id=principal.candidate_id
         )
     return [_summary(document) for document in documents]
+
+
+@router.post(
+    "/{resume_id}/extract-profile",
+    response_model=ProfileExtractionResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Extract the profile from a saved original CV",
+    responses={status.HTTP_404_NOT_FOUND: {"description": "No such resume"}},
+)
+async def extract_profile_from_resume(
+    resume_id: str,
+    *,
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: UnitOfWork = Depends_uow,
+) -> ProfileExtractionResponse | JSONResponse:
+    """Rebuild the candidate profile from one of their saved original CVs."""
+    resume_key = ResumeId(resume_id)
+    async with uow:
+        document = await uow.repositories.resumes.get(
+            resume_key, candidate_id=principal.candidate_id
+        )
+        if document is None:
+            return _not_found(request, ResumeNotFoundError.for_resume(resume_key).message)
+        if document.kind is not ResumeKind.ORIGINAL:
+            raise PermanentError(
+                "profile extraction requires an original CV",
+                details={"resume_id": resume_id},
+            )
+    _enqueue_extraction(
+        candidate_id=str(principal.candidate_id),
+        resume_id=resume_id,
+        user_id=principal.user_id,
+    )
+    return ProfileExtractionResponse(resume_id=resume_id)
 
 
 @router.post(
@@ -398,6 +454,207 @@ async def render_pdf(
     )
 
 
+# --- reading, replacing and deleting the stored document ----------------------
+#
+# The three surface operations the Resumes page performs on a resume the
+# candidate already owns. All three are scoped by construction: the id comes
+# from the path, the candidate comes from the principal, and the two never
+# meet until the `WHERE` clause.
+
+
+@router.get(
+    "/{resume_id}/file",
+    summary="Read the stored document",
+    responses={status.HTTP_404_NOT_FOUND: {"description": "No such resume"}},
+)
+async def get_resume_file(
+    *,
+    request: Request,
+    resume_id: str,
+    principal: Any = Depends_principal,
+    uow: UnitOfWork = Depends_uow,
+    storage: Storage = Depends_storage,
+) -> Response:
+    """The bytes the candidate uploaded, straight out of storage.
+
+    Not the rendered PDF: this is the file the candidate's own browser
+    put there, which is the only thing that proves what is actually
+    stored. `Content-Disposition: inline` is what lets the UI preview
+    it in a tab rather than downloading it.
+
+    The lookup is scoped to the principal's candidate, so another
+    candidate's id is the same 404 as an id that was never issued: a
+    403 that distinguished them would confirm the id exists. The bytes
+    themselves go nowhere else - never a log line, never a problem body -
+    because a CV is the candidate's own document and a refusal says
+    which resume was asked for, nothing about what is inside it.
+
+    The media type is the parser's own allow-list, never the stored
+    string. A `.txt` upload is accepted whatever Content-Type the browser
+    declared, so the stored value is the candidate's word, not a fact
+    about the bytes; serving it back under `inline` would let that word
+    turn a text file into markup on this origin. `nosniff` keeps the
+    browser from second-guessing the answer.
+
+    The bytes are read once the unit of work has closed. A read and a
+    decrypt of the largest CV the cap allows is slow work to hold a
+    pooled connection and an open transaction for, and nothing about it
+    needs that transaction.
+    """
+    async with uow:
+        document = await uow.repositories.resumes.get(
+            ResumeId(resume_id), candidate_id=principal.candidate_id
+        )
+        if document is None:
+            # The same sentence the use cases raise, from the same place:
+            # this route answers 404 with what they raise it with.
+            return _not_found(request, ResumeNotFoundError.for_resume(ResumeId(resume_id)).message)
+        storage_object_id = document.storage_object_id
+        content_type = document.content_type
+        filename = document.filename
+    data = await storage.get(storage_object_id, owner=principal.candidate_id)
+    return Response(
+        content=data,
+        media_type=_served_media_type(content_type),
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.put(
+    "/{resume_id}",
+    response_model=ReplaceResponse,
+    summary="Replace the file behind a resume",
+    responses={
+        status.HTTP_404_NOT_FOUND: {"description": "No such resume"},
+        status.HTTP_409_CONFLICT: {"description": "Something still depends on this resume"},
+        status.HTTP_413_CONTENT_TOO_LARGE: {"description": "File too large"},
+    },
+)
+async def replace_resume_document(
+    *,
+    request: Request,
+    resume_id: str,
+    file: UploadFileField,
+    principal: Any = Depends_principal,
+    uow: UnitOfWork = Depends_uow,
+    storage: Storage = Depends_storage,
+    parser: Any = Depends_parser,
+) -> ReplaceResponse | JSONResponse:
+    """Replace the stored file behind a resume, keeping its identity.
+
+    The row keeps its id, label, kind and parent - a variant still points
+    at the resume it was derived from - and only the file-derived fields
+    are refreshed. The size cap comes first for the same reason it does
+    on upload: an oversize file is refused before anything is parsed,
+    stored or read back.
+
+    Two refusals are conflicts rather than bad requests, because they
+    would succeed once the candidate clears the way: a version made from
+    this resume quotes the bytes being replaced (`resume_has_versions`),
+    and another resume already stores these bytes
+    (`resume_duplicate_bytes`). Both carry the ids in `details`, which
+    are safe to send - they are ids, never file contents.
+
+    The extraction is re-enqueued because the profile was built from the
+    old bytes and must be rebuilt from the new ones. A broker that
+    refuses the publish is logged, not raised, exactly as on upload: the
+    replacement is stored either way.
+    """
+    data = await file.read()
+    if len(data) > _max_upload_bytes(request):
+        # Refused before the read-back or the use case, and with the same
+        # body the upload cap answers: two caps that phrased differently
+        # would tell the candidate they had two different limits.
+        return _too_large(request, len(data))
+    async with uow:
+        try:
+            result = await replace_resume(
+                uow=uow,
+                storage=storage,
+                parser=parser,
+                candidate_id=principal.candidate_id,
+                resume_id=ResumeId(resume_id),
+                filename=file.filename or "",
+                content_type=file.content_type or "",
+                data=data,
+            )
+        except ResumeNotFoundError as exc:
+            # Answered here rather than by a read before the use case: the
+            # row is loaded once, by the code that needs it.
+            return _not_found(request, exc.message)
+        except ResumeConflictError as exc:
+            return _conflict(request, exc)
+    _enqueue_extraction(
+        candidate_id=str(principal.candidate_id),
+        resume_id=resume_id,
+        user_id=principal.user_id,
+    )
+    summary = _summary(result.document)
+    return ReplaceResponse(
+        **summary.model_dump(),
+        warnings=list(result.warnings),
+        already_stored=result.already_stored,
+    )
+
+
+@router.delete(
+    "/{resume_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+    summary="Delete a resume",
+    responses={
+        status.HTTP_404_NOT_FOUND: {"description": "No such resume"},
+        status.HTTP_409_CONFLICT: {"description": "Something still depends on this resume"},
+    },
+)
+async def delete_resume_document(
+    *,
+    request: Request,
+    resume_id: str,
+    principal: Any = Depends_principal,
+    uow: UnitOfWork = Depends_uow,
+    storage: Storage = Depends_storage,
+) -> Any:
+    """Delete a resume, and the bytes nothing else references.
+
+    A resume with derivations is refused until those are gone: a
+    variant's text is grounded in its parent, and silently keeping a
+    child after its parent would present claims the candidate can no
+    longer see the source of. That refusal is a conflict, not a bad
+    request - the delete would succeed the moment the versions are
+    removed.
+
+    The stored object may survive the row. A variant shares the
+    original's object rather than copying it, so the bytes are only
+    freed once the last resume that references them is gone; the same
+    accounting is what keeps a variant's blob on disk when the variant
+    is deleted.
+
+    The profile and the career facts are deliberately left alone.
+    `career_facts.resume_id` is `ON DELETE SET NULL` and the profile
+    keeps the resume it was extracted from, so a deleted CV does not
+    silently rewrite the history behind an answer.
+    """
+    async with uow:
+        try:
+            await delete_resume(
+                uow=uow,
+                storage=storage,
+                candidate_id=principal.candidate_id,
+                resume_id=ResumeId(resume_id),
+            )
+        except ResumeNotFoundError as exc:
+            # The row is read by the use case that needs it, so a 404 does
+            # not cost a second read of the widest row in the table.
+            return _not_found(request, exc.message)
+        except ResumeConflictError as exc:
+            return _conflict(request, exc)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 def _summary(document: Any) -> ResumeSummaryResponse:
     """A stored document as the selection screen sees it."""
     return ResumeSummaryResponse(
@@ -409,4 +666,97 @@ def _summary(document: Any) -> ResumeSummaryResponse:
         size_bytes=document.size_bytes,
         is_scanned=document.is_scanned,
         page_count=document.page_count,
+    )
+
+
+def _served_media_type(stored: str | None) -> str:
+    """The media type the stored bytes may be served as.
+
+    The stored value is whatever Content-Type the uploading browser
+    declared, and a text upload is accepted whatever it declared, so it
+    describes the client's claim rather than the document. Only the types
+    a parser can actually produce are allowed to reach the response;
+    anything else - a `.txt` declared `text/html`, a type the parser has
+    never heard of - is answered as opaque bytes so the browser renders
+    it or downloads it instead of interpreting it.
+    """
+    declared = (stored or "").split(";", 1)[0].strip().lower()
+    if declared in SUPPORTED_CONTENT_TYPES:
+        return declared
+    return "application/octet-stream"
+
+
+def _not_found(request: Request, detail: str) -> JSONResponse:
+    """A 404 problem body. `detail` comes from `ResumeNotFoundError.for_resume`,
+    so it never
+    distinguishes an unknown id from somebody else's - which is the
+    reason the sentence is written once and shared, rather than
+    restated per route."""
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content=problem(
+            status_code=status.HTTP_404_NOT_FOUND,
+            title="Not found",
+            detail=detail,
+            code="resume_not_found",
+            trace_id=trace_id_of(request),
+        ),
+        media_type=PROBLEM_TYPE,
+    )
+
+
+def _conflict(request: Request, exc: ResumeConflictError) -> JSONResponse:
+    """A 409 for a refusal that is about what depends on the resume.
+
+    The request was well-formed and would succeed once the candidate
+    removes the dependency, which is why it is a 409 rather than the 422
+    a plain `PermanentError` maps to - the file was never the problem.
+    The use case's own sentence is the detail, and `exc.details` carries
+    only ids and counts: which resume was refused and how many versions
+    stand in the way.
+    """
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content=problem(
+            status_code=status.HTTP_409_CONFLICT,
+            title="Conflict",
+            detail=exc.message,
+            code=exc.code,
+            trace_id=trace_id_of(request),
+            extra=exc.details,
+        ),
+        media_type=PROBLEM_TYPE,
+    )
+
+
+def _max_upload_bytes(request: Request) -> Any:
+    """The configured upload cap, in bytes."""
+    return request.app.state.settings.storage.max_upload_mb * 1024 * 1024
+
+
+def _too_large(request: Request, size_bytes: int) -> JSONResponse:
+    """The oversize refusal, shared by the upload and replace caps.
+
+    One body for both verbs so the limit a candidate is told about can
+    never drift between the upload that created the resume and the
+    replacement that swaps its file.
+    """
+    max_bytes = _max_upload_bytes(request)
+    # Refused before parsing or storage: an
+    # oversize upload is a client error with a
+    # precise, quotable body.
+    return JSONResponse(
+        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        content=problem(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            title="File too large",
+            detail=(f"the upload is {size_bytes} bytes, over the {max_bytes} byte cap"),
+            code="upload_too_large",
+            trace_id=trace_id_of(request),
+            extra={
+                "size_bytes": size_bytes,
+                "max_bytes": max_bytes,
+            },
+        ),
+        media_type=PROBLEM_TYPE,
     )

@@ -163,6 +163,7 @@ export function field(
     step_index: 0,
     section: null,
     note: null,
+    draft: "",
     ...overrides,
   };
 }
