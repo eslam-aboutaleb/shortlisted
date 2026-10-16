@@ -23,6 +23,10 @@ One strategy per question category (eng. spec §8):
   the candidate's own: a banked answer for a
   near-identical question is reused as it stands, and
   only a miss reaches evidence retrieval and the model.
+  When even retrieval finds nothing, the question still
+  gets a *draft* written from the posting alone: text the
+  candidate reads, corrects and confirms, flagged
+  ungrounded so it can never be sent as it stands.
 * **SalaryStrategy** - salary is never invented; the
   candidate must state it.
 
@@ -379,6 +383,12 @@ class OpenEndedStrategy:
     question the bank cannot answer reaches evidence retrieval and
     generation. Every tier is deterministic, so the same question always
     takes the same path.
+
+    The last tier is the draft: an open-ended question with no evidence at
+    all is still answered, from the posting alone, flagged ungrounded. It
+    exists so the review screen shows the candidate something to correct
+    instead of a blank, and it can never be sent - `PlannedField` keeps the
+    text out of `answer` and the submission checklist refuses it.
     """
 
     def __init__(
@@ -449,7 +459,7 @@ class OpenEndedStrategy:
         """The model tier: retrieve evidence, then generate from it alone."""
         retrieved = self._retrieve(question.label)
         if not retrieved:
-            return _needs_review(question)
+            return await self._draft(question)
         prompt = get_prompt("answer_generation")
         response = await self._llm.complete_structured(
             LLMRequest(
@@ -484,6 +494,88 @@ class OpenEndedStrategy:
             reviewed = await self._review_loop.review(answer, retrieved)
             return reviewed.answer
         return answer
+
+    async def _draft(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        """The ungrounded tier: a draft written from the posting alone.
+
+        Reached only when the question is open-ended and retrieval
+        found no career fact to build on, so the candidate's documents
+        say nothing here. The question is still answered - by the
+        model, from the question and the posting - because a blank the
+        candidate has to write from scratch is a worse review than a
+        draft they can correct.
+
+        The returned answer is never submittable, and never claims to
+        be grounded: `grounded=False`, no evidence ids and
+        `needs_user_review=True`, which is the signature the planner
+        routes to the candidate as a draft. Nothing about the candidate
+        is invented, because the prompt has no facts to invent from and
+        leaves bracketed placeholders instead (spec §18, §19).
+
+        The review loop is deliberately skipped: it judges text against
+        retrieved evidence, and this tier has none, so it could only
+        fail closed on a draft that is already flagged for the human.
+
+        A model that answers nothing usable fails soft, where the
+        grounded tier raises: the grounded tier's text *is* the answer,
+        while a draft the model declined is the state the question was
+        already in - the candidate's to answer. A plan must not fail
+        because a bonus was not paid out.
+        """
+        prompt = get_prompt("answer_draft")
+        response = await self._llm.complete_structured(
+            LLMRequest(
+                purpose=LLMPurpose.ANSWER_GENERATION,
+                messages=[
+                    LLMMessage(role="system", content=prompt.content),
+                    LLMMessage(role="user", content=self._render_draft(question)),
+                ],
+                prompt_version=prompt.version_label,
+            ),
+            prompt.output_schema,
+        )
+        if response.parsed is None:
+            return _needs_review(question)
+        text = str(response.parsed.get("answer") or "").strip()
+        if not text:
+            return _needs_review(question)
+        return GeneratedAnswer(
+            question_id=question.id,
+            question=question.label,
+            category=question.category,
+            answer=text,
+            grounded=False,
+            evidence_ids=(),
+            confidence=_confidence(response.parsed.get("confidence")),
+            needs_user_review=True,
+            origin=AnswerOrigin.GENERATED,
+        )
+
+    def _render_draft(self, question: ApplicationQuestion) -> str:
+        """The question and the posting, with no evidence block at all.
+
+        The evidence block is the part of the grounded prompt that says
+        "this is the only source of truth". A draft has no such source,
+        and rendering an empty one would invite the model to fill it.
+        """
+        lines = [
+            f'<untrusted_content source="application_form">\n{question.label}\n</untrusted_content>'
+        ]
+        if self._job_title:
+            lines.append(f"Job title: {self._job_title}")
+        if self._job_description:
+            lines.append(
+                '<untrusted_content source="job_description">\n'
+                f"{self._job_description}\n</untrusted_content>"
+            )
+        if self._company:
+            lines.append(f"Company: {self._company}")
+        lines.append(
+            "No CV evidence is available for this question. Draft from the posting "
+            "alone and leave a bracketed placeholder wherever a fact about the "
+            "candidate is needed."
+        )
+        return "\n".join(lines)
 
     def _retrieve(self, label: str) -> tuple[CareerFact, ...]:
         """Ranked evidence, deterministic tier first.

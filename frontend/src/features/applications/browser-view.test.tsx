@@ -142,6 +142,7 @@ describe("browser view", () => {
         step_index: 0,
         section: null,
         note: null,
+        draft: "",
       })),
     });
     server.use(
@@ -567,6 +568,7 @@ describe("browser view", () => {
               step_index: 0,
               section: null,
               note: null,
+              draft: "",
             })),
           }),
           fields_filled: ["f-0"],

@@ -21,9 +21,13 @@ export function LoadingState({ label = "Loading" }: { label?: string }) {
     <div
       role="status"
       aria-live="polite"
-      className="rounded-lg border border-border-subtle p-6"
+      className="flex items-center gap-3 rounded-lg border border-border-subtle bg-raised p-5 shadow-sm"
     >
-      <span className="text-sm text-secondary">{label}&hellip;</span>
+      <span
+        aria-hidden="true"
+        className="h-2.5 w-2.5 shrink-0 rounded-full bg-accent motion-safe:animate-pulse"
+      />
+      <span className="text-sm font-medium text-secondary">{label}&hellip;</span>
     </div>
   );
 }
@@ -38,10 +42,18 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="rounded-lg border border-dashed border-border p-8 text-center">
-      <h2 className="text-lg font-semibold">{title}</h2>
-      <p className="mx-auto mt-2 max-w-prose text-sm text-secondary">{description}</p>
-      {action ? <div className="mt-4 flex justify-center">{action}</div> : null}
+    <div className="rounded-lg border border-dashed border-border-strong bg-raised/60 px-5 py-10 text-center sm:px-8">
+      <span
+        aria-hidden="true"
+        className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-border-subtle bg-canvas text-lg font-medium text-secondary"
+      >
+        —
+      </span>
+      <h2 className="mt-4 text-lg font-semibold tracking-tight">{title}</h2>
+      <p className="mx-auto mt-2 max-w-prose text-sm leading-6 text-secondary">
+        {description}
+      </p>
+      {action ? <div className="mt-5 flex justify-center">{action}</div> : null}
     </div>
   );
 }

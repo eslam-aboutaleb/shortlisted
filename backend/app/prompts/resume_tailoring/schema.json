@@ -1,0 +1,32 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["operations", "rationale"],
+  "properties": {
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "block_id",
+          "skill_block_ids",
+          "bullet_ids",
+          "replacement_text"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["reorder_skills", "reorder_bullets", "emphasize_project", "reword"]
+          },
+          "block_id": {"type": ["string", "null"]},
+          "skill_block_ids": {"type": "array", "items": {"type": "string"}},
+          "bullet_ids": {"type": "array", "items": {"type": "string"}},
+          "replacement_text": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "rationale": {"type": "string"}
+  }
+}

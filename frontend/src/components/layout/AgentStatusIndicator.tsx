@@ -40,14 +40,20 @@ export function AgentStatusIndicator() {
 
   return (
     <p
-      className="flex items-center gap-2 text-sm"
+      className="inline-flex min-h-9 items-center gap-2 rounded-full border border-border-subtle bg-canvas px-3 text-xs shadow-sm sm:text-sm"
       // Announce changes only; a re-render must not re-read the status.
       aria-live="polite"
     >
-      <span aria-hidden="true" className={presentation.className}>
+      <span
+        aria-hidden="true"
+        className={`flex h-5 w-5 items-center justify-center rounded-full bg-raised text-[0.6875rem] ${presentation.className}`}
+      >
         {presentation.glyph}
       </span>
       <span className="text-secondary">Agent:</span>
+      <span aria-hidden="true" className="text-muted-safe">
+        ·
+      </span>
       <span className="font-medium">{presentation.label}</span>
       {state === "reconnecting" ? (
         <span className="text-xs text-muted">(reconnecting)</span>

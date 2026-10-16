@@ -81,7 +81,7 @@ export function JobCard({
     <article
       aria-labelledby={`job-${job.id}-title`}
       aria-describedby={decision === null ? undefined : `job-${job.id}-not-interested`}
-      className="rounded-lg border border-border bg-raised p-4"
+      className="rounded-lg border border-border-subtle bg-raised p-4 shadow-sm transition-shadow hover:shadow-md sm:p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
@@ -93,26 +93,32 @@ export function JobCard({
               {job.title}
             </Link>
           </h3>
-          <p className="text-sm text-secondary">{job.company}</p>
-          <p className="text-sm text-secondary">{describeLocation(job)}</p>
+          <p className="mt-1 text-sm font-medium text-secondary">{job.company}</p>
+          <p className="mt-0.5 text-sm text-muted-safe">{describeLocation(job)}</p>
         </div>
         <div className="flex flex-col items-end gap-1">
           <StatusBadge status={state.tone}>{state.label}</StatusBadge>
           {decision === null ? null : (
             <StatusBadge status="neutral">Not interested</StatusBadge>
           )}
-          <span className="text-sm font-medium">{fitScoreLabel(job.fit_score)}</span>
+          <span className="rounded-md border border-border-subtle bg-canvas px-2 py-1 text-sm font-semibold">
+            {fitScoreLabel(job.fit_score)}
+          </span>
         </div>
       </div>
 
-      <dl className="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
-        <div className="flex gap-2">
-          <dt className="text-secondary">Salary</dt>
-          <dd>{salaryLabel(job.salary)}</dd>
+      <dl className="mt-4 grid gap-3 border-y border-border-subtle py-3 text-sm sm:grid-cols-2">
+        <div className="flex flex-col gap-0.5">
+          <dt className="text-xs font-medium uppercase tracking-wide text-muted-safe">
+            Salary
+          </dt>
+          <dd className="font-medium">{salaryLabel(job.salary)}</dd>
         </div>
-        <div className="flex gap-2">
-          <dt className="text-secondary">Source</dt>
-          <dd>{formatSource(job.source)}</dd>
+        <div className="flex flex-col gap-0.5">
+          <dt className="text-xs font-medium uppercase tracking-wide text-muted-safe">
+            Source
+          </dt>
+          <dd className="font-medium">{formatSource(job.source)}</dd>
         </div>
       </dl>
 
@@ -129,16 +135,22 @@ export function JobCard({
       ) : null}
 
       {analysed ? (
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {job.strengths.length > 0 ? (
-            <ul aria-label="Strengths" className="flex flex-col gap-1 text-sm">
+            <ul
+              aria-label="Strengths"
+              className="flex flex-col gap-1.5 rounded-md border border-border-subtle bg-canvas p-3 text-sm"
+            >
               {job.strengths.map((strength) => (
                 <li key={strength}>✓ Strength: {strength}</li>
               ))}
             </ul>
           ) : null}
           {job.gaps.length > 0 ? (
-            <ul aria-label="Potential gaps" className="flex flex-col gap-1 text-sm">
+            <ul
+              aria-label="Potential gaps"
+              className="flex flex-col gap-1.5 rounded-md border border-status-action bg-status-action-surface p-3 text-sm"
+            >
               {job.gaps.map((gap) => (
                 <li key={gap}>⚠ Gap: {gap}</li>
               ))}
@@ -151,10 +163,10 @@ export function JobCard({
         </p>
       )}
 
-      <div className="mt-4 flex flex-wrap gap-2">
+      <div className="mt-4 flex flex-wrap gap-2 border-t border-border-subtle pt-4">
         <Link
           to={`/jobs/${job.id}` as never}
-          className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken"
+          className="inline-flex min-h-10 items-center rounded-md border border-border-subtle bg-canvas px-3 py-2 text-sm font-medium transition-colors hover:bg-surface-hover"
         >
           View job
         </Link>
@@ -165,7 +177,7 @@ export function JobCard({
                 href={job.apply_url ?? job.url}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover"
+                className="inline-flex min-h-10 items-center rounded-md bg-accent px-3 py-2 text-sm font-medium text-accent-text shadow-sm transition-colors hover:bg-accent-hover"
               >
                 Open LinkedIn to apply
               </a>
@@ -175,7 +187,7 @@ export function JobCard({
                   type="button"
                   disabled={busy}
                   onClick={() => onPrepare?.(job)}
-                  className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:opacity-50"
+                  className="min-h-10 rounded-md bg-accent px-3 py-2 text-sm font-medium text-accent-text shadow-sm transition-colors hover:bg-accent-hover disabled:opacity-50"
                 >
                   Prepare application
                 </button>
@@ -183,7 +195,7 @@ export function JobCard({
                   type="button"
                   disabled={busy}
                   onClick={() => onAutoFill?.(job)}
-                  className="rounded-md border border-accent px-3 py-1.5 text-sm font-medium text-primary hover:bg-accent-subtle disabled:opacity-50"
+                  className="min-h-10 rounded-md border border-border-strong bg-canvas px-3 py-2 text-sm font-medium text-primary transition-colors hover:bg-accent-subtle disabled:opacity-50"
                   title="Fill supported fields from your verified CV, then stop for your review"
                 >
                   Auto-fill to review
@@ -197,7 +209,7 @@ export function JobCard({
             type="button"
             disabled={busy}
             onClick={() => onShortlist?.(job)}
-            className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken disabled:opacity-50"
+            className="min-h-10 rounded-md border border-border-subtle bg-canvas px-3 py-2 text-sm font-medium transition-colors hover:bg-surface-hover disabled:opacity-50"
           >
             Shortlist
           </button>
@@ -207,7 +219,7 @@ export function JobCard({
             type="button"
             disabled={busy}
             onClick={() => onUnshortlist?.(job)}
-            className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken disabled:opacity-50"
+            className="min-h-10 rounded-md border border-border-subtle bg-canvas px-3 py-2 text-sm font-medium transition-colors hover:bg-surface-hover disabled:opacity-50"
           >
             Remove from shortlist
           </button>
@@ -217,7 +229,7 @@ export function JobCard({
             type="button"
             disabled={busy}
             onClick={() => onNotInterested(job)}
-            className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken disabled:opacity-50"
+            className="min-h-10 rounded-md border border-border-subtle bg-canvas px-3 py-2 text-sm font-medium transition-colors hover:bg-surface-hover disabled:opacity-50"
           >
             {`Not interested in ${job.title} at ${job.company}`}
           </button>
@@ -226,7 +238,7 @@ export function JobCard({
             type="button"
             disabled={busy}
             onClick={() => onRestoreInterest(job)}
-            className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken disabled:opacity-50"
+            className="min-h-10 rounded-md border border-border-subtle bg-canvas px-3 py-2 text-sm font-medium transition-colors hover:bg-surface-hover disabled:opacity-50"
           >
             {`Restore ${job.title} at ${job.company}`}
           </button>

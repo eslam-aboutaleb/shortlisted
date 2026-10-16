@@ -166,6 +166,35 @@ def _answered_plan(application_id: ApplicationId) -> ApplicationPlan:
     )
 
 
+def _drafted_plan(application_id: ApplicationId) -> ApplicationPlan:
+    """The question the agent drafted for, and could not answer.
+
+    A draft changes nothing about the pause: the field is still
+    required and still unanswered, so the run still stops for the
+    candidate. What changes is what the candidate sees when it does -
+    the draft, named as a draft, beside the question.
+    """
+    return ApplicationPlan(
+        job_id=JOB_ID,
+        application_id=application_id,
+        mode=OperationMode.FILL_ONLY,
+        fields=(
+            PlannedField(
+                field_id="motivation",
+                label="Why do you want to work at Acme?",
+                kind=FieldKind.TEXTAREA,
+                required=True,
+                category=QuestionCategory.OPEN_ENDED,
+                answer="",
+                origin=FieldOrigin.NEEDS_USER,
+                confidence=0.0,
+                draft="This posting emphasises its billing work; [add your own project].",
+                note="the agent drafted this because your documents could not answer it",
+            ),
+        ),
+    )
+
+
 def _derived_plan(application_id: ApplicationId) -> ApplicationPlan:
     """A derived answer for the unreadable control: the refusal's other half."""
     return ApplicationPlan(
@@ -551,6 +580,31 @@ async def test_an_engine_without_a_queue_still_pauses() -> None:
 
     assert outcome.pause is not None
     assert outcome.pause.reason.value == "UNKNOWN_QUESTION"
+
+
+async def test_a_drafted_question_pauses_exactly_as_an_unanswered_one() -> None:
+    """A draft is a proposal, so the run still stops for the candidate.
+
+    The draft does not clear the field - it cannot, by construction - so
+    the pause is taken exactly as before. What the draft adds is what the
+    candidate reads when they get there: the question, and the agent's
+    own text named as a draft rather than as an answer.
+    """
+    application_id = ApplicationId("aaaaaaaa-0000-0000-0000-000000000006")
+    harness = _engine(plans=(_drafted_plan(application_id),), store=None)
+
+    outcome = await harness.execute(await harness.request(application_id))
+
+    assert outcome.pause is not None
+    question = outcome.pause.questions[0]
+    assert question.label == "Why do you want to work at Acme?"
+    assert question.draft == "This posting emphasises its billing work; [add your own project]."
+    prompt = outcome.pause.prompt
+    assert "Why do you want to work at Acme?" in prompt
+    # The draft is named as a draft, or a candidate skimming the prompt
+    # would send text the system never claimed was theirs.
+    assert "the agent drafted" in prompt
+    assert "[add your own project]" in prompt
 
 
 # ---------------------------------------------------------------------------

@@ -49,6 +49,7 @@ CANDIDATE = CandidateId("candidate-1")
 GENERATED_ANSWER = "Built Python services for Acme."
 SUPPORTED_CLAIM = "built python services"
 UNSUPPORTED_CLAIM = "managed kubernetes clusters"
+DRAFT_ANSWER = "This posting emphasises its billing work; [add the project where you did this]."
 
 
 def _fact() -> CareerFact:
@@ -311,7 +312,9 @@ async def test_a_generated_answer_the_cv_does_not_support_routes_to_the_user(
     """The validator is the security boundary, and it blocks whole.
 
     A trimmed answer is still an answer the candidate never approved,
-    so none of the generated text survives into the output.
+    so none of the generated text survives into the output as an
+    answer. It survives as a draft: the screen shows the candidate
+    what was written, whole, and says why it cannot be sent.
     """
     _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM, UNSUPPORTED_CLAIM])
 
@@ -322,6 +325,8 @@ async def test_a_generated_answer_the_cv_does_not_support_routes_to_the_user(
     assert cover.answer == ""
     assert cover.evidence_ids == ()
     assert UNSUPPORTED_CLAIM in (cover.note or "")
+    assert cover.draft == GENERATED_ANSWER
+    assert not cover.is_submittable
 
 
 async def test_a_plan_with_no_answer_service_flags_every_answerable_field(
@@ -382,6 +387,27 @@ class _WriterThatWantsItsTextAccepted:
         )
 
 
+class _Drafter:
+    """An answer engine that drafts text it cannot ground, and says so.
+
+    The shape a real engine returns once it has run out of career facts:
+    model-written, flagged for the human, carrying no evidence at all.
+    """
+
+    async def answer(self, question: ApplicationQuestion) -> GeneratedAnswer:
+        return GeneratedAnswer(
+            question_id=question.id,
+            question=question.label,
+            category=question.category,
+            answer=DRAFT_ANSWER,
+            grounded=False,
+            evidence_ids=(),
+            confidence=0.4,
+            needs_user_review=True,
+            origin=AnswerOrigin.GENERATED,
+        )
+
+
 async def test_a_generated_answer_that_names_no_evidence_is_routed_to_the_user(
     fake_llm: FakeLLMProvider,
 ) -> None:
@@ -390,7 +416,8 @@ async def test_a_generated_answer_that_names_no_evidence_is_routed_to_the_user(
     The text the writer wanted auto-accepted does not survive into the
     prepared application:
     a reviewer who cannot trace a sentence cannot check it, and an
-    uncheckable sentence is an invented one.
+    uncheckable sentence is an invented one. It rides along as a draft,
+    which is the most the screen may do with it.
     """
     planner = ApplicationPlanner(
         answers=_WriterThatWantsItsTextAccepted(),
@@ -408,6 +435,9 @@ async def test_a_generated_answer_that_names_no_evidence_is_routed_to_the_user(
     assert "evidence" in cover.note
     assert not cover.is_submittable
     assert cover in plan.unsubmittable
+    # The text is offered as a draft, never as the answer.
+    assert cover.draft == GENERATED_ANSWER
+    assert cover.is_draft
 
 
 def test_a_generated_field_needs_its_evidence_to_be_submittable() -> None:
@@ -435,6 +465,82 @@ def test_a_generated_field_needs_its_evidence_to_be_submittable() -> None:
 
     assert grounded.is_submittable
     assert not ungrounded.is_submittable
+
+
+# ---------------------------------------------------------------------------
+# A draft is not an answer
+# ---------------------------------------------------------------------------
+
+
+async def test_a_draft_rides_beside_the_answer_and_never_counts_as_one(
+    fake_llm: FakeLLMProvider,
+) -> None:
+    """The agent writes for a question the documents could not answer.
+
+    The review screen has something to show, and every gate that decides
+    what may be sent keeps deciding no: `answer` stays empty, so the field
+    is still required-and-unanswered, still the candidate's decision, and
+    still unsubmittable. A draft in `answer` would be text the system was
+    willing to send.
+    """
+    _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM])
+    form = _form(
+        _field(
+            "motivation",
+            "Why do you want to work at Acme?",
+            FieldKind.TEXTAREA,
+            required=True,
+        )
+    )
+    planner = ApplicationPlanner(
+        answers=_Drafter(),
+        validator=TruthfulnessValidator(fake_llm, _knowledge()),
+        resume_selection=GeneralStrategy(),
+    )
+
+    plan = await planner.plan(_job(), form, resumes=(BACKEND_RESUME,))
+
+    motivation = plan.field("motivation")
+    assert motivation.is_draft
+    assert motivation.draft == DRAFT_ANSWER
+    assert motivation.answer == ""
+    assert motivation.origin is FieldOrigin.NEEDS_USER
+    # Answered? No - not by the planner's own definition, and not by the
+    # checklist's, and not by the run's own pause.
+    assert not motivation.is_answered
+    assert motivation.is_required_unanswered
+    assert motivation in plan.required_unanswered
+    assert motivation in plan.needs_user
+    assert motivation in plan.drafts
+    assert motivation in plan.unsubmittable
+    assert plan.needs_review
+    assert motivation.note is not None
+    assert "drafted" in motivation.note
+
+
+def test_a_draft_leaves_every_gate_that_reads_the_plan_answering_no() -> None:
+    """The same field through the three readers that decide what may be sent.
+
+    Stated as data, because the three readers are three modules: the
+    submission checklist reads `required_unanswered`, the run's pause
+    reads `is_required_unanswered and needs_user`, and the review
+    screen's readiness rules read `origin` and `answer`.
+    """
+    drafted = PlannedField(
+        field_id="motivation",
+        label="Why do you want to work at Acme?",
+        kind=FieldKind.TEXTAREA,
+        required=True,
+        category=QuestionCategory.OPEN_ENDED,
+        draft=DRAFT_ANSWER,
+        origin=FieldOrigin.NEEDS_USER,
+    )
+
+    assert drafted.is_required_unanswered
+    assert drafted.needs_user
+    assert not drafted.is_submittable
+    assert not drafted.is_answered
+    assert drafted.is_draft
 
 
 def test_every_other_origin_stays_submittable() -> None:

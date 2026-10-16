@@ -74,6 +74,14 @@ def _reset_settings_cache() -> Iterator[None]:
     get_settings.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def _mock_celery_send_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never reach a real message broker in the test suite."""
+    from app.infrastructure.queue.celery_app import celery_app
+
+    monkeypatch.setattr(celery_app, "send_task", lambda *args, **kwargs: None)
+
+
 @pytest.fixture
 def frozen_clock() -> FrozenClock:
     """A clock at a fixed instant. Tests move it explicitly."""

@@ -80,12 +80,29 @@
 
   body {
     margin: 0;
-    background-color: var(--surface-canvas);
+    min-height: 100vh;
+    background-color: var(--background);
     color: var(--text-primary);
     font-family: var(--font-sans);
     font-size: var(--text-base);
     line-height: var(--leading-normal);
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: var(--accent-subtle);
+    color: var(--text-primary);
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  [role="button"][aria-disabled="true"] {
+    cursor: not-allowed;
   }
 
   /* A single, consistent focus treatment. Removing the default without a

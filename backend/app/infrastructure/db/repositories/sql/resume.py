@@ -5,10 +5,11 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import select, true, update
+from sqlalchemy import delete, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.candidate.career import ResumeDocument
+from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId, ResumeId
 from app.domain.resume.tailoring import ResumeVersionRecord
 from app.infrastructure.db.mappers.candidate import (
@@ -79,6 +80,31 @@ class SqlResumeRepository:
         )
         return tuple(resume_to_domain(row) for row in rows)
 
+    async def children(
+        self, resume_id: ResumeId, *, candidate_id: CandidateId
+    ) -> tuple[ResumeDocument, ...]:
+        """The derivations whose parent is this resume.
+
+        Scoped by candidate like every read here, and ordered like
+        `list_for_candidate`: the derivations of one upload are shown
+        next to the upload itself, so the two listings must agree.
+        """
+        rows = (
+            (
+                await self._session.execute(
+                    select(ResumeModel)
+                    .where(
+                        ResumeModel.parent_resume_id == uuid.UUID(str(resume_id)),
+                        ResumeModel.candidate_id == str(candidate_id),
+                    )
+                    .order_by(ResumeModel.created_at, ResumeModel.filename)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return tuple(resume_to_domain(row) for row in rows)
+
     async def add(self, document: ResumeDocument) -> ResumeDocument:
         self._session.add(resume_to_model(document))
         return document
@@ -139,6 +165,92 @@ class SqlResumeRepository:
             )
         ).scalar_one_or_none()
         return resume_version_to_domain(row) if row is not None else None
+
+    async def update(self, document: ResumeDocument) -> ResumeDocument:
+        """Replace one resume's stored bytes in place.
+
+        Only the file-derived columns are written. The identity - id,
+        candidate, label, kind, parent - is read from the stored row
+        and left alone, because a re-uploaded file must stay the same
+        resume: the variant chain and the profile's original pointer
+        both address it by id, and a replacement that moved them would
+        orphan derivations rather than update the document.
+
+        The mutation is applied to the loaded row rather than issued
+        as an `UPDATE ... VALUES`, the way `SqlCandidateProfileRepository`
+        rewrites a profile, so the caller's transaction owns the write:
+        the whole replacement can still be rolled back with the
+        storage-object reference accounting that accompanies it.
+
+        A missing row is a `PermanentError` rather than a silent no-op:
+        replacing another candidate's resume - or one that was deleted
+        in the meantime - cannot succeed, and the caller must hear so.
+        """
+        row = (
+            await self._session.execute(
+                select(ResumeModel).where(
+                    ResumeModel.id == uuid.UUID(str(document.id)),
+                    ResumeModel.candidate_id == str(document.candidate_id),
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            raise PermanentError(
+                f"no resume {document.id!r} for this candidate",
+                details={"resume_id": str(document.id)},
+            )
+        row.filename = document.filename
+        row.content_type = document.content_type
+        row.content_hash = document.content_hash
+        row.storage_object_id = document.storage_object_id
+        row.size_bytes = document.size_bytes
+        row.text_extracted = document.text
+        row.is_scanned = document.is_scanned
+        row.page_count = document.page_count
+        return resume_to_domain(row)
+
+    async def delete(self, resume_id: ResumeId, *, candidate_id: CandidateId) -> bool:
+        """Drop one of the candidate's resumes, and report whether a row went.
+
+        The candidate scope sits in the `WHERE` like every other method
+        here, so an id belonging to someone else deletes nothing and
+        reads as absent. `RETURNING` the removed id rather than a
+        rowcount keeps the answer the one the database gave back.
+        """
+        deleted = (
+            await self._session.execute(
+                delete(ResumeModel)
+                .where(
+                    ResumeModel.id == uuid.UUID(str(resume_id)),
+                    ResumeModel.candidate_id == str(candidate_id),
+                )
+                .returning(ResumeModel.id)
+            )
+        ).scalar_one_or_none()
+        return deleted is not None
+
+    async def exists_by_storage_object(
+        self, storage_object_id: str, *, candidate_id: CandidateId
+    ) -> bool:
+        """Whether any resume of this candidate still points at these bytes.
+
+        The question is answered with a `LIMIT 1` over an indexed pair,
+        never by listing the candidate's resumes: the rows carry the
+        extracted text, and hydrating documents only to ask which object
+        they point at would read the widest column on every one of them
+        to answer a question that needs the id.
+        """
+        found = (
+            await self._session.execute(
+                select(ResumeModel.id)
+                .where(
+                    ResumeModel.candidate_id == str(candidate_id),
+                    ResumeModel.storage_object_id == storage_object_id,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        return found is not None
 
 
 __all__ = ["SqlResumeRepository"]

@@ -20,6 +20,7 @@
 
 import { useState, type FormEvent } from "react";
 
+import { Input } from "@/components/ui/input";
 import { ApiProblem, api, type SearchOverrides } from "@/lib/api";
 import { SelectField, TextField } from "@/features/onboarding/components/Field";
 
@@ -45,14 +46,20 @@ const SENIORITIES = [
   { value: "EXECUTIVE", label: "Executive" },
 ] as const;
 
+/**
+ * The engagement kinds, in the vocabulary the API accepts. Unlike the
+ * arrangements and levels above, the search's own vocabulary spells
+ * these out in lower case, so the value is the word rather than the
+ * constant.
+ */
 const EMPLOYMENT = [
   { value: "", label: "Any type" },
-  { value: "FULL_TIME", label: "Full-time" },
-  { value: "PART_TIME", label: "Part-time" },
-  { value: "CONTRACT", label: "Contract" },
-  { value: "FREELANCE", label: "Freelance" },
-  { value: "TEMPORARY", label: "Temporary" },
-  { value: "INTERNSHIP", label: "Internship" },
+  { value: "full_time", label: "Full-time" },
+  { value: "part_time", label: "Part-time" },
+  { value: "contract", label: "Contract" },
+  { value: "freelance", label: "Freelance" },
+  { value: "temporary", label: "Temporary" },
+  { value: "internship", label: "Internship" },
 ] as const;
 
 export interface JobSearchBarProps {
@@ -153,19 +160,19 @@ export function JobSearchBar({ onSearch, isSearching }: JobSearchBarProps) {
           <label htmlFor="job-search-text" className="sr-only">
             Describe the job you are looking for
           </label>
-          <input
+          <Input
             id="job-search-text"
             type="search"
             value={text}
             onChange={(event) => setText(event.target.value)}
             placeholder='Describe the job, e.g. "AI engineer remote in europe"'
-            className="w-full rounded-md border border-border bg-input-background px-3 py-2.5 text-sm"
+            className="h-12 text-base"
           />
         </div>
         <button
           type="submit"
           disabled={isSearching}
-          className="rounded-md bg-accent px-5 py-2.5 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:opacity-50"
+          className="min-h-12 rounded-md bg-accent px-5 py-2.5 text-sm font-medium text-accent-text shadow-sm transition-colors hover:bg-accent-hover disabled:opacity-50"
         >
           {isSearching ? "Searching…" : "Search jobs"}
         </button>

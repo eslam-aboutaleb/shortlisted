@@ -63,6 +63,7 @@ from app.interfaces.api.routers import (
     history,
     jobs,
     profile,
+    resume_coach,
     resumes,
 )
 from app.interfaces.api.routers import settings as settings_router
@@ -254,6 +255,7 @@ def _include_routers(app: FastAPI) -> None:
     app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(profile.router, prefix=API_PREFIX)
     app.include_router(resumes.router, prefix=API_PREFIX)
+    app.include_router(resume_coach.router, prefix=API_PREFIX)
     app.include_router(answer_bank.router, prefix=API_PREFIX)
     app.include_router(settings_router.router, prefix=API_PREFIX)
     app.include_router(applications.router, prefix=API_PREFIX)

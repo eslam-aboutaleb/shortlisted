@@ -20,6 +20,17 @@ import {
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 
 import { AgentStatusIndicator } from "@/components/layout/AgentStatusIndicator";
+import {
+  Briefcase,
+  ChartColumn,
+  ClipboardCheck,
+  FileText,
+  Home,
+  Library,
+  Settings,
+  Sparkles,
+  UserRound,
+} from "@/components/ui/icons";
 // Type-only import: `@/router` imports this module, so a value import here
 // would close a runtime cycle.
 import type { AppRoutePath } from "@/router";
@@ -35,25 +46,50 @@ import {
   UNKNOWN_SETUP,
   useSetupStatus,
 } from "@/features/dashboard/setup-status";
+import type { ComponentType, SVGProps } from "react";
 
 interface NavItem {
   readonly to: AppRoutePath;
   readonly label: string;
+  readonly icon: ComponentType<SVGProps<SVGSVGElement>>;
 }
 
-// `satisfies` is the compile-time guard: adding a nav entry with a path that is
+interface NavGroup {
+  readonly label: string;
+  readonly items: readonly NavItem[];
+}
+
+// `satisfies` is the compile-time guard: a navigation item with a path that is
 // not in `APP_ROUTE_PATHS` fails the build.
-const NAV_ITEMS = [
-  { to: "/", label: "Dashboard" },
-  { to: "/jobs", label: "Jobs" },
-  { to: "/assistant", label: "Search assistant" },
-  { to: "/applications", label: "Applications" },
-  { to: "/analytics", label: "Analytics" },
-  { to: "/profile", label: "Profile" },
-  { to: "/resumes", label: "Resumes" },
-  { to: "/answer-bank", label: "Answer Bank" },
-  { to: "/settings", label: "Settings" },
-] as const satisfies readonly NavItem[];
+const NAV_GROUPS = [
+  {
+    label: "Find work",
+    items: [
+      { to: "/", label: "Dashboard", icon: Home },
+      { to: "/jobs", label: "Jobs", icon: Briefcase },
+      { to: "/assistant", label: "Search assistant", icon: Sparkles },
+    ],
+  },
+  {
+    label: "Track progress",
+    items: [
+      { to: "/applications", label: "Applications", icon: ClipboardCheck },
+      { to: "/analytics", label: "Analytics", icon: ChartColumn },
+    ],
+  },
+  {
+    label: "Your materials",
+    items: [
+      { to: "/profile", label: "Profile", icon: UserRound },
+      { to: "/resumes", label: "Resumes", icon: FileText },
+      { to: "/answer-bank", label: "Answer Bank", icon: Library },
+    ],
+  },
+  {
+    label: "Preferences",
+    items: [{ to: "/settings", label: "Settings", icon: Settings }],
+  },
+] as const satisfies readonly NavGroup[];
 
 /**
  * `Link`'s `to` prop resolves against the global `Register` interface, which
@@ -129,46 +165,40 @@ export function AppShell() {
       <div className="flex min-h-screen">
         <nav
           aria-label="Primary"
-          className="hidden w-[var(--sidebar-width)] shrink-0 border-r border-border-subtle bg-sunken md:block"
+          className="hidden w-[var(--sidebar-width)] shrink-0 border-r border-border-subtle bg-sidebar md:sticky md:top-0 md:flex md:h-screen md:flex-col"
         >
-          <div className="p-4">
-            <p className="text-sm font-semibold">Job Agent</p>
-            <p className="text-xs text-muted-safe">Local &middot; single candidate</p>
+          <div className="border-b border-border-subtle px-5 py-5">
+            <Link to="/" className="group flex items-center gap-3 rounded-md">
+              <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent text-accent-text shadow-sm transition-transform group-hover:scale-[1.03]">
+                <Sparkles className="h-5 w-5" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold tracking-tight">
+                  Job Agent
+                </span>
+                <span className="block text-xs text-muted-safe">
+                  Your career workspace
+                </span>
+              </span>
+            </Link>
           </div>
-          <ul className="flex flex-col gap-1 px-2">
-            {NAV_ITEMS.map((item) => {
-              const active =
-                item.to === "/"
-                  ? pathname === "/"
-                  : pathname === item.to || pathname.startsWith(`${item.to}/`);
-              return (
-                <li key={item.to}>
-                  <Link
-                    to={linkPath(item.to)}
-                    aria-current={active ? "page" : undefined}
-                    className={[
-                      "block rounded-md px-3 py-2 text-sm transition-colors",
-                      active
-                        ? "bg-accent-subtle font-semibold text-primary"
-                        : "text-secondary hover:bg-surface-sunken",
-                    ].join(" ")}
-                  >
-                    {item.label}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
+          <div className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
+            <PrimaryNavGroups pathname={pathname} />
+          </div>
           <SetupEntry pathname={pathname} variant="sidebar" />
         </nav>
 
         <div className="flex min-w-0 flex-1 flex-col">
           <header
             role="banner"
-            className="sticky top-0 z-30 flex h-[var(--header-height)] shrink-0 items-center justify-between gap-4 border-b border-border-subtle bg-raised/95 px-4 backdrop-blur"
+            className="sticky top-0 z-30 flex min-h-[var(--header-height)] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border-subtle bg-raised/95 px-4 py-2 shadow-sm backdrop-blur sm:flex-nowrap sm:px-6 sm:py-0"
           >
             <div className="flex items-center gap-3">
-              <Link to="/" className="text-sm font-semibold md:hidden">
+              <Link
+                to="/"
+                className="inline-flex items-center gap-2 text-sm font-semibold md:hidden"
+              >
+                <Sparkles className="h-4 w-4 text-accent" />
                 Job Agent
               </Link>
               <button
@@ -186,8 +216,9 @@ export function AppShell() {
             <div className="flex items-center gap-3">
               <Link
                 to={linkPath("/settings")}
-                className="hidden rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken sm:inline-flex"
+                className="hidden items-center gap-2 rounded-md border border-border-subtle bg-canvas px-3 py-2 text-sm font-medium transition-colors hover:bg-surface-hover sm:inline-flex"
               >
+                <Settings className="h-4 w-4 text-secondary" />
                 Search settings
               </Link>
               {signedIn ? (
@@ -200,7 +231,7 @@ export function AppShell() {
                   <button
                     type="button"
                     onClick={onSignOut}
-                    className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken"
+                    className="rounded-md border border-border-subtle bg-canvas px-3 py-2 text-sm font-medium transition-colors hover:bg-surface-hover"
                   >
                     Sign out
                   </button>
@@ -218,7 +249,7 @@ export function AppShell() {
           <main
             id="main-content"
             tabIndex={-1}
-            className="mx-auto min-w-0 w-full max-w-7xl flex-1 px-4 py-6 pb-10 focus:outline-none sm:px-6 sm:py-8 lg:px-8"
+            className="mx-auto min-w-0 w-full max-w-7xl flex-1 px-4 py-6 pb-12 focus:outline-none sm:px-6 sm:py-8 lg:px-8"
           >
             <Outlet />
           </main>
@@ -243,31 +274,9 @@ function MobileNav({
         id="mobile-primary-navigation"
         aria-label="Primary"
         hidden={!open}
-        className="border-b border-border-subtle bg-raised px-4 py-3 md:hidden"
+        className="border-b border-border-subtle bg-raised px-4 py-4 shadow-sm md:hidden"
       >
-        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {NAV_ITEMS.map((item) => {
-            const active =
-              item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
-            return (
-              <li key={item.to}>
-                <Link
-                  to={linkPath(item.to)}
-                  aria-current={active ? "page" : undefined}
-                  onClick={onNavigate}
-                  className={[
-                    "block rounded-md px-3 py-2 text-sm",
-                    active
-                      ? "bg-accent-subtle font-semibold text-primary"
-                      : "text-secondary hover:bg-surface-sunken",
-                  ].join(" ")}
-                >
-                  {item.label}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+        <PrimaryNavGroups pathname={pathname} onNavigate={onNavigate} mobile />
       </nav>
       {/* Beside the panel rather than inside it: the panel is the
           candidate's destinations, and onboarding is a setup action that
@@ -282,11 +291,70 @@ function MobileNav({
   );
 }
 
+function PrimaryNavGroups({
+  pathname,
+  onNavigate,
+  mobile = false,
+}: {
+  readonly pathname: string;
+  readonly onNavigate?: () => void;
+  readonly mobile?: boolean;
+}) {
+  return (
+    <div className={mobile ? "space-y-4" : "space-y-6"}>
+      {NAV_GROUPS.map((group) => (
+        <div key={group.label}>
+          <p className="mb-2 px-3 text-[0.6875rem] font-semibold uppercase tracking-[0.12em] text-muted-safe">
+            {group.label}
+          </p>
+          <ul
+            className={mobile ? "grid grid-cols-2 gap-1.5 sm:grid-cols-3" : "space-y-1"}
+          >
+            {group.items.map((item) => {
+              const active =
+                item.to === "/"
+                  ? pathname === "/"
+                  : pathname === item.to || pathname.startsWith(`${item.to}/`);
+              const Icon = item.icon;
+              return (
+                <li key={item.to}>
+                  <Link
+                    to={linkPath(item.to)}
+                    aria-current={active ? "page" : undefined}
+                    onClick={onNavigate}
+                    className={[
+                      "flex items-center gap-3 rounded-md border px-3 py-2.5 text-sm transition-colors",
+                      active
+                        ? "border-border-subtle bg-canvas font-semibold text-accent shadow-sm"
+                        : "border-transparent text-secondary hover:bg-surface-hover hover:text-primary",
+                    ].join(" ")}
+                  >
+                    <Icon
+                      className={[
+                        "h-[1.125rem] w-[1.125rem] shrink-0",
+                        active ? "text-accent" : "text-muted-safe",
+                      ].join(" ")}
+                    />
+                    <span className="truncate">{item.label}</span>
+                    {active ? (
+                      <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+                    ) : null}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The setup entry: onboarding is a setup action, not a work queue.
  *
  * It was a route nobody could find - eight steps behind a direct link -
- * and it does not belong in `NAV_ITEMS` either: a candidate who finishes
+ * and it does not belong in the primary navigation either: a candidate who finishes
  * setup once has no reason to be reminded of it every day. So it gets a
  * group of its own at the end of the navigation, named by what it does:
  *
@@ -380,14 +448,22 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+    <header className="mb-7 flex flex-wrap items-end justify-between gap-4 border-b border-border-subtle pb-5 sm:mb-8 sm:pb-6">
+      <div className="min-w-0">
+        <h1 className="text-3xl font-semibold tracking-tight text-primary sm:text-[2rem]">
+          {title}
+        </h1>
         {description ? (
-          <p className="mt-1 max-w-2xl text-sm leading-6 text-secondary">{description}</p>
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-secondary sm:text-base">
+            {description}
+          </p>
         ) : null}
       </div>
-      {actions ? <div className="flex gap-2">{actions}</div> : null}
-    </div>
+      {actions ? (
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
+          {actions}
+        </div>
+      ) : null}
+    </header>
   );
 }

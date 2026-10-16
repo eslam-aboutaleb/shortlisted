@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.domain.candidate.career import ResumeDocument
+from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId, ResumeId
 from app.domain.resume.resume import ResumeKind
 from app.domain.resume.tailoring import (
@@ -41,6 +42,24 @@ class InMemoryResumeRepository(MemoryRepository):
     async def list_for_candidate(self, *, candidate_id: CandidateId) -> tuple[ResumeDocument, ...]:
         """Every resume of a candidate, uploads and derivations alike."""
         rows = await self._all(candidate_id=str(candidate_id))
+        return tuple(_to_domain(row) for row in rows)
+
+    async def children(
+        self, resume_id: ResumeId, *, candidate_id: CandidateId
+    ) -> tuple[ResumeDocument, ...]:
+        """The derivations whose parent is this resume.
+
+        Candidate-scoped like `list_for_candidate`: a chain is only
+        visible to the candidate who owns every row in it, so the
+        parsing of one upload's derivations cannot reach across into
+        somebody else's data.
+        """
+        rows = [
+            row
+            for row in self._session.committed_rows(self.table)
+            if row.get("parent_resume_id") == str(resume_id)
+            and row.get("candidate_id") == str(candidate_id)
+        ]
         return tuple(_to_domain(row) for row in rows)
 
     async def add(self, document: ResumeDocument) -> ResumeDocument:
@@ -86,6 +105,67 @@ class InMemoryResumeRepository(MemoryRepository):
                 row["validation_report"] = validation_report
                 return _version_from_row(row)
         return None
+
+    async def update(self, document: ResumeDocument) -> ResumeDocument:
+        """Replace one resume's stored bytes in place.
+
+        Only the file-derived keys move. The identity - id, candidate,
+        label, kind, parent - is read from the stored row and left
+        alone, because a re-uploaded file must stay the same resume:
+        the variant chain and the profile's original pointer both
+        address it by id, and a replacement that moved them would
+        orphan derivations rather than update the document.
+
+        The row is rewritten where it lies rather than staged, so the
+        write is observable to the next read in the same unit of work
+        the way a committed column is. This matches the SQL store,
+        where the caller's transaction owns the commit.
+        """
+        row = await self._find(id=str(document.id), candidate_id=str(document.candidate_id))
+        if row is None:
+            raise PermanentError(
+                f"no resume {document.id!r} for this candidate",
+                details={"resume_id": str(document.id)},
+            )
+        row["filename"] = document.filename
+        row["content_type"] = document.content_type
+        row["content_hash"] = document.content_hash
+        row["storage_object_id"] = document.storage_object_id
+        row["size_bytes"] = document.size_bytes
+        row["text"] = document.text
+        row["is_scanned"] = document.is_scanned
+        row["page_count"] = document.page_count
+        return _to_domain(row)
+
+    async def delete(self, resume_id: ResumeId, *, candidate_id: CandidateId) -> bool:
+        """Remove one of the candidate's resumes, and report whether a row went.
+
+        The row is dropped from the committed list in place, the way
+        `record_pdf_object` rewrites a committed row: a
+        `list_for_candidate` later in the same unit of work must no
+        longer see the deleted resume, because the storage-object
+        reference accounting for the deletion decides what may be
+        freed by counting the rows that survive it.
+        """
+        rows = self._session.committed.setdefault(self.table, [])
+        for index, row in enumerate(rows):
+            if row.get("id") == str(resume_id) and row.get("candidate_id") == str(candidate_id):
+                rows.pop(index)
+                return True
+        return False
+
+    async def exists_by_storage_object(
+        self, storage_object_id: str, *, candidate_id: CandidateId
+    ) -> bool:
+        """Whether any resume of this candidate still points at these bytes.
+
+        The rows are matched on their stored columns and never hydrated,
+        so a CV's extracted text is not rebuilt just to answer which
+        object its row names - the same reason the SQL store asks with a
+        `LIMIT 1` rather than a list.
+        """
+        rows = await self._all(candidate_id=str(candidate_id))
+        return any(row.get("storage_object_id") == storage_object_id for row in rows)
 
 
 def _to_row(document: ResumeDocument) -> dict[str, Any]:

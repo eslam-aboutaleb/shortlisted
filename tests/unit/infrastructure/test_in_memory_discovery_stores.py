@@ -354,3 +354,29 @@ async def test_save_discovered_allows_the_same_fingerprint_for_another_candidate
         str(CANDIDATE),
         str(OTHER),
     }
+
+
+async def test_save_discovered_reports_the_stored_identity() -> None:
+    """What comes back is the id the row carries, not the one minted.
+
+    The caller writes the fit analyses, and those are keyed by the
+    posting's stored id. Returning the minted id instead would have
+    the analysis point at a row that does not exist.
+    """
+    session = MemorySession()
+    store = InMemoryJobStore(session)
+    first = await store.save_discovered(
+        candidate_id=CANDIDATE, jobs=[_job("fp-1")], discovered_at=NOW
+    )
+    await session.commit()
+    second = await store.save_discovered(
+        candidate_id=CANDIDATE,
+        jobs=[_job("fp-1", title="Staff Engineer")],
+        discovered_at=NOW,
+    )
+    await session.commit()
+    assert str(second[0].id) == str(first[0].id)
+    assert second[0].title == "Staff Engineer"
+    rows = session.committed_rows("jobs")
+    assert len(rows) == 1
+    assert rows[0]["id"] == str(first[0].id)

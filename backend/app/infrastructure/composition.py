@@ -92,6 +92,7 @@ from app.infrastructure.sources.ashby import AshbySource
 from app.infrastructure.sources.bamboohr import BambooHRSource
 from app.infrastructure.sources.compliance import CompliancePolicy, SourceMode
 from app.infrastructure.sources.lever import LeverSource
+from app.infrastructure.sources.mcp import MCPSource
 from app.infrastructure.sources.registry import SourceRegistry
 from app.infrastructure.sources.remotive import RemotiveSource
 from app.infrastructure.sources.serpapi import SerpApiGoogleJobsSource
@@ -268,6 +269,27 @@ def _stating_their_board(
     )
 
 
+def build_mcp_source(
+    settings: Settings, *, client: httpx.AsyncClient | None = None
+) -> MCPSource | None:
+    """The MCP searcher, or None when it is off or has no endpoint.
+
+    Off is a real off: with ``mcp.enabled`` false, or an endpoint the
+    operator never named, no source is built and nothing is watched — the
+    composition root follows the same rule every opt-in board follows.
+    """
+    config = settings.sources.mcp
+    if not config.enabled or not config.endpoint.strip():
+        return None
+    return MCPSource(
+        endpoint=config.endpoint,
+        tool_name=config.tool_name,
+        search_arg=config.search_arg,
+        api_key=config.api_key,
+        client=client,
+    )
+
+
 def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
     """The job sources this deployment's configuration asks for.
 
@@ -331,6 +353,9 @@ def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
     serpapi = build_serpapi_source(settings)
     if serpapi is not None:
         sources.append(serpapi)
+    mcp = build_mcp_source(settings)
+    if mcp is not None:
+        sources.append(mcp)
     return tuple(sources)
 
 
@@ -816,6 +841,7 @@ __all__ = [
     "build_greenhouse_sources",
     "build_job_scorer",
     "build_lever_sources",
+    "build_mcp_source",
     "build_remotive_source",
     "build_serpapi_source",
     "build_source_registry",

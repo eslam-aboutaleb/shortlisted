@@ -3,8 +3,8 @@
 The lifecycle these endpoints expose is the one the engine
 owns: prepare plans and holds the run it opened, start
 continues that run to the review page, pause and resume
-carry it through an interrupt, approve records the human's
-decision, and submit is the one irreversible act - gated by
+carry it through an interrupt, approve records the candidate's
+authorization, and submit is the one irreversible act - gated by
 mode, checklist and an approval the submit call carries
 itself, and guarded against a double submit by the database
 itself.
@@ -28,7 +28,7 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Annotated, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Request, status
@@ -305,6 +305,11 @@ class FieldPayload(BaseModel):
     step_index: int = 0
     section: str | None = None
     note: str | None = None
+    #: The agent's text for a question the documents could not answer.
+    #: Separate from `answer` on purpose: a draft is a proposal the
+    #: candidate confirms, and every gate that decides what may be sent
+    #: must keep treating this field as unanswered (`PlannedField.draft`).
+    draft: str = ""
 
 
 class PlanPayload(BaseModel):
@@ -415,11 +420,12 @@ class PatchAnswerRequest(BaseModel):
 
 
 class ApproveRequest(BaseModel):
-    """The human's decision about a reviewed application."""
+    """The candidate's explicit authorization to submit an application."""
 
     approved: bool
     eeo_legal: str = "skipped"
     notes: str = ""
+    source: Literal["review", "assistant_yolo"] = "review"
 
 
 class ApproveResponse(BaseModel):
@@ -948,6 +954,7 @@ def _field_payload(field: PlannedField) -> FieldPayload:
         step_index=field.step_index,
         section=field.section,
         note=field.note,
+        draft=field.draft,
     )
 
 
@@ -1171,11 +1178,10 @@ def _manual_pause(
 def _approval_of(body: SubmitRequest) -> ApprovalDecision:
     """The approval the submit call carries itself, or a refusal.
 
-    Only the body counts. A decision recorded earlier by `/approve` is a
-    decision somebody made about a review, and a submit that cannot show its
-    own decision is not authorised by it: an approval is an act, not a state.
+    Only the body counts. A decision recorded earlier by `/approve` does
+    not authorize this submit: approval is an act, not a reusable state.
     A body with no decision becomes an explicit refusal, which the
-    submission controller raises as a question for the human rather than
+    submission controller raises as a question for the candidate rather than
     treating as consent.
     """
     if body.approval is None:
@@ -1184,6 +1190,7 @@ def _approval_of(body: SubmitRequest) -> ApprovalDecision:
         approved=body.approval.approved,
         eeo_legal=body.approval.eeo_legal,
         notes=body.approval.notes,
+        source=body.approval.source,
     )
 
 
@@ -2153,7 +2160,7 @@ async def patch_answer(
 @router.post(
     "/{application_id}/approve",
     response_model=ApproveResponse,
-    summary="Record the human's submission decision",
+    summary="Record the candidate's submission authorization",
     responses={status.HTTP_404_NOT_FOUND: {"description": "No such application"}},
 )
 async def approve_application(
@@ -2165,7 +2172,7 @@ async def approve_application(
     uow: SqlAlchemyUnitOfWork = Depends_uow,
     registry: RunRegistry = Depends_run_registry,
 ) -> ApproveResponse | JSONResponse:
-    """Record the candidate's decision about a reviewed application.
+    """Record the candidate's explicit decision about an application.
 
     The decision is held with the run and must be repeated
     on the submit call itself: an approval is an act, not a
@@ -2187,6 +2194,7 @@ async def approve_application(
             approved=body.approved,
             eeo_legal=body.eeo_legal,
             notes=body.notes,
+            source=body.source,
         )
         entry.approval = decision
         await uow.commit()
@@ -2663,7 +2671,7 @@ def _reason_of(body: TransitionRequest | None) -> str:
 @router.post(
     "/{application_id}/submit",
     response_model=SubmitResponse,
-    summary="Submit after review, once, with proof",
+    summary="Submit after explicit authorization, once, with proof",
     responses={status.HTTP_404_NOT_FOUND: {"description": "No such application"}},
 )
 async def submit_application(
@@ -2677,13 +2685,13 @@ async def submit_application(
     event_bus: EventBus = Depends_event_bus,
     clock: Clock = Depends_clock,
 ) -> SubmitResponse | JSONResponse:
-    """Submit the reviewed application (spec §53, §54).
+    """Submit the explicitly authorized application (spec §53, §54).
 
     Three things stand between this endpoint and a double submit, and
     all three are needed:
 
-    * the request carries its own approval decision, so an approval
-      recorded by an earlier call authorises nothing;
+    * the request carries its own candidate authorization, so an
+      authorization recorded by an earlier call authorises nothing;
     * the click is serialised per application (`RunRegistry.submit_guard`)
       and held across the commit, so a second submit that arrives while
       the first is still clicking waits and then reports `duplicate`

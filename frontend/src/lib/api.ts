@@ -228,17 +228,28 @@ export async function streamAGUIRun(
   }
 }
 
-async function toProblem(response: Response): Promise<ApiProblem> {
+/**
+ * The refusal carried by a body the API already sent, as the client
+ * reads it.
+ *
+ * `toProblem` is the `fetch` half and `toProblemFromXhr` the upload
+ * half, and both have to end in the same `ApiProblem`: an upload
+ * reports progress precisely because `fetch` cannot, so a refusal on
+ * one of them is still a refusal on the other. A body that is not the
+ * RFC 7807 problem at all (a proxy's HTML error page, an empty body)
+ * keeps the status it arrived with rather than being swallowed.
+ */
+function toProblemFromXhr(status: number, responseText: string): ApiProblem {
   let body: ProblemBody;
   try {
-    body = (await response.json()) as ProblemBody;
+    body = JSON.parse(responseText) as ProblemBody;
   } catch {
     body = {
       type: "about:blank",
       title: "Unexpected response",
-      status: response.status,
-      code: `http_${response.status}`,
-      detail: `The server returned ${response.status} with a non-JSON body.`,
+      status,
+      code: `http_${status}`,
+      detail: `The server returned ${status} with a non-JSON body.`,
     };
   }
   // Every non-ok response funnels through here, so this is the one place a
@@ -246,6 +257,16 @@ async function toProblem(response: Response): Promise<ApiProblem> {
   // credential, and keeping it would earn the same 401 on every later call.
   if (body.code === "authentication_required") endSession();
   return new ApiProblem(body);
+}
+
+async function toProblem(response: Response): Promise<ApiProblem> {
+  let text: string;
+  try {
+    text = await response.text();
+  } catch {
+    text = "";
+  }
+  return toProblemFromXhr(response.status, text);
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -263,7 +284,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new NetworkError(undefined, { cause });
   }
   if (!response.ok) throw await toProblem(response);
+  // A 204 answers with no body at all, and answering it with `null`
+  // would be a value the response never carried.
   if (response.status === 204) return undefined as T;
+  // A stored document comes back as bytes. Reading one with `.json()`
+  // would reject with a parse error, which the UI would report as
+  // "the API answered with something odd" instead of opening the
+  // file. The content type is what says which shape arrived, and
+  // every JSON endpoint sets it.
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("json")) return (await response.blob()) as T;
   return (await response.json()) as T;
 }
 
@@ -860,6 +890,72 @@ export const api = {
     }),
   renderResumePdf: (resumeId: string) =>
     request<Blob>(`/resumes/${resumeId}/pdf`, { method: "POST" }),
+  /**
+   * Replaces the stored document behind a resume, reporting upload
+   * progress as a percentage.
+   *
+   * This is an `XMLHttpRequest` rather than a `fetch` upload: the
+   * dialog that drives it shows real progress, and `fetch` exposes no
+   * upload progress event. It is the same upload shape the onboarding
+   * wizard uses - the token-aware headers, a `file` field, and an
+   * `ApiProblem` for every refusal - so a file that is empty, of an
+   * unsupported type or over the size cap says so in the backend's own
+   * words, and a 2xx that did not carry the summary rejects rather than
+   * leaving the promise unsettled.
+   */
+  replaceResume(
+    resumeId: string,
+    file: File,
+    onProgress?: (percent: number) => void,
+  ): Promise<ResumeReplacement> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", `${API_BASE}/resumes/${resumeId}`);
+      // The token-aware headers, so a replace is accepted on a
+      // token-protected backend exactly like every other call this
+      // client makes. The multipart content type is deliberately absent:
+      // the browser has to set it itself, or the boundary is lost.
+      for (const [name, value] of Object.entries(jsonHeaders())) {
+        xhr.setRequestHeader(name, value);
+      }
+      xhr.upload.onprogress = (event: ProgressEvent) => {
+        if (event.lengthComputable) {
+          onProgress?.(Math.round((event.loaded / event.total) * 100));
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          // A 2xx with a non-JSON body (a proxy's HTML page, an empty
+          // body) must reject, not hang: an exception thrown inside
+          // this handler would otherwise never settle the promise.
+          try {
+            resolve(JSON.parse(xhr.responseText) as ResumeReplacement);
+          } catch {
+            reject(toProblemFromXhr(xhr.status, xhr.responseText));
+          }
+          return;
+        }
+        reject(toProblemFromXhr(xhr.status, xhr.responseText));
+      };
+      xhr.onerror = () => reject(new NetworkError());
+      xhr.onabort = () => reject(new NetworkError("Upload aborted."));
+      const form = new FormData();
+      form.append("file", file);
+      xhr.send(form);
+    });
+  },
+  /** Deletes the resume and its stored document; 204 when it is gone. */
+  deleteResume: (resumeId: string) =>
+    request<void>(`/resumes/${resumeId}`, { method: "DELETE" }),
+  /**
+   * The stored document, as bytes.
+   *
+   * Not the rendered PDF: this is the file the candidate's browser
+   * uploaded, which is the only thing that proves what is actually
+   * stored. A 404 is a resume that is not theirs, and the bytes are
+   * handed straight to an object URL - never read, logged or parsed.
+   */
+  getResumeFile: (resumeId: string) => request<Blob>(`/resumes/${resumeId}/file`),
   getAnswerBank: () => request<AnswerBankResponse>("/answer-bank"),
   createAnswerBankAnswer: (body: AnswerBankAnswerCreate) =>
     request<BankedAnswer>("/answer-bank", {
@@ -958,6 +1054,14 @@ export interface FieldPayload {
   step_index: number;
   section: string | null;
   note: string | null;
+  /**
+   * The agent's text for a question the candidate's documents could
+   * not answer, and never an answer itself: the backend keeps it out
+   * of `answer` so every readiness rule still treats the field as
+   * unanswered, and the review screen shows it as a draft to confirm,
+   * correct or replace.
+   */
+  draft: string;
 }
 
 /** A reviewable plan. */
@@ -1088,11 +1192,12 @@ export interface ResumeRequest {
   credential_ref: string | null;
 }
 
-/** The human's decision about a reviewed application. */
+/** The candidate's explicit authorization to submit an application. */
 export interface ApproveRequest {
   approved: boolean;
   eeo_legal: string;
   notes: string;
+  source?: "review" | "assistant_yolo";
 }
 
 export interface ApproveResponse {
@@ -1274,6 +1379,28 @@ export interface ResumeUploadResponse {
   id: string;
   filename: string;
   content_type: string;
+  content_hash: string;
+  size_bytes: number;
+  is_scanned: boolean;
+  page_count: number | null;
+  warnings: string[];
+  already_stored: boolean;
+}
+
+/**
+ * A replacement, as the API answers it.
+ *
+ * The summary the selection screen reads, plus what the caller should
+ * say: the parser's notes and whether the bytes were already stored.
+ * The upload answers with both, and a replacement that hid them would
+ * leave the candidate unwarned about a file with no text layer, or
+ * silent about a file that was already there.
+ */
+export interface ResumeReplacement {
+  id: string;
+  label: string;
+  kind: string;
+  filename: string;
   content_hash: string;
   size_bytes: number;
   is_scanned: boolean;

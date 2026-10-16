@@ -129,6 +129,13 @@ export const onboardingApi = {
     return request<ResumeSummary[]>("/resumes");
   },
 
+  extractProfileFromResume(resumeId: string): Promise<{ resume_id: string }> {
+    return request<{ resume_id: string }>(
+      `/resumes/${encodeURIComponent(resumeId)}/extract-profile`,
+      { method: "POST" },
+    );
+  },
+
   /** The extracted profile; 404 while parsing is still in flight. */
   getProfile(): Promise<CandidateProfile> {
     return request<CandidateProfile>("/profile");

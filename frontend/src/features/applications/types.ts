@@ -66,6 +66,24 @@ export function effectiveValue(
   return persisted?.value ?? field.answer;
 }
 
+/**
+ * The agent's draft for a field the documents could not answer.
+ *
+ * Shown only while the field is still unanswered and the candidate has
+ * not taken it over: once a value exists - typed by them, or stored
+ * from the pause - the draft has said everything it had to say, and
+ * leaving it on screen would offer as a proposal an answer that is
+ * already settled.
+ */
+export function effectiveDraft(
+  field: FieldPayload,
+  persisted: AnswerPayload | null,
+): string {
+  if (persisted?.edited_by_user) return "";
+  if (effectiveValue(field, persisted).trim().length > 0) return "";
+  return field.draft ?? "";
+}
+
 /** Whether the field carries a value the system could send. */
 export function isAnswered(
   field: FieldPayload,
@@ -112,6 +130,7 @@ export function sourceLine(
   field: FieldPayload,
   origin: FieldOrigin,
   facts: Map<string, CareerFact>,
+  draft = "",
 ): string {
   switch (origin) {
     case "USER_PROVIDED":
@@ -121,7 +140,9 @@ export function sourceLine(
     case "PROFILE":
       return "From your profile";
     case "NEEDS_USER":
-      return "No answer yet - this is yours to decide";
+      return draft
+        ? "No answer yet — the agent drafted text below for you to confirm"
+        : "No answer yet - this is yours to decide";
     case "CV_FACT":
     case "GENERATED_FROM_CV_AND_JD": {
       const parts = field.evidence_ids
@@ -269,6 +290,58 @@ export function readinessChecks(
 /** Whether every readiness check passes — the only state Submit may enable. */
 export function isReady(checks: ReadinessCheck[]): boolean {
   return checks.every((check) => check.passed);
+}
+
+/**
+ * Why each field keeps Submit shut, by field id — the per-row view of
+ * the readiness checklist.
+ *
+ * The checklist names the rules; this names the rows, so a candidate
+ * reading the table can see *which* questions are in the way instead of
+ * counting labels in a paragraph. The two are derived from the same data
+ * on purpose: a row highlighted here is always a rule failing there, and
+ * a field with no entry here is one no check is failing on.
+ *
+ * A draft never clears a field. The backend keeps the agent's text out
+ * of `answer` for exactly this reason, so an unanswered required
+ * question stays unanswered however good its draft looks — and the row
+ * says so, rather than showing the draft as though it settled anything.
+ */
+export function blockedFields(
+  plan: PlanPayload,
+  persisted: Map<string, AnswerPayload>,
+): Map<string, string> {
+  const reasons = new Map<string, string>();
+  for (const field of plan.fields) {
+    const row = persisted.get(field.field_id) ?? null;
+    const draft = effectiveDraft(field, row);
+    const reason = blockingReason(field, row, draft);
+    if (reason !== null) reasons.set(field.field_id, reason);
+  }
+  return reasons;
+}
+
+/** Why one field keeps Submit shut, or null when it does not. */
+export function blockingReason(
+  field: FieldPayload,
+  persisted: AnswerPayload | null,
+  draft = "",
+): string | null {
+  const origin = effectiveOrigin(field, persisted);
+  if (!isAnswered(field, persisted)) {
+    if (!field.required) return null;
+    return draft
+      ? "Required and unanswered — the draft below is the agent's, not yours"
+      : "Required and unanswered";
+  }
+  if (origin === "NEEDS_USER") return "Not confirmed by you yet";
+  if (
+    origin !== "USER_PROVIDED" &&
+    (PROTECTED_CATEGORIES.has(field.category) || field.kind === "CHECKBOX")
+  ) {
+    return "Only you may answer this";
+  }
+  return null;
 }
 
 /* -------------------------------------------------------------------------- */

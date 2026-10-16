@@ -97,7 +97,12 @@ export function WizardShell({ step, draft, onUpdate, onComplete }: WizardShellPr
       <StepIndicator step={step} />
 
       <div ref={formRef}>
-        <ErrorSummary errors={errors} />
+        <ErrorSummary
+          errors={errors}
+          onFixResume={
+            step === FINAL_STEP ? () => void navigate({ to: "/onboarding/1" }) : undefined
+          }
+        />
 
         {completionError ? (
           <div

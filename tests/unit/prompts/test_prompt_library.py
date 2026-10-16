@@ -140,6 +140,7 @@ def test_existing_prompts_are_still_registered() -> None:
     prompts = list_prompts()
     for name in (
         "answer_classification",
+        "answer_draft",
         "answer_generation",
         "extract_profile",
         "job_matching",

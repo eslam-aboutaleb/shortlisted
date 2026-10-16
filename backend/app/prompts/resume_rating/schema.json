@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["assessments"],
+  "properties": {
+    "assessments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "requirement_id",
+          "status",
+          "evidence_quote"
+        ],
+        "properties": {
+          "requirement_id": {"type": "string"},
+          "status": {
+            "type": "string",
+            "enum": ["supported", "partial", "not_found", "unclear"]
+          },
+          "evidence_quote": {"type": "string"}
+        }
+      }
+    }
+  }
+}

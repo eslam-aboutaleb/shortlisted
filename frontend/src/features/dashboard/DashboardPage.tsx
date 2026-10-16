@@ -355,10 +355,12 @@ function DashboardCard({ card }: { card: DashboardCardView }) {
     <div
       role="group"
       aria-label={card.label}
-      className="flex h-full flex-col rounded-lg border border-border bg-canvas p-4"
+      className="flex h-full flex-col rounded-lg border border-border-subtle bg-raised p-5 shadow-sm"
     >
-      <p className="text-sm text-secondary">{card.label}</p>
-      <p className="mt-1 text-2xl font-semibold text-primary">{card.value}</p>
+      <p className="text-sm font-medium text-secondary">{card.label}</p>
+      <p className="mt-2 text-3xl font-semibold tracking-tight text-primary">
+        {card.value}
+      </p>
       <p className="mt-2 text-xs text-muted-safe">{card.description}</p>
       <p className="mt-2 text-xs text-secondary">
         {card.statuses.length > 0
@@ -409,7 +411,7 @@ function RecommendedJobs({
           {recommendations.map((job) => (
             <li
               key={job.job_id}
-              className="rounded-lg border border-border bg-raised p-4"
+              className="rounded-lg border border-border-subtle bg-raised p-4 shadow-sm"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
