@@ -10,6 +10,10 @@ name: job-agent
 x-backend-build: &backend-build
   context: ./backend
   dockerfile: Dockerfile
+  # Opt into the Playwright Chromium stage for autofill/submission runs.
+  # Default is the slim `runtime` target; set BACKEND_BUILD_TARGET=browser
+  # (or build with `--target browser`) to install the browser binary.
+  target: ${BACKEND_BUILD_TARGET:-runtime}
 
 # ---------------------------------------------------------------------------
 # Environment shared by the backend and the worker (defined here because an
@@ -99,11 +103,26 @@ x-backend-env: &backend-env
   # another.
   APP_SOURCES__REMOTIVE__ENABLED: ${APP_SOURCES__REMOTIVE__ENABLED:-false}
   APP_SOURCES__ARBEITNOW__ENABLED: ${APP_SOURCES__ARBEITNOW__ENABLED:-false}
+  # Opt-in external MCP job-search searcher. Off and endpoint-empty by
+  # default; name an endpoint in .env to feed discovery from it.
+  APP_SOURCES__MCP__ENABLED: ${APP_SOURCES__MCP__ENABLED:-false}
+  APP_SOURCES__MCP__ENDPOINT: ${APP_SOURCES__MCP__ENDPOINT:-}
+  APP_SOURCES__MCP__TOOL_NAME: ${APP_SOURCES__MCP__TOOL_NAME:-search_jobs}
+  APP_SOURCES__MCP__SEARCH_ARG: ${APP_SOURCES__MCP__SEARCH_ARG:-query}
+  APP_SOURCES__MCP__API_KEY: ${APP_SOURCES__MCP__API_KEY:-}
   APP_SOURCES__GREENHOUSE__BOARDS: ${APP_SOURCES__GREENHOUSE__BOARDS:-}
   APP_SOURCES__ASHBY__BOARDS: ${APP_SOURCES__ASHBY__BOARDS:-}
   APP_SOURCES__LEVER__COMPANIES: ${APP_SOURCES__LEVER__COMPANIES:-}
   APP_SOURCES__BAMBOOHR__TENANTS: ${APP_SOURCES__BAMBOOHR__TENANTS:-}
   APP_SOURCES__TEAMTAILOR__BOARDS: ${APP_SOURCES__TEAMTAILOR__BOARDS:-}
+  # Runtime behavior the container must honor from .env. The MCP searcher above
+  # is reached by the backend at http://mcp-searcher:8099/mcp; liveness is off
+  # for it by default so its sample `.example` posting URLs are kept (an
+  # uncertain probe keeps a posting; disabling it makes the test deterministic).
+  APP_SCORING__ENABLED: ${APP_SCORING__ENABLED:-true}
+  APP_FX__ENABLED: ${APP_FX__ENABLED:-false}
+  APP_FX__DEFAULT_PROVIDER: ${APP_FX__DEFAULT_PROVIDER:-frankfurter}
+  APP_DISCOVERY__LIVENESS_ENABLED: ${APP_DISCOVERY__LIVENESS_ENABLED:-false}
   # APP_AUTH__API_TOKEN, APP_AUTH__REGISTRATION_OPEN, APP_SECURITY__REDACTION_PATTERNS and
   # APP_FX__MANUAL_RATES_JSON are intentionally absent: their .env.example line
   # ends in an inline comment, so a pass-through would deliver that comment as
@@ -276,6 +295,41 @@ services:
         condition: service_healthy
     healthcheck:
       disable: true
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Local MCP job-search searcher (testing)
+  # ---------------------------------------------------------------------------
+  # A real, local Streamable-HTTP MCP endpoint that returns postings, so the
+  # app's `mcp` source is exercised end to end without a third-party server.
+  # Reachable inside the stack as http://mcp-searcher:8099/mcp (that is what
+  # APP_SOURCES__MCP__ENDPOINT points at). Swap _JOBS in scripts/mcp_job_server.py
+  # for real material, or point the endpoint at your own server and drop this
+  # service. Stdlib only, so it needs no build step.
+  #
+  # Opt in with `docker compose --profile mcp up -d`. The mcp source is off
+  # by default, so starting this container with the stack would run a searcher
+  # nothing talks to - and a stack whose default `up` fails because of a
+  # testing-only service is worse than one that simply does not start it.
+  mcp-searcher:
+    profiles: ["mcp"]
+    image: job-agent-backend
+    container_name: job-agent-mcp-searcher
+    working_dir: /srv
+    command: ["python", "-u", "/srv/mcp_job_server.py"]
+    volumes:
+      - ./scripts/mcp_job_server.py:/srv/mcp_job_server.py:ro
+    expose:
+      - "8099"
+    # The app image's HEALTHCHECK curls its own API on :8000, which this
+    # container never serves - disable it rather than report the searcher
+    # unhealthy for a check it was not built for.
+    healthcheck:
+      disable: true
+    # No host port: the backend reaches the searcher by service name, so a
+    # published 8099 only risks colliding with whatever else holds it. To
+    # poke it from the host, use `docker compose --profile mcp run --rm ...`
+    # or an ad-hoc `docker run` that does not need the port at all.
     restart: unless-stopped
 
 volumes:

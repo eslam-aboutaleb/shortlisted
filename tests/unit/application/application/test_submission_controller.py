@@ -501,6 +501,7 @@ async def test_the_eeo_legal_disposition_is_recorded_with_the_confirmation() -> 
     assert evidence["approval"] == {
         "approved": True,
         "eeo_legal": "approved",
+        "source": "review",
         "notes": "EEO block reviewed as shown",
     }
 

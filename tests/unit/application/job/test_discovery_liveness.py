@@ -38,8 +38,10 @@ from app.domain.ports import (
     DomainEvent,
     FXRate,
     JobQuery,
+    JobRecord,
     RawJob,
 )
+from app.infrastructure.db.mappers.job import job_to_record
 
 pytestmark = pytest.mark.unit
 
@@ -184,8 +186,12 @@ class FakeJobStore:
         candidate_id: CandidateId,
         jobs: Sequence[Job],
         discovered_at: datetime,
-    ) -> None:
+    ) -> list[JobRecord]:
         self.saved.append((str(candidate_id), list(jobs), discovered_at))
+        return [
+            job_to_record(job, candidate_id=candidate_id, discovered_at=discovered_at)
+            for job in jobs
+        ]
 
 
 class FakeScorer:

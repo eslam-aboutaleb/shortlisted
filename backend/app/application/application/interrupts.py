@@ -358,6 +358,12 @@ class UserQuestion:
     category: a `SELECT` and a `TEXTAREA` are different lessons to
     bank an answer for, and the shape is the part of the question
     a candidate re-typing it would otherwise have to describe.
+
+    `draft` is the agent's own text for the question, when it wrote
+    one it could not ground in the candidate's documents. It is a
+    proposal and nothing more: the pause exists because the field is
+    still unanswered, and the draft is carried only so the candidate
+    confirms or corrects it instead of writing from a blank.
     """
 
     field_id: str
@@ -366,6 +372,7 @@ class UserQuestion:
     required: bool
     options: tuple[str, ...] = ()
     field_type: FieldKind = FieldKind.UNKNOWN
+    draft: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -555,6 +562,11 @@ async def detect_unresolved_questions(
     empty optional field is a smaller problem than a run that can never
     finish because of a question the vendor did not insist on.
 
+    A question the agent drafted still pauses the run: a draft is a
+    proposal, not an answer, so the field is unanswered exactly as it
+    was. The draft rides along on the question so the candidate has
+    something to confirm or correct rather than a blank control.
+
     Every question here also becomes a row in the triage queue, when a
     store is supplied - one `UnmatchedQuestion` per question, deduplicated
     by the store on `(candidate_id, normalized question text)`, so the
@@ -578,6 +590,7 @@ async def detect_unresolved_questions(
             required=planned.required,
             options=planned.options or options_by_id.get(planned.field_id, ()),
             field_type=planned.kind,
+            draft=planned.draft,
         )
         for planned in unanswered
     )
@@ -1005,7 +1018,19 @@ def _label_of(form: ApplicationForm, field_id: str) -> str:
 
 
 def _questions_prompt(questions: Sequence[UserQuestion]) -> str:
-    listed = "; ".join(question.label for question in questions)
+    """The pause's own words: which questions, and any draft beside them.
+
+    A draft is named as a draft. Saying only "this needs your answer"
+    beside text the agent already wrote would invite the candidate to
+    send the draft unread, and the pause exists precisely so that does
+    not happen.
+    """
+    listed = "; ".join(
+        f"{question.label} (the agent drafted: “{question.draft}”)"
+        if question.draft
+        else question.label
+        for question in questions
+    )
     return f"This application needs your own answer to: {listed}"
 
 

@@ -212,7 +212,7 @@ export function SettingsPage() {
     <>
       <PageHeader
         title="Settings"
-        description="Search preferences, salary floors, exclusions, and per-cycle limits. Nothing is submitted without you."
+        description="Search preferences and limits. Assistant YOLO mode can submit one selected application after you enable it."
       />
       <ReadinessNotice />
 

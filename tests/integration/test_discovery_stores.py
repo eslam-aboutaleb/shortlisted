@@ -34,6 +34,9 @@ from app.domain.job.job import Job, RemoteType
 from app.infrastructure.db.engine import build_engine
 from app.infrastructure.db.models import Job as JobModel
 from app.infrastructure.db.models import (
+    JobMatch as JobMatchModel,
+)
+from app.infrastructure.db.models import (
     SearchMatrixEntry as SearchMatrixEntryModel,
 )
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -185,6 +188,7 @@ async def _job_rows(uow: SqlAlchemyUnitOfWork, candidate: CandidateId) -> list[d
         )
         return [
             {
+                "id": str(row.id),
                 "fingerprint": row.fingerprint,
                 "title": row.title,
                 "status": row.status,
@@ -490,3 +494,87 @@ async def test_save_discovered_allows_the_same_fingerprint_for_another_candidate
         )
         candidates = {row.candidate_id for row in rows}
     assert candidates == {str(candidate), str(other)}
+
+
+async def test_save_discovered_keeps_the_stored_id_across_cycles(
+    uow: SqlAlchemyUnitOfWork,
+) -> None:
+    """A re-seen posting keeps the id its row was written with.
+
+    The regression this pins: the upsert used to rewrite `jobs.id`
+    with the id the cycle minted, so re-discovering a posting that
+    already had a fit analysis in `job_matches` violated
+    `fk_job_matches_job_id_jobs` and took the whole cycle down.
+    """
+    candidate = _candidate()
+    async with uow:
+        first = await uow.repositories.job_store.save_discovered(
+            candidate_id=candidate, jobs=[_job("fp-1")], discovered_at=DISCOVERED
+        )
+        await uow.commit()
+    async with uow:
+        second = await uow.repositories.job_store.save_discovered(
+            candidate_id=candidate,
+            jobs=[_job("fp-1", title="Staff Engineer")],
+            discovered_at=DISCOVERED,
+        )
+        await uow.commit()
+    rows = await _job_rows(uow, candidate)
+    assert len(rows) == 1
+    assert rows[0]["title"] == "Staff Engineer"
+    assert str(second[0].id) == str(first[0].id)
+    assert rows[0]["id"] == str(first[0].id)
+
+
+async def test_save_discovered_next_to_its_own_analysis(
+    uow: SqlAlchemyUnitOfWork,
+) -> None:
+    """Re-discovering a posting that has already been analysed.
+
+    The end-to-end shape of the failure above: an analysis is stored
+    for the posting, a later cycle re-discovers it, and the cycle
+    must still commit — with one jobs row, one analysis, and the
+    analysis pointing at that row.
+    """
+    candidate = _candidate()
+    async with uow:
+        stored = await uow.repositories.job_store.save_discovered(
+            candidate_id=candidate, jobs=[_job("fp-1")], discovered_at=DISCOVERED
+        )
+        await uow.commit()
+    job_id = uuid.UUID(str(stored[0].id))
+
+    async with uow:
+        row = (
+            await uow.session.execute(select(JobMatchModel).where(JobMatchModel.job_id == job_id))
+        ).scalar_one_or_none()
+        assert row is None
+        uow.session.add(
+            JobMatchModel(
+                candidate_id=str(candidate),
+                job_id=job_id,
+                score=72.0,
+                weighted_score=72.0,
+                components={},
+                strengths=[],
+                gaps=[],
+            )
+        )
+        await uow.commit()
+
+    async with uow:
+        again = await uow.repositories.job_store.save_discovered(
+            candidate_id=candidate,
+            jobs=[_job("fp-1", title="Staff Engineer")],
+            discovered_at=DISCOVERED,
+        )
+        await uow.commit()
+
+    async with uow:
+        jobs = (await uow.session.execute(select(JobModel))).scalars().all()
+        matches = (await uow.session.execute(select(JobMatchModel))).scalars().all()
+    mine = [row for row in jobs if str(row.id) == str(again[0].id)]
+    assert len(mine) == 1
+    assert mine[0].title == "Staff Engineer"
+    assert len(matches) == 1
+    assert str(matches[0].job_id) == str(again[0].id)

@@ -371,7 +371,12 @@ def _validate_reorder_skills(
     valid_block_ids: Mapping[str, ContentBlock],
 ) -> None:
     for block_id in operation.skill_block_ids:
-        _require_known_block(block_id, valid_block_ids)
+        block = _require_known_block(block_id, valid_block_ids)
+        if block.heading is None or "skill" not in block.heading.casefold():
+            raise PermanentError(
+                "a reorder-skills operation may only target a skills section",
+                details={"block_id": block_id},
+            )
     if len(set(operation.skill_block_ids)) != len(operation.skill_block_ids):
         raise PermanentError(
             "a reorder-skills operation lists a block more than once",

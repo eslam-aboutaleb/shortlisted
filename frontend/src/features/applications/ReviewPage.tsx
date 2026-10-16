@@ -1,9 +1,9 @@
 /**
- * The application review screen (spec §41, §53).
+ * The conventional application review screen (spec §41, §53).
  *
- * The agent has filled an ATS form; this is where a person
- * decides whether it is sent. Three properties are structural
- * rather than cosmetic, and the tests below hold each of them:
+ * The agent has filled an ATS form; this is where a person reviews
+ * the answers before deciding whether it is sent. Three properties
+ * are structural rather than cosmetic, and the tests below hold each:
  *
  *  1. **Nothing is submitted without a person.** Submit is
  *     disabled until every readiness check passes and the EEO
@@ -73,6 +73,7 @@ import {
 import { TransitionOutcome, TransitionRefusal } from "./TransitionNotice";
 import {
   candidateAction,
+  blockedFields,
   formatMode,
   formatStatus,
   isReady,
@@ -217,6 +218,13 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
   const eeoChosen = eeoLegal !== null;
   const ready = isReady(checks) && eeoChosen;
   const blocking = checks.filter((check) => !check.passed);
+  // The same rules, per field: which rows of the table below are the
+  // ones holding Submit shut. Derived beside the checklist rather than
+  // re-stated, so a highlighted row is always a failing rule.
+  const blocked = useMemo(
+    () => (plan ? blockedFields(plan, stored) : new Map<string, string>()),
+    [plan, stored],
+  );
   // Exactly the backend's `SUBMITTING_MODES`, which is
   // `{REVIEW_AND_SUBMIT}` — one member. `AUTO_SUBMIT` used to be accepted
   // here, which offered a Submit button in a mode the server refuses with a
@@ -471,6 +479,7 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
                   facts={factIndex}
                   editing={editing?.field_id === field.field_id}
                   onEdit={(target) => setEditing(target)}
+                  blocked={blocked.get(field.field_id) ?? null}
                 />
               ))}
             </TableBody>
@@ -904,7 +913,11 @@ function ResumeSelector({
     setViewing(true);
     onError(null);
     try {
-      const pdf = await api.renderResumePdf(value);
+      const selectedResume = resumes.find((resume) => resume.id === value);
+      const pdf =
+        selectedResume?.kind.toLowerCase() === "tailored"
+          ? await api.getResumeFile(value)
+          : await api.renderResumePdf(value);
       // The rendered PDF is opened, never logged and never read
       // into the page: the candidate looks at the document, the
       // agent does not.

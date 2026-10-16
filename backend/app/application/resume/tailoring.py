@@ -44,6 +44,7 @@ async def tailor_resume(
     request: TailoringRequest,
     operations: tuple[TailoringOperation, ...],
     prompt_version: str,
+    rationale: str | None = None,
 ) -> TailoringResult:
     """Tailor a stored resume using only operations over its own blocks.
 
@@ -101,6 +102,7 @@ async def tailor_resume(
         operations=operations,
         prompt_version=prompt_version,
         validation_report=report.as_dict(),
+        tailoring_rationale=rationale,
         created_at=datetime.now(UTC),
     )
     await uow.repositories.resumes.add_version(version)

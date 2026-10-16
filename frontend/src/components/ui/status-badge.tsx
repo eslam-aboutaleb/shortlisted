@@ -32,6 +32,17 @@ const STATUS_TEXT: Record<StatusBadgeStatus, string> = {
   danger: "text-status-danger",
 };
 
+const STATUS_DOT: Record<StatusBadgeStatus, string> = {
+  neutral: "bg-status-neutral",
+  info: "bg-status-info",
+  progress: "bg-status-progress",
+  ready: "bg-status-ready",
+  action: "bg-status-action",
+  success: "bg-status-success",
+  uncertain: "bg-status-uncertain",
+  danger: "bg-status-danger",
+};
+
 export function StatusBadge({
   status,
   children,
@@ -44,11 +55,15 @@ export function StatusBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-md border border-border px-2 py-0.5 text-xs font-medium",
+        "inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-canvas px-2.5 py-1 text-xs font-medium leading-none",
         STATUS_TEXT[status],
         className,
       )}
     >
+      <span
+        aria-hidden="true"
+        className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[status]}`}
+      />
       {children}
     </span>
   );

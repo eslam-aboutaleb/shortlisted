@@ -18,9 +18,10 @@
 # What this image deliberately does NOT contain:
 #   * dev dependencies - ruff, mypy, pytest, testcontainers (`uv sync --no-dev`);
 #   * the sibling tests/ tree - it lives outside this build context;
-#   * Playwright browsers - hundreds of megabytes, and only submission runs need
-#     them. Derive an image that runs
-#     `playwright install --with-deps chromium` if you need that path.
+#   * Playwright browsers - hundreds of megabytes, and only the browser-touching
+#     runs need them (autofill/fill_application and submission, and PDF rendering).
+#     A `browser` stage below installs them on demand; build that stage with
+#     `--target browser` or `BACKEND_BUILD_TARGET=browser` in docker compose.
 #
 # Commands (WORKDIR /app, the venv is on PATH). `make <target>` is the host
 # equivalent:
@@ -120,3 +121,29 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # uvicorn and the lifespan shutdown actually runs.
 CMD ["uvicorn", "app.interfaces.api.app:create_app", "--factory", \
      "--host", "0.0.0.0", "--port", "8000"]
+
+# --- browser -----------------------------------------------------------------
+# Optional stage that adds Playwright Chromium, for the fill_application /
+# autofill path that drives a real ATS page and the submission path that
+# verifies form state. The base product image (runtime) ships without it by
+# design: the binary is hundreds of megabytes and the CLI, submission, and PDF
+# render paths are the only consumers. Build this stage with
+# `docker build --target browser` or set `BACKEND_BUILD_TARGET=browser` in
+# docker compose.
+#
+# `--with-deps` installs the OS libraries Chromium needs via apt, so this step
+# runs as root — before the non-root switch at the end. PLAYWRIGHT_BROWSERS_PATH
+# is pinned to the default the Python library resolves at runtime
+# ($HOME/.cache/ms-playwright for the app user), so the binary lands where the
+# code looks for it without a runtime env var. The directory is chowned back to
+# the app user before the switch.
+FROM runtime AS browser
+
+USER root
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/home/app/.cache/ms-playwright
+RUN mkdir -p /home/app/.cache/ms-playwright \
+    && /app/.venv/bin/python -m playwright install --with-deps chromium \
+    && chown -R app:app /home/app/.cache/ms-playwright
+
+USER app

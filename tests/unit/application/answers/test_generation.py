@@ -9,6 +9,12 @@ structured profile without an LLM, a yes/no answer is
 "Yes" only when a career fact supports the skill, and an
 open-ended answer is generated from retrieved facts and
 carries their evidence ids.
+
+The one exception is the open-ended question with nothing
+to retrieve: it gets a *draft* written from the posting
+alone, flagged for the human and carrying no evidence,
+because the candidate should have text to correct rather
+than a blank.
 """
 
 from __future__ import annotations
@@ -39,6 +45,8 @@ from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
 pytestmark = pytest.mark.unit
 
 _CANDIDATE = CandidateId("test-candidate")
+
+DRAFT_ANSWER = "This posting emphasises its billing work; [add the project where you did this]."
 
 
 def _span(excerpt: str) -> EvidenceSpan:
@@ -311,9 +319,16 @@ class TestOpenEndedStrategy:
         assert "Build RAG platforms." in rendered
         assert "Kubernetes" not in rendered
 
-    async def test_a_question_with_no_evidence_is_flagged_for_review(
+    async def test_a_question_with_no_evidence_gets_a_draft_for_the_candidate(
         self, fake_llm: FakeLLMProvider
     ) -> None:
+        """The blank the candidate would have written from scratch, taken away.
+
+        The question is still theirs - the answer says so, in every field
+        that matters - but there is now text to correct instead of nothing.
+        What the draft may not be is submittable, and it carries no
+        evidence because there is none to carry.
+        """
         knowledge = _knowledge(
             _fact(
                 "fact-1",
@@ -322,10 +337,53 @@ class TestOpenEndedStrategy:
                 organization="Acme",
             ),
         )
-        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
+        fake_llm.when(purpose="answer_generation").returns(
+            {"answer": DRAFT_ANSWER, "confidence": 0.3}
+        )
+        service = AnswerGenerationService(
+            llm=fake_llm,
+            knowledge=knowledge,
+            profile=_profile(),
+            job_title="Backend Engineer",
+            job_description="Build RAG platforms.",
+            company="Acme",
+        )
+        answer = await service.answer(_question("Why this role?", QuestionCategory.OPEN_ENDED))
+
+        assert answer.answer == DRAFT_ANSWER
+        assert answer.grounded is False
+        assert answer.evidence_ids == ()
+        assert answer.needs_user_review is True
+        assert answer.origin is AnswerOrigin.GENERATED
+        assert answer.confidence == 0.3
+
+        calls = fake_llm.calls_for("answer_generation")
+        assert len(calls) == 1
+        assert calls[0].prompt_version == "answer_draft@v1"
+        rendered = calls[0].rendered
+        assert "Why this role?" in rendered
+        assert "Build RAG platforms." in rendered
+        assert "Acme" in rendered
+        # No evidence block at all: a draft has no source of truth to
+        # claim, and an empty one invites the model to fill it. The
+        # career fact's own text is nowhere in the prompt.
+        assert "Evidence" not in rendered
+        assert "FastAPI" not in rendered
+
+    async def test_a_draft_the_model_declines_leaves_the_question_where_it_was(
+        self, fake_llm: FakeLLMProvider
+    ) -> None:
+        """A bonus that was not paid out is not a failure.
+
+        The unscripted fake answers nothing usable, which is what a
+        provider decline looks like: the question stays the candidate's,
+        exactly as it was before drafts existed.
+        """
+        service = AnswerGenerationService(llm=fake_llm, knowledge=_knowledge(), profile=_profile())
         answer = await service.answer(_question("Why this role?", QuestionCategory.OPEN_ENDED))
         assert answer.needs_user_review is True
-        assert fake_llm.call_count == 0
+        assert answer.answer == ""
+        assert fake_llm.call_count == 1
 
     async def test_an_unparsable_generation_response_is_a_transient_error(
         self, fake_llm: FakeLLMProvider

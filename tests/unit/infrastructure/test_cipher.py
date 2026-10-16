@@ -19,7 +19,7 @@ already exercise through stored resumes:
 from __future__ import annotations
 
 import base64
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -194,10 +194,26 @@ class TestAesGcmCipher:
 
 
 class TestBuildCipher:
+    _llm: ClassVar[dict[str, Any]] = {
+        "models": {
+            "extraction": "t",
+            "classification": "t",
+            "embeddings": "t",
+            "job_matching": "t",
+            "answer_generation": "t",
+            "validation": "t",
+            "tailoring": "t",
+        }
+    }
+
     def _settings(self, **overrides: Any) -> Settings:
-        base: dict[str, Any] = {"environment": "test", "security": {"master_key": KEY_B64}}
+        base: dict[str, Any] = {
+            "environment": "test",
+            "security": {"master_key": KEY_B64},
+            "llm": self._llm,
+        }
         base.update(overrides)
-        return Settings(**base)  # type: ignore[arg-type]
+        return Settings(_env_file=None, **base)  # type: ignore[arg-type]
 
     def test_a_configured_key_wins(self) -> None:
         cipher = build_cipher(self._settings())
@@ -217,13 +233,13 @@ class TestBuildCipher:
         a key that changes on every machine.
         """
         with pytest.raises(ValueError, match="APP_SECURITY__MASTER_KEY"):
-            Settings(environment="ci", security={})  # type: ignore[arg-type]
+            Settings(_env_file=None, environment="ci", security={}, llm=self._llm)  # type: ignore[arg-type]
 
     def test_production_defers_the_refusal_to_build_cipher(self) -> None:
         """`production` builds a settings object with no key and is stopped by
         `build_cipher` instead. Either layer refusing is fine; the point is that
         a deployment cannot come up on a generated key."""
-        settings = Settings(environment="production", security={})  # type: ignore[arg-type]
+        settings = Settings(_env_file=None, environment="production", security={}, llm=self._llm)  # type: ignore[arg-type]
 
         assert settings.security.master_key == ""
         with pytest.raises(ConfigurationError, match="APP_SECURITY__MASTER_KEY"):
@@ -232,7 +248,7 @@ class TestBuildCipher:
     def test_test_environment_gets_a_hermetic_placeholder_key(self) -> None:
         """Tests are reproducible by construction: the placeholder is fixed, so
         a document written by one test run is readable by the next."""
-        settings = Settings(environment="test", security={})  # type: ignore[arg-type]
+        settings = Settings(_env_file=None, environment="test", security={}, llm=self._llm)  # type: ignore[arg-type]
 
         assert settings.security.master_key == "test-only-master-key-not-a-secret"
 

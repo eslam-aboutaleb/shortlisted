@@ -40,6 +40,7 @@ import { ErrorState, LoadingState } from "@/components/ui/page-states";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
+import { JobResumeCoach } from "@/features/resumes/JobResumeCoach";
 import { ApiProblem, api, type SettingsPayload } from "@/lib/api";
 
 import {
@@ -132,6 +133,7 @@ export function JobDetailsPage() {
             strengths={posting.strengths}
             gaps={posting.gaps}
           />
+          <JobResumeCoach job={posting} />
           <RequirementsSection job={posting} />
           <DescriptionSection text={posting.description_text} />
 

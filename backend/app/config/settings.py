@@ -712,6 +712,30 @@ class ArbeitnowConfig(BoardFeedConfig):
     """The board-wide Arbeitnow feed. The switch above is all it takes."""
 
 
+class MCPConfig(_Group):
+    """An external MCP job-search server this deployment connects (opt-in).
+
+    Bridges discovery to a Model Context Protocol job-search server the
+    operator runs, so its results feed the same pipeline as the native
+    boards. Off by default, and there is nothing to point at until it is
+    on: reaching a third-party endpoint is the deployment's explicit
+    decision, not a convenience.
+
+    ``endpoint`` is the server's Streamable HTTP address; ``tool_name`` is
+    the tool it exposes that returns postings, ``search_arg`` is the
+    argument that tool takes the free-text query in, and ``api_key`` is the
+    optional bearer token it authenticates with. No company's board and no
+    searcher is invented on a deployment's behalf: an endpoint nobody named
+    watches nothing.
+    """
+
+    enabled: bool = False
+    endpoint: str = ""
+    tool_name: str = "search_jobs"
+    search_arg: str = "query"
+    api_key: str = ""
+
+
 class SourcesSettings(_Group):
     """Per-source credentials, board lists and opt-ins.
 
@@ -719,7 +743,9 @@ class SourcesSettings(_Group):
     groups (``greenhouse``, ``ashby``, ``lever``, ``bamboohr``,
     ``teamtailor``) hold a deployment's public board list and are empty by
     default; the board-wide feeds (``remotive``, ``arbeitnow``) are switched
-    off by default. Nothing is watched until an operator says so.
+    off by default; the MCP searcher (``mcp``) is off and endpoint-empty
+    until an operator names it. Nothing is watched until an operator says
+    so.
     """
 
     adzuna: SourceConfig = Field(default_factory=SourceConfig)
@@ -731,6 +757,7 @@ class SourcesSettings(_Group):
     arbeitnow: ArbeitnowConfig = Field(default_factory=ArbeitnowConfig)
     greenhouse: GreenhouseConfig = Field(default_factory=GreenhouseConfig)
     ashby: AshbyConfig = Field(default_factory=AshbyConfig)
+    mcp: MCPConfig = Field(default_factory=MCPConfig)
 
 
 class ComplianceSettings(_Group):
@@ -754,6 +781,7 @@ class ComplianceSettings(_Group):
         "teamtailor",
         "remotive",
         "arbeitnow",
+        "mcp",
     )
 
 

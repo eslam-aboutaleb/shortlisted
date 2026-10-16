@@ -30,6 +30,29 @@ from app.domain.ports import DocumentParser, EmbeddingProvider, LLMProvider, Sto
 CV_TEXT_PLACEHOLDER = "<cv_text>"
 
 
+def require_a_supported_cv(filename: str, content_type: str | None, parser: DocumentParser) -> None:
+    """Refuse a file the parsers cannot read, before anything is written.
+
+    Upload and replacement are the same question about the same file:
+    will something be able to read text out of it. The answer is the
+    parser's, and it is asked in one place so the two paths cannot
+    disagree - a candidate who is told a format is acceptable on one
+    screen and rejected on the other was told something false by one
+    of them.
+
+    A rename is still a rename: a `.exe` named `cv.pdf` fails on the
+    magic bytes inside `parse`, not here, because a name is metadata
+    and the bytes are the document.
+    """
+    if not filename or not filename.strip():
+        raise PermanentError("a filename is required")
+    if not parser.supports(filename, content_type):
+        raise PermanentError(
+            f"unsupported CV format: {filename}. Upload a PDF, DOCX or TXT.",
+            details={"filename": filename, "content_type": content_type},
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class UploadResumeResult:
     document: ResumeDocument
@@ -55,13 +78,7 @@ async def upload_resume(
     duplicate. An unsupported extension or a bad magic number fails here, before
     anything is written.
     """
-    if not filename or not filename.strip():
-        raise PermanentError("a filename is required")
-    if not parser.supports(filename, content_type):
-        raise PermanentError(
-            f"unsupported CV format: {filename}. Upload a PDF, DOCX or TXT.",
-            details={"filename": filename, "content_type": content_type},
-        )
+    require_a_supported_cv(filename, content_type, parser)
 
     content_hash = hashlib.sha256(data).hexdigest()
     existing = await uow.repositories.resumes.get_by_hash(content_hash, candidate_id=candidate_id)

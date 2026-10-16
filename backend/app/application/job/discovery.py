@@ -296,6 +296,34 @@ _EXPERIENCE_RE: Final[re.Pattern[str]] = re.compile(
 #: clause split mid-sentence only loses a requirement, and losing a
 #: stated requirement under-filters rather than vetoing a good posting.
 _CLAUSE_RE: Final[re.Pattern[str]] = re.compile(r"[\n;•]|(?<=\.)\s+|\s+[-*]\s+")
+#: A clause that takes its own signal back is not a requirement:
+#: "German is not required", "no degree needed", "experience not
+#: necessary", "we don't require a certificate". Keeping one would list
+#: a skill the employer explicitly said it does *not* want as a demand,
+#: so the safer failure is to drop it. Matched on the lowered clause so
+#: the many phrasings collapse to one pattern, and bounded so a "no"
+#: far from any signal ("no deadlines, Python required") never negates
+#: the requirement that follows it.
+_NEGATED_REQUIREMENT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:not|no|never|cannot|can'?t|isn'?t|aren'?t|doesn'?t|don'?t|without)\b"
+    r"[^.;\n•]{0,40}?"
+    r"\b(?:requir\w*|need\w*|necessar\w*|must\b)",
+    re.IGNORECASE,
+)
+#: Employer-offer prose: benefits, perks and working-model notes that
+#: name a requirement word in passing ("If needed, we can also provide
+#: you a chair", "You can look forward to flexible hours"). They
+#: describe what the company *gives*, not what it asks, so a signal
+#: inside one is not a requirement. Anchored on the offer verb so a
+#: genuine "Kubernetes required" is never caught by mistake.
+_PERK_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:we|we'?ll|you'?ll|you|our)\b[^.;\n•]{0,32}?"
+    r"\b(?:offer|offers|provide|provides|providing|giving|give|grant|sponsor|"
+    r"get|receive|enjoy|look\s+forward|benefit)\w*"
+    r"|\bwhat\s+we\s+offer\b|\b(?:benefits?|perks?)\b"
+    r"|\blook\s+forward\s+to\b",
+    re.IGNORECASE,
+)
 
 #: The injected sleeper, so a test never waits on a real backoff.
 Sleeper = Callable[[float], Awaitable[None]]
@@ -654,11 +682,28 @@ class DiscoverJobsUseCase:
             )
 
         discovered_at = self.clock.now()
-        await self.job_store.save_discovered(
+        # Every posting that survived the salary policy, the hard filters
+        # and the liveness probe is persisted, not only the capped
+        # shortlist. The shortlist is the *scored* budget — how many the
+        # fit hook is allowed to spend on — and it is what `JobRanker`
+        # ranks below; it is not the number the candidate gets to see.
+        # Persisting only it would hide every real posting the searchers
+        # returned past the cap, which is a filtered view the candidate
+        # never asked for. Persistence stays bounded by the same dedup
+        # key and freshness window the rest of the cycle uses, so a
+        # re-seen posting updates in place rather than piling up.
+        #
+        # The stored records come back because a re-seen posting is
+        # stored under the id it was first written with, and that is
+        # the id its analysis is keyed by. Ranking against the ids
+        # this cycle minted would leave every previous analysis
+        # orphaned and write a second one beside it.
+        stored = await self.job_store.save_discovered(
             candidate_id=candidate_id,
-            jobs=shortlist,
+            jobs=kept,
             discovered_at=discovered_at,
         )
+        stored_ids = {record.fingerprint: JobId(str(record.id)) for record in stored}
 
         # The analyses are stored here, in the transaction that just wrote
         # the postings they describe - and nowhere else. Written earlier
@@ -671,12 +716,24 @@ class DiscoverJobsUseCase:
         # stored leaves every one of them reporting "not scored yet" for
         # ever, with the model call already paid for.
         if analysed:
+            persisted = [_persisted(job, stored_ids) for job in shortlist]
+            # The analyses arrived keyed by the ids this cycle minted;
+            # the rows are written under the stored ones.
+            rekeyed = {
+                job.id: stored_ids[job.fingerprint]
+                for job in shortlist
+                if job.id in analysed and job.fingerprint in stored_ids
+            }
             await JobRanker(
                 clock=self.clock,
                 random_source=SystemRandomSource(),
                 candidate_id=candidate_id,
                 job_match_store=self.match_store,
-            ).rank(jobs=shortlist, fits=analysed, preferences=preferences)
+            ).rank(
+                jobs=persisted,
+                fits={rekeyed.get(job_id, job_id): fit for job_id, fit in analysed.items()},
+                preferences=preferences,
+            )
 
         window_end = self.clock.now()
         await self.search_run_store.insert_run(
@@ -1077,6 +1134,18 @@ def _source_skipped(
     )
 
 
+def _persisted(job: Job, stored_ids: Mapping[str, JobId]) -> Job:
+    """`job` re-stamped with the id the store gave it.
+
+    A re-discovered posting keeps the id it was first stored
+    under, so this cycle's minted id is replaced by the stored
+    one. Everything else the ranker reads — title, skills,
+    salary, fingerprint — is the same either way.
+    """
+    stored = stored_ids.get(job.fingerprint)
+    return job if stored is None else replace(job, id=stored)
+
+
 def _fit_from_details(outcome: ScoreOutcome) -> FitScore | None:
     """The analysis a scoring outcome reported, or `None` it reported none.
 
@@ -1165,6 +1234,12 @@ def _stated_requirements(description: str) -> tuple[tuple[str, ...], tuple[str, 
         if not sentence:
             continue
         lowered = sentence.casefold()
+        # A clause that takes its own signal back ("German is not
+        # required") or that only frames a benefit ("If needed, we can
+        # also provide you a chair") is not a requirement, and listing
+        # one would put a demand the posting never made on the candidate.
+        if _is_negated(lowered) or _is_perk(lowered):
+            continue
         states_experience = _EXPERIENCE_RE.search(sentence) is not None
         is_preferred = _is_preferred(lowered)
         if not is_preferred and not states_experience and not _is_required(lowered):
@@ -1174,6 +1249,16 @@ def _stated_requirements(description: str) -> tuple[tuple[str, ...], tuple[str, 
             continue
         (preferred if is_preferred else required).append(sentence)
     return tuple(required), tuple(preferred)
+
+
+def _is_negated(lowered: str) -> bool:
+    """Whether a lowered clause takes its own requirement signal back."""
+    return _NEGATED_REQUIREMENT_RE.search(lowered) is not None
+
+
+def _is_perk(lowered: str) -> bool:
+    """Whether a lowered clause frames an employer offer rather than a demand."""
+    return _PERK_RE.search(lowered) is not None
 
 
 def _is_preferred(lowered: str) -> bool:
