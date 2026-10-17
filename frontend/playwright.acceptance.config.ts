@@ -1,0 +1,54 @@
+import { defineConfig } from "@playwright/test";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const frontend = dirname(fileURLToPath(import.meta.url));
+const root = resolve(frontend, "..");
+const python = resolve(root, "backend/.venv/bin/python");
+const databasePort = process.env.POSTGRES_PORT ?? "5432";
+const models = Object.fromEntries(
+  [
+    "EXTRACTION",
+    "CLASSIFICATION",
+    "EMBEDDINGS",
+    "JOB_MATCHING",
+    "ANSWER_GENERATION",
+    "VALIDATION",
+  ].map((role) => [`APP_LLM__MODELS__${role}`, "fixture/model"]),
+);
+export default defineConfig({
+  testDir: "./e2e-acceptance",
+  workers: 1,
+  timeout: 45000,
+  use: { baseURL: "http://127.0.0.1:15178", headless: true, trace: "retain-on-failure" },
+  webServer: [
+    {
+      command: `"${python}" -m tests.fake_ats.server --port 18931`,
+      cwd: root,
+      url: "http://127.0.0.1:18931/",
+      reuseExistingServer: false,
+    },
+    {
+      command: `"${python}" -m uvicorn tests.fixtures.acceptance_app:app_factory --factory --host 127.0.0.1 --port 18110`,
+      cwd: root,
+      url: "http://127.0.0.1:18110/api/health",
+      reuseExistingServer: false,
+      env: {
+        ...models,
+        PYTHONPATH: `${resolve(root, "backend")}:${root}`,
+        APP_ENVIRONMENT: "test",
+        APP_DATABASE__URL: `postgresql+asyncpg://jobagent:jobagent@127.0.0.1:${databasePort}/jobagent`,
+        APP_DATABASE__SYNC_URL: `postgresql+psycopg://jobagent:jobagent@127.0.0.1:${databasePort}/jobagent`,
+        APP_SECURITY__MASTER_KEY: "acceptance-only-master-key-not-a-secret",
+        ACCEPTANCE_ATS_URL: "http://127.0.0.1:18931/",
+      },
+    },
+    {
+      command: "pnpm dev --port 15178 --strictPort",
+      cwd: frontend,
+      url: "http://127.0.0.1:15178/",
+      reuseExistingServer: false,
+      env: { APP_API_ORIGIN: "http://127.0.0.1:18110" },
+    },
+  ],
+});

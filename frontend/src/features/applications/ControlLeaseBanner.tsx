@@ -99,6 +99,8 @@ function ArrowRightLeftIcon() {
 export function ControlLeaseBanner({ applicationId }: ControlLeaseBannerProps) {
   const [lease, setLease] = useState<ControlLease | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     let mounted = true;
@@ -107,13 +109,20 @@ export function ControlLeaseBanner({ applicationId }: ControlLeaseBannerProps) {
       .then((l) => {
         if (mounted) setLease(l);
       })
-      .catch((err) => console.error("Failed to load browser lease:", err));
+      .catch(
+        (err) =>
+          mounted &&
+          setError(
+            err instanceof Error ? err.message : "Browser control could not be loaded.",
+          ),
+      );
     return () => {
       mounted = false;
     };
-  }, [applicationId]);
+  }, [applicationId, retry]);
 
   async function handleTakeover() {
+    setError(null);
     setLoading(true);
     try {
       const updated = await api.takeoverBrowserLease(applicationId, {
@@ -121,13 +130,18 @@ export function ControlLeaseBanner({ applicationId }: ControlLeaseBannerProps) {
       });
       setLease(updated);
     } catch (err) {
-      console.error("Takeover failed:", err);
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Browser takeover failed. Refresh the control state before continuing.",
+      );
     } finally {
       setLoading(false);
     }
   }
 
   async function handleHandback() {
+    setError(null);
     setLoading(true);
     try {
       const updated = await api.handbackBrowserLease(applicationId, {
@@ -136,13 +150,31 @@ export function ControlLeaseBanner({ applicationId }: ControlLeaseBannerProps) {
       });
       setLease(updated);
     } catch (err) {
-      console.error("Handback failed:", err);
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Browser handback failed. You still hold control.",
+      );
     } finally {
       setLoading(false);
     }
   }
 
-  if (!lease) return null;
+  if (!lease)
+    return error ? (
+      <p role="alert" className="text-sm text-status-danger">
+        {error}{" "}
+        <button
+          type="button"
+          onClick={() => {
+            setError(null);
+            setRetry((value) => value + 1);
+          }}
+        >
+          Refresh browser control
+        </button>
+      </p>
+    ) : null;
 
   const isUser = lease.state === "USER_TAKEOVER";
   const isIntervention = lease.state === "INTERVENTION_REQUIRED";
@@ -159,6 +191,11 @@ export function ControlLeaseBanner({ applicationId }: ControlLeaseBannerProps) {
       role="region"
       aria-label="Browser Control Lease"
     >
+      {error ? (
+        <p role="alert" className="mb-2 text-sm text-status-danger">
+          {error}
+        </p>
+      ) : null}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="flex items-center gap-3">
           <div
