@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from app.domain.automation.policy import PolicyRecord
 from app.domain.common.ids import CandidateId
 from app.domain.ports import AutomationPolicyRepository
@@ -27,7 +29,9 @@ class InMemoryAutomationPolicyRepository(MemoryRepository, AutomationPolicyRepos
             if row.get("candidate_id") == str(candidate_id)
         ]
         all_rows = [*rows, *staged]
-        active = [r["record"] for r in all_rows if r["record"].revoked_at is None]
+        active: list[PolicyRecord] = [
+            cast(PolicyRecord, r["record"]) for r in all_rows if r["record"].revoked_at is None
+        ]
         if not active:
             return None
         return max(active, key=lambda p: p.policy_version)
@@ -35,10 +39,10 @@ class InMemoryAutomationPolicyRepository(MemoryRepository, AutomationPolicyRepos
     async def get(self, policy_id: str, *, candidate_id: CandidateId) -> PolicyRecord | None:
         row = await self._find(candidate_id=str(candidate_id), id=policy_id)
         if row is not None:
-            return row["record"]
+            return cast(PolicyRecord, row["record"])
         for staged in self._session.pending.get(self.table, []):
             if staged.get("candidate_id") == str(candidate_id) and staged.get("id") == policy_id:
-                return staged["record"]
+                return cast(PolicyRecord, staged["record"])
         return None
 
     async def create(self, record: PolicyRecord) -> PolicyRecord:

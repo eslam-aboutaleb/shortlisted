@@ -126,3 +126,14 @@ class BatchRunItemRecord:
     error_detail: str | None
     created_at: datetime
     updated_at: datetime
+
+
+__all__ = [
+    "BatchItemStatus",
+    "BatchRun",
+    "BatchRunId",
+    "BatchRunItem",
+    "BatchRunItemRecord",
+    "BatchRunRecord",
+    "BatchRunStatus",
+]

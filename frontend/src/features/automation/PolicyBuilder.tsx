@@ -193,6 +193,7 @@ export function PolicyBuilder({
                 type="number"
                 min={0}
                 max={100}
+                step="any"
                 value={minFitScore}
                 onChange={(e) => setMinFitScore(Number(e.target.value))}
                 required

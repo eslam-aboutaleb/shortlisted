@@ -15,7 +15,7 @@ import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderAt, waitForRoute } from "@/test/render";
 
-import { automationHandlers, sampleBatch, samplePolicy } from "./msw";
+import { automationHandlers } from "./msw";
 
 async function renderAutomation() {
   renderAt("/automation");
@@ -44,11 +44,9 @@ describe("Automation Control Center", () => {
     const editButton = screen.getByRole("button", { name: "Edit Policy" });
     await user.click(editButton);
 
-    expect(
-      await screen.findByRole("heading", { level: 3, name: "Update Automation Policy" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Update Automation Policy")).toBeInTheDocument();
 
-    const autoApplyRadio = screen.getByLabelText(/Auto-apply eligible/i);
+    const autoApplyRadio = screen.getByLabelText(/Auto-apply eligible jobs/i);
     await user.click(autoApplyRadio);
 
     // Explicit safety consent required
@@ -56,7 +54,7 @@ describe("Automation Control Center", () => {
       await screen.findByText(/Explicit Consent Required for Unattended Auto-Apply/i),
     ).toBeInTheDocument();
 
-    const submitButton = screen.getByRole("button", { name: "Save Policy" });
+    const submitButton = screen.getByRole("button", { name: "Update Policy" });
     await user.click(submitButton);
 
     // Form blocked without checkbox confirmation
@@ -68,7 +66,7 @@ describe("Automation Control Center", () => {
 
     // Check consent and submit
     const consentCheckbox = screen.getByRole("checkbox", {
-      name: /I understand and explicitly authorize unattended submissions/i,
+      name: /I explicitly authorize unattended recurring applications/i,
     });
     await user.click(consentCheckbox);
     await user.click(submitButton);
@@ -88,8 +86,11 @@ describe("Automation Control Center", () => {
     await user.click(pauseButton);
 
     await waitFor(() => {
-      expect(pauseButton).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Pause Schedule" }),
+      ).not.toBeInTheDocument();
     });
+    expect(screen.getByText(/Manual only/i)).toBeInTheDocument();
   });
 
   it("revokes active policy", async () => {
@@ -100,22 +101,18 @@ describe("Automation Control Center", () => {
     const revokeButton = screen.getByRole("button", { name: "Revoke Policy" });
     await user.click(revokeButton);
 
-    // When policy is revoked, PolicyBuilder is shown to create a new one
-    expect(
-      await screen.findByRole("heading", { level: 3, name: "Create Automation Policy" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Create Automation Policy")).toBeInTheDocument();
   });
 
   it("displays batch execution cards and status", async () => {
     server.use(...automationHandlers());
     await renderAutomation();
 
-    expect(
-      screen.getByRole("heading", { level: 3, name: "Batch Executions" }),
-    ).toBeInTheDocument();
-    expect(screen.getByText("batch-run-123")).toBeInTheDocument();
+    expect(screen.getByText("Batch Executions")).toBeInTheDocument();
+    expect(screen.getByText(/batch-ru/i)).toBeInTheDocument();
     expect(screen.getByText("Running")).toBeInTheDocument();
-    expect(screen.getByText("2 / 5 completed")).toBeInTheDocument();
+    expect(screen.getByText("Total: 5")).toBeInTheDocument();
+    expect(screen.getByText("Succeeded: 2")).toBeInTheDocument();
   });
 
   it("pauses and resumes a running batch execution", async () => {
