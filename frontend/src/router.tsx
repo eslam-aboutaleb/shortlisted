@@ -119,6 +119,11 @@ const OnboardingPage = lazyPage(() =>
 const LoginPage = lazyPage(() =>
   import("@/features/auth/LoginPage").then((m) => ({ default: m.LoginPage })),
 );
+const AutomationPage = lazyPage(() =>
+  import("@/features/automation/AutomationPage").then((m) => ({
+    default: m.AutomationPage,
+  })),
+);
 
 /* -------------------------------------------------------------------------- */
 /* router                                                                     */
@@ -205,6 +210,7 @@ export const routeTree = rootRoute.addChildren([
     onboardingIndexRoute,
     child("jobs", JobsPage),
     child("jobs/$id", JobDetailsPage),
+    child("automation", AutomationPage),
     child("applications", ApplicationsPage),
     child("applications/$id/review", ReviewPage),
     child("applications/$id/browser", BrowserView),
@@ -224,6 +230,7 @@ export const APP_ROUTE_PATHS = [
   "/login",
   "/jobs",
   "/jobs/$id",
+  "/automation",
   "/applications",
   "/applications/$id/review",
   "/applications/$id/browser",

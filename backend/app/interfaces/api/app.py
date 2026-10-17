@@ -57,6 +57,7 @@ from app.interfaces.api.routers import (
     answer_bank,
     applications,
     auth,
+    automation,
     dashboard,
     discovery,
     health,
@@ -263,6 +264,7 @@ def _include_routers(app: FastAPI) -> None:
     app.include_router(discovery.router, prefix=API_PREFIX)
     app.include_router(dashboard.router, prefix=API_PREFIX)
     app.include_router(analytics.router, prefix=API_PREFIX)
+    app.include_router(automation.router, prefix=API_PREFIX)
     app.include_router(agentic.router, prefix=API_PREFIX)
     # Spec §35: the record of what was sent. Two routers because one path hangs
     # off `/applications/{id}` and the other is its own search surface.

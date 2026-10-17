@@ -23,6 +23,7 @@ TraceId = NewType("TraceId", str)
 FactId = NewType("FactId", str)
 AnswerId = NewType("AnswerId", str)
 SessionId = NewType("SessionId", str)
+BatchRunId = NewType("BatchRunId", str)
 
 #: The single candidate for the local-first v1 install. Every row carries it.
 DEFAULT_CANDIDATE_ID = CandidateId("local-candidate")
@@ -40,6 +41,7 @@ __all__ = [
     "DEFAULT_CANDIDATE_ID",
     "AnswerId",
     "ApplicationId",
+    "BatchRunId",
     "CandidateId",
     "FactId",
     "JobId",

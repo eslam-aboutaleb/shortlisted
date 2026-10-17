@@ -953,6 +953,90 @@ class IdempotencyKey(_Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class AutomationPolicy(_Stamped):
+    """Stored version of candidate automation policy (Plan 42)."""
+
+    __tablename__ = "automation_policies"
+    __table_args__ = (
+        Index("ix_automation_policies_candidate_id", "candidate_id"),
+        Index("ix_automation_policies_candidate_revoked", "candidate_id", "revoked_at"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    mode: Mapped[str] = mapped_column(Text, nullable=False)
+    roles: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
+    locations: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
+    seniority_levels: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
+    remote_types: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
+    source_allowlist: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
+    excluded_domains: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
+    excluded_companies: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
+    min_fit_score: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
+    salary_unknown_policy: Mapped[str] = mapped_column(
+        Text, default="ACCEPT", server_default="'ACCEPT'"
+    )
+    max_apps_per_run: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
+    max_apps_per_day: Mapped[int] = mapped_column(Integer, default=5, server_default="5")
+    max_apps_per_week: Mapped[int] = mapped_column(Integer, default=20, server_default="20")
+    max_apps_per_employer: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    schedule: Mapped[str | None] = mapped_column(Text)
+    is_recurring_submit: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
+    policy_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BatchRun(_Base):
+    """Parent batch run for multi-job execution (Plan 42)."""
+
+    __tablename__ = "batch_runs"
+    __table_args__ = (
+        UniqueConstraint(
+            "candidate_id", "idempotency_key", name="uq_batch_runs_candidate_id_idempotency_key"
+        ),
+        Index("ix_batch_runs_candidate_id", "candidate_id"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    policy_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    mode: Mapped[str] = mapped_column(Text, nullable=False)
+    job_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    total: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    succeeded: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    failed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    skipped: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    uncertain: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    idempotency_key: Mapped[str] = mapped_column(Text, nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BatchRunItem(_Base):
+    """Per-job execution record within a batch run (Plan 42)."""
+
+    __tablename__ = "batch_run_items"
+    __table_args__ = (
+        UniqueConstraint("batch_run_id", "job_id", name="uq_batch_run_items_batch_run_id_job_id"),
+        Index("ix_batch_run_items_batch_run_id", "batch_run_id"),
+        Index("ix_batch_run_items_candidate_id", "candidate_id"),
+    )
+
+    batch_run_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    job_id: Mapped[str] = mapped_column(Text, nullable=False)
+    application_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    attempt: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    policy_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    error_detail: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 __all__ = [
     "AnswerBank",
     "Application",
@@ -960,6 +1044,9 @@ __all__ = [
     "ApplicationClaim",
     "ApplicationPlan",
     "ApplicationScreenshot",
+    "AutomationPolicy",
+    "BatchRun",
+    "BatchRunItem",
     "BrowserSession",
     "CandidateProfile",
     "CareerFact",
