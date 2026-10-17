@@ -432,6 +432,12 @@ test.describe("accessibility", () => {
       await expect(page.getByRole("link", { name: item, exact: true })).toBeFocused();
     }
 
+    // On the dashboard, the setup entry follows the primary nav before focus leaves the sidebar.
+    await page.keyboard.press("Tab");
+    await expect(
+      page.getByRole("link", { name: /finish setting up|edit search setup/i }),
+    ).toBeFocused();
+
     // Then the header's action: where the settings live.
     await page.keyboard.press("Tab");
     await expect(page.getByRole("link", { name: /search settings/i })).toBeFocused();

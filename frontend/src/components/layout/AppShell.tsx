@@ -174,12 +174,8 @@ export function AppShell() {
           className="hidden w-[var(--sidebar-width)] shrink-0 border-r border-border-subtle bg-sidebar md:sticky md:top-0 md:flex md:h-screen md:flex-col"
         >
           <div className="border-b border-border-subtle px-5 py-5">
-            <Link
-              to="/"
-              tabIndex={-1}
-              className="group flex items-center gap-3 rounded-md"
-            >
-              <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent text-accent-text shadow-sm transition-transform group-hover:scale-[1.03]">
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent text-accent-text shadow-sm">
                 <Sparkles className="h-5 w-5" />
               </span>
               <span className="min-w-0">
@@ -190,7 +186,7 @@ export function AppShell() {
                   Your career workspace
                 </span>
               </span>
-            </Link>
+            </div>
           </div>
           <div className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
             <PrimaryNavGroups pathname={pathname} />
