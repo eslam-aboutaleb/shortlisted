@@ -59,6 +59,30 @@ export const sampleCapabilities: ConnectionCapability[] = [
     scopes: ["voice:synthesize"],
     metadata: {},
   },
+  {
+    service_type: "brave_search",
+    name: "Brave Search MCP Provider",
+    status: "connected",
+    enabled: true,
+    scopes: ["search:web", "jobs:discover"],
+    metadata: { transport: "mcp_http", locale: "EG" },
+  },
+  {
+    service_type: "webmcp",
+    name: "WebMCP Browser & Employer Bridge",
+    status: "connected",
+    enabled: true,
+    scopes: ["webmcp:inspect", "webmcp:bridge"],
+    metadata: { browser_supported: true, employer_tools_detected: 2 },
+  },
+  {
+    service_type: "github",
+    name: "GitHub Portfolio MCP (Read-Only)",
+    status: "connected",
+    enabled: true,
+    scopes: ["repo:read", "portfolio:evidence"],
+    metadata: { transport: "mcp_http", access: "read_only" },
+  },
 ];
 
 export const sampleMatrix: CompatibilityMatrixEntry[] = [

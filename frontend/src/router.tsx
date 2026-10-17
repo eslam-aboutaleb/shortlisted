@@ -111,6 +111,11 @@ const SearchCopilotPage = lazyPage(() =>
     default: m.SearchCopilotPage,
   })),
 );
+const WorkspacePage = lazyPage(() =>
+  import("@/features/workspace/WorkspacePage").then((m) => ({
+    default: m.WorkspacePage,
+  })),
+);
 const OnboardingPage = lazyPage(() =>
   import("@/features/onboarding/OnboardingPage").then((m) => ({
     default: m.OnboardingPage,
@@ -226,6 +231,7 @@ export const routeTree = rootRoute.addChildren([
     child("connections", ConnectionsPage),
     child("analytics", AnalyticsPage),
     child("assistant", SearchCopilotPage),
+    child("workspace", WorkspacePage),
     child("onboarding/$step", OnboardingPage),
   ]),
 ]);
@@ -234,6 +240,7 @@ export const routeTree = rootRoute.addChildren([
 export const APP_ROUTE_PATHS = [
   "/",
   "/login",
+  "/workspace",
   "/jobs",
   "/jobs/$id",
   "/automation",

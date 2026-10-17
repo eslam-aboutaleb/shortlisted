@@ -221,6 +221,9 @@ jobs:
         working-directory: backend
         run: .venv/bin/alembic upgrade head
 
+      - name: Workspace acceptance (fixture provider, real HTTP and SQL)
+        run: pnpm exec playwright test --config=playwright.acceptance.config.ts
+
       - name: Browser tests
         # Ports must not collide with anything else on the runner.
         run: pnpm test:e2e --update-snapshots
