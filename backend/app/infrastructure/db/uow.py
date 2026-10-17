@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Self
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.domain.common.errors import PermanentError
-from app.domain.ports import UnitOfWork
+from app.domain.ports import SearchCampaignRepository, UnitOfWork
 
 if TYPE_CHECKING:
     from app.infrastructure.db.repositories.in_memory.answer import (
@@ -143,6 +143,7 @@ class _RepositoryBag:
     batch_runs: SqlBatchRunRepository | InMemoryBatchRunRepository
     assistant_threads: SqlAssistantThreadRepository | InMemoryAssistantThreadRepository
     tool_connections: SqlToolConnectionRepository | InMemoryToolConnectionRepository
+    search_campaigns: SearchCampaignRepository
 
     def __init__(self, session: Any) -> None:
         from app.infrastructure.db.repositories.sql.answer import (
@@ -176,6 +177,9 @@ class _RepositoryBag:
         from app.infrastructure.db.repositories.sql.job_store import SqlJobStore
         from app.infrastructure.db.repositories.sql.resume import (
             SqlResumeRepository,
+        )
+        from app.infrastructure.db.repositories.sql.search_campaign import (
+            SqlSearchCampaignRepository,
         )
         from app.infrastructure.db.repositories.sql.search_matrix import (
             SqlSearchMatrixStore,
@@ -211,6 +215,7 @@ class _RepositoryBag:
         self.batch_runs = SqlBatchRunRepository(session)
         self.assistant_threads = SqlAssistantThreadRepository(session)
         self.tool_connections = SqlToolConnectionRepository(session)
+        self.search_campaigns = SqlSearchCampaignRepository(session)
 
     async def flush(self) -> None:
         await self.session.flush()
@@ -256,6 +261,9 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         from app.infrastructure.db.repositories.in_memory.resume import (
             InMemoryResumeRepository,
         )
+        from app.infrastructure.db.repositories.in_memory.search_campaign import (
+            InMemorySearchCampaignRepository,
+        )
         from app.infrastructure.db.repositories.in_memory.search_matrix import (
             InMemorySearchMatrixStore,
         )
@@ -290,6 +298,7 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         self.batch_runs = InMemoryBatchRunRepository(session)
         self.assistant_threads = InMemoryAssistantThreadRepository(session)
         self.tool_connections = InMemoryToolConnectionRepository(session)
+        self.search_campaigns = InMemorySearchCampaignRepository(session)
 
 
 class SqlAlchemyUnitOfWork(UnitOfWork):

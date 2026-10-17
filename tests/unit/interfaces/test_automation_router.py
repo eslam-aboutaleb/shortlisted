@@ -101,6 +101,18 @@ def test_recurring_submit_rejected_without_auto_apply_mode(client: TestClient) -
     assert "requires AUTO_APPLY_ELIGIBLE" in resp.json()["detail"]
 
 
+def test_revoke_latest_policy_does_not_resurrect_or_reuse_an_old_version(
+    client: TestClient,
+) -> None:
+    for expected in (1, 2):
+        created = client.post("/api/automation/policy", json={"mode": "REVIEW_EACH"})
+        assert created.json()["policy_version"] == expected
+    assert client.delete("/api/automation/policy/revoke").status_code == 200
+    assert client.get("/api/automation/policy").status_code == 404
+    recreated = client.post("/api/automation/policy", json={"mode": "PREPARE_ONLY"})
+    assert recreated.json()["policy_version"] == 3
+
+
 def test_pause_and_revoke_policy(client: TestClient) -> None:
     payload = {
         "mode": "REVIEW_EACH",

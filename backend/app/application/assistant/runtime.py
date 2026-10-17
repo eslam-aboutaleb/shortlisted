@@ -19,7 +19,14 @@ from app.domain.capabilities import (
 from app.domain.ports import LLMMessage, LLMRequest
 
 TOOLS = {
-    "search_jobs": "Search configured sources. arguments: query. Does not save applications.",
+    "search_jobs": "Search configured sources. arguments: query, campaign_id (optional).",
+    "create_campaign": (
+        "Save a search campaign from candidate preferences. arguments: query, name (optional), "
+        "roles (optional role keywords), locations (optional), remote_scope (optional). "
+        "Preserves saved constraints; never grants submission authority."
+    ),
+    "inspect_campaign": "Inspect an owned search campaign. arguments: campaign_id.",
+    "list_campaigns": "List this candidate's saved search campaigns. arguments: {}.",
     "list_jobs": "List persisted candidate jobs with IDs. arguments: search (optional string).",
     "query_answer_memory": "Read profile and verified career facts. arguments: topic (optional).",
     "get_search_preferences": "Read saved search filters and exclusions. arguments: {}.",
@@ -27,7 +34,31 @@ TOOLS = {
     "inspect_application": "Inspect an owned application. arguments: application_id.",
 }
 ARGUMENTS: dict[str, dict[str, Any]] = {
-    "search_jobs": {"query": {"type": "string", "minLength": 1, "maxLength": 300}},
+    "search_jobs": {
+        "query": {"type": "string", "minLength": 1, "maxLength": 300},
+        "campaign_id": {"type": "string", "minLength": 1},
+    },
+    "create_campaign": {
+        "query": {"type": "string", "minLength": 1, "maxLength": 300},
+        "name": {"type": "string", "minLength": 1, "maxLength": 300},
+        "roles": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {"type": "string", "minLength": 1, "maxLength": 300},
+        },
+        "locations": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {"type": "string", "minLength": 1, "maxLength": 300},
+        },
+        "remote_scope": {
+            "type": "string",
+            "enum": ["global", "country", "region", "site_only", "unknown"],
+        },
+    },
+    "inspect_campaign": {"campaign_id": {"type": "string", "minLength": 1}},
+    "list_campaigns": {},
     "list_jobs": {"search": {"type": "string", "maxLength": 300}},
     "query_answer_memory": {"topic": {"type": "string", "maxLength": 300}},
     "get_search_preferences": {},
@@ -36,6 +67,8 @@ ARGUMENTS: dict[str, dict[str, Any]] = {
 }
 REQUIRED = {
     "search_jobs": ["query"],
+    "create_campaign": ["query"],
+    "inspect_campaign": ["campaign_id"],
     "prepare_application": ["job_id"],
     "inspect_application": ["application_id"],
 }
@@ -58,7 +91,7 @@ def build_registry(
                 name=name,
                 origin=ToolOrigin.NATIVE,
                 scope=CapabilityScope.MUTATION_SAFE
-                if name in {"search_jobs", "prepare_application"}
+                if name in {"search_jobs", "prepare_application", "create_campaign"}
                 else CapabilityScope.READ,
                 description=description,
                 parameters_schema={

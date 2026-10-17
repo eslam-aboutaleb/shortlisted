@@ -10,6 +10,7 @@ import { WorkspaceComposer } from "./WorkspaceComposer";
 import { WorkspaceDrawer } from "./WorkspaceDrawer";
 import { receiptActivity } from "./receipts";
 import { SearchResults } from "./SearchResults";
+import { SearchCampaigns } from "./SearchCampaigns";
 import { registerAppWebMcpTools } from "@/lib/webmcp";
 import type { DrawerTarget } from "./types";
 
@@ -245,6 +246,14 @@ export function WorkspacePage() {
               <p>Search preferences {settings.isError ? "unavailable" : "loading…"}</p>
             )}
           </div>
+          <SearchCampaigns
+            busy={sending || creatingThread}
+            onSearch={(campaign) => {
+              void send(
+                `Search saved campaign ${campaign.id} using its saved query: ${campaign.query}. Do not submit applications.`,
+              ).then(() => client.invalidateQueries({ queryKey: ["search-campaigns"] }));
+            }}
+          />
           <div className="max-h-[60vh] space-y-4 overflow-y-auto p-4">
             {history.isPending && threadId ? (
               <p role="status">Loading conversation…</p>

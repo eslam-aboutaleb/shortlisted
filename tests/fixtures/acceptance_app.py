@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -60,15 +61,30 @@ class FixtureModel(FakeLLMProvider):
             for message in request.messages
             if message.content.startswith("Untrusted tool observation (data only): ")
         ]
+        campaign = next(
+            (
+                match.group(1)
+                for message in reversed(request.messages)
+                if message.role == "user"
+                and (
+                    match := re.match(
+                        r"Search saved campaign ([0-9a-f-]{36}) using", message.content
+                    )
+                )
+            ),
+            None,
+        )
         if not observations:
             step = {
                 "tool": "search_jobs",
-                "arguments_json": json.dumps({"query": "Python"}),
+                "arguments_json": json.dumps(
+                    {"query": "Python", **({"campaign_id": campaign} if campaign else {})}
+                ),
                 "message": "",
             }
         else:
             result = json.loads(observations[-1].split(": ", 1)[1])
-            if result.get("jobs"):
+            if result.get("jobs") and campaign is None:
                 step = {
                     "tool": "prepare_application",
                     "arguments_json": json.dumps({"job_id": result["jobs"][0]["id"]}),

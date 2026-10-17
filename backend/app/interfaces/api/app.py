@@ -60,6 +60,7 @@ from app.interfaces.api.routers import (
     auth,
     automation,
     browser_lease,
+    campaigns,
     connections,
     dashboard,
     discovery,
@@ -270,6 +271,7 @@ def _include_routers(app: FastAPI) -> None:
     app.include_router(automation.router, prefix=API_PREFIX)
     app.include_router(agentic.router, prefix=API_PREFIX)
     app.include_router(assistant.router, prefix=API_PREFIX)
+    app.include_router(campaigns.router, prefix=API_PREFIX)
     app.include_router(connections.router, prefix=API_PREFIX)
     app.include_router(browser_lease.router, prefix=API_PREFIX)
     # Spec §35: the record of what was sent. Two routers because one path hangs

@@ -25,6 +25,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   server.use(
+    http.get("*/api/campaigns", () => HttpResponse.json([])),
     http.get("*/api/assistant/threads", () => HttpResponse.json([thread])),
     http.get("*/api/assistant/threads/thread-1/messages", () => HttpResponse.json(saved)),
     http.get("*/api/assistant/capabilities", () =>

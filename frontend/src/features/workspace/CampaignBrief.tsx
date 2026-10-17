@@ -53,7 +53,7 @@ export function CampaignBrief({
         (c) => !current.excluded_companies.includes(c),
       );
       if (added.length > 0) {
-        diffs.push(`Excluded added: ${added.join(", ")} (unsent actions cancelled)`);
+        diffs.push(`Excluded added: ${added.join(", ")}`);
       }
     }
     if (current.mode !== next.mode) {
