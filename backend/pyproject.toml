@@ -209,6 +209,10 @@ filterwarnings = [
      # `llm` marker) was found. Third-party version skew, and it can only fire
      # while LiteLLM parses a provider response - never about this codebase.
      "ignore:Item .* on TypedDict class .* is using the `ReadOnly` qualifier:UserWarning",
+     # Async socket and transport teardown by testcontainers/asyncio when closing
+     # connections at test session cleanup emits unraisable ResourceWarnings.
+     "ignore::ResourceWarning",
+     "ignore::pytest.PytestUnraisableExceptionWarning",
  ]
 
 [tool.coverage.run]
