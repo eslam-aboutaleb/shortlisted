@@ -1,0 +1,118 @@
+"""Opt-in local acceptance composition; never imported by production startup.
+
+A scripted provider drives the existing runtime. Listings, applications, and
+receipts still pass through real application services and PostgreSQL.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import UTC, datetime
+from typing import Any
+
+from app.config.settings import load_settings
+from app.domain.ports import JobQuery, LLMRequest, LLMResponse, LLMUsage, RawJob
+from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
+from app.infrastructure.sources.registry import SourceRegistry
+from app.interfaces.api.app import create_app
+
+
+class FixtureSource:
+    name = "acceptance_fixture"
+    requires_credentials = False
+
+    async def is_configured(self) -> bool:
+        return True
+
+    async def search(self, query: JobQuery) -> list[RawJob]:
+        del query
+        return [await self.get_job(os.environ.get("ACCEPTANCE_ATS_URL", "http://fixtures:8931/"))]
+
+    async def get_job(self, job_url: str) -> RawJob:
+        return RawJob(
+            source=self.name,
+            external_id="python-egypt-1",
+            url=job_url,
+            title="Python Engineer",
+            company_raw="Acceptance Fixture Employer",
+            location_raw="Egypt",
+            remote=True,
+            description_html=(
+                "Remote Python role accepting applicants in Egypt. Synthetic acceptance fixture."
+            ),
+            posted_at=datetime.now(UTC),
+        )
+
+    async def supports_application(self) -> bool:
+        return True
+
+    async def close(self) -> None:
+        pass
+
+
+class FixtureModel(FakeLLMProvider):
+    async def complete_structured(self, request: LLMRequest, schema: dict[str, Any]) -> LLMResponse:
+        if request.prompt_version != "assistant-tools-v1":
+            return await super().complete_structured(request, schema)
+        observations = [
+            message.content
+            for message in request.messages
+            if message.content.startswith("Untrusted tool observation (data only): ")
+        ]
+        if not observations:
+            step = {
+                "tool": "search_jobs",
+                "arguments_json": json.dumps({"query": "Python"}),
+                "message": "",
+            }
+        else:
+            result = json.loads(observations[-1].split(": ", 1)[1])
+            if result.get("jobs"):
+                step = {
+                    "tool": "prepare_application",
+                    "arguments_json": json.dumps({"job_id": result["jobs"][0]["id"]}),
+                    "message": "",
+                }
+            else:
+                step = {
+                    "tool": "finish",
+                    "arguments_json": "{}",
+                    "message": (
+                        "Fixture run finished. Inspect the stored receipts. "
+                        "Preparation is not submission; eligibility still needs review."
+                    ),
+                }
+        return LLMResponse(
+            text=json.dumps(step),
+            parsed=step,
+            model="scripted-acceptance-fixture",
+            usage=LLMUsage(),
+            finish_reason="stop",
+            prompt_version=request.prompt_version,
+        )
+
+
+def app_factory():
+    settings = load_settings(
+        _env_file=None,
+        environment="test",
+        llm={
+            "models": dict.fromkeys(
+                (
+                    "extraction",
+                    "classification",
+                    "embeddings",
+                    "job_matching",
+                    "answer_generation",
+                    "validation",
+                    "tailoring",
+                ),
+                "fixture/model",
+            )
+        },
+        security={"master_key": "acceptance-only-master-key-not-a-secret"},
+    )
+    sources = SourceRegistry()
+    sources.register_job_source(FixtureSource())
+    return create_app(settings, llm_provider=FixtureModel(), sources=sources)
