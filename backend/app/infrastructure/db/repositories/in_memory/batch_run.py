@@ -1,6 +1,6 @@
 """In-memory store for batch runs and items (test double)."""
 
-from __future__ import annotations
+from typing import cast
 
 from app.domain.automation.batch import (
     BatchRunId,
@@ -29,12 +29,12 @@ class InMemoryBatchRunRepository(MemoryRepository, BatchRunRepository):
     ) -> BatchRunRecord | None:
         row = await self._find(id=str(batch_run_id), candidate_id=str(candidate_id))
         if row is not None:
-            return row["record"]
+            return cast(BatchRunRecord, row["record"])
         for staged in self._session.pending.get(self.table, []):
             if staged.get("id") == str(batch_run_id) and staged.get("candidate_id") == str(
                 candidate_id
             ):
-                return staged["record"]
+                return cast(BatchRunRecord, staged["record"])
         return None
 
     async def get_by_idempotency_key(
@@ -42,13 +42,13 @@ class InMemoryBatchRunRepository(MemoryRepository, BatchRunRepository):
     ) -> BatchRunRecord | None:
         row = await self._find(candidate_id=str(candidate_id), idempotency_key=idempotency_key)
         if row is not None:
-            return row["record"]
+            return cast(BatchRunRecord, row["record"])
         for staged in self._session.pending.get(self.table, []):
             if (
                 staged.get("candidate_id") == str(candidate_id)
                 and staged.get("idempotency_key") == idempotency_key
             ):
-                return staged["record"]
+                return cast(BatchRunRecord, staged["record"])
         return None
 
     async def create(self, record: BatchRunRecord) -> BatchRunRecord:
@@ -93,7 +93,9 @@ class InMemoryBatchRunRepository(MemoryRepository, BatchRunRepository):
             for row in self._session.pending.get(self.table, [])
             if row.get("candidate_id") == str(candidate_id)
         ]
-        all_records = [r["record"] for r in (*rows, *staged)]
+        all_records: list[BatchRunRecord] = [
+            cast(BatchRunRecord, r["record"]) for r in (*rows, *staged)
+        ]
         all_records.sort(key=lambda r: r.created_at, reverse=True)
         return all_records[:limit]
 
@@ -135,8 +137,10 @@ class InMemoryBatchRunRepository(MemoryRepository, BatchRunRepository):
     async def list_items(self, batch_run_id: BatchRunId) -> list[BatchRunItemRecord]:
         committed = self._session.committed.get(self.items_table, [])
         staged = self._session.pending.get(self.items_table, [])
-        all_items = [
-            r["record"] for r in (*committed, *staged) if r.get("batch_run_id") == str(batch_run_id)
+        all_items: list[BatchRunItemRecord] = [
+            cast(BatchRunItemRecord, r["record"])
+            for r in (*committed, *staged)
+            if r.get("batch_run_id") == str(batch_run_id)
         ]
         all_items.sort(key=lambda i: i.created_at)
         return all_items

@@ -41,6 +41,7 @@ async def execute_batch(
 
     # 1. Load batch and items
     async with uow_factory() as uow:
+        assert uow.repositories is not None
         batch = await uow.repositories.batch_runs.get(batch_run_id, candidate_id=candidate_id)
         if batch is None:
             logger.error("Batch %s not found", batch_run_id)
@@ -79,6 +80,7 @@ async def execute_batch(
         if cancel_event is not None and cancel_event.is_set():
             logger.info("Batch %s cancelled during item processing", batch_run_id)
             async with uow_factory() as uow:
+                assert uow.repositories is not None
                 cancelled_item = BatchRunItemRecord(
                     id=item.id,
                     batch_run_id=item.batch_run_id,
@@ -102,6 +104,7 @@ async def execute_batch(
             # In Phase 1 & 2, prepare-only or review-each mode prepares the packet
             # and transitions to NEEDS_CANDIDATE_ACTION for review/approval.
             async with uow_factory() as uow:
+                assert uow.repositories is not None
                 # Mark item as processed
                 target_status = (
                     BatchItemStatus.SUCCEEDED
@@ -127,6 +130,7 @@ async def execute_batch(
         except Exception as exc:
             logger.exception("Failed processing job %s in batch %s", item.job_id, batch_run_id)
             async with uow_factory() as uow:
+                assert uow.repositories is not None
                 failed_item = BatchRunItemRecord(
                     id=item.id,
                     batch_run_id=item.batch_run_id,
@@ -156,6 +160,7 @@ async def execute_batch(
     )
 
     async with uow_factory() as uow:
+        assert uow.repositories is not None
         finished_batch = BatchRunRecord(
             id=batch.id,
             candidate_id=batch.candidate_id,
