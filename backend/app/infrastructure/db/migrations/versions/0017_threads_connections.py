@@ -1,6 +1,6 @@
 """0017 - assistant threads and tool connections (Plan 43 / Issue #2)
 
-Revision ID: 0017_assistant_threads_and_connections
+Revision ID: 0017_threads_connections
 Revises: 0016_batch_runs
 Create Date: 2026-10-17
 """
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0017_assistant_threads_and_connections"
+revision: str = "0017_threads_connections"
 down_revision: str | None = "0016_batch_runs"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
