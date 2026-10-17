@@ -50,10 +50,7 @@ export function AgentStatusIndicator() {
       >
         {presentation.glyph}
       </span>
-      <span className="text-secondary">Agent:</span>
-      <span aria-hidden="true" className="text-muted-safe">
-        ·
-      </span>
+      <span className="text-secondary">Agent: </span>
       <span className="font-medium">{presentation.label}</span>
       {state === "reconnecting" ? (
         <span className="text-xs text-muted">(reconnecting)</span>

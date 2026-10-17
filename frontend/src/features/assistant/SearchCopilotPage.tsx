@@ -144,6 +144,35 @@ export function SearchCopilotPage() {
     endOfChat.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, busy]);
 
+  useEffect(() => {
+    let mounted = true;
+    api
+      .listAssistantThreads()
+      .then((serverThreads) => {
+        if (!mounted || !serverThreads || serverThreads.length === 0) return;
+        setConversations((current) => {
+          const existingIds = new Set(current.map((c) => c.threadId || c.id));
+          const newConversations = serverThreads
+            .filter((st) => !existingIds.has(st.id))
+            .map((st) => ({
+              id: st.id,
+              threadId: st.id,
+              title: st.title || "New conversation",
+              updatedAt: new Date(st.updated_at).getTime(),
+              messages: [],
+            }));
+          if (newConversations.length === 0) return current;
+          return [...current, ...newConversations]
+            .sort((a, b) => b.updatedAt - a.updatedAt)
+            .slice(0, 15);
+        });
+      })
+      .catch((err) => console.warn("Could not sync server threads:", err));
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   useEffect(() => () => controller.current?.abort(), []);
 
   const updateMessages = (

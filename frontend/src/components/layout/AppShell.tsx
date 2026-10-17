@@ -28,6 +28,7 @@ import {
   FileText,
   Home,
   Library,
+  Plug,
   Settings,
   Sparkles,
   UserRound,
@@ -89,7 +90,10 @@ const NAV_GROUPS = [
   },
   {
     label: "Preferences",
-    items: [{ to: "/settings", label: "Settings", icon: Settings }],
+    items: [
+      { to: "/settings", label: "Settings", icon: Settings },
+      { to: "/connections", label: "Connections", icon: Plug },
+    ],
   },
 ] as const satisfies readonly NavGroup[];
 

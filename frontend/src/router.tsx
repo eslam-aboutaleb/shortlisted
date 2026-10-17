@@ -124,6 +124,11 @@ const AutomationPage = lazyPage(() =>
     default: m.AutomationPage,
   })),
 );
+const ConnectionsPage = lazyPage(() =>
+  import("@/features/connections/ConnectionsPage").then((m) => ({
+    default: m.ConnectionsPage,
+  })),
+);
 
 /* -------------------------------------------------------------------------- */
 /* router                                                                     */
@@ -218,6 +223,7 @@ export const routeTree = rootRoute.addChildren([
     child("resumes", ResumesPage),
     child("answer-bank", AnswerBankPage),
     child("settings", SettingsPage),
+    child("connections", ConnectionsPage),
     child("analytics", AnalyticsPage),
     child("assistant", SearchCopilotPage),
     child("onboarding/$step", OnboardingPage),
@@ -238,6 +244,7 @@ export const APP_ROUTE_PATHS = [
   "/resumes",
   "/answer-bank",
   "/settings",
+  "/connections",
   "/analytics",
   "/assistant",
   "/onboarding",

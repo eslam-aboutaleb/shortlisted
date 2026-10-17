@@ -41,6 +41,7 @@ import {
   usePauseApplication,
   useResumeApplication,
 } from "./queries";
+import { ControlLeaseBanner } from "./ControlLeaseBanner";
 import { TransitionOutcome, TransitionRefusal } from "./TransitionNotice";
 import {
   candidateAction,
@@ -348,6 +349,9 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
         description="Where the run is, and anything it cannot do without you."
       />
       <DesktopFirstNote />
+      <div className="mb-4">
+        <ControlLeaseBanner applicationId={applicationId} />
+      </div>
 
       {merged.pause ? (
         <InterruptPanel
