@@ -28,6 +28,11 @@ describe("Tools & Connections Center", () => {
     expect(screen.getByText("Web & Job Search Provider")).toBeInTheDocument();
     expect(screen.getByText("Autonomous Browser Worker")).toBeInTheDocument();
     expect(screen.getByText("Resume & Document Parser")).toBeInTheDocument();
+    expect(screen.getByText("Brave Search MCP Provider")).toBeInTheDocument();
+    expect(screen.getByText("WebMCP Browser & Employer Bridge")).toBeInTheDocument();
+    expect(screen.getByText("GitHub Portfolio MCP (Read-Only)")).toBeInTheDocument();
+    expect(screen.getByText("MCP Server Ecosystem")).toBeInTheDocument();
+    expect(screen.getByText("WebMCP Browser Support")).toBeInTheDocument();
   });
 
   it("runs diagnostic test on connection capability and shows latency", async () => {

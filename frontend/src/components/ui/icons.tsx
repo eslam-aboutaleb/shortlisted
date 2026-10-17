@@ -295,3 +295,12 @@ export function ExternalLink(props: SVGProps<SVGSVGElement>) {
     </Icon>
   );
 }
+
+export function Plus(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Icon {...props}>
+      <path d="M5 12h14" />
+      <path d="M12 5v14" />
+    </Icon>
+  );
+}

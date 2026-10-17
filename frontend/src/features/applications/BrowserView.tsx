@@ -84,10 +84,11 @@ const RANK_SUBMITTING = rank("SUBMITTING");
 export function activityMessage(detail: {
   status: string;
   fields_filled: string[];
+  fields_filled_count?: number;
   plan: StartResponse["plan"];
 }): string {
   const total = detail.plan.fields.length;
-  const done = detail.fields_filled.length;
+  const done = detail.fields_filled_count ?? detail.fields_filled.length;
   switch (detail.status) {
     case "DISCOVERED":
       return "Found this job and added it to your applications";
@@ -254,15 +255,9 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
     return {
       ...detail.data,
       status: live.status ?? detail.data.status,
-      fields_filled:
-        live.fieldsFilled === undefined
-          ? detail.data.fields_filled
-          : // The stream counts answered fields; the review screen
-            // needs ids, so a count is expanded into placeholders
-            // rather than replacing the list.
-            detail.data.plan.fields
-              .slice(0, live.fieldsFilled)
-              .map((field) => field.field_id),
+      // The stream reports a count, not field identities. Keep only the IDs
+      // observed by the server snapshot; never mark the first N fields filled.
+      fields_filled: detail.data.fields_filled,
     };
   }, [detail.data, live]);
 
@@ -290,7 +285,7 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
   if (!merged) return null;
 
   const items = progressChecklist(merged);
-  const activity = activityMessage(merged);
+  const activity = activityMessage({ ...merged, fields_filled_count: live.fieldsFilled });
 
   const onSurface = async () => {
     setControlError(null);

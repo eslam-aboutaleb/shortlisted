@@ -1,0 +1,74 @@
+# Explicit fixture stack. Uses no developer .env values or external credentials.
+# docker compose -f docker-compose.acceptance.yml up --build
+name: job-agent-acceptance
+x-environment: &environment
+  APP_ENVIRONMENT: test
+  APP_DATABASE__URL: postgresql+asyncpg://jobagent:jobagent@postgres:5432/jobagent
+  APP_DATABASE__SYNC_URL: postgresql+psycopg://jobagent:jobagent@postgres:5432/jobagent
+  APP_QUEUE__REDIS_URL: redis://redis:6379/1
+  APP_REDIS__URL: redis://redis:6379/0
+  APP_SECURITY__MASTER_KEY: acceptance-only-master-key-not-a-secret
+  APP_LLM__MODELS__EXTRACTION: fixture/model
+  APP_LLM__MODELS__CLASSIFICATION: fixture/model
+  APP_LLM__MODELS__EMBEDDINGS: fixture/model
+  APP_LLM__MODELS__JOB_MATCHING: fixture/model
+  APP_LLM__MODELS__ANSWER_GENERATION: fixture/model
+  APP_LLM__MODELS__VALIDATION: fixture/model
+  PYTHONPATH: /app/backend:/app
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: Dockerfile.test
+    target: browser
+  environment: *environment
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: jobagent
+      POSTGRES_PASSWORD: jobagent
+      POSTGRES_DB: jobagent
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U jobagent -d jobagent]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  redis:
+    image: redis:7.4.2-alpine
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  migrate:
+    <<: *backend
+    command: [alembic, upgrade, head]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  fixtures:
+    <<: *backend
+    command: [python, -m, tests.fake_ats.server, --host, 0.0.0.0, --port, '8931']
+  api:
+    <<: *backend
+    command: [uvicorn, tests.fixtures.acceptance_app:app_factory, --factory, --host, 0.0.0.0, --port, '8000']
+    ports: ['127.0.0.1:18010:8000']
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+  worker:
+    <<: *backend
+    command: [celery, -A, app.infrastructure.queue.celery_app:celery_app, worker, -Q, applications, --concurrency=1, --loglevel=info]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+  frontend:
+    build: ./frontend
+    environment:
+      API_UPSTREAM: http://api:8000
+    ports: ['127.0.0.1:15173:80']
+    depends_on: [api]

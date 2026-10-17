@@ -1040,6 +1040,7 @@ export const api = {
     }),
 
   // Connections Center (Plan 43 / Issue #2)
+  listAgentCapabilities: () => request<AgentCapability[]>("/assistant/capabilities"),
   listConnections: () => request<ConnectionCapability[]>("/connections"),
   configureConnection: (
     serviceType: string,
@@ -1739,7 +1740,15 @@ export interface BatchItemsResponse {
   items: BatchRunItem[];
 }
 
+export interface AgentCapability {
+  name: string;
+  description: string;
+  state: string;
+  handoff?: string | null;
+}
+
 export interface ToolCallReceipt {
+  status?: "COMPLETED" | "FAILED" | "BLOCKED";
   call_id: string;
   tool_name: string;
   input_args: Record<string, unknown>;
@@ -1772,7 +1781,17 @@ export interface AssistantThread {
 }
 
 export interface ConnectionCapability {
-  service_type: "search" | "browser" | "email" | "cv_parser" | "models" | "voice";
+  service_type:
+    | "search"
+    | "browser"
+    | "email"
+    | "cv_parser"
+    | "models"
+    | "voice"
+    | "brave_search"
+    | "webmcp"
+    | "github"
+    | "playwright_mcp";
   name: string;
   status:
     | "connected"
