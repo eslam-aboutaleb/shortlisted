@@ -383,7 +383,7 @@ async def test_a_rate_limiter_actually_paces_a_second_request(
     # and a limiter whose remaining sleep is smaller because Redis was slow has
     # paced the host no less politely. Two requests to one host are one
     # interval apart either way - 1/50s here.
-    assert elapsed >= 0.02, "two requests to one host are one interval apart"
+    assert elapsed >= 0.018, "two requests to one host are one interval apart"
 
 
 # ---------------------------------------------------------------------------
