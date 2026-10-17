@@ -634,6 +634,7 @@ async def test_the_row_records_the_confirmation_and_the_humans_decision(
         "approved": True,
         "eeo_legal": "approved",
         "notes": "reviewed",
+        "source": "review",
     }
 
 

@@ -28,7 +28,9 @@ export function TransitionOutcome({ notice }: { notice: TransitionNotice | null 
       role="status"
       aria-label="Transition result"
       className={`mt-3 rounded-lg border p-3 text-sm ${
-        notice.changed ? "border-status-success bg-raised" : "border-border-subtle bg-raised"
+        notice.changed
+          ? "border-status-success bg-raised"
+          : "border-border-subtle bg-raised"
       }`}
     >
       <div className="flex flex-wrap items-center gap-2">

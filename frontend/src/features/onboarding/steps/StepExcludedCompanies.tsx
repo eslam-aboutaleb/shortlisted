@@ -116,19 +116,26 @@ function CompanyList({
   );
 }
 
-export function StepExcludedCompanies({ draft, errors, onUpdate }: StepExcludedCompaniesProps) {
+export function StepExcludedCompanies({
+  draft,
+  errors,
+  onUpdate,
+}: StepExcludedCompaniesProps) {
   return (
     <section aria-labelledby="step-companies-heading">
       <h2 id="step-companies-heading" className="mb-1 text-lg font-semibold">
         Any companies to exclude?
       </h2>
       <p className="mb-4 text-sm text-secondary">
-        Optional. Excluding a company filters its postings out of discovery; preferring one
-        ranks its postings up without filtering anything out.
+        Optional. Excluding a company filters its postings out of discovery; preferring
+        one ranks its postings up without filtering anything out.
       </p>
 
       {errors.companies ? (
-        <p role="alert" className="mb-4 rounded-md border border-status-danger p-3 text-sm">
+        <p
+          role="alert"
+          className="mb-4 rounded-md border border-status-danger p-3 text-sm"
+        >
           {errors.companies}
         </p>
       ) : null}
@@ -146,7 +153,9 @@ export function StepExcludedCompanies({ draft, errors, onUpdate }: StepExcludedC
           onUpdate({ excludedCompanies: addUnique(draft.excludedCompanies, value) })
         }
         onRemove={(index) =>
-          onUpdate({ excludedCompanies: draft.excludedCompanies.filter((_, i) => i !== index) })
+          onUpdate({
+            excludedCompanies: draft.excludedCompanies.filter((_, i) => i !== index),
+          })
         }
         onEdit={(index, value) =>
           onUpdate({
@@ -170,7 +179,9 @@ export function StepExcludedCompanies({ draft, errors, onUpdate }: StepExcludedC
           onUpdate({ preferredCompanies: addUnique(draft.preferredCompanies, value) })
         }
         onRemove={(index) =>
-          onUpdate({ preferredCompanies: draft.preferredCompanies.filter((_, i) => i !== index) })
+          onUpdate({
+            preferredCompanies: draft.preferredCompanies.filter((_, i) => i !== index),
+          })
         }
         onEdit={(index, value) =>
           onUpdate({
