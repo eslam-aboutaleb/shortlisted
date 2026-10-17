@@ -800,6 +800,26 @@ class Credential(_Stamped):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class SearchCampaign(_Stamped):
+    __tablename__ = "search_campaigns"
+    __table_args__ = (
+        CheckConstraint("status IN ('ACTIVE','PAUSED','CANCELLED')", name="status"),
+        Index("ix_search_campaigns_candidate_id", "candidate_id"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    query: Mapped[str] = mapped_column(Text, nullable=False)
+    preferences: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    preferences_version: Mapped[str] = mapped_column(Text, nullable=False)
+    source_names: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    policy_id: Mapped[str | None] = mapped_column(Text)
+    policy_version: Mapped[int | None] = mapped_column(Integer)
+    last_run_key: Mapped[str | None] = mapped_column(Text)
+
+
 class WorkflowRun(_Stamped):
     __tablename__ = "workflow_runs"
     __table_args__ = (

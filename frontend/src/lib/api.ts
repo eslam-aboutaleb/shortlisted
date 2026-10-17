@@ -1009,6 +1009,17 @@ export const api = {
 
   // Assistant Threads & Messages (Plan 43 / Issue #2)
   listAssistantThreads: () => request<AssistantThread[]>("/assistant/threads"),
+  listSearchCampaigns: () => request<SearchCampaign[]>("/campaigns"),
+  createSearchCampaign: (query: string) =>
+    request<SearchCampaign>("/campaigns", {
+      method: "POST",
+      body: JSON.stringify({ query }),
+    }),
+  changeSearchCampaign: (campaign: SearchCampaign, status: SearchCampaign["status"]) =>
+    request<SearchCampaign>(`/campaigns/${encodeURIComponent(campaign.id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status, expected_revision: campaign.revision }),
+    }),
   createAssistantThread: (body: {
     title?: string;
     campaign_id?: string;
@@ -1767,6 +1778,20 @@ export interface AssistantMessage {
   tool_calls: ToolCallReceipt[];
   created_at: string;
   metadata: Record<string, unknown>;
+}
+
+export interface SearchCampaign {
+  id: string;
+  name: string;
+  query: string;
+  preferences: SearchSettings;
+  preferences_version: string;
+  source_names: string[];
+  revision: number;
+  status: "ACTIVE" | "PAUSED" | "CANCELLED";
+  last_run_key: string | null;
+  policy_version: number | null;
+  submission_authorized: false;
 }
 
 export interface AssistantThread {

@@ -49,3 +49,44 @@ test("search and prepare share persisted receipts across reload on desktop and p
   expect(hasOverflow).toBe(false);
   await page.screenshot({ path: info.outputPath("workspace-phone.png"), fullPage: true });
 });
+
+test("a saved campaign can be searched, paused and cancelled across reload", async ({
+  page,
+}) => {
+  await page.goto("/workspace");
+  await page.getByRole("button", { name: "New conversation" }).click();
+  const panel = page.getByRole("region", { name: "Saved search campaigns" });
+  await panel.locator("summary").click();
+  await panel.getByRole("textbox", { name: "Role keywords" }).fill("Python");
+  const response = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/campaigns") && response.request().method() === "POST",
+  );
+  await panel.getByRole("button", { name: "Save campaign" }).click();
+  const campaign = (await (await response).json()) as { id: string };
+  const row = panel.getByRole("listitem").filter({ hasText: "Python · ACTIVE" }).first();
+  await row.getByRole("button", { name: "Search Python", exact: true }).click();
+  await expect(page.getByText("Execution receipts (1)")).toBeVisible();
+  await page.getByText("Execution receipts (1)").click();
+  await expect(page.locator("pre").filter({ hasText: '"matches_found"' })).toContainText(
+    campaign.id,
+  );
+  await row.getByRole("button", { name: "Pause Python", exact: true }).click();
+  await expect(panel.getByText("Python · PAUSED").first()).toBeVisible();
+  await page.reload();
+  await panel.locator("summary").click();
+  const paused = panel
+    .getByRole("listitem")
+    .filter({ hasText: "Python · PAUSED" })
+    .first();
+  await expect(
+    paused.getByRole("button", { name: "Search Python", exact: true }),
+  ).toBeDisabled();
+  await paused.getByRole("button", { name: "Cancel Python", exact: true }).click();
+  await expect(panel.getByText("Python · CANCELLED").first()).toBeVisible();
+  const cancelled = panel
+    .getByRole("listitem")
+    .filter({ hasText: "Python · CANCELLED" })
+    .first();
+  await expect(cancelled.getByRole("button")).toHaveCount(0);
+});

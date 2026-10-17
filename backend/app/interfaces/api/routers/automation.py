@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -160,8 +161,13 @@ async def create_or_update_policy(
     now = datetime.now(UTC)
     async with uow:
         assert uow.repositories is not None
-        existing = await uow.repositories.automation_policies.get_active(candidate_id)
+        await uow.repositories.automation_policies.lock_candidate(candidate_id)
+        existing = await uow.repositories.automation_policies.get_latest(candidate_id)
         next_version = (existing.policy_version + 1) if existing is not None else 1
+        if existing is not None and existing.is_active:
+            await uow.repositories.automation_policies.update(
+                replace(existing, revoked_at=now, updated_at=now)
+            )
 
         policy_record = PolicyRecord(
             id=str(uuid.uuid4()),
@@ -230,6 +236,7 @@ async def pause_policy_schedule(
     now = datetime.now(UTC)
     async with uow:
         assert uow.repositories is not None
+        await uow.repositories.automation_policies.lock_candidate(candidate_id)
         policy = await uow.repositories.automation_policies.get_active(candidate_id)
         if policy is None:
             raise HTTPException(
@@ -280,6 +287,7 @@ async def revoke_policy(
     now = datetime.now(UTC)
     async with uow:
         assert uow.repositories is not None
+        await uow.repositories.automation_policies.lock_candidate(candidate_id)
         policy = await uow.repositories.automation_policies.get_active(candidate_id)
         if policy is None:
             raise HTTPException(

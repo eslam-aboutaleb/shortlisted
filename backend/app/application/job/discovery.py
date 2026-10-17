@@ -508,6 +508,9 @@ class DiscoverJobsUseCase:
     sponsorship_signals_enabled: bool = True
     #: Total attempts per source query before the source is skipped.
     source_attempts: int = DEFAULT_SOURCE_ATTEMPTS
+    source_concurrency: int = 3
+    source_timeout_seconds: float = 10
+    source_interval_seconds: float = 0.2
     #: The base retry backoff in seconds; each retry doubles it, capped
     #: at `retry_max_seconds` and jittered into `[1/2, 1]`.
     retry_base_seconds: float = DEFAULT_RETRY_BASE_SECONDS
@@ -1012,10 +1015,16 @@ class DiscoverJobsUseCase:
         nothing the filters would not have rejected anyway. Both limits
         stay under `MAX_DISCOVER`.
         """
-        raw_jobs: list[RawJob] = []
-        skipped: list[str] = []
+        ready: list[tuple[JobSource, int]] = []
+        failures: list[tuple[str, DomainError]] = []
         for source in self.sources:
-            if not await source.is_configured():
+            try:
+                async with asyncio.timeout(self.source_timeout_seconds):
+                    configured = await source.is_configured()
+            except Exception:
+                failures.append((source.name, TransientError("Source configuration check failed")))
+                continue
+            if not configured:
                 continue
             if self.compliance is not None:
                 decision = await self.compliance.check(source.name, purpose="job_search")
@@ -1026,25 +1035,45 @@ class DiscoverJobsUseCase:
                 limits.overfetch_factor,
                 overfetch=not source.requires_credentials,
             )
-            for query in queries:
-                try:
-                    raw_jobs.extend(await self._search_query(source, replace(query, limit=limit)))
-                except DomainError as exc:
-                    # The source is out for this cycle. Skip the rest of its
-                    # queries too: a source that just failed is not going to
-                    # answer the next one, and the cycle carries on.
-                    if source.name not in skipped:
-                        skipped.append(source.name)
-                    await self.event_bus.publish(
-                        _source_skipped(
-                            occurred_at=self.clock.now(),
-                            candidate_id=candidate_id,
-                            source=source.name,
-                            error=exc,
-                            trace_id=trace_id,
+            ready.append((source, limit))
+
+        semaphore = asyncio.Semaphore(max(1, self.source_concurrency))
+
+        async def fetch(source: JobSource, limit: int) -> tuple[list[RawJob], DomainError | None]:
+            collected: list[RawJob] = []
+            async with semaphore:
+                for index, query in enumerate(queries):
+                    if index and self.source_interval_seconds > 0:
+                        await self.sleeper(self.source_interval_seconds)
+                    try:
+                        collected.extend(
+                            await self._search_query(source, replace(query, limit=limit))
                         )
-                    )
-                    break
+                    except DomainError as exc:
+                        return collected, exc
+            return collected, None
+
+        # Only provider I/O runs concurrently. Publish events and persist results
+        # sequentially: their subscribers can share the caller's SQL session.
+        results = await asyncio.gather(*(fetch(source, limit) for source, limit in ready))
+        raw_jobs: list[RawJob] = []
+        for (source, _), (found, error) in zip(ready, results, strict=True):
+            raw_jobs.extend(found)
+            if error is not None:
+                failures.append((source.name, error))
+        skipped: list[str] = []
+        for name, error in failures:
+            if name not in skipped:
+                skipped.append(name)
+            await self.event_bus.publish(
+                _source_skipped(
+                    occurred_at=self.clock.now(),
+                    candidate_id=candidate_id,
+                    source=name,
+                    error=error,
+                    trace_id=trace_id,
+                )
+            )
         return raw_jobs, tuple(skipped)
 
     async def _carried_deficit(self, candidate_id: CandidateId) -> int:
@@ -1078,10 +1107,14 @@ class DiscoverJobsUseCase:
             attempt += 1
             try:
                 try:
-                    async with asyncio.timeout(10):
+                    async with asyncio.timeout(self.source_timeout_seconds):
                         return await source.search(query)
                 except TimeoutError as exc:
                     raise TransientError("Search source deadline exceeded") from exc
+                except DomainError:
+                    raise
+                except Exception as exc:
+                    raise UnknownError("Search source failed") from exc
             except tuple(NON_RETRYABLE):
                 raise
             except (TransientError, UnknownError) as exc:
