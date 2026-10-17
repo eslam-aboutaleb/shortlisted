@@ -14,8 +14,7 @@
 import { useParams } from "@tanstack/react-router";
 
 export type ApplicationRoute =
-  | "/shell/applications/$id/review"
-  | "/shell/applications/$id/browser";
+  "/shell/applications/$id/review" | "/shell/applications/$id/browser";
 
 export function useApplicationId(route: ApplicationRoute): string {
   const params = useParams({ from: route } as never) as unknown;

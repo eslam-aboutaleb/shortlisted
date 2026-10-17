@@ -109,7 +109,7 @@ describe("answer bank page", () => {
     await waitFor(() => expect(calls).toContain("DELETE bank-auth"));
   });
 
-it("says the bank is not available yet rather than quietly empty", async () => {
+  it("says the bank is not available yet rather than quietly empty", async () => {
     server.use(
       http.get("/api/answer-bank", () =>
         problem(
@@ -128,9 +128,7 @@ it("says the bank is not available yet rather than quietly empty", async () => {
     expect(
       screen.getByRole("heading", { name: /not available yet/i }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/declared but not yet implemented/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/declared but not yet implemented/i)).toBeInTheDocument();
     expect(
       screen.getByRole("heading", { name: /no saved answers yet/i }),
     ).toBeInTheDocument();
@@ -139,11 +137,13 @@ it("says the bank is not available yet rather than quietly empty", async () => {
   it("announces an unhealthy API rather than rendering as normal", async () => {
     server.use(
       ...bankHandlers(),
-      http.get("/api/health/ready", () =>
-        new HttpResponse("<html>502 Bad Gateway</html>", {
-          status: 502,
-          headers: { "content-type": "text/html" },
-        }),
+      http.get(
+        "/api/health/ready",
+        () =>
+          new HttpResponse("<html>502 Bad Gateway</html>", {
+            status: 502,
+            headers: { "content-type": "text/html" },
+          }),
       ),
     );
     renderAt("/answer-bank");
@@ -160,9 +160,7 @@ it("says the bank is not available yet rather than quietly empty", async () => {
         timeout: 5000,
       }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/returned 502 with a non-JSON body/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/returned 502 with a non-JSON body/i)).toBeInTheDocument();
     expect(
       screen.getByRole("region", { name: /work authorization/i }),
     ).toBeInTheDocument();

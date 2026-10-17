@@ -14,7 +14,7 @@ concurrency:
 env:
   # A test run must never reach a live provider or inherit a real master key.
   APP_ENVIRONMENT: ci
-  APP_SECURITY__MASTER_KEY: ci-only-not-a-real-secret
+  APP_SECURITY__MASTER_KEY: dGVzdC1vbmx5LW1hc3Rlci1rZXktbm90LWEtc2VjcmV0ISE=
   APP_LLM__MODELS__EXTRACTION: openai/gpt-4o-mini
   APP_LLM__MODELS__CLASSIFICATION: openai/gpt-4o-mini
   APP_LLM__MODELS__EMBEDDINGS: openai/text-embedding-3-small
@@ -48,6 +48,23 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-groups --frozen
 
+      # Install pnpm and frontend dependencies so bootstrap check and pre-commit prettier pass
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.8.1
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
       # The toolchain gate runs in CI exactly as it does on a clean shell.
       - name: Verify toolchain
         run: bash ../scripts/bootstrap.sh --check
@@ -55,13 +72,6 @@ jobs:
       # Lint the application package and the sibling `tests/` package with one
       # config. The test suite is code: it ships with the app and is where the
       # contracts live, so it is held to the same gate.
-      #
-      # Run from the repository ROOT, which is what makes `tests/**` in
-      # per-file-ignores actually match: ruff resolves those patterns relative
-      # to the config's directory, so from `backend/` the sibling package is
-      # reported as `../tests/...` and every fixture argument gets flagged.
-      # This is the same invocation the pre-commit hook uses, so the two gates
-      # cannot disagree.
       - name: Lint
         working-directory: .
         run: backend/.venv/bin/ruff check --config backend/pyproject.toml backend tests && backend/.venv/bin/ruff format --check --config backend/pyproject.toml backend tests
@@ -76,11 +86,13 @@ jobs:
       # The same gate a local commit runs, so a hook that passes locally and
       # fails here (or the reverse) is a bug in the hook, not a surprise.
       - name: Pre-commit gate
-        run: .venv/bin/pre-commit run --all-files
+        working-directory: .
+        run: backend/.venv/bin/pre-commit run --all-files
 
       - name: Services
+        working-directory: .
         run: |
-          docker compose up -d
+          docker compose up -d postgres redis
           for i in $(seq 1 60); do
             docker compose exec -T postgres pg_isready -U jobagent -d jobagent && break
             sleep 1
@@ -122,13 +134,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.8.1
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: pnpm
-
-      - name: Enable pnpm
-        run: npm install -g pnpm@12.8.1
+          cache-dependency-path: frontend/pnpm-lock.yaml
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -156,30 +172,49 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.8.1
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
 
-      - name: Enable pnpm
-        run: npm install -g pnpm@12.8.1
-
-      - run: pnpm install --frozen-lockfile
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Install Playwright browsers
         run: pnpm exec playwright install --with-deps chromium
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.22"
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --all-groups --frozen
+
       - name: Start services
         working-directory: .
-        run: docker compose up -d
+        run: |
+          docker compose up -d postgres redis
+          for i in $(seq 1 60); do
+            docker compose exec -T postgres pg_isready -U jobagent -d jobagent && break
+            sleep 1
+          done
 
       - name: Apply migrations
         working-directory: backend
-        run: |
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          uv python install 3.12
-          uv sync --all-groups
-          .venv/bin/alembic upgrade head
+        run: .venv/bin/alembic upgrade head
 
       - name: Browser tests
         # Ports must not collide with anything else on the runner.
