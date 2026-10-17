@@ -21,6 +21,7 @@ import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-route
 
 import { AgentStatusIndicator } from "@/components/layout/AgentStatusIndicator";
 import {
+  Bot,
   Briefcase,
   ChartColumn,
   ClipboardCheck,
@@ -67,6 +68,7 @@ const NAV_GROUPS = [
     items: [
       { to: "/", label: "Dashboard", icon: Home },
       { to: "/jobs", label: "Jobs", icon: Briefcase },
+      { to: "/automation", label: "Automation", icon: Bot },
       { to: "/assistant", label: "Search assistant", icon: Sparkles },
     ],
   },

@@ -55,6 +55,12 @@ export interface JobCardProps {
   readonly onRestoreInterest: (job: JobSummary) => void;
   /** True while an action is in flight; disables every action. */
   readonly busy?: boolean;
+  /** Multi-select mode enabled (Plan 42). */
+  readonly selectable?: boolean;
+  /** Whether this job card is currently selected. */
+  readonly selected?: boolean;
+  /** Callback when selection toggled. */
+  readonly onToggleSelect?: (jobId: string) => void;
 }
 
 export function JobCard({
@@ -66,6 +72,9 @@ export function JobCard({
   onNotInterested,
   onRestoreInterest,
   busy = false,
+  selectable = false,
+  selected = false,
+  onToggleSelect,
 }: JobCardProps) {
   // The phase is the posting's own: a dismissal is the candidate's
   // decision, remembered by the server, and it never rewrites what the
@@ -81,20 +90,33 @@ export function JobCard({
     <article
       aria-labelledby={`job-${job.id}-title`}
       aria-describedby={decision === null ? undefined : `job-${job.id}-not-interested`}
-      className="rounded-lg border border-border-subtle bg-raised p-4 shadow-sm transition-shadow hover:shadow-md sm:p-5"
+      className={`rounded-lg border bg-raised p-4 shadow-sm transition-shadow hover:shadow-md sm:p-5 ${
+        selected ? "border-primary ring-1 ring-primary" : "border-border-subtle"
+      }`}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 id={`job-${job.id}-title`} className="text-base font-semibold">
-            <Link
-              to={`/jobs/${job.id}` as never}
-              className="underline-offset-4 hover:underline"
-            >
-              {job.title}
-            </Link>
-          </h3>
-          <p className="mt-1 text-sm font-medium text-secondary">{job.company}</p>
-          <p className="mt-0.5 text-sm text-muted-safe">{describeLocation(job)}</p>
+        <div className="flex items-start gap-3 min-w-0">
+          {selectable && (
+            <input
+              type="checkbox"
+              aria-label={`Select ${job.title} at ${job.company}`}
+              checked={selected}
+              onChange={() => onToggleSelect?.(job.id)}
+              className="mt-1 h-4 w-4 rounded border-border text-primary focus:ring-primary"
+            />
+          )}
+          <div className="min-w-0">
+            <h3 id={`job-${job.id}-title`} className="text-base font-semibold">
+              <Link
+                to={`/jobs/${job.id}` as never}
+                className="underline-offset-4 hover:underline"
+              >
+                {job.title}
+              </Link>
+            </h3>
+            <p className="mt-1 text-sm font-medium text-secondary">{job.company}</p>
+            <p className="mt-0.5 text-sm text-muted-safe">{describeLocation(job)}</p>
+          </div>
         </div>
         <div className="flex flex-col items-end gap-1">
           <StatusBadge status={state.tone}>{state.label}</StatusBadge>

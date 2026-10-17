@@ -23,6 +23,12 @@ if TYPE_CHECKING:
     from app.infrastructure.db.repositories.in_memory.application import (
         InMemoryApplicationRepository,
     )
+    from app.infrastructure.db.repositories.in_memory.automation import (
+        InMemoryAutomationPolicyRepository,
+    )
+    from app.infrastructure.db.repositories.in_memory.batch_run import (
+        InMemoryBatchRunRepository,
+    )
     from app.infrastructure.db.repositories.in_memory.candidate_profile import (
         InMemoryCandidateProfileRepository,
     )
@@ -61,6 +67,12 @@ if TYPE_CHECKING:
     )
     from app.infrastructure.db.repositories.sql.application import (
         SqlApplicationRepository,
+    )
+    from app.infrastructure.db.repositories.sql.automation import (
+        SqlAutomationPolicyRepository,
+    )
+    from app.infrastructure.db.repositories.sql.batch_run import (
+        SqlBatchRunRepository,
     )
     from app.infrastructure.db.repositories.sql.candidate_profile import (
         SqlCandidateProfileRepository,
@@ -115,6 +127,8 @@ class _RepositoryBag:
     search_runs: SqlSearchRunStore | InMemorySearchRunStore
     search_matrix: SqlSearchMatrixStore | InMemorySearchMatrixStore
     job_store: SqlJobStore | InMemoryJobStore
+    automation_policies: SqlAutomationPolicyRepository | InMemoryAutomationPolicyRepository
+    batch_runs: SqlBatchRunRepository | InMemoryBatchRunRepository
 
     def __init__(self, session: Any) -> None:
         from app.infrastructure.db.repositories.sql.answer import (
@@ -122,6 +136,12 @@ class _RepositoryBag:
         )
         from app.infrastructure.db.repositories.sql.application import (
             SqlApplicationRepository,
+        )
+        from app.infrastructure.db.repositories.sql.automation import (
+            SqlAutomationPolicyRepository,
+        )
+        from app.infrastructure.db.repositories.sql.batch_run import (
+            SqlBatchRunRepository,
         )
         from app.infrastructure.db.repositories.sql.candidate_profile import (
             SqlCandidateProfileRepository,
@@ -167,6 +187,8 @@ class _RepositoryBag:
         self.search_runs = SqlSearchRunStore(session)
         self.search_matrix = SqlSearchMatrixStore(session)
         self.job_store = SqlJobStore(session)
+        self.automation_policies = SqlAutomationPolicyRepository(session)
+        self.batch_runs = SqlBatchRunRepository(session)
 
     async def flush(self) -> None:
         await self.session.flush()
@@ -181,6 +203,12 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         )
         from app.infrastructure.db.repositories.in_memory.application import (
             InMemoryApplicationRepository,
+        )
+        from app.infrastructure.db.repositories.in_memory.automation import (
+            InMemoryAutomationPolicyRepository,
+        )
+        from app.infrastructure.db.repositories.in_memory.batch_run import (
+            InMemoryBatchRunRepository,
         )
         from app.infrastructure.db.repositories.in_memory.candidate_profile import (
             InMemoryCandidateProfileRepository,
@@ -230,6 +258,8 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         self.search_runs = InMemorySearchRunStore(session)
         self.search_matrix = InMemorySearchMatrixStore(session)
         self.job_store = InMemoryJobStore(session)
+        self.automation_policies = InMemoryAutomationPolicyRepository(session)
+        self.batch_runs = InMemoryBatchRunRepository(session)
 
 
 class SqlAlchemyUnitOfWork(UnitOfWork):
