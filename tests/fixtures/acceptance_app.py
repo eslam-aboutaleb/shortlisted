@@ -136,4 +136,10 @@ def app_factory():
     settings = fixture_settings()
     sources = SourceRegistry()
     sources.register_job_source(FixtureSource())
-    return create_app(settings, llm_provider=FixtureModel(), sources=sources)
+    app = create_app(settings, llm_provider=FixtureModel(), sources=sources)
+
+    @app.get("/api/acceptance/identity")
+    async def fixture_identity():
+        return {"fixture": True, "provider": "scripted"}
+
+    return app
