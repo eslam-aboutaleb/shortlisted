@@ -30,7 +30,8 @@ import { Link } from "@tanstack/react-router";
 import { PageHeader } from "@/components/layout/AppShell";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
-import type { ApiProblem, JobSummary, StartResponse } from "@/lib/api";
+import type { ApiProblem, AutoApplyMode, JobSummary, StartResponse } from "@/lib/api";
+import { useStartBatch } from "@/features/automation/queries";
 
 import { JobCard } from "./JobCard";
 import { JobFilterBar } from "./JobFilters";
@@ -44,6 +45,14 @@ import {
   useShortlistJob,
   useUnshortlistJob,
 } from "./queries";
+import {
+  INITIAL_MULTI_SELECT_STATE,
+  clearJobSelection,
+  selectAllJobs,
+  toggleJobSelected,
+  toggleSelectMode,
+  type MultiSelectState,
+} from "./state";
 import {
   EMPTY_JOB_FILTERS,
   hasAnyFilter,
@@ -63,6 +72,13 @@ export function JobsPage() {
   const [searchText, setSearchText] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [autoFillResult, setAutoFillResult] = useState<StartResponse | null>(null);
+  const [multiSelect, setMultiSelect] = useState<MultiSelectState>(
+    INITIAL_MULTI_SELECT_STATE,
+  );
+  const [showBatchModal, setShowBatchModal] = useState(false);
+  const [batchMode, setBatchMode] = useState<AutoApplyMode>("REVIEW_EACH");
+  const [batchConsent, setBatchConsent] = useState(false);
+  const [batchStartedId, setBatchStartedId] = useState<string | null>(null);
 
   const query = useJobPages(filters, PAGE_SIZE);
   const page = useMemo(() => jobPageState(query.pages), [query.pages]);
@@ -72,6 +88,32 @@ export function JobsPage() {
   const restoreInterest = useClearNotInterested();
   const prepare = usePrepareApplication();
   const autoFill = useAutoFillApplication();
+  const startBatch = useStartBatch();
+
+  const handleStartBatch = () => {
+    if (multiSelect.selectedIds.size === 0) return;
+    if (batchMode === "AUTO_APPLY_ELIGIBLE" && !batchConsent) return;
+
+    const idempotencyKey = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    startBatch.mutate(
+      {
+        job_ids: Array.from(multiSelect.selectedIds),
+        idempotency_key: idempotencyKey,
+        mode: batchMode,
+      },
+      {
+        onSuccess: (run) => {
+          setBatchStartedId(run.id);
+          setShowBatchModal(false);
+          setBatchConsent(false);
+          setMultiSelect(INITIAL_MULTI_SELECT_STATE);
+          setNotice(
+            `Started batch run for ${run.total} jobs in ${batchMode} mode. View its progress in the Automation tab.`,
+          );
+        },
+      },
+    );
+  };
 
   const visible = useMemo(
     () => page.items.filter((job) => passesLocalFilters(job, filters)),
@@ -127,13 +169,15 @@ export function JobsPage() {
     markNotInterested.isPending ||
     restoreInterest.isPending ||
     prepare.isPending ||
-    autoFill.isPending;
+    autoFill.isPending ||
+    startBatch.isPending;
   const writeError = (shortlist.error ??
     unshortlist.error ??
     markNotInterested.error ??
     restoreInterest.error ??
     prepare.error ??
-    autoFill.error) as ApiProblem | null;
+    autoFill.error ??
+    startBatch.error) as ApiProblem | null;
   const localFiltering = hasLocalFilters(filters);
 
   return (
@@ -154,6 +198,26 @@ export function JobsPage() {
 
       {!firstLoad && !query.error ? (
         <>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setMultiSelect(toggleSelectMode)}
+              className={`rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${
+                multiSelect.isSelectMode
+                  ? "border-primary bg-primary-surface text-primary"
+                  : "border-border hover:bg-surface-sunken"
+              }`}
+              aria-pressed={multiSelect.isSelectMode}
+            >
+              {multiSelect.isSelectMode ? "Cancel selection" : "Select jobs"}
+            </button>
+            {multiSelect.isSelectMode ? (
+              <span className="text-sm text-secondary">
+                {multiSelect.selectedIds.size} selected
+              </span>
+            ) : null}
+          </div>
+
           <JobFilterBar
             filters={filters}
             sources={sources}
@@ -188,9 +252,22 @@ export function JobsPage() {
           ) : null}
 
           {notice ? (
-            <p role="status" className="mb-4 text-sm text-secondary">
-              {notice}
-            </p>
+            <div
+              role="status"
+              className="mb-4 rounded-lg border border-border bg-surface p-4 text-sm text-secondary"
+            >
+              <p>{notice}</p>
+              {batchStartedId ? (
+                <p className="mt-2 text-xs">
+                  <Link
+                    to="/automation"
+                    className="font-semibold text-primary underline-offset-4 hover:underline"
+                  >
+                    View batch runs in Automation &rarr;
+                  </Link>
+                </p>
+              ) : null}
+            </div>
           ) : null}
           {autoFillResult ? (
             <p
@@ -236,6 +313,11 @@ export function JobsPage() {
                   <JobCard
                     job={job}
                     busy={busy}
+                    selectable={multiSelect.isSelectMode}
+                    selected={multiSelect.selectedIds.has(job.id)}
+                    onToggleSelect={(id) =>
+                      setMultiSelect((curr) => toggleJobSelected(curr, id))
+                    }
                     onNotInterested={(target) => {
                       setNotice(null);
                       setAutoFillResult(null);
@@ -285,6 +367,155 @@ export function JobsPage() {
               ))}
             </ul>
           )}
+
+          {multiSelect.isSelectMode ? (
+            <div
+              role="region"
+              aria-label="Batch actions"
+              className="sticky bottom-4 z-20 mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-raised p-4 shadow-lg backdrop-blur"
+            >
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-medium">
+                  {multiSelect.selectedIds.size} selected
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMultiSelect((curr) =>
+                      selectAllJobs(
+                        curr,
+                        visible.map((j) => j.id),
+                      ),
+                    )
+                  }
+                  className="text-xs text-primary underline-offset-4 hover:underline"
+                >
+                  Select all on page ({visible.length})
+                </button>
+                {multiSelect.selectedIds.size > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setMultiSelect(clearJobSelection)}
+                    className="text-xs text-muted-safe underline-offset-4 hover:underline"
+                  >
+                    Clear
+                  </button>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={multiSelect.selectedIds.size === 0 || startBatch.isPending}
+                  onClick={() => setShowBatchModal(true)}
+                  className="rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-on-primary hover:bg-primary-hover disabled:opacity-50"
+                >
+                  Apply to selected ({multiSelect.selectedIds.size})
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {showBatchModal ? (
+            <div
+              role="dialog"
+              aria-labelledby="batch-modal-title"
+              aria-modal="true"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+            >
+              <div className="w-full max-w-md rounded-xl border border-border bg-raised p-6 shadow-xl">
+                <h3 id="batch-modal-title" className="text-lg font-semibold">
+                  Start batch application
+                </h3>
+                <p className="mt-2 text-sm text-secondary">
+                  You are starting a batch for {multiSelect.selectedIds.size} selected job
+                  {multiSelect.selectedIds.size === 1 ? "" : "s"}.
+                </p>
+
+                <div className="mt-4">
+                  <label
+                    htmlFor="batch-mode-select"
+                    className="block text-sm font-medium"
+                  >
+                    Processing Mode
+                  </label>
+                  <select
+                    id="batch-mode-select"
+                    value={batchMode}
+                    onChange={(e) => {
+                      setBatchMode(e.target.value as AutoApplyMode);
+                      setBatchConsent(false);
+                    }}
+                    className="mt-1 block w-full rounded-md border border-border bg-surface px-3 py-2 text-sm focus:border-primary focus:outline-none"
+                  >
+                    <option value="REVIEW_EACH">
+                      Review each (Safe: fills forms, stops before submit)
+                    </option>
+                    <option value="AUTO_APPLY_ELIGIBLE">
+                      Auto-apply eligible (Submits on confirmed allowlisted sites)
+                    </option>
+                    <option value="MANUAL">Manual (Prepares packets only)</option>
+                  </select>
+                </div>
+
+                {batchMode === "AUTO_APPLY_ELIGIBLE" ? (
+                  <div className="mt-4 rounded-lg border border-status-warning bg-status-warning-surface p-3 text-xs text-secondary">
+                    <p className="font-semibold text-status-warning">
+                      Autonomous Submission Notice
+                    </p>
+                    <p className="mt-1">
+                      The assistant will attempt to submit applications autonomously for
+                      eligible jobs. It will immediately pause if CAPTCHA, MFA, sensitive
+                      questions, or unknown terms are encountered.
+                    </p>
+                    <label className="mt-3 flex items-start gap-2 font-medium">
+                      <input
+                        type="checkbox"
+                        checked={batchConsent}
+                        onChange={(e) => setBatchConsent(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded border-border text-primary focus:ring-primary"
+                      />
+                      <span>
+                        I confirm and authorize autonomous submissions for this batch.
+                      </span>
+                    </label>
+                  </div>
+                ) : null}
+
+                {startBatch.error ? (
+                  <p role="alert" className="mt-3 text-xs text-status-danger">
+                    Failed to start batch: {startBatch.error.message}
+                  </p>
+                ) : null}
+
+                <div className="mt-6 flex justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowBatchModal(false);
+                      setBatchConsent(false);
+                    }}
+                    disabled={startBatch.isPending}
+                    className="rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-surface-sunken disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStartBatch}
+                    disabled={
+                      startBatch.isPending ||
+                      (batchMode === "AUTO_APPLY_ELIGIBLE" && !batchConsent)
+                    }
+                    className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-on-primary hover:bg-primary-hover disabled:opacity-50"
+                  >
+                    {startBatch.isPending
+                      ? "Starting…"
+                      : `Start Batch (${multiSelect.selectedIds.size})`}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           {localFiltering && page.items.length > 0 ? (
             <p className="mt-4 text-xs text-muted-safe">

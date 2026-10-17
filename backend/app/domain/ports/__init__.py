@@ -20,9 +20,17 @@ from enum import StrEnum
 from types import TracebackType
 from typing import Any, Final, Literal, Protocol, Self, runtime_checkable
 
+from app.domain.automation.batch import (
+    BatchItemStatus,
+    BatchRunItemRecord,
+    BatchRunRecord,
+    BatchRunStatus,
+)
+from app.domain.automation.policy import AutoApplyMode, PolicyRecord
 from app.domain.common.clock import Clock, IdGenerator, RandomSource
 from app.domain.common.ids import (
     ApplicationId,
+    BatchRunId,
     CandidateId,
     JobId,
     ResumeId,
@@ -1229,6 +1237,42 @@ class ResumeSelectionStrategy(Protocol):
         ...
 
 
+# ---------------------------------------------------------------------------
+# Automation & Batch Runs (Plan 42)
+# ---------------------------------------------------------------------------
+
+
+@runtime_checkable
+class AutomationPolicyRepository(Protocol):
+    """Persistence for candidate automation policies (Plan 42)."""
+
+    async def get_active(self, candidate_id: CandidateId) -> PolicyRecord | None: ...
+    async def get(self, policy_id: str, *, candidate_id: CandidateId) -> PolicyRecord | None: ...
+    async def create(self, record: PolicyRecord) -> PolicyRecord: ...
+    async def update(self, record: PolicyRecord) -> PolicyRecord: ...
+    async def list_active_for_scheduling(self) -> list[PolicyRecord]: ...
+
+
+@runtime_checkable
+class BatchRunRepository(Protocol):
+    """Persistence for multi-job batch runs and child items (Plan 42)."""
+
+    async def get(
+        self, batch_run_id: BatchRunId, *, candidate_id: CandidateId
+    ) -> BatchRunRecord | None: ...
+    async def get_by_idempotency_key(
+        self, *, candidate_id: CandidateId, idempotency_key: str
+    ) -> BatchRunRecord | None: ...
+    async def create(self, record: BatchRunRecord) -> BatchRunRecord: ...
+    async def update(self, record: BatchRunRecord) -> BatchRunRecord: ...
+    async def list_for_candidate(
+        self, candidate_id: CandidateId, *, limit: int = 20
+    ) -> list[BatchRunRecord]: ...
+    async def create_item(self, item: BatchRunItemRecord) -> BatchRunItemRecord: ...
+    async def update_item(self, item: BatchRunItemRecord) -> BatchRunItemRecord: ...
+    async def list_items(self, batch_run_id: BatchRunId) -> list[BatchRunItemRecord]: ...
+
+
 __all__ = [
     "UNKNOWN_THRESHOLD",
     "ATSAdapter",
@@ -1240,6 +1284,14 @@ __all__ = [
     "ApplicationStatus",
     "ApplicationStep",
     "AuthProvider",
+    "AutoApplyMode",
+    "AutomationPolicyRepository",
+    "BatchItemStatus",
+    "BatchRunId",
+    "BatchRunItemRecord",
+    "BatchRunRecord",
+    "BatchRunRepository",
+    "BatchRunStatus",
     "BrowserSession",
     "BudgetGuard",
     "CandidateId",
@@ -1276,6 +1328,7 @@ __all__ = [
     "OperationMode",
     "Page",
     "ParsedDocument",
+    "PolicyRecord",
     "Principal",
     "RandomSource",
     "RawJob",

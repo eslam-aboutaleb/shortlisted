@@ -975,6 +975,37 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  getAutomationPolicy: () => request<AutomationPolicy>("/automation/policy"),
+  createAutomationPolicy: (body: AutomationPolicyCreate) =>
+    request<AutomationPolicy>("/automation/policy", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  previewAutomationPolicy: (body: AutomationPolicyCreate) =>
+    request<PolicyPreviewResponse>("/automation/policy/preview", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  pauseAutomationPolicy: () =>
+    request<AutomationPolicy>("/automation/policy/pause", { method: "POST" }),
+  revokeAutomationPolicy: () =>
+    request<AutomationPolicy>("/automation/policy/revoke", { method: "DELETE" }),
+  startBatch: (body: BatchStartRequest) =>
+    request<BatchRun>("/automation/batches", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listBatches: (limit = 20) =>
+    request<BatchRunListResponse>(`/automation/batches?limit=${limit}`),
+  getBatch: (batchId: string) => request<BatchRun>(`/automation/batches/${batchId}`),
+  getBatchItems: (batchId: string) =>
+    request<BatchItemsResponse>(`/automation/batches/${batchId}/items`),
+  pauseBatch: (batchId: string) =>
+    request<BatchRun>(`/automation/batches/${batchId}/pause`, { method: "POST" }),
+  cancelBatch: (batchId: string) =>
+    request<BatchRun>(`/automation/batches/${batchId}/cancel`, { method: "POST" }),
+  resumeBatch: (batchId: string) =>
+    request<BatchRun>(`/automation/batches/${batchId}/resume`, { method: "POST" }),
 };
 
 function query(params?: Record<string, string>): string {
@@ -1510,4 +1541,122 @@ export interface AnswerBankAnswerCreate {
   category: string;
   variants?: string[];
   approved: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Automation & Batch Applications (Plan 42)
+// ---------------------------------------------------------------------------
+
+export type AutoApplyMode =
+  | "DISCOVER_ONLY"
+  | "PREPARE_ONLY"
+  | "REVIEW_EACH"
+  | "BATCH_CONFIRMED"
+  | "AUTO_APPLY_ELIGIBLE";
+
+export type SalaryUnknownPolicy = "ACCEPT" | "REJECT" | "PREFER_STATED";
+
+export interface AutomationPolicy {
+  id: string;
+  candidate_id: string;
+  mode: AutoApplyMode;
+  roles: string[];
+  locations: string[];
+  seniority_levels: string[];
+  remote_types: string[];
+  source_allowlist: string[];
+  excluded_domains: string[];
+  excluded_companies: string[];
+  min_fit_score: number;
+  salary_unknown_policy: SalaryUnknownPolicy;
+  max_apps_per_run: number;
+  max_apps_per_day: number;
+  max_apps_per_week: number;
+  max_apps_per_employer: number;
+  schedule: string | null;
+  is_recurring_submit: boolean;
+  policy_version: number;
+  confirmed_at: string;
+  revoked_at: string | null;
+  is_active: boolean;
+  allows_auto_submit: boolean;
+  created_at: string;
+}
+
+export interface AutomationPolicyCreate {
+  mode: AutoApplyMode;
+  roles?: string[];
+  locations?: string[];
+  seniority_levels?: string[];
+  remote_types?: string[];
+  source_allowlist?: string[];
+  excluded_domains?: string[];
+  excluded_companies?: string[];
+  min_fit_score?: number;
+  salary_unknown_policy?: SalaryUnknownPolicy;
+  max_apps_per_run?: number;
+  max_apps_per_day?: number;
+  max_apps_per_week?: number;
+  max_apps_per_employer?: number;
+  schedule?: string | null;
+  is_recurring_submit?: boolean;
+}
+
+export interface PolicyPreviewResponse {
+  mode: string;
+  filters_summary: string;
+  sample_matching_roles: string[];
+  estimated_daily_budget: number;
+  requires_recurring_consent: boolean;
+}
+
+export interface BatchRun {
+  id: string;
+  candidate_id: string;
+  mode: AutoApplyMode;
+  status:
+    | "QUEUED"
+    | "RUNNING"
+    | "PAUSED"
+    | "COMPLETED"
+    | "PARTIALLY_COMPLETED"
+    | "CANCELLED"
+    | "NEEDS_ATTENTION"
+    | "FAILED";
+  total: number;
+  succeeded: number;
+  failed: number;
+  skipped: number;
+  uncertain: number;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface BatchRunListResponse {
+  items: BatchRun[];
+}
+
+export interface BatchStartRequest {
+  job_ids: string[];
+  idempotency_key: string;
+  mode: AutoApplyMode;
+  policy_id?: string;
+}
+
+export interface BatchRunItem {
+  id: string;
+  batch_run_id: string;
+  candidate_id: string;
+  job_id: string;
+  application_id: string | null;
+  status: string;
+  attempt: number;
+  policy_version: number;
+  error_detail: string | null;
+  created_at: string;
+}
+
+export interface BatchItemsResponse {
+  items: BatchRunItem[];
 }

@@ -582,3 +582,61 @@ export function formatDate(iso: string | null): string {
     year: "numeric",
   });
 }
+
+/* -------------------------------------------------------------------------- */
+/* Multi-job selection (Plan 42)                                              */
+/* -------------------------------------------------------------------------- */
+
+export interface MultiSelectState {
+  readonly isSelectMode: boolean;
+  readonly selectedIds: ReadonlySet<string>;
+}
+
+export const INITIAL_MULTI_SELECT_STATE: MultiSelectState = {
+  isSelectMode: false,
+  selectedIds: new Set<string>(),
+};
+
+export function toggleSelectMode(current: MultiSelectState): MultiSelectState {
+  return {
+    isSelectMode: !current.isSelectMode,
+    selectedIds: !current.isSelectMode ? current.selectedIds : new Set<string>(),
+  };
+}
+
+export function toggleJobSelected(
+  current: MultiSelectState,
+  jobId: string,
+): MultiSelectState {
+  const next = new Set(current.selectedIds);
+  if (next.has(jobId)) {
+    next.delete(jobId);
+  } else {
+    next.add(jobId);
+  }
+  return {
+    ...current,
+    selectedIds: next,
+  };
+}
+
+export function selectAllJobs(
+  current: MultiSelectState,
+  jobIds: readonly string[],
+): MultiSelectState {
+  const next = new Set(current.selectedIds);
+  for (const id of jobIds) {
+    next.add(id);
+  }
+  return {
+    isSelectMode: true,
+    selectedIds: next,
+  };
+}
+
+export function clearJobSelection(current: MultiSelectState): MultiSelectState {
+  return {
+    ...current,
+    selectedIds: new Set<string>(),
+  };
+}
