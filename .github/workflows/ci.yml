@@ -24,6 +24,9 @@ env:
   POSTGRES_USER: jobagent
   POSTGRES_PASSWORD: jobagent
   POSTGRES_DB: jobagent
+  POSTGRES_PORT: "5432"
+  APP_TEST__DATABASE_URL: postgresql+asyncpg://jobagent:jobagent@127.0.0.1:5432/jobagent
+  APP_TEST__DATABASE_SYNC_URL: postgresql+psycopg://jobagent:jobagent@127.0.0.1:5432/jobagent
 
 jobs:
   backend:
@@ -105,13 +108,13 @@ jobs:
           .venv/bin/alembic downgrade base
           .venv/bin/alembic upgrade head
 
-      - name: Unit and integration tests
-        run: .venv/bin/pytest -c pyproject.toml -m "not llm and not eval" --cov --cov-report=xml
-
       # Real Chromium against the fake ATS. Runs here rather than only in the
       # browser job because a failure must block a pull request.
       - name: Install Playwright chromium
         run: .venv/bin/python -m playwright install --with-deps chromium
+
+      - name: Unit and integration tests
+        run: .venv/bin/pytest -c pyproject.toml -m "not llm and not eval" --cov --cov-report=xml
 
       - name: Browser tests
         run: .venv/bin/pytest -c pyproject.toml ../tests/browser -m ""

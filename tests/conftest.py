@@ -57,10 +57,15 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     on test order.
 
     Each test therefore starts from an environment containing no `APP_*` keys,
-    and any mutation is undone afterwards.
+    and any mutation is undone afterwards. Test LLM models and test environment
+    are injected hermetically.
     """
     for key in [k for k in os.environ if k.startswith("APP_")]:
         monkeypatch.delenv(key, raising=False)
+    for role, model in LLM_MODELS.items():
+        monkeypatch.setenv(f"APP_LLM__MODELS__{role.upper()}", model)
+    monkeypatch.setenv("APP_ENVIRONMENT", "test")
+    monkeypatch.setenv("APP_SECURITY__MASTER_KEY", "test-only-master-key-not-a-secret")
     yield
 
 
@@ -111,6 +116,7 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
     fixtures (the migration runner) need them.
     """
     tmp_path = tmp_path_factory.mktemp("settings")
+    port = os.environ.get("POSTGRES_PORT") or os.environ.get("APP_DATABASE__PORT") or "5432"
     return load_settings(
         _env_file=None,
         environment="test",
@@ -118,11 +124,11 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
         database={
             "url": os.environ.get(
                 "APP_TEST__DATABASE_URL",
-                "postgresql+asyncpg://jobagent:jobagent@127.0.0.1:5433/jobagent",
+                f"postgresql+asyncpg://jobagent:jobagent@127.0.0.1:{port}/jobagent",
             ),
             "sync_url": os.environ.get(
                 "APP_TEST__DATABASE_SYNC_URL",
-                "postgresql+psycopg://jobagent:jobagent@127.0.0.1:5433/jobagent",
+                f"postgresql+psycopg://jobagent:jobagent@127.0.0.1:{port}/jobagent",
             ),
         },
         redis={"url": "redis://127.0.0.1:6379/15"},

@@ -87,11 +87,22 @@ print("OK")
 
 def _assert_imports_cleanly(modules: list[str]) -> None:
     script = _IMPORT_PROBE.format(modules=tuple(modules))
+    import os
+
+    from tests.conftest import LLM_MODELS
+
+    env = dict(os.environ)
+    for role, model in LLM_MODELS.items():
+        env.setdefault(f"APP_LLM__MODELS__{role.upper()}", model)
+    env.setdefault("APP_ENVIRONMENT", "test")
+    env.setdefault("APP_SECURITY__MASTER_KEY", "test-only-master-key-not-a-secret")
+
     result = subprocess.run(
         [sys.executable, "-c", script],
         capture_output=True,
         text=True,
         cwd=Path(__file__).resolve().parents[3],
+        env=env,
         check=False,
     )
     assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
