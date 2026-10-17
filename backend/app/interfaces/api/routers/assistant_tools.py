@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 from dataclasses import asdict, replace
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 
 from app.application.job.discovery import DiscoverJobsUseCase
 from app.application.settings.use_cases import get_settings
 from app.domain.common.clock import SystemClock, UuidGenerator
 from app.domain.common.ids import CandidateId
 from app.domain.connections.capability import ServiceType
+from app.domain.job_search.campaign import CampaignStatus
 from app.domain.job_search.preferences import SearchLimits
 from app.domain.ports import OperationMode
-from app.interfaces.api.routers import applications, jobs
+from app.interfaces.api.routers import applications, campaigns, jobs
 from app.interfaces.api.routers.discovery import get_event_bus, get_fx_provider, get_sources
 
 
@@ -25,86 +28,28 @@ class AssistantTools:
 
     async def execute(self, name: str, args: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
         candidate_id = self.principal.candidate_id
-        if name == "search_jobs":
-            async with self.uow_factory() as uow:
-                assert uow.repositories is not None
-                connection = await uow.repositories.tool_connections.get(
-                    ServiceType.SEARCH, candidate_id=str(candidate_id)
-                )
-                if connection is not None and not connection.enabled:
-                    return {
-                        "status": "blocked",
-                        "sources_queried": 0,
-                        "matches_found": 0,
-                        "jobs": [],
-                        "reason": "Search connection is disconnected",
-                    }
-            query = str(args.get("query", "")).strip()[:300]
-            if not query:
-                raise ValueError("A search query is required")
-            sources = tuple(
-                [source for source in get_sources(self.request)[:5] if await source.is_configured()]
+        if name == "create_campaign":
+            return await campaigns.create_campaign(
+                campaigns.CampaignCreate.model_validate(args),
+                self.request,
+                principal=self.principal,
+                uow=self.uow_factory(),
             )
-            if not sources:
-                return {
-                    "status": "unavailable",
-                    "sources_queried": 0,
-                    "matches_found": 0,
-                    "jobs": [],
-                    "errors": ["No configured search source"],
-                }
-            async with self.uow_factory() as uow:
-                assert uow.repositories is not None
-                settings = await get_settings(uow=uow, candidate_id=candidate_id)
-                preferences = replace(
-                    settings.preferences,
-                    included_roles=(query,),
-                    locations=(),
-                    limits=SearchLimits(discover=10, shortlist=10, prepare=1, submit=1),
-                )
-                summary = await DiscoverJobsUseCase(
-                    sources=sources,
-                    fx_provider=get_fx_provider(self.request),
-                    event_bus=get_event_bus(self.request),
-                    search_run_store=uow.repositories.search_runs,
-                    search_matrix_store=uow.repositories.search_matrix,
-                    job_store=uow.repositories.job_store,
-                    clock=SystemClock(),
-                    id_generator=UuidGenerator(),
-                ).execute(
-                    candidate_id=CandidateId(str(candidate_id)),
-                    preferences=preferences,
-                    run_key=f"assistant:{candidate_id}:{uuid4()}",
-                )
-                found: list[dict[str, Any]] = []
-                for job in summary.shortlist:
-                    found.append(
-                        {
-                            "id": str(job.id),
-                            "title": job.title,
-                            "company": job.company,
-                            "url": job.job_url,
-                            "location": list(job.location),
-                            "eligibility": "unknown",
-                            "salary": job.salary.to_dict() if job.salary else None,
-                            "evidence": {"url": job.job_url, "excerpt": job.description[:1000]},
-                        }
-                    )
-                await uow.commit()
+        if name == "inspect_campaign":
+            return await campaigns.inspect_campaign(
+                str(args["campaign_id"]),
+                principal=self.principal,
+                uow=self.uow_factory(),
+            )
+        if name == "list_campaigns":
             return {
-                "status": "partial" if summary.sources_skipped else "completed",
-                "run_key": summary.run_key,
-                "sources_queried": len(sources),
-                "matches_found": len(found),
-                "jobs": found,
-                "errors": [
-                    {"source": name, "status": "failed"} for name in summary.sources_skipped
-                ],
-                "note": (
-                    "Persisted listings retain source evidence. Eligibility and liveness "
-                    "remain unverified; no application was submitted."
-                ),
+                "campaigns": await campaigns.list_campaigns(
+                    principal=self.principal,
+                    uow=self.uow_factory(),
+                )
             }
+        if name == "search_jobs":
+            return await self._search(args)
         if name == "list_jobs":
             result = await jobs.list_jobs(
                 principal=self.principal,
@@ -137,7 +82,7 @@ class AssistantTools:
                 )
                 return {
                     "status": "found" if profile or facts else "not_found",
-                    "profile": asdict(profile) if profile else None,
+                    "profile": jsonable_encoder(asdict(profile)) if profile else None,
                     "facts": [
                         {"id": str(f.id), "title": f.title, "description": f.description}
                         for f in facts
@@ -157,3 +102,113 @@ class AssistantTools:
                     "job_id": str(record.job_id),
                 }
         raise ValueError("Unsupported tool")
+
+    async def _search(self, args: dict[str, Any]) -> dict[str, Any]:
+        candidate_id = self.principal.candidate_id
+        async with self.uow_factory() as uow:
+            assert uow.repositories is not None
+            connection = await uow.repositories.tool_connections.get(
+                ServiceType.SEARCH, candidate_id=str(candidate_id)
+            )
+            if connection is not None and not connection.enabled:
+                return {
+                    "status": "blocked",
+                    "sources_queried": 0,
+                    "matches_found": 0,
+                    "jobs": [],
+                    "reason": "Search connection is disconnected",
+                }
+        query = str(args.get("query", "")).strip()[:300]
+        if not query:
+            raise ValueError("A search query is required")
+        sources = tuple(
+            [source for source in get_sources(self.request)[:5] if await source.is_configured()]
+        )
+        if not sources:
+            return {
+                "status": "unavailable",
+                "sources_queried": 0,
+                "matches_found": 0,
+                "jobs": [],
+                "errors": ["No configured search source"],
+            }
+        async with self.uow_factory() as uow:
+            assert uow.repositories is not None
+            settings = await get_settings(uow=uow, candidate_id=candidate_id)
+            campaign = None
+            if args.get("campaign_id"):
+                campaign = await uow.repositories.search_campaigns.get(
+                    str(args["campaign_id"]), candidate_id=CandidateId(str(candidate_id))
+                )
+                if campaign is None:
+                    raise HTTPException(404, "Campaign not found")
+                if campaign.status != CampaignStatus.ACTIVE:
+                    return {"status": "blocked", "reason": "Campaign is not active", "jobs": []}
+                sources = tuple(
+                    source for source in sources if source.name in campaign.source_names
+                )
+                if not sources:
+                    return {
+                        "status": "unavailable",
+                        "reason": "Campaign sources are unavailable",
+                        "jobs": [],
+                    }
+            preferences = replace(
+                campaign.preferences if campaign else settings.preferences,
+                included_roles=campaign.preferences.included_roles if campaign else (query,),
+                limits=SearchLimits(discover=10, shortlist=10, prepare=1, submit=1),
+            )
+            run_key = f"assistant:{candidate_id}:{uuid4()}"
+            summary = await DiscoverJobsUseCase(
+                sources=sources,
+                fx_provider=get_fx_provider(self.request),
+                event_bus=get_event_bus(self.request),
+                search_run_store=uow.repositories.search_runs,
+                search_matrix_store=uow.repositories.search_matrix,
+                job_store=uow.repositories.job_store,
+                clock=SystemClock(),
+                id_generator=UuidGenerator(),
+            ).execute(
+                candidate_id=CandidateId(str(candidate_id)),
+                preferences=preferences,
+                run_key=run_key,
+            )
+            if campaign is not None:
+                checkpointed = await uow.repositories.search_campaigns.save(
+                    replace(campaign, last_run_key=run_key, updated_at=datetime.now(UTC)),
+                    expected_revision=campaign.revision,
+                )
+                if not checkpointed:
+                    # A pause/cancel from another transaction wins. Results
+                    # can still be inspected, but no state is resurrected.
+                    campaign = await uow.repositories.search_campaigns.get(
+                        campaign.id, candidate_id=CandidateId(str(candidate_id))
+                    )
+            found: list[dict[str, Any]] = []
+            for job in summary.shortlist:
+                found.append(
+                    {
+                        "id": str(job.id),
+                        "title": job.title,
+                        "company": job.company,
+                        "url": job.job_url,
+                        "location": list(job.location),
+                        "eligibility": "unknown",
+                        "salary": job.salary.to_dict() if job.salary else None,
+                        "evidence": {"url": job.job_url, "excerpt": job.description[:1000]},
+                    }
+                )
+            await uow.commit()
+        return {
+            "status": "partial" if summary.sources_skipped else "completed",
+            "run_key": summary.run_key,
+            "campaign_id": campaign.id if campaign else None,
+            "sources_queried": len(sources),
+            "matches_found": len(found),
+            "jobs": found,
+            "errors": [{"source": name, "status": "failed"} for name in summary.sources_skipped],
+            "note": (
+                "Persisted listings retain source evidence. Eligibility and liveness "
+                "remain unverified; no application was submitted."
+            ),
+        }

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.automation.policy import PolicyRecord
@@ -24,14 +24,27 @@ class SqlAutomationPolicyRepository(AutomationPolicyRepository):
         self._session = session
 
     async def get_active(self, candidate_id: CandidateId) -> PolicyRecord | None:
-        """Get the most recent non-revoked policy for the candidate."""
+        """Revoking the latest version never resurrects an older grant."""
+        latest = await self.get_latest(candidate_id)
+        return latest if latest is not None and latest.is_active else None
+
+    async def lock_candidate(self, candidate_id: CandidateId) -> None:
+        # Covers the first version too, when there is no row to lock yet. The
+        # caller's transaction holds this until policy replacement commits.
+        await self._session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"automation-policy:{candidate_id}"},
+        )
+
+    async def get_latest(self, candidate_id: CandidateId) -> PolicyRecord | None:
         stmt = (
             select(AutomationPolicyModel)
-            .where(
-                AutomationPolicyModel.candidate_id == str(candidate_id),
-                AutomationPolicyModel.revoked_at.is_(None),
+            .where(AutomationPolicyModel.candidate_id == str(candidate_id))
+            .order_by(
+                desc(AutomationPolicyModel.policy_version),
+                AutomationPolicyModel.created_at.desc(),
+                desc(AutomationPolicyModel.id),
             )
-            .order_by(desc(AutomationPolicyModel.policy_version))
             .limit(1)
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
@@ -87,9 +100,23 @@ class SqlAutomationPolicyRepository(AutomationPolicyRepository):
         return policy_to_domain(model)
 
     async def list_active_for_scheduling(self) -> list[PolicyRecord]:
+        latest = select(
+            AutomationPolicyModel.id,
+            func.row_number()
+            .over(
+                partition_by=AutomationPolicyModel.candidate_id,
+                order_by=(
+                    AutomationPolicyModel.policy_version.desc(),
+                    AutomationPolicyModel.created_at.desc(),
+                    AutomationPolicyModel.id.desc(),
+                ),
+            )
+            .label("position"),
+        ).subquery()
         stmt = (
             select(AutomationPolicyModel)
             .where(
+                AutomationPolicyModel.id.in_(select(latest.c.id).where(latest.c.position == 1)),
                 AutomationPolicyModel.revoked_at.is_(None),
                 AutomationPolicyModel.schedule.is_not(None),
             )
