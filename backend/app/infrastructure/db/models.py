@@ -1037,6 +1037,63 @@ class BatchRunItem(_Base):
     )
 
 
+class AssistantThread(_Stamped):
+    """Server-persisted assistant chat thread."""
+
+    __tablename__ = "assistant_threads"
+    __table_args__ = (Index("ix_assistant_threads_candidate_id", "candidate_id"),)
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    campaign_id: Mapped[str | None] = mapped_column(Text)
+    active_application_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(
+        "metadata", JSONB, default=dict, server_default="{}"
+    )
+
+
+class AssistantMessage(_Base):
+    """Message within an assistant chat thread with provenance tracking."""
+
+    __tablename__ = "assistant_messages"
+    __table_args__ = (Index("ix_assistant_messages_thread_id", "thread_id"),)
+
+    thread_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    role: Mapped[str] = mapped_column(Text, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    provenance: Mapped[str] = mapped_column(Text, nullable=False)
+    attachments: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default="[]"
+    )
+    tool_calls: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default="[]"
+    )
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(
+        "metadata", JSONB, default=dict, server_default="{}"
+    )
+
+
+class ToolConnection(_Stamped):
+    """Connected capability / service credentials and health status."""
+
+    __tablename__ = "tool_connections"
+    __table_args__ = (
+        UniqueConstraint("service_type", name="uq_tool_connections_service_type"),
+        Index("ix_tool_connections_service_type", "service_type"),
+    )
+
+    service_type: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    scopes: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(
+        "metadata", JSONB, default=dict, server_default="{}"
+    )
+    last_tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_message: Mapped[str | None] = mapped_column(Text)
+
+
 __all__ = [
     "AnswerBank",
     "Application",
@@ -1044,6 +1101,8 @@ __all__ = [
     "ApplicationClaim",
     "ApplicationPlan",
     "ApplicationScreenshot",
+    "AssistantMessage",
+    "AssistantThread",
     "AutomationPolicy",
     "BatchRun",
     "BatchRunItem",
@@ -1067,6 +1126,7 @@ __all__ = [
     "Setting",
     "SourceComplianceOverride",
     "SourceConfig",
+    "ToolConnection",
     "UnmatchedQuestion",
     "User",
     "WorkflowEvent",

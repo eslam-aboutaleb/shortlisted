@@ -26,8 +26,10 @@ import { expect, test, type Page } from "@playwright/test";
 const NAV_ORDER = [
   "Dashboard",
   "Jobs",
+  "Automation",
   "Search assistant",
   "Applications",
+  "Analytics",
   "Profile",
   "Resumes",
   "Answer Bank",

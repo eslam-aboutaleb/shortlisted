@@ -1,0 +1,530 @@
+import { useState, useEffect } from "react";
+import { PageHeader } from "@/components/layout/AppShell";
+import { LoadingState } from "@/components/ui/page-states";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  api,
+  type ConnectionCapability,
+  type CompatibilityMatrixEntry,
+  type ConnectionTestResult,
+} from "@/lib/api";
+
+function CheckCircleIcon() {
+  return (
+    <svg
+      className="h-3.5 w-3.5 mt-0.5 shrink-0"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+      <polyline points="22 4 12 14.01 9 11.01" />
+    </svg>
+  );
+}
+
+function AlertCircleIcon() {
+  return (
+    <svg
+      className="h-3.5 w-3.5 mt-0.5 shrink-0"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="12" cy="12" r="10" />
+      <line x1="12" y1="8" x2="12" y2="12" />
+      <line x1="12" y1="16" x2="12.01" y2="16" />
+    </svg>
+  );
+}
+
+function RefreshIcon({ spinning }: { spinning?: boolean }) {
+  return (
+    <svg
+      className={`h-4 w-4 ${spinning ? "animate-spin" : ""}`}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+      <path d="M16 21h5v-5" />
+    </svg>
+  );
+}
+
+function GlobeIcon() {
+  return (
+    <svg
+      className="h-5 w-5 text-blue-500"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="12" cy="12" r="10" />
+      <line x1="2" y1="12" x2="22" y2="12" />
+      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+    </svg>
+  );
+}
+
+function CpuIcon() {
+  return (
+    <svg
+      className="h-5 w-5 text-purple-500"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="4" y="4" width="16" height="16" rx="2" />
+      <rect x="9" y="9" width="6" height="6" />
+      <line x1="9" y1="1" x2="9" y2="4" />
+      <line x1="15" y1="1" x2="15" y2="4" />
+      <line x1="9" y1="20" x2="9" y2="23" />
+      <line x1="15" y1="20" x2="15" y2="23" />
+      <line x1="20" y1="9" x2="23" y2="9" />
+      <line x1="20" y1="14" x2="23" y2="14" />
+      <line x1="1" y1="9" x2="4" y2="9" />
+      <line x1="1" y1="14" x2="4" y2="14" />
+    </svg>
+  );
+}
+
+function MailIcon() {
+  return (
+    <svg
+      className="h-5 w-5 text-amber-500"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect width="20" height="16" x="2" y="4" rx="2" />
+      <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+    </svg>
+  );
+}
+
+function FileTextIcon() {
+  return (
+    <svg
+      className="h-5 w-5 text-emerald-500"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+      <polyline points="14 2 14 8 20 8" />
+      <line x1="16" y1="13" x2="8" y2="13" />
+      <line x1="16" y1="17" x2="8" y2="17" />
+      <line x1="10" y1="9" x2="8" y2="9" />
+    </svg>
+  );
+}
+
+function ShieldCheckIcon() {
+  return (
+    <svg
+      className="h-5 w-5 text-indigo-500"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+      <path d="m9 12 2 2 4-4" />
+    </svg>
+  );
+}
+
+function MicIcon() {
+  return (
+    <svg
+      className="h-5 w-5 text-rose-500"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+      <line x1="12" y1="19" x2="12" y2="22" />
+    </svg>
+  );
+}
+
+function PowerOffIcon() {
+  return (
+    <svg
+      className="h-3.5 w-3.5"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M18.36 6.64A9 9 0 0 1 20.77 15" />
+      <path d="M6.16 6.16a9 9 0 1 0 12.68 12.68" />
+      <path d="M12 2v4" />
+      <path d="m2 2 20 20" />
+    </svg>
+  );
+}
+
+export function ConnectionsPage() {
+  const [capabilities, setCapabilities] = useState<ConnectionCapability[]>([]);
+  const [matrix, setMatrix] = useState<CompatibilityMatrixEntry[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [testingService, setTestingService] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<Record<string, ConnectionTestResult>>(
+    {},
+  );
+
+  useEffect(() => {
+    void loadData();
+  }, []);
+
+  async function loadData() {
+    setIsLoading(true);
+    try {
+      const [caps, mat] = await Promise.all([
+        api.listConnections(),
+        api.getCompatibilityMatrix(),
+      ]);
+      setCapabilities(caps);
+      setMatrix(mat);
+    } catch (err) {
+      console.error("Failed to load connections data:", err);
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  async function handleTest(serviceType: string) {
+    setTestingService(serviceType);
+    try {
+      const result = await api.testConnection(serviceType);
+      setTestResults((prev) => ({ ...prev, [serviceType]: result }));
+      const updatedCaps = await api.listConnections();
+      setCapabilities(updatedCaps);
+    } catch (err) {
+      console.error(`Failed to test connection ${serviceType}:`, err);
+    } finally {
+      setTestingService(null);
+    }
+  }
+
+  async function handleToggle(serviceType: string, currentEnabled: boolean) {
+    try {
+      if (currentEnabled) {
+        await api.disconnectConnection(serviceType);
+      } else {
+        await api.configureConnection(serviceType, { enabled: true });
+      }
+      const updatedCaps = await api.listConnections();
+      setCapabilities(updatedCaps);
+    } catch (err) {
+      console.error(`Failed to toggle connection ${serviceType}:`, err);
+    }
+  }
+
+  function getServiceIcon(type: string) {
+    switch (type) {
+      case "search":
+        return <GlobeIcon />;
+      case "browser":
+        return <CpuIcon />;
+      case "email":
+        return <MailIcon />;
+      case "cv_parser":
+        return <FileTextIcon />;
+      case "models":
+        return <ShieldCheckIcon />;
+      case "voice":
+        return <MicIcon />;
+      default:
+        return <GlobeIcon />;
+    }
+  }
+
+  function getStatusBadge(status: string) {
+    switch (status.toLowerCase()) {
+      case "connected":
+      case "available":
+        return (
+          <Badge className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20">
+            Connected
+          </Badge>
+        );
+      case "degraded":
+        return (
+          <Badge className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20">
+            Degraded
+          </Badge>
+        );
+      case "disconnected":
+        return (
+          <Badge variant="outline" className="text-muted-foreground">
+            Disconnected
+          </Badge>
+        );
+      default:
+        return (
+          <Badge variant="secondary" className="text-xs">
+            Not Configured
+          </Badge>
+        );
+    }
+  }
+
+  return (
+    <div className="container mx-auto space-y-8 py-6">
+      <PageHeader
+        title="Tools & Connections Center"
+        description="Monitor system capability health, configure integrations, and inspect ATS compatibility."
+      />
+
+      {/* Provenance and Security Notice Banner */}
+      <div className="rounded-lg border border-border bg-card p-4 text-xs text-muted-foreground shadow-sm">
+        <span className="font-semibold text-foreground">
+          Verified Capability Contract (Plan 43):
+        </span>{" "}
+        The assistant operates under candidate-scoped credentials with explicit capability
+        boundaries. Credentials never leak to LLMs or conversation transcripts, and
+        automated submissions are verified against the published compatibility matrix.
+      </div>
+
+      {isLoading ? (
+        <LoadingState label="Loading connection capabilities and compatibility matrix..." />
+      ) : (
+        <>
+          {/* Capabilities Inventory */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold tracking-tight">
+                Active Tool Capabilities
+              </h2>
+              <Button variant="outline" size="sm" onClick={loadData} className="gap-2">
+                <RefreshIcon />
+                Refresh Status
+              </Button>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {capabilities.map((cap) => {
+                const testResult = testResults[cap.service_type];
+                return (
+                  <Card key={cap.service_type} className="flex flex-col justify-between">
+                    <CardHeader className="pb-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {getServiceIcon(cap.service_type)}
+                          <CardTitle className="text-base">{cap.name}</CardTitle>
+                        </div>
+                        {getStatusBadge(cap.status)}
+                      </div>
+                      <CardDescription className="text-xs font-mono uppercase">
+                        {cap.service_type}
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4 text-sm">
+                      <div className="space-y-1">
+                        <div className="text-xs text-muted-foreground font-medium">
+                          Scopes:
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {cap.scopes && cap.scopes.length > 0 ? (
+                            cap.scopes.map((s) => (
+                              <span
+                                key={s}
+                                className="inline-block rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono"
+                              >
+                                {s}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-xs text-muted-foreground">
+                              Default scopes
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {testResult && (
+                        <div
+                          className={`rounded p-2 text-xs flex items-start gap-1.5 ${
+                            testResult.success
+                              ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                              : "bg-destructive/10 text-destructive"
+                          }`}
+                        >
+                          {testResult.success ? <CheckCircleIcon /> : <AlertCircleIcon />}
+                          <div>
+                            <div>{testResult.message}</div>
+                            <div className="font-mono text-[10px] mt-0.5">
+                              Latency: {testResult.latency_ms}ms
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between pt-2 border-t border-border">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={testingService === cap.service_type}
+                          onClick={() => handleTest(cap.service_type)}
+                          className="text-xs"
+                        >
+                          {testingService === cap.service_type ? (
+                            <>
+                              <RefreshIcon spinning />
+                              <span className="ml-1">Testing...</span>
+                            </>
+                          ) : (
+                            "Test Diagnostic"
+                          )}
+                        </Button>
+
+                        <Button
+                          variant={cap.enabled ? "ghost" : "secondary"}
+                          size="sm"
+                          onClick={() => handleToggle(cap.service_type, cap.enabled)}
+                          className="text-xs gap-1"
+                        >
+                          {cap.enabled ? (
+                            <>
+                              <PowerOffIcon />
+                              <span className="ml-1">Disable</span>
+                            </>
+                          ) : (
+                            "Enable"
+                          )}
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Published ATS Compatibility Matrix */}
+          <div className="space-y-4 pt-4">
+            <h2 className="text-lg font-semibold tracking-tight">
+              ATS Compatibility Matrix
+            </h2>
+            <Card>
+              <CardContent className="p-0">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-muted/50 text-xs uppercase tracking-wider text-muted-foreground border-b border-border">
+                      <tr>
+                        <th className="py-3 px-4 font-medium">ATS Portal</th>
+                        <th className="py-3 px-4 font-medium">Direct Fill</th>
+                        <th className="py-3 px-4 font-medium">Questionnaire</th>
+                        <th className="py-3 px-4 font-medium">File Upload</th>
+                        <th className="py-3 px-4 font-medium">Tracking</th>
+                        <th className="py-3 px-4 font-medium">Operational Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {matrix.map((entry) => (
+                        <tr key={entry.ats_name} className="hover:bg-muted/20">
+                          <td className="py-3 px-4 font-semibold text-foreground">
+                            {entry.ats_name}
+                          </td>
+                          <td className="py-3 px-4">
+                            {entry.direct_fill ? (
+                              <Badge className="bg-emerald-500/10 text-emerald-600 text-xs">
+                                Yes
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-xs">
+                                No
+                              </Badge>
+                            )}
+                          </td>
+                          <td className="py-3 px-4">
+                            {entry.questionnaire_fill ? (
+                              <Badge className="bg-emerald-500/10 text-emerald-600 text-xs">
+                                Yes
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-xs">
+                                No
+                              </Badge>
+                            )}
+                          </td>
+                          <td className="py-3 px-4">
+                            {entry.file_upload ? (
+                              <Badge className="bg-emerald-500/10 text-emerald-600 text-xs">
+                                Yes
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-xs">
+                                No
+                              </Badge>
+                            )}
+                          </td>
+                          <td className="py-3 px-4">
+                            {entry.status_tracking ? (
+                              <Badge className="bg-emerald-500/10 text-emerald-600 text-xs">
+                                Supported
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-xs">
+                                Manual
+                              </Badge>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-xs text-muted-foreground max-w-xs">
+                            {entry.notes}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

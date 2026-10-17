@@ -23,6 +23,9 @@ if TYPE_CHECKING:
     from app.infrastructure.db.repositories.in_memory.application import (
         InMemoryApplicationRepository,
     )
+    from app.infrastructure.db.repositories.in_memory.assistant_thread import (
+        InMemoryAssistantThreadRepository,
+    )
     from app.infrastructure.db.repositories.in_memory.automation import (
         InMemoryAutomationPolicyRepository,
     )
@@ -59,6 +62,9 @@ if TYPE_CHECKING:
     from app.infrastructure.db.repositories.in_memory.settings import (
         InMemorySettingsRepository,
     )
+    from app.infrastructure.db.repositories.in_memory.tool_connection import (
+        InMemoryToolConnectionRepository,
+    )
     from app.infrastructure.db.repositories.in_memory.user import (
         InMemoryUserRepository,
     )
@@ -67,6 +73,9 @@ if TYPE_CHECKING:
     )
     from app.infrastructure.db.repositories.sql.application import (
         SqlApplicationRepository,
+    )
+    from app.infrastructure.db.repositories.sql.assistant_thread import (
+        SqlAssistantThreadRepository,
     )
     from app.infrastructure.db.repositories.sql.automation import (
         SqlAutomationPolicyRepository,
@@ -100,6 +109,9 @@ if TYPE_CHECKING:
     from app.infrastructure.db.repositories.sql.settings import (
         SqlSettingsRepository,
     )
+    from app.infrastructure.db.repositories.sql.tool_connection import (
+        SqlToolConnectionRepository,
+    )
     from app.infrastructure.db.repositories.sql.user import (
         SqlUserRepository,
     )
@@ -129,6 +141,8 @@ class _RepositoryBag:
     job_store: SqlJobStore | InMemoryJobStore
     automation_policies: SqlAutomationPolicyRepository | InMemoryAutomationPolicyRepository
     batch_runs: SqlBatchRunRepository | InMemoryBatchRunRepository
+    assistant_threads: SqlAssistantThreadRepository | InMemoryAssistantThreadRepository
+    tool_connections: SqlToolConnectionRepository | InMemoryToolConnectionRepository
 
     def __init__(self, session: Any) -> None:
         from app.infrastructure.db.repositories.sql.answer import (
@@ -136,6 +150,9 @@ class _RepositoryBag:
         )
         from app.infrastructure.db.repositories.sql.application import (
             SqlApplicationRepository,
+        )
+        from app.infrastructure.db.repositories.sql.assistant_thread import (
+            SqlAssistantThreadRepository,
         )
         from app.infrastructure.db.repositories.sql.automation import (
             SqlAutomationPolicyRepository,
@@ -169,6 +186,9 @@ class _RepositoryBag:
         from app.infrastructure.db.repositories.sql.settings import (
             SqlSettingsRepository,
         )
+        from app.infrastructure.db.repositories.sql.tool_connection import (
+            SqlToolConnectionRepository,
+        )
         from app.infrastructure.db.repositories.sql.user import (
             SqlUserRepository,
         )
@@ -189,6 +209,8 @@ class _RepositoryBag:
         self.job_store = SqlJobStore(session)
         self.automation_policies = SqlAutomationPolicyRepository(session)
         self.batch_runs = SqlBatchRunRepository(session)
+        self.assistant_threads = SqlAssistantThreadRepository(session)
+        self.tool_connections = SqlToolConnectionRepository(session)
 
     async def flush(self) -> None:
         await self.session.flush()
@@ -203,6 +225,9 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         )
         from app.infrastructure.db.repositories.in_memory.application import (
             InMemoryApplicationRepository,
+        )
+        from app.infrastructure.db.repositories.in_memory.assistant_thread import (
+            InMemoryAssistantThreadRepository,
         )
         from app.infrastructure.db.repositories.in_memory.automation import (
             InMemoryAutomationPolicyRepository,
@@ -240,6 +265,9 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         from app.infrastructure.db.repositories.in_memory.settings import (
             InMemorySettingsRepository,
         )
+        from app.infrastructure.db.repositories.in_memory.tool_connection import (
+            InMemoryToolConnectionRepository,
+        )
         from app.infrastructure.db.repositories.in_memory.user import (
             InMemoryUserRepository,
         )
@@ -260,6 +288,8 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         self.job_store = InMemoryJobStore(session)
         self.automation_policies = InMemoryAutomationPolicyRepository(session)
         self.batch_runs = InMemoryBatchRunRepository(session)
+        self.assistant_threads = InMemoryAssistantThreadRepository(session)
+        self.tool_connections = InMemoryToolConnectionRepository(session)
 
 
 class SqlAlchemyUnitOfWork(UnitOfWork):

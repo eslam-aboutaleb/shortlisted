@@ -1006,6 +1006,84 @@ export const api = {
     request<BatchRun>(`/automation/batches/${batchId}/cancel`, { method: "POST" }),
   resumeBatch: (batchId: string) =>
     request<BatchRun>(`/automation/batches/${batchId}/resume`, { method: "POST" }),
+
+  // Assistant Threads & Messages (Plan 43 / Issue #2)
+  listAssistantThreads: () => request<AssistantThread[]>("/assistant/threads"),
+  createAssistantThread: (body: {
+    title?: string;
+    campaign_id?: string;
+    metadata?: Record<string, unknown>;
+  }) =>
+    request<AssistantThread>("/assistant/threads", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getAssistantThread: (threadId: string) =>
+    request<AssistantThread>(`/assistant/threads/${threadId}`),
+  deleteAssistantThread: (threadId: string) =>
+    request<void>(`/assistant/threads/${threadId}`, { method: "DELETE" }),
+  listAssistantMessages: (threadId: string) =>
+    request<AssistantMessage[]>(`/assistant/threads/${threadId}/messages`),
+  postAssistantMessage: (
+    threadId: string,
+    body: {
+      content: string;
+      role?: string;
+      provenance?: string;
+      attachments?: Array<Record<string, unknown>>;
+      metadata?: Record<string, unknown>;
+    },
+  ) =>
+    request<AssistantMessage>(`/assistant/threads/${threadId}/messages`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  // Connections Center (Plan 43 / Issue #2)
+  listConnections: () => request<ConnectionCapability[]>("/connections"),
+  configureConnection: (
+    serviceType: string,
+    body: {
+      enabled?: boolean;
+      scopes?: string[];
+      credentials?: Record<string, string>;
+      metadata?: Record<string, unknown>;
+    },
+  ) =>
+    request<ConnectionCapability>(`/connections/${serviceType}/configure`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  testConnection: (serviceType: string) =>
+    request<ConnectionTestResult>(`/connections/${serviceType}/test`, {
+      method: "POST",
+    }),
+  disconnectConnection: (serviceType: string) =>
+    request<ConnectionCapability>(`/connections/${serviceType}/disconnect`, {
+      method: "POST",
+    }),
+  getCompatibilityMatrix: () =>
+    request<CompatibilityMatrixEntry[]>("/connections/compatibility"),
+
+  // Browser Control Lease (Plan 43 / Issue #2)
+  getBrowserLease: (applicationId: string) =>
+    request<ControlLease>(`/applications/${applicationId}/browser/lease`),
+  takeoverBrowserLease: (
+    applicationId: string,
+    body?: { user_id?: string; reason?: string },
+  ) =>
+    request<ControlLease>(`/applications/${applicationId}/browser/lease/takeover`, {
+      method: "POST",
+      body: JSON.stringify(body || {}),
+    }),
+  handbackBrowserLease: (
+    applicationId: string,
+    body?: { verified?: boolean; notes?: string },
+  ) =>
+    request<ControlLease>(`/applications/${applicationId}/browser/lease/handback`, {
+      method: "POST",
+      body: JSON.stringify(body || {}),
+    }),
 };
 
 function query(params?: Record<string, string>): string {
@@ -1659,4 +1737,94 @@ export interface BatchRunItem {
 
 export interface BatchItemsResponse {
   items: BatchRunItem[];
+}
+
+export interface ToolCallReceipt {
+  call_id: string;
+  tool_name: string;
+  input_args: Record<string, unknown>;
+  output_result?: unknown;
+  error?: string | null;
+  executed_at?: string | null;
+}
+
+export interface AssistantMessage {
+  id: string;
+  thread_id: string;
+  role: "user" | "assistant" | "system" | "tool";
+  content: string;
+  provenance: "USER_AUTHORITATIVE" | "TOOL_EVIDENCE" | "DOCUMENT_EVIDENCE" | "INFERRED";
+  attachments: Array<Record<string, unknown>>;
+  tool_calls: ToolCallReceipt[];
+  created_at: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface AssistantThread {
+  id: string;
+  candidate_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  campaign_id?: string | null;
+  active_application_id?: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface ConnectionCapability {
+  service_type: "search" | "browser" | "email" | "cv_parser" | "models" | "voice";
+  name: string;
+  status:
+    | "connected"
+    | "available"
+    | "not_configured"
+    | "unconfigured"
+    | "connecting"
+    | "expired"
+    | "degraded"
+    | "blocked"
+    | "disconnected";
+  enabled: boolean;
+  scopes: string[];
+  metadata: Record<string, unknown>;
+  last_tested_at?: string | null;
+  error_message?: string | null;
+}
+
+export interface CompatibilityMatrixEntry {
+  ats_name: string;
+  direct_fill: boolean;
+  questionnaire_fill: boolean;
+  file_upload: boolean;
+  status_tracking: boolean;
+  notes: string;
+}
+
+export interface ConnectionTestResult {
+  service_type: string;
+  status: string;
+  success: boolean;
+  latency_ms: number;
+  message: string;
+}
+
+export interface ControlLease {
+  session_id: string;
+  application_id: string;
+  state: "AGENT_EXCLUSIVE" | "USER_TAKEOVER" | "INTERVENTION_REQUIRED" | "RELEASED";
+  intervention_type:
+    | "NONE"
+    | "MFA"
+    | "CAPTCHA"
+    | "LOGIN"
+    | "CUSTOM_FIELD"
+    | "UNSUPPORTED_UPLOAD"
+    | "PAYMENT_GATEWAY";
+  intervention_reason?: string | null;
+  taken_over_by?: string | null;
+  acquired_at: string;
+  last_checkpoint_url?: string | null;
+  last_checkpoint_at?: string | null;
+  checkpoint_verification_status: string;
+  metadata: Record<string, unknown>;
 }
