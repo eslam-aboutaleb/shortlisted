@@ -65,7 +65,10 @@ def isolated_environment(
     for key in [k for k in os.environ if k.startswith("APP_")]:
         monkeypatch.delenv(key, raising=False)
     module_name = request.module.__name__ if request.module else ""
-    if not (module_name.endswith("test_settings") or module_name.endswith("test_cipher")):
+    if not (
+        module_name.endswith("test_settings")
+        or (module_name.endswith("test_cipher") and "crypto" not in module_name)
+    ):
         for role, model in LLM_MODELS.items():
             monkeypatch.setenv(f"APP_LLM__MODELS__{role.upper()}", model)
         monkeypatch.setenv("APP_ENVIRONMENT", "test")
