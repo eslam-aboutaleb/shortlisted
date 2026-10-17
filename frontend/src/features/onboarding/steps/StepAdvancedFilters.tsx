@@ -65,11 +65,17 @@ function CheckOption({
   );
 }
 
-export function StepAdvancedFilters({ draft, errors, onUpdate }: StepAdvancedFiltersProps) {
+export function StepAdvancedFilters({
+  draft,
+  errors,
+  onUpdate,
+}: StepAdvancedFiltersProps) {
   const [technology, setTechnology] = useState("");
 
   const toggle = <T extends string>(values: readonly T[], value: T): T[] =>
-    values.includes(value) ? values.filter((entry) => entry !== value) : [...values, value];
+    values.includes(value)
+      ? values.filter((entry) => entry !== value)
+      : [...values, value];
 
   return (
     <section aria-labelledby="step-advanced-heading">
@@ -109,7 +115,9 @@ export function StepAdvancedFilters({ draft, errors, onUpdate }: StepAdvancedFil
               id={`seniority-${option.toLowerCase()}`}
               label={humanise(option)}
               checked={draft.seniorityLevels.includes(option)}
-              onChange={() => onUpdate({ seniorityLevels: toggle(draft.seniorityLevels, option) })}
+              onChange={() =>
+                onUpdate({ seniorityLevels: toggle(draft.seniorityLevels, option) })
+              }
             />
           ))}
         </div>
@@ -138,8 +146,9 @@ export function StepAdvancedFilters({ draft, errors, onUpdate }: StepAdvancedFil
             </p>
           ) : null}
           <p className="mt-1 text-xs text-muted-safe">
-            Postings older than this window are skipped. &quot;Any age&quot; is stored as a
-            100-year window, because the configuration has no &quot;ignore age&quot; state.
+            Postings older than this window are skipped. &quot;Any age&quot; is stored as
+            a 100-year window, because the configuration has no &quot;ignore age&quot;
+            state.
           </p>
         </div>
 
@@ -160,8 +169,8 @@ export function StepAdvancedFilters({ draft, errors, onUpdate }: StepAdvancedFil
             ))}
           </select>
           <p className="mt-1 text-xs text-muted-safe">
-            Postings above this are not considered. There is no preference here, so nothing is
-            excluded on complexity.
+            Postings above this are not considered. There is no preference here, so
+            nothing is excluded on complexity.
           </p>
         </div>
 
@@ -183,8 +192,8 @@ export function StepAdvancedFilters({ draft, errors, onUpdate }: StepAdvancedFil
           onChange={(checked) => onUpdate({ easyApplyOnly: checked })}
         />
         <p className="-mt-2 text-xs text-muted-safe">
-          A posting the vendor does not mark easy-apply may still be applicable; leaving this
-          off keeps every posting in the list.
+          A posting the vendor does not mark easy-apply may still be applicable; leaving
+          this off keeps every posting in the list.
         </p>
         <CheckOption
           id="require-disclosed-salary"
@@ -242,7 +251,9 @@ export function StepAdvancedFilters({ draft, errors, onUpdate }: StepAdvancedFil
                 <button
                   type="button"
                   onClick={() =>
-                    onUpdate({ technologies: draft.technologies.filter((item) => item !== entry) })
+                    onUpdate({
+                      technologies: draft.technologies.filter((item) => item !== entry),
+                    })
                   }
                   className="text-xs underline underline-offset-2"
                 >

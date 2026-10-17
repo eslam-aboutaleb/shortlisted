@@ -50,7 +50,8 @@ export function StepReview({ draft, errors, onStartSearch, starting }: StepRevie
         Review your preferences
       </h2>
       <p className="mb-4 text-sm text-secondary">
-        These are what the agent will search with. You can change any of them afterwards on the{" "}
+        These are what the agent will search with. You can change any of them afterwards
+        on the{" "}
         <Link to="/settings" className="underline underline-offset-2">
           Settings
         </Link>{" "}
@@ -58,8 +59,13 @@ export function StepReview({ draft, errors, onStartSearch, starting }: StepRevie
       </p>
 
       {Object.keys(errors).length > 0 ? (
-        <div role="alert" className="mb-4 rounded-md border border-status-danger p-3 text-sm">
-          <p className="font-semibold">Something earlier needs fixing before a search can start.</p>
+        <div
+          role="alert"
+          className="mb-4 rounded-md border border-status-danger p-3 text-sm"
+        >
+          <p className="font-semibold">
+            Something earlier needs fixing before a search can start.
+          </p>
           <ul className="mt-1 list-disc pl-5">
             {Object.entries(errors).map(([field, message]) => (
               <li key={field}>{message}</li>
@@ -82,9 +88,7 @@ export function StepReview({ draft, errors, onStartSearch, starting }: StepRevie
           {draft.locations.length > 0 ? draft.locations.join(", ") : "None"}
         </Row>
         <Row term="Remote scope">{humanise(draft.remoteScope)}</Row>
-        <Row term="Salary expectations">
-          {salaryLine(draft)}
-        </Row>
+        <Row term="Salary expectations">{salaryLine(draft)}</Row>
         <Row term="Per-cycle limits">
           {`Discover ${draft.limits.discover}, shortlist ${draft.limits.shortlist}, prepare ${draft.limits.prepare}, submit ${draft.limits.submit}`}
         </Row>
@@ -104,7 +108,9 @@ export function StepReview({ draft, errors, onStartSearch, starting }: StepRevie
         <Row term="Job freshness">{freshness}</Row>
         <Row term="Complexity ceiling">{humanise(draft.complexityCeiling)}</Row>
         <Row term="Easy apply only">
-          {draft.easyApplyOnly ? "Yes — only easy-apply postings" : "Any — easy apply is not required"}
+          {draft.easyApplyOnly
+            ? "Yes — only easy-apply postings"
+            : "Any — easy apply is not required"}
         </Row>
         <Row term="Disclosed salary only">
           {draft.requireDisclosedSalary
@@ -131,8 +137,8 @@ export function StepReview({ draft, errors, onStartSearch, starting }: StepRevie
           {starting ? "Starting…" : "Start job search"}
         </button>
         <p className="text-xs text-muted-safe">
-          Starting a search saves these preferences and queues one discovery cycle. It does not
-          apply to anything on your behalf.
+          Starting a search saves these preferences and queues one discovery cycle. It
+          does not apply to anything on your behalf.
         </p>
       </div>
     </section>
