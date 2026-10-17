@@ -15,6 +15,11 @@ class ServiceType(StrEnum):
     CV_PARSER = "cv_parser"
     MODELS = "models"
     VOICE = "voice"
+    BRAVE_SEARCH = "brave_search"
+    PLAYWRIGHT_MCP = "playwright_mcp"
+    WEBMCP = "webmcp"
+    GITHUB = "github"
+    DEVTOOLS = "devtools"
 
 
 class ConnectionStatus(StrEnum):

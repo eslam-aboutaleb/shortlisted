@@ -752,3 +752,108 @@ def _script(fake_llm: FakeLLMProvider, *, claims: list[str]) -> FakeLLMProvider:
     )
     fake_llm.when(purpose="validation").returns({"claims": claims})
     return fake_llm
+
+
+async def test_real_browser_takeover_excludes_agent_actions_and_handback_spends_token(
+    use_cases,
+    fake_llm,
+    fake_ats,
+    resume,
+    settings,
+    frozen_clock,
+    id_generator,
+    bus,
+    monkeypatch,
+):
+    """Lease routes pause and re-observe a real Chromium session on the fixture."""
+    import uuid
+    from datetime import UTC, datetime
+
+    import httpx
+    from fastapi import FastAPI
+    from tests.integration._persistent_uow import PersistentUnitOfWork
+
+    from app.application.application.runs import RunEntry, RunRegistry
+    from app.domain.ports import ApplicationRecord, Principal
+    from app.infrastructure.db.mappers.job import job_to_record
+    from app.infrastructure.db.repositories.in_memory._base import MemorySession
+    from app.interfaces.api.middleware.errors import register_exception_handlers
+    from app.interfaces.api.routers import applications, browser_lease
+    from app.interfaces.api.routers.deps import get_principal
+
+    _script(fake_llm, claims=[SUPPORTED_CLAIM])
+    start, fill = use_cases
+    execution = _request(OperationMode.FILL_ONLY, fake_ats, resume)
+    started = await start.execute(execution)
+    outcome = await fill.execute(replace(execution, status=started.status), run=started.run)
+    assert outcome.status == ApplicationStatus.READY_FOR_REVIEW
+    now = datetime.now(UTC)
+    record = ApplicationRecord(
+        id=APPLICATION,
+        candidate_id=CANDIDATE,
+        job_id=JOB,
+        status=outcome.status,
+        mode=OperationMode.FILL_ONLY,
+        idempotency_key=str(uuid.uuid4()),
+        attempt=1,
+        submission_token=str(uuid.uuid4()),
+        created_at=now,
+        updated_at=now,
+    )
+    shared = MemorySession()
+
+    def factory():
+        return PersistentUnitOfWork(shared)
+
+    async with factory() as uow:
+        await uow.repositories.jobs.add(
+            job_to_record(execution.job, candidate_id=CANDIDATE, discovered_at=now)
+        )
+        await uow.repositories.applications.create(record)
+        await applications._persist_plan(uow, record=record, plan=outcome.plan, ids=id_generator)
+        await uow.commit()
+    registry = RunRegistry()
+    registry.put(APPLICATION, RunEntry(run=started.run, outcome=outcome))
+    app = FastAPI()
+    app.state.settings = settings
+    app.state.run_registry = registry
+    app.state.event_bus = bus
+    app.include_router(applications.router, prefix="/api")
+    app.include_router(browser_lease.router, prefix="/api")
+    register_exception_handlers(app)
+    app.dependency_overrides[get_principal] = lambda: Principal(
+        candidate_id=CANDIDATE, is_local=True
+    )
+    app.dependency_overrides[applications.get_uow] = factory
+    app.dependency_overrides[browser_lease.get_uow] = factory
+    app.dependency_overrides[applications.get_ids] = lambda: id_generator
+
+    async def engine(**kwargs):
+        return fill._engine
+
+    monkeypatch.setattr(applications, "_engine", engine)
+    monkeypatch.setattr(applications, "get_clock", lambda: frozen_clock)
+    monkeypatch.setattr(
+        applications, "get_signer", lambda request: HmacTokenSigner(b"browser-suite-signing-key")
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        path = f"/api/applications/{APPLICATION}"
+        taken = await client.post(path + "/browser/lease/takeover", json={})
+        assert taken.status_code == 200, taken.text
+        assert taken.json()["state"] == "USER_TAKEOVER"
+        entry = registry.get(APPLICATION)
+        token = entry.control_metadata["resume_token"]
+        for action in ["start", "resume", "submit"]:
+            body = {"token": token} if action == "resume" else {}
+            denied = await client.post(path + "/" + action, json=body)
+            assert denied.status_code == 409, denied.text
+        handed_back = await client.post(path + "/browser/lease/handback", json={"verified": True})
+        assert handed_back.status_code == 200, handed_back.text
+        assert handed_back.json()["checkpoint_verification_status"] == "VERIFIED"
+        replay = await client.post(path + "/resume", json={"token": token})
+        assert replay.status_code == 409, replay.text
+        assert "already been used" in replay.text
+        assert entry.control_owner is None
+        assert entry.run.driver.page.url.startswith(fake_ats)
