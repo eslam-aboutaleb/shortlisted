@@ -47,7 +47,9 @@ LLM_MODELS: dict[str, str] = {
 
 
 @pytest.fixture(autouse=True)
-def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def isolated_environment(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Iterator[None]:
     """Hermetic environment for every test.
 
     Importing `litellm` calls `load_dotenv()`, which writes the developer's
@@ -58,14 +60,16 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     Each test therefore starts from an environment containing no `APP_*` keys,
     and any mutation is undone afterwards. Test LLM models and test environment
-    are injected hermetically.
+    are injected hermetically, except in configuration/cipher negative tests.
     """
     for key in [k for k in os.environ if k.startswith("APP_")]:
         monkeypatch.delenv(key, raising=False)
-    for role, model in LLM_MODELS.items():
-        monkeypatch.setenv(f"APP_LLM__MODELS__{role.upper()}", model)
-    monkeypatch.setenv("APP_ENVIRONMENT", "test")
-    monkeypatch.setenv("APP_SECURITY__MASTER_KEY", "test-only-master-key-not-a-secret")
+    module_name = request.module.__name__ if request.module else ""
+    if not (module_name.endswith("test_settings") or module_name.endswith("test_cipher")):
+        for role, model in LLM_MODELS.items():
+            monkeypatch.setenv(f"APP_LLM__MODELS__{role.upper()}", model)
+        monkeypatch.setenv("APP_ENVIRONMENT", "test")
+        monkeypatch.setenv("APP_SECURITY__MASTER_KEY", "test-only-master-key-not-a-secret")
     yield
 
 

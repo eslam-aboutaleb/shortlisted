@@ -216,9 +216,10 @@ def test_a_repeated_search_is_answered_by_the_domain_and_writes_no_key(
     second = client.post("/api/search", json=body)
 
     assert first.status_code == second.status_code == 202
-    assert first.json()["run_key"] == RUN_KEY
-    assert first.json() == second.json(), "the domain replays, not this middleware"
-    assert first.json() == second.json()
+    assert first.json()["run_key"] == second.json()["run_key"] == RUN_KEY
+    assert first.json()["run_id"] == second.json()["run_id"]
+    assert first.json()["replayed"] is False
+    assert second.json()["replayed"] is True
     assert _idempotency_rows(settings, RUN_KEY) == [], (
         "`search_runs.run_key` owns this guarantee; a row here would be a second source of truth"
     )

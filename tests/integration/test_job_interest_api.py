@@ -68,9 +68,13 @@ T0 = datetime(2026, 5, 1, tzinfo=UTC)
 #: names the settings key itself, so pointing it elsewhere moves this file's
 #: schema, its rows and its readers together; the default is the compose
 #: database, exactly as `conftest.py` resolves it.
+_PORT = os.environ.get("POSTGRES_PORT") or os.environ.get("APP_DATABASE__PORT") or "5432"
 TEST_DSN = os.environ.get(
     "APP_DATABASE__URL",
-    "postgresql+asyncpg://jobagent:jobagent@127.0.0.1:5433/jobagent",
+    os.environ.get(
+        "APP_TEST__DATABASE_URL",
+        f"postgresql+asyncpg://jobagent:jobagent@127.0.0.1:{_PORT}/jobagent",
+    ),
 )
 
 

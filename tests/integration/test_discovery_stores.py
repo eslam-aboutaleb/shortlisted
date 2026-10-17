@@ -573,8 +573,8 @@ async def test_save_discovered_next_to_its_own_analysis(
     async with uow:
         jobs = (await uow.session.execute(select(JobModel))).scalars().all()
         matches = (await uow.session.execute(select(JobMatchModel))).scalars().all()
-    mine = [row for row in jobs if str(row.id) == str(again[0].id)]
-    assert len(mine) == 1
-    assert mine[0].title == "Staff Engineer"
-    assert len(matches) == 1
-    assert str(matches[0].job_id) == str(again[0].id)
+        mine = [row for row in jobs if str(row.id) == str(again[0].id)]
+        assert len(mine) == 1
+        assert mine[0].title == "Staff Engineer"
+        assert len(matches) == 1
+        assert str(matches[0].job_id) == str(again[0].id)
