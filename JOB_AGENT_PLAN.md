@@ -359,3 +359,22 @@ Do not wait for a complete redesign to expose working backend features. Ship eac
   wiring, browser worker ownership/recovery, complete review UI, schedules and
   real voice. The search campaign checkpoint does not resume an interrupted
   conversational task or authorize unattended applications.
+
+### 2026-10-18 — fixture worker executes real queued plans
+
+- Review: [draft PR #6](https://github.com/eslam-aboutaleb/job-hunting-assistant/pull/6),
+  stacked on PR #5. All four planning issues remain open.
+- Added an optional injected LLM to the existing worker composition root and an
+  explicit test-only acceptance worker. Both the acceptance API and worker now
+  use the synthetic provider; the worker reuses the production batch task and
+  planner. The fixture configuration clears provider credentials.
+- The real Redis/SQL acceptance test starts a Celery worker, delivers a production
+  preparation batch, and checks two actual owned application plans and zero
+  submissions. It does not replace task execution with eager mode or simulated
+  application IDs.
+- Focused queue/worker/campaign command from `backend`:
+  `POSTGRES_PORT=55432 REDIS_TEST_PORT=56379 SKIP_CONTAINERS=1 .venv/bin/pytest -c pyproject.toml ../tests/integration/test_agent_queue_recovery.py ../tests/unit/workers ../tests/unit/interfaces/test_campaign_router.py --cov --cov-append --cov-config=pyproject.toml`
+  — 103 passed in 29.39s; combined coverage **87.56%**. This extends the prior full
+  run; it is not a second full-suite run or 103 additional unique tests.
+- Backend Ruff/formatting and mypy still pass. The updated acceptance compose
+  configuration validates; its container build/start remains unverified locally.

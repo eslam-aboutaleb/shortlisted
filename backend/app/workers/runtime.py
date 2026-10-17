@@ -35,7 +35,7 @@ from app.domain.common.clock import Clock, IdGenerator, SystemClock, UuidGenerat
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import DEFAULT_CANDIDATE_ID
 from app.domain.job.events import JobScorer
-from app.domain.ports import EventBus, FXRateProvider, JobSource
+from app.domain.ports import EventBus, FXRateProvider, JobSource, LLMProvider
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.events.bus import InProcessEventBus
 from app.workers.checkpoints import SqlWorkflowRunStore, WorkflowRunWriter
@@ -65,6 +65,7 @@ class WorkerRuntime:
     scorer: JobScorer | None
     counters: RedisCounterStore
     policy: LimitPolicy
+    llm: LLMProvider | None = None
 
     def run_writer(self, uow: SqlAlchemyUnitOfWork) -> WorkflowRunWriter:
         """The run log bound to one transaction.
@@ -109,6 +110,7 @@ def build_runtime(
     fx_provider: FXRateProvider | None = None,
     scorer: JobScorer | None = None,
     events: EventBus | None = None,
+    llm: LLMProvider | None = None,
 ) -> WorkerRuntime:
     """Wire the worker from injected adapters or the deployment's providers.
 
@@ -161,6 +163,7 @@ def build_runtime(
         scorer=scorer,
         counters=RedisCounterStore(resolved.redis.url),
         policy=LimitPolicy.from_settings(resolved),
+        llm=llm,
     )
 
 
@@ -233,6 +236,8 @@ class WorkerRequestShim:
 
 async def request_shim(runtime: WorkerRuntime) -> WorkerRequestShim:
     """The shim, with an LLM gateway resolved the way the app factory resolves one."""
+    if runtime.llm is not None:
+        return WorkerRequestShim(settings=runtime.settings, llm=runtime.llm, events=runtime.events)
     try:
         from app.infrastructure.llm.gateway import LiteLLMGateway
 

@@ -60,7 +60,7 @@ services:
         condition: service_healthy
   worker:
     <<: *backend
-    command: [celery, -A, app.infrastructure.queue.celery_app:celery_app, worker, -Q, applications, --concurrency=1, --loglevel=info]
+    command: [celery, -A, tests.fixtures.acceptance_worker:celery_app, worker, -Q, applications, --concurrency=1, --loglevel=info]
     depends_on:
       migrate:
         condition: service_completed_successfully
