@@ -34,6 +34,7 @@ const NAV_ORDER = [
   "Resumes",
   "Answer Bank",
   "Settings",
+  "Connections",
 ] as const;
 
 const WIDTHS = [
