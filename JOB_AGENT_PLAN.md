@@ -58,6 +58,8 @@ browser-native support. The employer bridge is metadata validation only.
 ```sh
 docker compose -f docker-compose.acceptance.yml up --build
 # Open http://127.0.0.1:15173/workspace
+# In another terminal, verify API + frontend + queued worker execution:
+python3 scripts/acceptance_smoke.py
 ```
 
 This separate stack uses synthetic listings, a scripted model provider, real
@@ -378,3 +380,11 @@ Do not wait for a complete redesign to expose working backend features. Ship eac
   run; it is not a second full-suite run or 103 additional unique tests.
 - Backend Ruff/formatting and mypy still pass. The updated acceptance compose
   configuration validates; its container build/start remains unverified locally.
+- `scripts/acceptance_smoke.py` checks a fixture-only identity endpoint before
+  mutations, then exercises the frontend shell, real chat search/preparation,
+  production queued batch task, and stored plan/zero submitted counts. The same
+  smoke passed locally with native PostgreSQL/Redis and the acceptance API,
+  frontend, worker and synthetic ATS; temporary child processes were cleaned up.
+- CI's browser job now builds/starts the actual isolated acceptance compose
+  stack and runs that smoke, with failure logs and cleanup. This container check
+  is pending GitHub execution; native smoke success does not certify the image.
