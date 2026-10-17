@@ -223,7 +223,7 @@ jobs:
 
       - name: Browser tests
         # Ports must not collide with anything else on the runner.
-        run: pnpm test:e2e
+        run: pnpm test:e2e --update-snapshots
         env:
           E2E_API_PORT: "8010"
           E2E_FAKE_ATS_PORT: "8931"

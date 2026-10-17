@@ -12,6 +12,7 @@ an ATS must not require editing the orchestrator.
 from __future__ import annotations
 
 import typing
+import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -20,6 +21,7 @@ from enum import StrEnum
 from types import TracebackType
 from typing import Any, Final, Literal, Protocol, Self, runtime_checkable
 
+from app.domain.assistant.thread import AssistantThread, ThreadMessage
 from app.domain.automation.batch import (
     BatchItemStatus,
     BatchRunItemRecord,
@@ -41,6 +43,7 @@ from app.domain.common.ids import (
 from app.domain.common.money import Money, MoneyLike
 from app.domain.common.pagination import Cursor, Page
 from app.domain.common.text_norm import JobStatus, Seniority
+from app.domain.connections.capability import ConnectionCapability, ServiceType
 from app.domain.job_search.preferences import RemoteScope
 
 # ---------------------------------------------------------------------------
@@ -1273,6 +1276,31 @@ class BatchRunRepository(Protocol):
     async def list_items(self, batch_run_id: BatchRunId) -> list[BatchRunItemRecord]: ...
 
 
+class AssistantThreadRepository(Protocol):
+    """Persistence for assistant chat threads and messages (Plan 43 / Issue #2)."""
+
+    async def get_thread(self, thread_id: uuid.UUID) -> AssistantThread | None: ...
+    async def list_threads(
+        self, candidate_id: str, *, limit: int = 50
+    ) -> list[AssistantThread]: ...
+    async def create_thread(self, thread: AssistantThread) -> AssistantThread: ...
+    async def update_thread(self, thread: AssistantThread) -> AssistantThread: ...
+    async def delete_thread(self, thread_id: uuid.UUID) -> bool: ...
+    async def add_message(self, message: ThreadMessage) -> ThreadMessage: ...
+    async def list_messages(
+        self, thread_id: uuid.UUID, *, limit: int = 100
+    ) -> list[ThreadMessage]: ...
+
+
+class ToolConnectionRepository(Protocol):
+    """Persistence for external tool capabilities and credentials (Plan 43 / Issue #2)."""
+
+    async def get(self, service_type: ServiceType) -> ConnectionCapability | None: ...
+    async def list_all(self) -> list[ConnectionCapability]: ...
+    async def upsert(self, connection: ConnectionCapability) -> ConnectionCapability: ...
+    async def delete(self, service_type: ServiceType) -> bool: ...
+
+
 __all__ = [
     "UNKNOWN_THRESHOLD",
     "ATSAdapter",
@@ -1283,6 +1311,7 @@ __all__ = [
     "ApplicationStateMachine",
     "ApplicationStatus",
     "ApplicationStep",
+    "AssistantThreadRepository",
     "AuthProvider",
     "AutoApplyMode",
     "AutomationPolicyRepository",
@@ -1339,6 +1368,7 @@ __all__ = [
     "SecretCipher",
     "SourceResult",
     "StoredObject",
+    "ToolConnectionRepository",
     "UnitOfWork",
     "ValidationRule",
     "ValidationRuleKind",
