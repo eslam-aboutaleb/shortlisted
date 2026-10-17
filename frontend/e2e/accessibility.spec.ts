@@ -442,6 +442,17 @@ test.describe("accessibility", () => {
     await page.keyboard.press("Tab");
     await expect(page.getByRole("link", { name: /search settings/i })).toBeFocused();
 
+    // If the first-run panel is visible on the dashboard, it sits above the search box.
+    const firstRun = page.getByRole("region", { name: /finish setting up your search/i });
+    if (await firstRun.isVisible()) {
+      const panelLinks = firstRun.getByRole("link");
+      const count = await panelLinks.count();
+      for (let i = 0; i < count; i++) {
+        await page.keyboard.press("Tab");
+        await expect(panelLinks.nth(i)).toBeFocused();
+      }
+    }
+
     // Then the page's own action, not before it. The dashboard's search
     // is a box before it is a button, so the box is reached first and the
     // button beside it is the action that submits it - a stop order that
