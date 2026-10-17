@@ -143,7 +143,7 @@ async def create_or_update_policy(
     mode = AutoApplyMode(body.mode)
     if body.is_recurring_submit and mode != AutoApplyMode.AUTO_APPLY_ELIGIBLE:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="is_recurring_submit requires AUTO_APPLY_ELIGIBLE mode",
         )
 
