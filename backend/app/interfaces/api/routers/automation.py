@@ -54,7 +54,7 @@ def get_task_uow() -> Callable[[], SqlAlchemyUnitOfWork]:
 Depends_uow = Depends(get_uow)
 Depends_task_uow = Depends(get_task_uow)
 
-_BACKGROUND_TASKS: set[asyncio.Task[None]] = set()
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
 
 def _candidate(principal: Any) -> CandidateId:
@@ -118,6 +118,7 @@ async def get_active_policy(
 ) -> AutomationPolicyResponse:
     candidate_id = _candidate(principal)
     async with uow:
+        assert uow.repositories is not None
         policy = await uow.repositories.automation_policies.get_active(candidate_id)
         await uow.commit()
     if policy is None:
@@ -148,6 +149,7 @@ async def create_or_update_policy(
 
     now = datetime.now(UTC)
     async with uow:
+        assert uow.repositories is not None
         existing = await uow.repositories.automation_policies.get_active(candidate_id)
         next_version = (existing.policy_version + 1) if existing is not None else 1
 
@@ -217,6 +219,7 @@ async def pause_policy_schedule(
     candidate_id = _candidate(principal)
     now = datetime.now(UTC)
     async with uow:
+        assert uow.repositories is not None
         policy = await uow.repositories.automation_policies.get_active(candidate_id)
         if policy is None:
             raise HTTPException(
@@ -266,6 +269,7 @@ async def revoke_policy(
     candidate_id = _candidate(principal)
     now = datetime.now(UTC)
     async with uow:
+        assert uow.repositories is not None
         policy = await uow.repositories.automation_policies.get_active(candidate_id)
         if policy is None:
             raise HTTPException(
@@ -318,6 +322,7 @@ async def start_batch(
     now = datetime.now(UTC)
 
     async with uow:
+        assert uow.repositories is not None
         # Check idempotency
         existing = await uow.repositories.batch_runs.get_by_idempotency_key(
             candidate_id=candidate_id, idempotency_key=body.idempotency_key
@@ -392,6 +397,7 @@ async def list_batches(
 ) -> BatchRunListResponse:
     candidate_id = _candidate(principal)
     async with uow:
+        assert uow.repositories is not None
         batches = await uow.repositories.batch_runs.list_for_candidate(candidate_id, limit=limit)
         await uow.commit()
     return BatchRunListResponse(items=[_batch_to_response(b) for b in batches])
@@ -409,6 +415,7 @@ async def get_batch(
 ) -> BatchRunResponse:
     candidate_id = _candidate(principal)
     async with uow:
+        assert uow.repositories is not None
         batch = await uow.repositories.batch_runs.get(
             BatchRunId(batch_id), candidate_id=candidate_id
         )
@@ -433,6 +440,7 @@ async def get_batch_items(
 ) -> BatchItemsResponse:
     candidate_id = _candidate(principal)
     async with uow:
+        assert uow.repositories is not None
         batch = await uow.repositories.batch_runs.get(
             BatchRunId(batch_id), candidate_id=candidate_id
         )
@@ -475,6 +483,7 @@ async def pause_batch(
 ) -> BatchRunResponse:
     candidate_id = _candidate(principal)
     async with uow:
+        assert uow.repositories is not None
         batch = await uow.repositories.batch_runs.get(
             BatchRunId(batch_id), candidate_id=candidate_id
         )
@@ -518,6 +527,7 @@ async def cancel_batch(
     candidate_id = _candidate(principal)
     now = datetime.now(UTC)
     async with uow:
+        assert uow.repositories is not None
         batch = await uow.repositories.batch_runs.get(
             BatchRunId(batch_id), candidate_id=candidate_id
         )
@@ -581,6 +591,7 @@ async def resume_batch(
 ) -> BatchRunResponse:
     candidate_id = _candidate(principal)
     async with uow:
+        assert uow.repositories is not None
         batch = await uow.repositories.batch_runs.get(
             BatchRunId(batch_id), candidate_id=candidate_id
         )

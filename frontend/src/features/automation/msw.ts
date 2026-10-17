@@ -22,7 +22,7 @@ export const samplePolicy: AutomationPolicy = {
   excluded_domains: ["spam.com"],
   excluded_companies: ["BadCorp"],
   min_fit_score: 0.75,
-  salary_unknown_policy: "REQUIRE_SALARY",
+  salary_unknown_policy: "PREFER_STATED",
   max_apps_per_run: 5,
   max_apps_per_day: 15,
   max_apps_per_week: 50,
@@ -31,7 +31,6 @@ export const samplePolicy: AutomationPolicy = {
   is_recurring_submit: false,
   policy_version: 1,
   confirmed_at: "2026-10-17T10:00:00Z",
-  is_paused: false,
   revoked_at: null,
   is_active: true,
   allows_auto_submit: false,
@@ -136,12 +135,12 @@ export function automationHandlers(options: AutomationMswOptions = {}) {
 
     http.post("/api/automation/policy/pause", () => {
       if (policy) {
-        policy = { ...policy, is_paused: true };
+        policy = { ...policy, schedule: null };
       }
-      return HttpResponse.json({ status: "paused" });
+      return HttpResponse.json(policy);
     }),
 
-    http.post("/api/automation/policy/revoke", () => {
+    http.delete("/api/automation/policy/revoke", () => {
       if (policy) {
         policy = {
           ...policy,

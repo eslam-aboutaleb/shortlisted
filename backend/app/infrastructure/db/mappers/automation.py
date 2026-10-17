@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
+from typing import cast
 
 from app.domain.automation.batch import (
     BatchItemStatus,
@@ -51,8 +53,8 @@ def policy_to_domain(row: AutomationPolicyModel) -> PolicyRecord:
         policy_version=row.policy_version,
         confirmed_at=row.confirmed_at,
         revoked_at=row.revoked_at,
-        created_at=row.created_at,
-        updated_at=row.updated_at,
+        created_at=cast(datetime, row.created_at),
+        updated_at=cast(datetime, row.updated_at),
     )
 
 
@@ -97,7 +99,7 @@ def batch_run_to_domain(row: BatchRunModel) -> BatchRunRecord:
         failed=row.failed,
         skipped=row.skipped,
         uncertain=row.uncertain,
-        created_at=row.created_at,
+        created_at=cast(datetime, row.created_at),
         started_at=row.started_at,
         finished_at=row.finished_at,
     )
@@ -134,7 +136,7 @@ def batch_item_to_domain(row: BatchRunItemModel) -> BatchRunItemRecord:
         attempt=row.attempt,
         policy_version=row.policy_version,
         error_detail=row.error_detail,
-        created_at=row.created_at,
+        created_at=cast(datetime, row.created_at),
         updated_at=row.updated_at,
     )
 
