@@ -109,11 +109,12 @@ class FixtureModel(FakeLLMProvider):
         )
 
 
-def app_factory():
-    settings = load_settings(
+def fixture_settings():
+    return load_settings(
         _env_file=None,
         environment="test",
         llm={
+            "api_key": "",
             "models": dict.fromkeys(
                 (
                     "extraction",
@@ -125,10 +126,14 @@ def app_factory():
                     "tailoring",
                 ),
                 "fixture/model",
-            )
+            ),
         },
         security={"master_key": "acceptance-only-master-key-not-a-secret"},
     )
+
+
+def app_factory():
+    settings = fixture_settings()
     sources = SourceRegistry()
     sources.register_job_source(FixtureSource())
     return create_app(settings, llm_provider=FixtureModel(), sources=sources)
