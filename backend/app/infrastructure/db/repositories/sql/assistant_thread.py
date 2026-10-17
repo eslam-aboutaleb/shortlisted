@@ -189,12 +189,34 @@ class SqlAssistantThreadRepository(AssistantThreadRepository):
         await self._session.refresh(model)
         return _message_to_domain(model)
 
+    async def save_message(self, message: ThreadMessage, *, candidate_id: str) -> ThreadMessage:
+        stmt = (
+            select(AssistantMessageModel)
+            .join(
+                AssistantThreadModel,
+                AssistantThreadModel.id == AssistantMessageModel.thread_id,
+            )
+            .where(
+                AssistantMessageModel.id == _to_uuid(message.id),
+                AssistantMessageModel.thread_id == _to_uuid(message.thread_id),
+                AssistantThreadModel.candidate_id == candidate_id,
+            )
+        )
+        model = (await self._session.execute(stmt)).scalar_one()
+        replacement = _message_to_model(message)
+        model.content = replacement.content
+        model.tool_calls = replacement.tool_calls
+        model.metadata_json = replacement.metadata_json
+        model.provenance = replacement.provenance
+        await self._session.flush()
+        return _message_to_domain(model)
+
     async def list_messages(self, thread_id: uuid.UUID, *, limit: int = 100) -> list[ThreadMessage]:
         stmt = (
             select(AssistantMessageModel)
             .where(AssistantMessageModel.thread_id == thread_id)
-            .order_by(AssistantMessageModel.created_at)
+            .order_by(AssistantMessageModel.created_at.desc(), AssistantMessageModel.id.desc())
             .limit(limit)
         )
         rows = (await self._session.execute(stmt)).scalars().all()
-        return [_message_to_domain(r) for r in rows]
+        return [_message_to_domain(r) for r in reversed(rows)]

@@ -788,7 +788,7 @@ class DiscoverJobsUseCase:
             discover_deficit=deficit,
             sponsorship_tiers=sponsorship_tiers,
             sources_skipped=sources_skipped,
-            shortlist=shortlist,
+            shortlist=tuple(_persisted(job, stored_ids) for job in shortlist),
             matrix=matrix,
         )
 
@@ -1077,7 +1077,11 @@ class DiscoverJobsUseCase:
         while True:
             attempt += 1
             try:
-                return await source.search(query)
+                try:
+                    async with asyncio.timeout(10):
+                        return await source.search(query)
+                except TimeoutError as exc:
+                    raise TransientError("Search source deadline exceeded") from exc
             except tuple(NON_RETRYABLE):
                 raise
             except (TransientError, UnknownError) as exc:
