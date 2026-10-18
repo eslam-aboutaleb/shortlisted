@@ -58,9 +58,9 @@ def test_assistant_multi_turn_with_connections_verification(client: TestClient) 
     assert msg1_resp.status_code == 201
     reply1 = msg1_resp.json()
     assert reply1["role"] == "assistant"
-    assert reply1["provenance"] == "TOOL_EVIDENCE"
+    assert reply1["provenance"] == "INFERRED"
     tool_names = [tc["tool_name"] for tc in reply1["tool_calls"]]
-    assert "query_answer_memory" in tool_names
+    assert tool_names == []
 
     # 4. Candidate follows up with job search instruction
     msg2_resp = client.post(
@@ -75,7 +75,7 @@ def test_assistant_multi_turn_with_connections_verification(client: TestClient) 
     reply2 = msg2_resp.json()
     assert reply2["role"] == "assistant"
     tool_names2 = [tc["tool_name"] for tc in reply2["tool_calls"]]
-    assert "search_jobs" in tool_names2
+    assert tool_names2 == []
 
     # 5. Retrieve entire thread and check provenance and history order
     history_resp = client.get(f"/api/assistant/threads/{thread_id}/messages")
@@ -84,4 +84,4 @@ def test_assistant_multi_turn_with_connections_verification(client: TestClient) 
     assert len(msgs) == 4
     assert [m["role"] for m in msgs] == ["user", "assistant", "user", "assistant"]
     assert msgs[0]["provenance"] == "USER_AUTHORITATIVE"
-    assert msgs[1]["provenance"] == "TOOL_EVIDENCE"
+    assert msgs[1]["provenance"] == "INFERRED"

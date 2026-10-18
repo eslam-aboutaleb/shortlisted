@@ -29,6 +29,7 @@ from app.domain.ports import (
     InterruptReason,
     Storage,
 )
+from app.infrastructure.browser.capture import capture_screenshot
 from app.infrastructure.browser.manager import (
     BrowserManager,
     BrowserManagerFactory,
@@ -161,7 +162,7 @@ class PlaywrightBrowserSession:
         """
         scratch = self._scratch(f"screenshot-{_label_prefix(label)}-", ".png")
         try:
-            await self.page.screenshot(path=str(scratch), full_page=True)
+            await capture_screenshot(self.page, scratch)
             stored = await self._storage.put(
                 scratch.read_bytes(),
                 content_type="image/png",

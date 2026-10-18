@@ -51,20 +51,20 @@ def test_configure_and_test_connection(client: TestClient) -> None:
     # Configure email connection
     cfg_resp = client.post(
         "/api/connections/email/configure",
-        json={"enabled": True, "metadata": {"smtp_host": "smtp.gmail.com"}},
+        json={"enabled": True},
     )
     assert cfg_resp.status_code == 200
     cfg_data = cfg_resp.json()
     assert cfg_data["service_type"] == "email"
     assert cfg_data["enabled"] is True
-    assert cfg_data["metadata"]["smtp_host"] == "smtp.gmail.com"
+    assert cfg_data["metadata"] == {}
 
     # Test preflight
     test_resp = client.post("/api/connections/email/test")
     assert test_resp.status_code == 200
     test_data = test_resp.json()
-    assert test_data["success"] is True
-    assert test_data["status"] == "connected"
+    assert test_data["success"] is False
+    assert test_data["status"] == "degraded"
     assert test_data["latency_ms"] >= 0
 
 

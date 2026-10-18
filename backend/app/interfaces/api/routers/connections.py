@@ -1,20 +1,17 @@
-"""Connections Center & Tool Capabilities API Router (Plan 43 / Issue #2)."""
+"""Candidate-scoped connection preferences and real, bounded diagnostics."""
 
 from __future__ import annotations
 
-import logging
+import asyncio
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.domain.connections.capability import (
-    DEFAULT_COMPATIBILITY_MATRIX,
-    ConnectionCapability,
-    ConnectionStatus,
-    ServiceType,
-)
+from app.domain.connections.capability import ConnectionCapability, ConnectionStatus, ServiceType
+from app.domain.ports import JobQuery
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.routers.deps import Depends_principal
 from app.interfaces.api.schemas.connections import (
@@ -23,8 +20,6 @@ from app.interfaces.api.schemas.connections import (
     ConnectionConfigureRequest,
     ConnectionTestResponse,
 )
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/connections", tags=["connections"])
 
@@ -36,56 +31,13 @@ def get_uow() -> SqlAlchemyUnitOfWork:
 Depends_uow = Depends(get_uow)
 
 
-_DEFAULT_CAPABILITIES: dict[ServiceType, ConnectionCapability] = {
-    ServiceType.SEARCH: ConnectionCapability(
-        service_type=ServiceType.SEARCH,
-        name="Web & Job Search Provider",
-        status=ConnectionStatus.CONNECTED,
-        enabled=True,
-        scopes=["jobs:read", "serp:query"],
-        metadata={"engine": "duckduckgo", "rate_limit_per_min": 60},
-    ),
-    ServiceType.BROWSER: ConnectionCapability(
-        service_type=ServiceType.BROWSER,
-        name="Autonomous Browser Worker",
-        status=ConnectionStatus.CONNECTED,
-        enabled=True,
-        scopes=["browser:control", "dom:inspect", "screenshot:capture"],
-        metadata={"engine": "playwright", "headless": True},
-    ),
-    ServiceType.EMAIL: ConnectionCapability(
-        service_type=ServiceType.EMAIL,
-        name="Email Dispatcher & Monitoring",
+def _default(service: ServiceType) -> ConnectionCapability:
+    return ConnectionCapability(
+        service_type=service,
+        name=service.value.replace("_", " ").title(),
         status=ConnectionStatus.NOT_CONFIGURED,
         enabled=False,
-        scopes=["email:send", "email:read_receipts"],
-        metadata={},
-    ),
-    ServiceType.CV_PARSER: ConnectionCapability(
-        service_type=ServiceType.CV_PARSER,
-        name="Resume & Document Parser",
-        status=ConnectionStatus.CONNECTED,
-        enabled=True,
-        scopes=["doc:parse_pdf", "doc:extract_entities"],
-        metadata={"supported_formats": ["pdf", "docx", "txt"]},
-    ),
-    ServiceType.MODELS: ConnectionCapability(
-        service_type=ServiceType.MODELS,
-        name="Primary LLM Inference Hub",
-        status=ConnectionStatus.CONNECTED,
-        enabled=True,
-        scopes=["models:generate", "models:embeddings"],
-        metadata={"default_model": "gemini-2.5-flash", "fallback": "claude-3-5-sonnet"},
-    ),
-    ServiceType.VOICE: ConnectionCapability(
-        service_type=ServiceType.VOICE,
-        name="Voice & Speech Interaction",
-        status=ConnectionStatus.NOT_CONFIGURED,
-        enabled=False,
-        scopes=["voice:synthesize", "voice:transcribe"],
-        metadata={},
-    ),
-}
+    )
 
 
 def _to_response(cap: ConnectionCapability) -> ConnectionCapabilityResponse:
@@ -104,160 +56,195 @@ def _to_response(cap: ConnectionCapability) -> ConnectionCapabilityResponse:
 @router.get("", response_model=list[ConnectionCapabilityResponse])
 @router.get("/", response_model=list[ConnectionCapabilityResponse])
 async def list_connections(
-    principal: Any = Depends_principal,  # noqa: ARG001
-    uow: SqlAlchemyUnitOfWork = Depends_uow,
+    principal: Any = Depends_principal, uow: SqlAlchemyUnitOfWork = Depends_uow
 ) -> list[ConnectionCapabilityResponse]:
-    """List all available service connections and their current health status."""
     async with uow:
         assert uow.repositories is not None
-        stored = await uow.repositories.tool_connections.list_all()
+        stored = await uow.repositories.tool_connections.list_all(
+            candidate_id=str(principal.candidate_id)
+        )
         by_type = {c.service_type: c for c in stored}
-
-        # Seed missing defaults if first access
-        seeded = False
-        results: list[ConnectionCapability] = []
-        for st, default_cap in _DEFAULT_CAPABILITIES.items():
-            if st in by_type:
-                results.append(by_type[st])
-            else:
-                created = await uow.repositories.tool_connections.upsert(default_cap)
-                results.append(created)
-                seeded = True
-
-        if seeded:
-            await uow.commit()
-
-        return [_to_response(c) for c in results]
+        return [_to_response(by_type.get(st, _default(st))) for st in ServiceType]
 
 
 @router.post("/{service_type}/configure", response_model=ConnectionCapabilityResponse)
 async def configure_connection(
     service_type: ServiceType,
     body: ConnectionConfigureRequest,
-    principal: Any = Depends_principal,  # noqa: ARG001
+    principal: Any = Depends_principal,
     uow: SqlAlchemyUnitOfWork = Depends_uow,
 ) -> ConnectionCapabilityResponse:
-    """Update connection configuration, enabled status, or credential metadata."""
+    # Until a provider-specific secure credential adapter exists, reject rather
+    # than silently discard a secret or save it in generic public metadata.
+    if body.credentials or body.metadata:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Configure provider credentials through server settings; generic "
+                "credential/metadata storage is not supported"
+            ),
+        )
+    if body.scopes:
+        raise HTTPException(
+            status_code=422,
+            detail="Scopes are supplied by the provider, not granted by this endpoint",
+        )
+    owner = str(principal.candidate_id)
     async with uow:
         assert uow.repositories is not None
-        cap = await uow.repositories.tool_connections.get(service_type)
-        if cap is None:
-            cap = _DEFAULT_CAPABILITIES.get(
-                service_type,
-                ConnectionCapability(
-                    service_type=service_type,
-                    name=service_type.value.capitalize(),
-                    status=ConnectionStatus.NOT_CONFIGURED,
-                ),
-            )
-
+        cap = await uow.repositories.tool_connections.get(service_type, candidate_id=owner)
+        cap = replace(cap or _default(service_type))
         if body.enabled is not None:
             cap.enabled = body.enabled
-            if body.enabled and cap.status == ConnectionStatus.NOT_CONFIGURED:
-                cap.status = ConnectionStatus.CONNECTED
-
-        if body.scopes is not None:
-            cap.scopes = body.scopes
-
-        if body.metadata is not None:
-            cap.metadata.update(body.metadata)
-
-        # Credentials are not logged or stored raw in metadata, only indicator
-        if body.credentials:
-            cap.metadata["has_custom_credentials"] = True
-            cap.status = ConnectionStatus.CONNECTED
-
-        updated = await uow.repositories.tool_connections.upsert(cap)
+        cap.status = (
+            ConnectionStatus.NOT_CONFIGURED if cap.enabled else ConnectionStatus.DISCONNECTED
+        )
+        cap.last_tested_at = None
+        cap.metadata = {}
+        cap.error_message = None
+        result = await uow.repositories.tool_connections.upsert(cap, candidate_id=owner)
         await uow.commit()
-        return _to_response(updated)
+        return _to_response(result)
+
+
+class ProbeUnavailableError(Exception):
+    """A safe diagnostic message owned by this adapter."""
+
+
+async def _probe(service: ServiceType, request: Request) -> str:
+    if service == ServiceType.MODELS:
+        llm = getattr(request.app.state, "llm", None)
+        if llm is None or not await llm.is_reachable():
+            raise ProbeUnavailableError("No reachable LLM provider")
+        return "Configured LLM provider responded to its liveness probe."
+    if service == ServiceType.SEARCH:
+        from app.interfaces.api.routers.discovery import get_sources
+
+        for source in get_sources(request):
+            if await source.is_configured():
+                await source.search(JobQuery(keywords=("software engineer",), limit=1))
+                return f"Search provider {source.name} responded to a test query."
+        raise ProbeUnavailableError("No configured search source")
+    if service == ServiceType.BROWSER:
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as driver:
+            browser = await driver.chromium.launch(headless=True)
+            try:
+                page = await browser.new_page()
+                await page.set_content("<title>Connection probe</title>")
+                if await page.title() != "Connection probe":
+                    raise ProbeUnavailableError("Browser observation failed")
+            finally:
+                await browser.close()
+        return "An isolated browser launched, rendered a local page, and closed."
+    if service == ServiceType.CV_PARSER:
+        from io import BytesIO
+
+        from pypdf import PdfReader, PdfWriter
+
+        output = BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width=100, height=100)
+        writer.write(output)
+        output.seek(0)
+        if len(PdfReader(output).pages) != 1:
+            raise ProbeUnavailableError("PDF parser probe failed")
+        return "PDF parser read a generated one-page fixture."
+    raise ProbeUnavailableError("No executable provider adapter is installed for this service")
 
 
 @router.post("/{service_type}/test", response_model=ConnectionTestResponse)
 async def test_connection(
     service_type: ServiceType,
-    principal: Any = Depends_principal,  # noqa: ARG001
+    request: Request,
+    principal: Any = Depends_principal,
     uow: SqlAlchemyUnitOfWork = Depends_uow,
 ) -> ConnectionTestResponse:
-    """Perform preflight health diagnostic check on the given connection."""
-    start_time = time.perf_counter()
+    owner = str(principal.candidate_id)
     async with uow:
         assert uow.repositories is not None
-        cap = await uow.repositories.tool_connections.get(service_type)
-        if cap is None:
-            cap = _DEFAULT_CAPABILITIES.get(
-                service_type,
-                ConnectionCapability(
-                    service_type=service_type,
-                    name=service_type.value.capitalize(),
-                    status=ConnectionStatus.NOT_CONFIGURED,
-                ),
-            )
-
-        # Simulate probe based on service type
-        success = True
-        msg = f"{cap.name} preflight check passed. All services responsive."
+        stored = await uow.repositories.tool_connections.get(service_type, candidate_id=owner)
+    cap = replace(stored or _default(service_type))
+    start = time.perf_counter()
+    try:
         if not cap.enabled:
-            success = False
-            msg = f"{cap.name} is currently disabled."
-            cap.status = ConnectionStatus.DEGRADED
-        else:
-            cap.status = ConnectionStatus.CONNECTED
-
-        latency = round((time.perf_counter() - start_time) * 1000, 2)
-        cap.last_tested_at = datetime.now(UTC)
-        cap.error_message = None if success else msg
-        await uow.repositories.tool_connections.upsert(cap)
-        await uow.commit()
-
-        return ConnectionTestResponse(
-            service_type=service_type,
-            status=cap.status,
-            success=success,
-            latency_ms=latency,
-            message=msg,
+            raise ProbeUnavailableError("Connection is disabled; enable it before testing")
+        message = await asyncio.wait_for(_probe(service_type, request), timeout=15)
+        success = True
+        cap.status = ConnectionStatus.CONNECTED
+    except Exception as exc:
+        success = False
+        # Never persist exception strings that could contain provider credentials.
+        message = (
+            str(exc)
+            if isinstance(exc, ProbeUnavailableError)
+            else f"Provider probe failed ({type(exc).__name__})"
         )
+        cap.status = ConnectionStatus.DEGRADED
+    cap.last_tested_at = datetime.now(UTC)
+    cap.error_message = None if success else message
+    async with uow:
+        assert uow.repositories is not None
+        # A disconnect while a probe was in flight wins over the stale result.
+        latest = await uow.repositories.tool_connections.get(service_type, candidate_id=owner)
+        if latest is not None and not latest.enabled:
+            cap = latest
+            success = False
+            message = "Connection was disconnected during the probe"
+        else:
+            await uow.repositories.tool_connections.upsert(cap, candidate_id=owner)
+            await uow.commit()
+    return ConnectionTestResponse(
+        service_type=service_type,
+        status=cap.status,
+        success=success,
+        latency_ms=round((time.perf_counter() - start) * 1000, 2),
+        message=message,
+    )
 
 
 @router.post("/{service_type}/disconnect", response_model=ConnectionCapabilityResponse)
 async def disconnect_connection(
     service_type: ServiceType,
-    principal: Any = Depends_principal,  # noqa: ARG001
+    principal: Any = Depends_principal,
     uow: SqlAlchemyUnitOfWork = Depends_uow,
 ) -> ConnectionCapabilityResponse:
-    """Disconnect/revoke connection capability."""
+    owner = str(principal.candidate_id)
     async with uow:
         assert uow.repositories is not None
-        cap = await uow.repositories.tool_connections.get(service_type)
-        if cap is None:
-            cap = _DEFAULT_CAPABILITIES.get(
-                service_type,
-                ConnectionCapability(
-                    service_type=service_type,
-                    name=service_type.value.capitalize(),
-                    status=ConnectionStatus.NOT_CONFIGURED,
-                ),
-            )
-        cap.status = ConnectionStatus.DISCONNECTED
-        cap.enabled = False
-        cap.error_message = None
-        updated = await uow.repositories.tool_connections.upsert(cap)
+        cap = await uow.repositories.tool_connections.get(service_type, candidate_id=owner)
+        cap = replace(
+            cap or _default(service_type),
+            status=ConnectionStatus.DISCONNECTED,
+            enabled=False,
+            metadata={},
+            error_message=None,
+        )
+        result = await uow.repositories.tool_connections.upsert(cap, candidate_id=owner)
         await uow.commit()
-        return _to_response(updated)
+        return _to_response(result)
 
 
 @router.get("/compatibility", response_model=list[CompatibilityMatrixEntrySchema])
 async def get_compatibility_matrix(
-    principal: Any = Depends_principal,  # noqa: ARG001
+    principal: Any = Depends_principal,
 ) -> list[CompatibilityMatrixEntrySchema]:
-    """Retrieve the published ATS compatibility matrix."""
+    # Adapter presence is not proof of live-site compatibility.
+    from app.domain.connections.capability import DEFAULT_COMPATIBILITY_MATRIX
+
+    _ = principal
     return [
         CompatibilityMatrixEntrySchema(
             ats_name=entry.ats_name,
-            direct_fill=entry.direct_fill,
-            questionnaire_fill=entry.questionnaire_fill,
-            file_upload=entry.file_upload,
-            status_tracking=entry.status_tracking,
-            notes=entry.notes,
+            direct_fill=False,
+            questionnaire_fill=False,
+            file_upload=False,
+            status_tracking=False,
+            notes=(
+                "Adapter listed, but live-site compatibility has not been "
+                "verified by this deployment."
+            ),
         )
         for entry in DEFAULT_COMPATIBILITY_MATRIX
     ]

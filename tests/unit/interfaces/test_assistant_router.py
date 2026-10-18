@@ -74,9 +74,9 @@ def test_post_message_and_receive_assistant_reply(client: TestClient) -> None:
 
     # The endpoint generates an assistant reply when a user message is posted
     assert reply_data["role"] == "assistant"
-    assert reply_data["provenance"] == "TOOL_EVIDENCE"
-    assert len(reply_data["tool_calls"]) >= 1
-    assert reply_data["tool_calls"][0]["tool_name"] == "search_jobs"
+    assert reply_data["provenance"] == "INFERRED"
+    assert reply_data["tool_calls"] == []
+    assert "not configured" in reply_data["content"]
 
     # List messages in thread
     msgs_resp = client.get(f"/api/assistant/threads/{thread_id}/messages")

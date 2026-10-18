@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 from collections.abc import Callable
@@ -25,6 +24,7 @@ from app.domain.automation.policy import (
 )
 from app.domain.common.ids import CandidateId, JobId
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.infrastructure.queue.celery_app import celery_app
 from app.interfaces.api.routers.deps import Depends_principal
 from app.interfaces.api.schemas.automation import (
     AutomationPolicyCreate,
@@ -36,7 +36,7 @@ from app.interfaces.api.schemas.automation import (
     BatchStartRequest,
     PolicyPreviewResponse,
 )
-from app.workers.batch import execute_batch
+from app.workers.batch import SUPPORTED_MODES, TASK_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,17 @@ def get_task_uow() -> Callable[[], SqlAlchemyUnitOfWork]:
 Depends_uow = Depends(get_uow)
 Depends_task_uow = Depends(get_task_uow)
 
-_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+
+def _dispatch(batch: BatchRunRecord) -> None:
+    try:
+        celery_app.send_task(
+            TASK_NAME, args=[str(batch.id), str(batch.candidate_id)], queue="applications"
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Batch saved but queue is unavailable; retry with the same idempotency key",
+        ) from exc
 
 
 def _candidate(principal: Any) -> CandidateId:
@@ -316,8 +326,16 @@ async def start_batch(
     body: BatchStartRequest,
     principal: Any = Depends_principal,
     uow: SqlAlchemyUnitOfWork = Depends_uow,
-    task_uow: Callable[[], SqlAlchemyUnitOfWork] = Depends_task_uow,
+    task_uow: Callable[[], SqlAlchemyUnitOfWork] = Depends_task_uow,  # noqa: ARG001
 ) -> BatchRunResponse:
+    if AutoApplyMode(body.mode) not in SUPPORTED_MODES:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Only PREPARE_ONLY and REVIEW_EACH are supported; submit each "
+                "application after review"
+            ),
+        )
     candidate_id = _candidate(principal)
     now = datetime.now(UTC)
 
@@ -329,7 +347,18 @@ async def start_batch(
         )
         if existing is not None:
             await uow.commit()
+            if existing.status == BatchRunStatus.QUEUED:
+                _dispatch(existing)
             return _batch_to_response(existing)
+        for job_id in body.job_ids:
+            if await uow.repositories.jobs.get(JobId(job_id), candidate_id=candidate_id) is None:
+                raise HTTPException(status_code=404, detail="Job not found")
+        if body.policy_id:
+            policy = await uow.repositories.automation_policies.get(
+                body.policy_id, candidate_id=candidate_id
+            )
+            if policy is None or not policy.is_active:
+                raise HTTPException(status_code=404, detail="Active policy not found")
 
         batch_id = BatchRunId(str(uuid.uuid4()))
         batch_record = BatchRunRecord(
@@ -370,17 +399,7 @@ async def start_batch(
 
         await uow.commit()
 
-    # Launch background worker
-    batch_task = asyncio.create_task(
-        execute_batch(
-            batch_run_id=batch_id,
-            candidate_id=candidate_id,
-            uow_factory=task_uow,
-        ),
-        name=f"batch:{batch_id}",
-    )
-    _BACKGROUND_TASKS.add(batch_task)
-    batch_task.add_done_callback(_BACKGROUND_TASKS.discard)
+    _dispatch(created_batch)
 
     return _batch_to_response(created_batch)
 
@@ -492,6 +511,10 @@ async def pause_batch(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Batch run not found",
             )
+        if batch.status not in {BatchRunStatus.QUEUED, BatchRunStatus.RUNNING}:
+            raise HTTPException(
+                status_code=409, detail="Only queued or running batches can be paused"
+            )
         paused = BatchRunRecord(
             id=batch.id,
             candidate_id=batch.candidate_id,
@@ -536,6 +559,12 @@ async def cancel_batch(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Batch run not found",
             )
+        if batch.status in {
+            BatchRunStatus.COMPLETED,
+            BatchRunStatus.CANCELLED,
+            BatchRunStatus.FAILED,
+        }:
+            return _batch_to_response(batch)
         cancelled = BatchRunRecord(
             id=batch.id,
             candidate_id=batch.candidate_id,
@@ -587,7 +616,7 @@ async def resume_batch(
     batch_id: str,
     principal: Any = Depends_principal,
     uow: SqlAlchemyUnitOfWork = Depends_uow,
-    task_uow: Callable[[], SqlAlchemyUnitOfWork] = Depends_task_uow,
+    task_uow: Callable[[], SqlAlchemyUnitOfWork] = Depends_task_uow,  # noqa: ARG001
 ) -> BatchRunResponse:
     candidate_id = _candidate(principal)
     async with uow:
@@ -611,7 +640,7 @@ async def resume_batch(
             mode=batch.mode,
             job_ids=batch.job_ids,
             idempotency_key=batch.idempotency_key,
-            status=BatchRunStatus.RUNNING,
+            status=BatchRunStatus.QUEUED,
             policy_id=batch.policy_id,
             total=batch.total,
             succeeded=batch.succeeded,
@@ -625,16 +654,7 @@ async def resume_batch(
         updated = await uow.repositories.batch_runs.update(resumed)
         await uow.commit()
 
-    resume_task = asyncio.create_task(
-        execute_batch(
-            batch_run_id=BatchRunId(batch_id),
-            candidate_id=candidate_id,
-            uow_factory=task_uow,
-        ),
-        name=f"batch:{batch_id}",
-    )
-    _BACKGROUND_TASKS.add(resume_task)
-    resume_task.add_done_callback(_BACKGROUND_TASKS.discard)
+    _dispatch(updated)
 
     return _batch_to_response(updated)
 

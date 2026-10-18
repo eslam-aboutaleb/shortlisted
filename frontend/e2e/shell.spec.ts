@@ -215,13 +215,21 @@ test.describe("api surface", () => {
   test("no console errors on the dashboard", async ({ page }) => {
     const errors: string[] = [];
     page.on("console", (message) => {
-      if (message.type() === "error") errors.push(message.text());
+      // A new candidate has no profile: GET /api/profile deliberately returns
+      // 404 and the UI offers onboarding. Chromium logs that HTTP response.
+      // Every other resource failure and every script exception still fails.
+      const missingProfile =
+        new URL(message.location().url || "http://unknown").pathname === "/api/profile" &&
+        message.text().includes("404 (Not Found)");
+      if (message.type() === "error" && !missingProfile) errors.push(message.text());
     });
     page.on("pageerror", (error) => errors.push(error.message));
+    const profileResponse = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/profile",
+    );
     await page.goto("/");
+    expect([200, 404]).toContain((await profileResponse).status());
     await expect(page.getByRole("main")).toBeVisible();
-    // An unhandled throw is a defect; a console error naming a status the
-    // scaffold set still declares is not.
     expect(errors).toEqual([]);
   });
 });

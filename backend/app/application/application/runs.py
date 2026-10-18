@@ -56,6 +56,8 @@ class RunEntry:
     approval: ApprovalDecision | None = None
     answers: dict[str, str] = field(default_factory=dict)
     pause: Pause | None = None
+    control_owner: str | None = None
+    control_metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class SubmitGuard:

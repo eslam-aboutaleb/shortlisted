@@ -41,6 +41,32 @@ LLM_MODELS: dict[str, str] = {
 }
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _integration_database_environment() -> Iterator[None]:
+    """Module-scoped Alembic subprocesses must use the test database too."""
+    port = os.environ.get("POSTGRES_PORT", "5432")
+    dsn = os.environ.get(
+        "APP_TEST__DATABASE_URL",
+        f"postgresql+asyncpg://jobagent:jobagent@127.0.0.1:{port}/jobagent",
+    )
+    sync_dsn = os.environ.get("APP_TEST__DATABASE_SYNC_URL", dsn.replace("+asyncpg", "+psycopg"))
+    with pytest.MonkeyPatch.context() as patch:
+        for key in [key for key in os.environ if key.startswith("APP_")]:
+            patch.delenv(key, raising=False)
+        patch.setenv("APP_DATABASE__URL", dsn)
+        patch.setenv("APP_DATABASE__SYNC_URL", sync_dsn)
+        patch.setenv("APP_TEST__DATABASE_URL", dsn)
+        patch.setenv("APP_TEST__DATABASE_SYNC_URL", sync_dsn)
+        patch.setenv("APP_ENVIRONMENT", "test")
+        patch.setenv("APP_SECURITY__MASTER_KEY", "test-only-master-key-not-a-secret")
+        # Module/session fixtures run before function-scoped isolation. Their
+        # Alembic/worker subprocesses need a complete, synthetic configuration
+        # even in CI, where there is no developer .env to fill the missing roles.
+        for role, model in LLM_MODELS.items():
+            patch.setenv(f"APP_LLM__MODELS__{role.upper()}", model)
+        yield
+
+
 # ---------------------------------------------------------------------------
 # Clock / randomness
 # ---------------------------------------------------------------------------
@@ -62,6 +88,8 @@ def isolated_environment(
     and any mutation is undone afterwards. Test LLM models and test environment
     are injected hermetically, except in configuration/cipher negative tests.
     """
+    test_dsn = os.environ["APP_TEST__DATABASE_URL"]
+    test_sync_dsn = os.environ["APP_TEST__DATABASE_SYNC_URL"]
     for key in [k for k in os.environ if k.startswith("APP_")]:
         monkeypatch.delenv(key, raising=False)
     module_name = request.module.__name__ if request.module else ""
@@ -72,6 +100,9 @@ def isolated_environment(
         for role, model in LLM_MODELS.items():
             monkeypatch.setenv(f"APP_LLM__MODELS__{role.upper()}", model)
         monkeypatch.setenv("APP_ENVIRONMENT", "test")
+        if request.node.get_closest_marker("integration"):
+            monkeypatch.setenv("APP_DATABASE__URL", test_dsn)
+            monkeypatch.setenv("APP_DATABASE__SYNC_URL", test_sync_dsn)
         monkeypatch.setenv("APP_SECURITY__MASTER_KEY", "test-only-master-key-not-a-secret")
     yield
 
