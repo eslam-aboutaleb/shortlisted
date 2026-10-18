@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from tests.fixtures.submission_policy import allow_fixture_submission
 
 from app.application.application.execute import (
     ExecutionRequest,
@@ -280,6 +281,7 @@ async def test_submit_refuses_a_dry_run_row_and_never_clicks() -> None:
     adapter = CountingAdapter()
     bus = RecordingEventBus()
     use_case = SubmitApplicationUseCase(
+        check_policy=allow_fixture_submission,
         repository=repository,
         state_machine=ApplicationStateMachineAdapter(repository),
         events=bus,

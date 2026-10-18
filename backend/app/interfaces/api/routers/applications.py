@@ -1506,15 +1506,25 @@ async def prepare_application(
     candidate_id = _candidate(principal)
     async with uow:
         job = await _job(uow, candidate_id, body.job_id)
-        from app.application.job.filters import CompanyExclusionFilter
-        from app.application.settings.use_cases import get_settings as candidate_settings
+        from app.interfaces.api.submission_policy import enforce_saved_exclusions
 
-        saved_settings = await candidate_settings(uow=uow, candidate_id=candidate_id)
-        excluded = saved_settings.preferences.excluded_companies
-        if not CompanyExclusionFilter(names=excluded.names, mode=excluded.mode).is_satisfied_by(
-            job
-        ):
-            raise NeedsUserActionError("This employer is excluded by your saved preferences")
+        await enforce_saved_exclusions(job, candidate_id=candidate_id, uow=uow)
+        # Refresh through the configured source, after the exclusion check and
+        # before planning. Imported/manual jobs can remain explicitly unverified.
+        if getattr(request.app.state, "sources", None) is not None:
+            from app.interfaces.api.listing_evidence import refresh_owned_listing
+
+            stored_job = await _repositories(uow).jobs.get(job.id, candidate_id=candidate_id)
+            assert stored_job is not None
+            stored_job = await refresh_owned_listing(stored_job, request=request, uow=uow)
+            job = record_to_job(stored_job)
+            evidence = stored_job.raw_source_data.get("agent_listing_evidence", {})
+            if evidence.get("status") in {"closed", "identity_changed"}:
+                await uow.commit()
+                raise NeedsUserActionError(
+                    "The listing closed or changed identity; inspect it before preparing"
+                )
+            await enforce_saved_exclusions(job, candidate_id=candidate_id, uow=uow)
         replayed = await _repositories(uow).applications.get_by_idempotency_key(
             candidate_id=candidate_id, idempotency_key=body.idempotency_key
         )
@@ -2775,11 +2785,16 @@ async def submit_application(
         job = await _job(uow, candidate_id, str(record.job_id))
         approval = _approval_of(body)
         applications = _repositories(uow).applications
+        from app.interfaces.api.submission_policy import submission_policy_check
+
         use_case = SubmitApplicationUseCase(
             repository=applications,
             state_machine=ApplicationStateMachineAdapter(applications),
             events=event_bus,
             clock=clock,
+            check_policy=submission_policy_check(
+                request=request, uow=uow, candidate_id=candidate_id
+            ),
         )
         guard = registry.submit_guard(record.id)
         # The guard is taken here, one level outside the click, and held

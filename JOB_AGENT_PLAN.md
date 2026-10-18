@@ -41,9 +41,9 @@ is closed by the changes below.
 
 | GitHub issue | Verified slice in this change | Outstanding work |
 | --- | --- | --- |
-| [#1 Core runtime](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/1) | Real SQL claim/recovery tests; persisted search campaigns and preference snapshots; serialized policy versions/revocation; bounded concurrent source searches; owned persisted job IDs | Campaign submission grants/expiry, eligibility adjudication, durable conversational runs/events, automated submissions, schedules |
+| [#1 Core runtime](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/1) | Real SQL claim/recovery tests; persisted search campaigns and preference snapshots; serialized policy versions/revocation; bounded concurrent source searches; owned persisted job IDs; attributed listing refresh and conservative geographic hiring evidence | Campaign submission grants/expiry, eligibility adjudication, durable conversational runs/events, automated submissions, schedules |
 | [#2 Agent experience](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/2) | Candidate-scoped SQL/HTTP history and connection checks; receipts saved before the next provider call; real-browser takeover/handback and replay regression | Full domain capability coverage, secure provider onboarding, cross-worker browser recovery, follow-through integrations |
-| [#3 Workspace](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/3) | Opt-in `/workspace` uses real messages/receipts, saved settings, campaign save/search/pause/cancel controls, result cards, actual detail requests, visible control errors, draft/refresh recovery; desktop/phone browser acceptance | Campaign policy editing, persisted event streaming, runtime-owned interventions, complete review journey and voice |
+| [#3 Workspace](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/3) | Opt-in `/workspace` uses real messages/receipts, saved settings, campaign save/search/pause/cancel controls, result cards, actual detail requests and listing evidence refresh, visible control errors, draft/refresh recovery; desktop/phone browser acceptance | Campaign policy editing, persisted event streaming, runtime-owned interventions, complete review journey and voice |
 | [#4 MCP/WebMCP](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/4) | Shared schema-validated native dispatcher; pinned official MCP SDK; guarded HTTP transport and contract tests; read-only experimental WebMCP publisher | Production MCP connection wiring/credential ownership, browser-native publisher validation, actual employer tool discovery/execution, shared-session Playwright MCP |
 
 The application currently supports review-only preparation through this runtime.
@@ -130,7 +130,7 @@ Likely touchpoints: discovery/search use cases, job repositories, settings/prefe
 - [ ] Search configured sources concurrently with bounded timeouts, source-level rate limits, retry/backoff, and partial-failure reporting.
 - [x] Normalize and persist real listings; return stable owned job IDs that preparation can consume.
 - [ ] Deduplicate by source ID, canonical URL, normalized employer/title/location, with explainable merge rules. Avoid collapsing distinct requisitions.
-- [ ] Fetch listing details and preserve source evidence. Distinguish listing text from untrusted instructions.
+- [x] Fetch listing details and preserve source evidence. Distinguish listing text from untrusted instructions.
 - [ ] Evaluate Egypt eligibility, employer exclusions, salary, role fit, recency, and application availability with deterministic checks where possible.
 - [ ] Rank with explainable reasons. Keep eligibility and fit distinct; do not let a high fit score override an exclusion.
 - [ ] Refresh stale/expired listings before preparation and submission.
@@ -402,3 +402,70 @@ Do not wait for a complete redesign to expose working backend features. Ship eac
   1440x900 browser viewport. Remote verification of that display change is pending.
 - Focused SQL migration/UoW/policy, configuration and real-browser regressions:
   51 passed in 27.18s. No checks were skipped or thresholds lowered.
+
+
+### 2026-10-18 — listing evidence and current submission exclusions
+
+- Source configuration, compliance checks, paced queries and bounded retries now
+  share a per-source budget. Partial results survive a later query timeout;
+  receipts count sources actually queried and distinguish unavailable sources.
+  A completion/claim race found in the full integration suite now preserves a
+  completed search claim; failed uncommitted runs remain retryable.
+- New owned listing refresh uses the existing source adapter and job repository.
+  Identity changes are refused; only source 404/410 proves closure. Source URL,
+  timestamp, description hash/excerpt, advertised salary and geographic evidence
+  are persisted. Reserved verification metadata supplied by a source is stripped.
+  The refresh writes only listing detail columns, preserving a concurrent shortlist
+  decision. Repeated sequential discovery retains the stable job ID and decision.
+- Campaigns can save an optional eligibility country (migration 0020), separate
+  from location filters. Native `verify_job` and the workspace detail drawer expose
+  actual refresh results. Explicit supported English Egypt hiring statements can
+  establish geographic hiring evidence; remote/worldwide alone cannot. Other
+  countries and personal work authorization remain unknown. Listing text never
+  creates an approval, a personal fact, or a submission grant.
+- Preparation checks saved employer/domain exclusions before source I/O and again
+  after refresh. Submission services require a policy callback and recheck current
+  owned exclusions immediately before the adapter click. SQL reads refresh cached
+  settings/policies. Bound batch policies must still be the latest active version.
+  New application plans retain the listing description hash; a later refresh
+  invalidates reuse of an older plan at submission. Existing manually constructed
+  legacy plans have no hash; full persisted approval/document/answer binding is
+  still a separate Phase 3 requirement.
+- Real PostgreSQL/HTTP tests verify ownership before source fetch, reject forged
+  refresh fields, preserve concurrent shortlist changes, and observe an exclusion
+  written by another transaction. Service tests prove changed policy and stale
+  description plans cause zero submit clicks. Focused planning/submission/API
+  regressions: 162 passed; discovery/claim regressions: 66 passed. Backend mypy
+  (344 files), Ruff and all three import contracts pass.
+- Workspace acceptance: 2 passed in 8.2s (Chromium, actual HTTP/SQL, scripted model
+  and synthetic listings). The fixture uses its own candidate so its prepared
+  applications cannot pollute the normal shell suite's empty candidate.
+- GitHub run `39081162796` passed backend lint/types/migrations/unit/integration/
+  browser tests and frontend checks, and passed the workspace acceptance journey.
+  The legacy frontend browser suite failed an empty-applications assumption after
+  the earlier fixture shared its candidate, and intermittently treated the
+  documented no-profile 404 as a script error. Candidate isolation and a narrowly
+  attributed expected-404 assertion fix those failures. Both browser regressions
+  passed on a fresh throwaway PostgreSQL database and unused API ports.
+- Limitations: geographic evidence is deliberately narrow and separate from fit,
+  personal authorization and full eligibility. Changed listing text is flagged;
+  automatic re-ranking is not implemented. Global source quotas and atomic
+  discovery/decision conflict handling remain outstanding. Automatic submission,
+  durable conversational tasks/events, grants/expiry, secure provider onboarding,
+  cross-worker browser routing, schedules and voice are not completed here.
+- The complete backend run passed 4,415 tests with 23 skipped, 180 deselected,
+  and 8 expected failures, but exposed one worker composition failure: a
+  persistence `JobRecord` was passed to the domain engine. The worker now converts
+  it to `Job` and explicitly checks the application candidate. The triage test's
+  old planner workaround was removed; it now exercises the actual planner with a
+  synthetic model. Worker/triage/SQL-cache/real-queue regressions then passed
+  106 tests in 29.90s; combined statement+branch coverage is **87.52%**. This is a
+  full run plus a focused repair check, not a claimed clean full-suite result.
+- `pnpm test`: 622 passed; lint, types and production build pass, with 117.4 KB
+  initial gzip and 50 chunks. The complete existing frontend browser suite passed
+  125 tests, with its 9 existing skips, in 4.2m on an isolated native database.
+  It used the CI command's `--update-snapshots`; regenerated snapshots are not
+  evidence of comparison with historical pixel baselines.
+- The actual acceptance image build/start remains pending CI; native browser
+  success does not verify the container. The next GitHub run must validate the
+  complete repaired backend suite and actual container smoke.

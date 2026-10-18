@@ -195,10 +195,10 @@ async def _run(batch_id: str, candidate_id: str) -> BatchRunRecord | None:
             if batch is None or batch.status != BatchRunStatus.RUNNING:
                 raise ValueError("Batch is no longer running")
             if batch.policy_id:
-                policy = await uow.repositories.automation_policies.get(
-                    batch.policy_id, candidate_id=CandidateId(candidate_id)
+                policy = await uow.repositories.automation_policies.get_active(
+                    CandidateId(candidate_id)
                 )
-                if policy is None or not policy.is_active:
+                if policy is None or policy.id != batch.policy_id:
                     raise ValueError("Batch policy was revoked")
                 job = await applications._job(uow, CandidateId(candidate_id), str(item.job_id))
                 from app.application.job.filters import CompanyExclusionFilter

@@ -29,6 +29,19 @@ test("search and prepare share persisted receipts across reload on desktop and p
     return messages.flatMap((message) => message.tool_calls.map((call) => call.call_id));
   });
   expect(calls).toHaveLength(2);
+  await page.getByRole("button", { name: "Inspect role", exact: true }).click();
+  const jobDialog = page.getByRole("dialog");
+  await jobDialog
+    .getByRole("combobox", { name: "Eligibility country" })
+    .selectOption("EG");
+  await jobDialog
+    .getByRole("button", { name: "Refresh listing evidence", exact: true })
+    .click();
+  await expect(
+    jobDialog.getByText("Geographic hiring: confirmed · EG", { exact: true }),
+  ).toBeVisible();
+  await expect(jobDialog.getByText(/Work authorization: unknown/)).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.reload();
   await expect(page.getByText(/Fixture run finished/)).toBeVisible();
   await expect(page.getByText("Execution receipts (2)")).toBeVisible();
@@ -58,12 +71,17 @@ test("a saved campaign can be searched, paused and cancelled across reload", asy
   const panel = page.getByRole("region", { name: "Saved search campaigns" });
   await panel.locator("summary").click();
   await panel.getByRole("textbox", { name: "Role keywords" }).fill("Python");
+  await panel.getByRole("combobox", { name: "Eligibility country" }).selectOption("EG");
   const response = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/campaigns") && response.request().method() === "POST",
   );
   await panel.getByRole("button", { name: "Save campaign" }).click();
-  const campaign = (await (await response).json()) as { id: string };
+  const campaign = (await (await response).json()) as {
+    id: string;
+    eligibility_country: string;
+  };
+  expect(campaign.eligibility_country).toBe("EG");
   const row = panel.getByRole("listitem").filter({ hasText: "Python · ACTIVE" }).first();
   await row.getByRole("button", { name: "Search Python", exact: true }).click();
   await expect(page.getByText("Execution receipts (1)")).toBeVisible();

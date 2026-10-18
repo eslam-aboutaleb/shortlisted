@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from tests.fixtures.submission_policy import allow_fixture_submission
 
 from app.application.application.execute import FillOutcome, StartedRun
 from app.application.application.interrupts import ExecutionCheckpoint, ExecutionPhase
@@ -375,6 +376,7 @@ async def _harness(
         resume_id=RESUME_ID,
     )
     use_case = SubmitApplicationUseCase(
+        check_policy=allow_fixture_submission,
         repository=repository,
         state_machine=machine,
         events=bus,

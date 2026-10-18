@@ -361,11 +361,10 @@ async def start_batch(
         for job_id in body.job_ids:
             if await uow.repositories.jobs.get(JobId(job_id), candidate_id=candidate_id) is None:
                 raise HTTPException(status_code=404, detail="Job not found")
+        policy = None
         if body.policy_id:
-            policy = await uow.repositories.automation_policies.get(
-                body.policy_id, candidate_id=candidate_id
-            )
-            if policy is None or not policy.is_active:
+            policy = await uow.repositories.automation_policies.get_active(candidate_id)
+            if policy is None or policy.id != body.policy_id:
                 raise HTTPException(status_code=404, detail="Active policy not found")
 
         batch_id = BatchRunId(str(uuid.uuid4()))
@@ -398,7 +397,7 @@ async def start_batch(
                 status=BatchItemStatus.QUEUED,
                 application_id=None,
                 attempt=0,
-                policy_version=1,
+                policy_version=policy.policy_version if policy is not None else 1,
                 error_detail=None,
                 created_at=now,
                 updated_at=now,

@@ -82,6 +82,7 @@ from app.interfaces.api.schemas.jobs import (
     NotInterestedRequest,
     NotInterestedResponse,
     OriginalSalaryPayload,
+    RefreshListingRequest,
     SalaryPayload,
     ShortlistResponse,
 )
@@ -651,7 +652,35 @@ async def get_job(
         fit_model_version=(match.model_version if match is not None else None),
         fit_prompt_version=(match.prompt_version if match is not None else None),
         explanations=_explanations(match),
+        listing_evidence=record.raw_source_data.get("agent_listing_evidence"),
     )
+
+
+@router.post("/{job_id}/refresh", response_model=None)
+async def refresh_job(
+    job_id: str,
+    body: RefreshListingRequest,
+    *,
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+) -> dict[str, Any] | JSONResponse:
+    from app.interfaces.api.listing_evidence import refresh_owned_listing
+
+    async with uow:
+        record = await _record(uow, _candidate(principal), job_id)
+        if record is None:
+            return _no_job(request, job_id)
+        record = await refresh_owned_listing(
+            record, request=request, uow=uow, country=body.eligibility_country
+        )
+        await uow.commit()
+        evidence = record.raw_source_data["agent_listing_evidence"]
+        return {
+            "job_id": str(record.id),
+            "status": evidence["status"],
+            "listing_evidence": evidence,
+        }
 
 
 @router.post(

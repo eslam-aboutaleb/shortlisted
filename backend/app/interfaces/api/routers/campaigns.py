@@ -29,6 +29,7 @@ class CampaignCreate(BaseModel):
     locations: list[Text] | None = Field(default=None, max_length=20)
     remote_scope: RemoteScope | None = None
     source_names: list[Text] | None = Field(default=None, min_length=1, max_length=20)
+    eligibility_country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
 
 
 class CampaignChange(BaseModel):
@@ -83,6 +84,7 @@ async def create_campaign(
             roles=tuple(body.roles) if body.roles is not None else None,
             locations=tuple(body.locations) if body.locations is not None else None,
             remote_scope=body.remote_scope,
+            eligibility_country=body.eligibility_country,
         )
         await uow.repositories.search_campaigns.create(campaign)
         await uow.commit()

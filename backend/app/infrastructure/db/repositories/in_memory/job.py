@@ -26,6 +26,28 @@ class InMemoryJobRepository(MemoryRepository):
 
     table = "jobs"
 
+    async def save_listing_details(self, record: JobRecord) -> JobRecord:
+        current = await self.get(record.id, candidate_id=record.candidate_id)
+        if current is None:
+            raise PermanentError("Job not found")
+        updated = replace(
+            record,
+            status=current.status,
+            discovered_at=current.discovered_at,
+            id=current.id,
+            fingerprint=current.fingerprint,
+            source=current.source,
+            external_id=current.external_id,
+            url=current.url,
+            title=current.title,
+            company=current.company,
+            company_normalized=current.company_normalized,
+        )
+        await self._replace(
+            {"id": str(current.id), "candidate_id": str(current.candidate_id)}, _to_row(updated)
+        )
+        return updated
+
     async def get(self, job_id: JobId, *, candidate_id: CandidateId) -> JobRecord | None:
         row = await self._find(id=str(job_id), candidate_id=str(candidate_id))
         return _record_of(row)
