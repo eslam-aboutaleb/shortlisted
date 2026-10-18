@@ -20,6 +20,7 @@ from app.domain.job_search.preferences import SearchLimits
 from app.domain.ports import OperationMode
 from app.interfaces.api.routers import applications, campaigns, jobs
 from app.interfaces.api.routers.discovery import get_event_bus, get_fx_provider, get_sources
+from app.interfaces.api.schemas.jobs import RefreshListingRequest
 
 
 class AssistantTools:
@@ -50,6 +51,17 @@ class AssistantTools:
             }
         if name == "search_jobs":
             return await self._search(args)
+        if name == "verify_job":
+            verification = await jobs.refresh_job(
+                str(args["job_id"]),
+                RefreshListingRequest(eligibility_country=args.get("eligibility_country")),
+                request=self.request,
+                principal=self.principal,
+                uow=self.uow_factory(),
+            )
+            if not isinstance(verification, dict):
+                raise HTTPException(404, "Job not found")
+            return verification
         if name == "list_jobs":
             result = await jobs.list_jobs(
                 principal=self.principal,
@@ -121,9 +133,7 @@ class AssistantTools:
         query = str(args.get("query", "")).strip()[:300]
         if not query:
             raise ValueError("A search query is required")
-        sources = tuple(
-            [source for source in get_sources(self.request)[:5] if await source.is_configured()]
-        )
+        sources = get_sources(self.request)
         if not sources:
             return {
                 "status": "unavailable",
@@ -159,6 +169,7 @@ class AssistantTools:
                 limits=SearchLimits(discover=10, shortlist=10, prepare=1, submit=1),
             )
             run_key = f"assistant:{candidate_id}:{uuid4()}"
+            sources = sources[:5]
             summary = await DiscoverJobsUseCase(
                 sources=sources,
                 fx_provider=get_fx_provider(self.request),
@@ -168,6 +179,8 @@ class AssistantTools:
                 job_store=uow.repositories.job_store,
                 clock=SystemClock(),
                 id_generator=UuidGenerator(),
+                source_timeout_seconds=5,
+                source_budget_seconds=12,
             ).execute(
                 candidate_id=CandidateId(str(candidate_id)),
                 preferences=preferences,
@@ -200,10 +213,14 @@ class AssistantTools:
                 )
             await uow.commit()
         return {
-            "status": "partial" if summary.sources_skipped else "completed",
+            "status": "partial"
+            if summary.sources_skipped
+            else ("completed" if summary.sources_queried else "unavailable"),
             "run_key": summary.run_key,
             "campaign_id": campaign.id if campaign else None,
-            "sources_queried": len(sources),
+            "eligibility_country": campaign.eligibility_country if campaign else None,
+            "sources_queried": len(summary.sources_queried),
+            "sources_unavailable": list(summary.sources_unavailable),
             "matches_found": len(found),
             "jobs": found,
             "errors": [{"source": name, "status": "failed"} for name in summary.sources_skipped],

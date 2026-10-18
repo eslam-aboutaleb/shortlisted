@@ -64,6 +64,7 @@ from tests.fake_ats.session import (
     browser_settings,
     port_of,
 )
+from tests.fixtures.submission_policy import allow_fixture_submission
 
 from app.application.answers.generate import AnswerGenerationService
 from app.application.answers.validate import TruthfulnessValidator
@@ -549,6 +550,7 @@ async def _submit(
         resume_id=outcome.plan.resume_id,
     )
     return await SubmitApplicationUseCase(
+        check_policy=allow_fixture_submission,
         repository=repository,
         state_machine=ApplicationStateMachineAdapter(repository),
         events=RecordingEventBus(),

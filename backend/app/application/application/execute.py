@@ -72,6 +72,7 @@ from app.domain.application_answer.unmatched import UnmatchedQuestionStore
 from app.domain.common.clock import Clock, IdGenerator
 from app.domain.common.errors import BlockedError, NeedsUserActionError, PermanentError
 from app.domain.common.ids import ApplicationId, CandidateId, JobId, ResumeId, SessionId
+from app.domain.common.text_norm import stable_hash
 from app.domain.job.job import Job
 from app.domain.ports import (
     ApplicationField,
@@ -1040,6 +1041,7 @@ class _ExecutionEngine:
             mode=request.mode,
             application_id=request.application_id,
             warnings=(f"the run paused before this page could be planned: {pause.reason.value}",),
+            listing_content_hash=stable_hash(request.job.description),
         )
 
     def _checkpoint(
@@ -1399,6 +1401,7 @@ def _merge_plans(plans: Sequence[ApplicationPlan], request: ExecutionRequest) ->
         mode=request.mode,
         complexity=_worst_complexity(plans),
         warnings=tuple(dict.fromkeys(w for plan in plans for w in plan.warnings)),
+        listing_content_hash=stable_hash(request.job.description),
     )
 
 

@@ -15,6 +15,7 @@ export function SearchCampaigns({
   const key = ["search-campaigns", scope];
   const campaigns = useQuery({ queryKey: key, queryFn: api.listSearchCampaigns });
   const [query, setQuery] = useState("");
+  const [country, setCountry] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -23,7 +24,7 @@ export function SearchCampaigns({
     setPending(true);
     setError(null);
     try {
-      await api.createSearchCampaign(query.trim());
+      await api.createSearchCampaign(query.trim(), country || undefined);
       setQuery("");
       await client.invalidateQueries({ queryKey: key });
     } catch {
@@ -79,6 +80,17 @@ export function SearchCampaigns({
               placeholder="Python engineer"
             />
           </label>
+          <label>
+            Eligibility country
+            <select
+              value={country}
+              onChange={(event) => setCountry(event.target.value)}
+              className="mt-1 block rounded border border-border bg-canvas p-2"
+            >
+              <option value="">Not specified</option>
+              <option value="EG">Egypt</option>
+            </select>
+          </label>
           <button
             className="rounded border border-border px-3 py-2"
             disabled={pending || !query.trim()}
@@ -101,6 +113,9 @@ export function SearchCampaigns({
               </p>
               <p className="text-xs text-secondary">
                 Sources: {campaign.source_names.join(", ")} · Revision {campaign.revision}
+              </p>
+              <p className="text-xs">
+                Eligibility country: {campaign.eligibility_country ?? "Not specified"}
               </p>
               <p className="text-xs">
                 Excluded employers:{" "}

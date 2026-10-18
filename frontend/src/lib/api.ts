@@ -415,6 +415,7 @@ export interface JobSummary {
 }
 
 export interface JobDetail extends JobSummary {
+  listing_evidence?: ListingEvidence | null;
   description_text: string;
   requirements: string[];
   preferred_requirements: string[];
@@ -422,6 +423,22 @@ export interface JobDetail extends JobSummary {
   fit_model_version: string | null;
   fit_prompt_version: string | null;
   explanations: FitExplanation[];
+}
+
+export interface ListingEvidence {
+  content_changed?: boolean;
+  status: "refreshed" | "unknown" | "closed" | "identity_changed";
+  url: string;
+  checked_at: string;
+  excerpt: string;
+  geographic_eligibility: {
+    state: "confirmed" | "excluded" | "unknown";
+    country: string | null;
+    reason: string;
+    excerpt: string;
+    work_authorization: "unknown";
+  };
+  salary: { kind: "advertised" | "unknown"; gross_net_basis: "unknown" };
 }
 
 export interface JobListResponse {
@@ -758,6 +775,14 @@ export const api = {
   listJobs: (params?: Record<string, string>) =>
     request<JobListResponse>(`/jobs${query(params)}`),
   getJob: (jobId: string) => request<JobDetail>(`/jobs/${jobId}`),
+  refreshJob: (jobId: string, eligibilityCountry?: string) =>
+    request<{ job_id: string; status: string; listing_evidence: ListingEvidence }>(
+      `/jobs/${encodeURIComponent(jobId)}/refresh`,
+      {
+        method: "POST",
+        body: JSON.stringify({ eligibility_country: eligibilityCountry }),
+      },
+    ),
   shortlistJob: (jobId: string) =>
     request<ShortlistResponse>(`/jobs/${jobId}/shortlist`, { method: "POST" }),
   unshortlistJob: (jobId: string) =>
@@ -1010,10 +1035,10 @@ export const api = {
   // Assistant Threads & Messages (Plan 43 / Issue #2)
   listAssistantThreads: () => request<AssistantThread[]>("/assistant/threads"),
   listSearchCampaigns: () => request<SearchCampaign[]>("/campaigns"),
-  createSearchCampaign: (query: string) =>
+  createSearchCampaign: (query: string, eligibilityCountry?: string) =>
     request<SearchCampaign>("/campaigns", {
       method: "POST",
-      body: JSON.stringify({ query }),
+      body: JSON.stringify({ query, eligibility_country: eligibilityCountry }),
     }),
   changeSearchCampaign: (campaign: SearchCampaign, status: SearchCampaign["status"]) =>
     request<SearchCampaign>(`/campaigns/${encodeURIComponent(campaign.id)}`, {
@@ -1781,6 +1806,7 @@ export interface AssistantMessage {
 }
 
 export interface SearchCampaign {
+  eligibility_country?: string | null;
   id: string;
   name: string;
   query: string;

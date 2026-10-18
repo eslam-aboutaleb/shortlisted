@@ -28,6 +28,11 @@ TOOLS = {
     "inspect_campaign": "Inspect an owned search campaign. arguments: campaign_id.",
     "list_campaigns": "List this candidate's saved search campaigns. arguments: {}.",
     "list_jobs": "List persisted candidate jobs with IDs. arguments: search (optional string).",
+    "verify_job": (
+        "Fetch current details for an owned job and store source evidence. arguments: job_id, "
+        "eligibility_country (optional two-letter uppercase country code explicitly requested). "
+        "Remote alone does not prove geographic eligibility or work authorization."
+    ),
     "query_answer_memory": "Read profile and verified career facts. arguments: topic (optional).",
     "get_search_preferences": "Read saved search filters and exclusions. arguments: {}.",
     "prepare_application": "Prepare a reviewable plan. arguments: job_id. Never submits.",
@@ -40,6 +45,7 @@ ARGUMENTS: dict[str, dict[str, Any]] = {
     },
     "create_campaign": {
         "query": {"type": "string", "minLength": 1, "maxLength": 300},
+        "eligibility_country": {"type": "string", "pattern": "^[A-Z]{2}$"},
         "name": {"type": "string", "minLength": 1, "maxLength": 300},
         "roles": {
             "type": "array",
@@ -60,6 +66,10 @@ ARGUMENTS: dict[str, dict[str, Any]] = {
     "inspect_campaign": {"campaign_id": {"type": "string", "minLength": 1}},
     "list_campaigns": {},
     "list_jobs": {"search": {"type": "string", "maxLength": 300}},
+    "verify_job": {
+        "job_id": {"type": "string", "minLength": 1},
+        "eligibility_country": {"type": "string", "pattern": "^[A-Z]{2}$"},
+    },
     "query_answer_memory": {"topic": {"type": "string", "maxLength": 300}},
     "get_search_preferences": {},
     "prepare_application": {"job_id": {"type": "string", "format": "uuid", "minLength": 1}},
@@ -69,6 +79,7 @@ REQUIRED = {
     "search_jobs": ["query"],
     "create_campaign": ["query"],
     "inspect_campaign": ["campaign_id"],
+    "verify_job": ["job_id"],
     "prepare_application": ["job_id"],
     "inspect_application": ["application_id"],
 }
@@ -91,7 +102,7 @@ def build_registry(
                 name=name,
                 origin=ToolOrigin.NATIVE,
                 scope=CapabilityScope.MUTATION_SAFE
-                if name in {"search_jobs", "prepare_application", "create_campaign"}
+                if name in {"search_jobs", "prepare_application", "create_campaign", "verify_job"}
                 else CapabilityScope.READ,
                 description=description,
                 parameters_schema={

@@ -24,6 +24,7 @@ def new_campaign(
     roles: tuple[str, ...] | None = None,
     locations: tuple[str, ...] | None = None,
     remote_scope: RemoteScope | None = None,
+    eligibility_country: str | None = None,
 ) -> SearchCampaign:
     snapshot = replace(
         preferences,
@@ -46,4 +47,5 @@ def new_campaign(
         last_run_key=None,
         created_at=now,
         updated_at=now,
+        eligibility_country=eligibility_country,
     )

@@ -69,7 +69,7 @@ blocks on required fields only.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from types import TracebackType
@@ -94,6 +94,7 @@ from app.domain.application_answer.classification import QuestionCategory
 from app.domain.common.clock import Clock
 from app.domain.common.errors import NeedsUserActionError, PermanentError
 from app.domain.common.ids import ApplicationId, CandidateId, JobId, ResumeId
+from app.domain.common.text_norm import stable_hash
 from app.domain.job.job import Job
 from app.domain.ports import (
     ApplicationRecord,
@@ -316,6 +317,7 @@ class SubmitApplicationUseCase:
         state_machine: ApplicationStateMachine,
         events: EventBus,
         clock: Clock,
+        check_policy: Callable[[SubmissionRequest], Awaitable[None]],
         stop: StopPolicy | None = None,
     ) -> None:
         self._repository = repository
@@ -323,12 +325,19 @@ class SubmitApplicationUseCase:
         self._events = events
         self._clock = clock
         self._stop = stop
+        self._check_policy = check_policy
 
     async def execute(self, request: SubmissionRequest) -> SubmissionOutcome:
         """Submit the application the request names, or refuse it."""
         assert_mode_allows_submission(request.mode)
         record = await self._repository.get_by_id(request.application_id)
-        if record is None:
+        if (
+            record is None
+            or record.candidate_id != request.candidate_id
+            or record.job_id != request.job_id
+            or record.mode != request.mode
+            or request.job.id != request.job_id
+        ):
             raise PermanentError(
                 "the application does not exist",
                 details={"application_id": str(request.application_id)},
@@ -381,7 +390,13 @@ class SubmitApplicationUseCase:
         says the application was sent.
         """
         record = await self._repository.get_by_id(request.application_id)
-        if record is None:
+        if (
+            record is None
+            or record.candidate_id != request.candidate_id
+            or record.job_id != request.job_id
+            or record.mode != request.mode
+            or request.job.id != request.job_id
+        ):
             raise PermanentError(
                 "the application does not exist",
                 details={"application_id": str(request.application_id)},
@@ -396,6 +411,12 @@ class SubmitApplicationUseCase:
                 duplicate=True,
             )
         try:
+            planned_hash = request.outcome.plan.listing_content_hash
+            if planned_hash is not None and planned_hash != stable_hash(request.job.description):
+                raise NeedsUserActionError(
+                    "The listing changed since planning; review a fresh application plan"
+                )
+            await self._check_policy(request)
             approval = self._approval(request)
             unanswerable = self._unanswerable(request)
             if unanswerable:
@@ -444,6 +465,8 @@ class SubmitApplicationUseCase:
             status = await self._transition(request, status, ApplicationEvent.USER_APPROVED, events)
         try:
             return await self._submit(request, record, status, approval, events)
+        except NeedsUserActionError:
+            raise
         except Exception as error:
             await self._record_failure(request, error, status, events)
             raise PermanentError(
@@ -685,6 +708,7 @@ class SubmitApplicationUseCase:
                 details={"application_id": str(request.application_id)},
             )
         page = run.driver.page
+        await self._check_policy(request)
         if not await run.adapter.submit(page):
             raise PermanentError(
                 "the review page offered no submit control",

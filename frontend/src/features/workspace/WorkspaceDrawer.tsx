@@ -8,6 +8,7 @@ import {
 import { ControlLeaseBanner } from "@/features/applications/ControlLeaseBanner";
 import { api } from "@/lib/api";
 import type { DrawerTarget } from "./types";
+import { ListingEvidencePanel } from "./ListingEvidencePanel";
 
 export function WorkspaceDrawer({
   target,
@@ -49,9 +50,18 @@ export function WorkspaceDrawer({
           <ControlLeaseBanner applicationId={target.applicationId} />
         ) : null}
         {detail.data ? (
-          <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap text-xs">
-            {JSON.stringify(detail.data, null, 2)}
-          </pre>
+          <>
+            {target?.type === "job" && "description_text" in detail.data ? (
+              <ListingEvidencePanel
+                key={target.jobId}
+                jobId={target.jobId}
+                evidence={detail.data.listing_evidence}
+              />
+            ) : null}
+            <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap text-xs">
+              {JSON.stringify(detail.data, null, 2)}
+            </pre>
+          </>
         ) : null}
       </DialogContent>
     </Dialog>
