@@ -56,6 +56,7 @@ export function WorkspaceDrawer({
                 key={target.jobId}
                 jobId={target.jobId}
                 evidence={detail.data.listing_evidence}
+                review={detail.data.search_review}
               />
             ) : null}
             <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap text-xs">

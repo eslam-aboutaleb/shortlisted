@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from app.application.job.campaigns import new_campaign
 from app.application.settings.use_cases import get_settings
 from app.domain.common.ids import CandidateId
+from app.domain.job.workplace import RemoteType
 from app.domain.job_search.campaign import CampaignStatus, SearchCampaign
 from app.domain.job_search.preferences import RemoteScope
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -30,6 +31,8 @@ class CampaignCreate(BaseModel):
     remote_scope: RemoteScope | None = None
     source_names: list[Text] | None = Field(default=None, min_length=1, max_length=20)
     eligibility_country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+    workplace_types: list[RemoteType] | None = Field(default=None, max_length=3)
+    technologies: list[Text] | None = Field(default=None, max_length=20)
 
 
 class CampaignChange(BaseModel):
@@ -85,6 +88,10 @@ async def create_campaign(
             locations=tuple(body.locations) if body.locations is not None else None,
             remote_scope=body.remote_scope,
             eligibility_country=body.eligibility_country,
+            workplace_types=tuple(body.workplace_types)
+            if body.workplace_types is not None
+            else None,
+            technologies=tuple(body.technologies) if body.technologies is not None else None,
         )
         await uow.repositories.search_campaigns.create(campaign)
         await uow.commit()

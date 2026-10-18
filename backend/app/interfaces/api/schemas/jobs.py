@@ -137,6 +137,7 @@ class JobDetail(JobSummary):
     fit_prompt_version: str | None = None
     explanations: list[FitExplanation] = Field(default_factory=list)
     listing_evidence: dict[str, Any] | None = None
+    search_review: dict[str, Any] | None = None
 
 
 class RefreshListingRequest(BaseModel):

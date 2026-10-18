@@ -47,12 +47,18 @@ def test_typed_query_snapshot_and_lifecycle_requires_the_current_revision(harnes
         "roles": ["Python"],
         "locations": [],
         "remote_scope": "global",
+        "eligibility_country": "EG",
+        "workplace_types": ["REMOTE"],
+        "technologies": ["Python"],
     }
     created = client.post("/campaigns", json=payload)
     assert created.status_code == 201
     campaign = created.json()
     assert campaign["preferences"]["included_roles"] == ["Python"]
     assert campaign["preferences"]["remote_scope"] == "global"
+    assert campaign["eligibility_country"] == "EG"
+    assert campaign["preferences"]["workplace_types"] == ["REMOTE"]
+    assert campaign["preferences"]["technologies"] == ["Python"]
     assert campaign["policy_version"] is None
     identity = campaign["id"]
     assert client.get("/campaigns").json() == [campaign]

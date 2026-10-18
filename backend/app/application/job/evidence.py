@@ -85,5 +85,15 @@ async def refresh_listing(
     }
     # The namespace is written here even if a source supplied an identically
     # named key. Upstream text/metadata cannot attest to its own verification.
-    current = replace(current, raw_source_data={**current.raw_source_data, EVIDENCE_KEY: evidence})
+    current = replace(
+        current,
+        raw_source_data={
+            **{
+                key: value
+                for key, value in current.raw_source_data.items()
+                if key != "agent_search_review"
+            },
+            EVIDENCE_KEY: evidence,
+        },
+    )
     return RefreshedListing(current, evidence)

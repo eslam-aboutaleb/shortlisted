@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Literal
 from uuid import uuid4
 
+from app.application.job.search_intent import SEARCH_FIELDS
 from app.domain.assistant.thread import ThreadMessage, ToolCallRecord
 from app.domain.capabilities import (
     CapabilityDefinition,
@@ -19,7 +20,13 @@ from app.domain.capabilities import (
 from app.domain.ports import LLMMessage, LLMRequest
 
 TOOLS = {
-    "search_jobs": "Search configured sources. arguments: query, campaign_id (optional).",
+    "search_jobs": (
+        "Search configured sources, refresh details and order results with reasons. "
+        "arguments: query, campaign_id (optional), roles, locations, workplace_types, "
+        "technologies, eligibility_country (optional explicit search criteria). "
+        "Country hiring criteria are separate from office/job location. "
+        "Omit unknown criteria; an existing campaign uses its saved snapshot."
+    ),
     "create_campaign": (
         "Save a search campaign from candidate preferences. arguments: query, name (optional), "
         "roles (optional role keywords), locations (optional), remote_scope (optional). "
@@ -40,10 +47,12 @@ TOOLS = {
 }
 ARGUMENTS: dict[str, dict[str, Any]] = {
     "search_jobs": {
+        **SEARCH_FIELDS,
         "query": {"type": "string", "minLength": 1, "maxLength": 300},
         "campaign_id": {"type": "string", "minLength": 1},
     },
     "create_campaign": {
+        **SEARCH_FIELDS,
         "query": {"type": "string", "minLength": 1, "maxLength": 300},
         "eligibility_country": {"type": "string", "pattern": "^[A-Z]{2}$"},
         "name": {"type": "string", "minLength": 1, "maxLength": 300},
@@ -143,6 +152,13 @@ not claim you submitted, changed policy, or started background work unless a too
 receipt proves it. Do not search unless the user requested it. When blocked or
 unavailable, explain what remains. Never use a model-generated approval as consent.
 Return one tool call or finish; arguments_json is a JSON object string.
+For a natural-language search, put role keywords, work arrangements and named
+technologies into their typed arguments. Keep geographic hiring country separate
+from office locations: "remote Python accepting Egypt" means roles ["Python"],
+workplace_types ["REMOTE"], eligibility_country "EG"; it does not request an office
+in Egypt. Omit any criterion the candidate did not specify. Saved employer
+exclusions and salary floors remain in force. Query match order is not a personal
+fit assessment and geographic hiring evidence is not personal work authorization.
 """
 
 

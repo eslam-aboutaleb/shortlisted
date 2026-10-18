@@ -653,6 +653,7 @@ async def get_job(
         fit_prompt_version=(match.prompt_version if match is not None else None),
         explanations=_explanations(match),
         listing_evidence=record.raw_source_data.get("agent_listing_evidence"),
+        search_review=record.raw_source_data.get("agent_search_review"),
     )
 
 
