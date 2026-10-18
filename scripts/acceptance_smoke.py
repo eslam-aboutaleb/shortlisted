@@ -10,7 +10,7 @@ import json
 import os
 import time
 import uuid
-from http.client import HTTPResponse
+from http.client import HTTPException, HTTPResponse
 from typing import Any
 from urllib.error import URLError
 from urllib.parse import urlsplit
@@ -21,7 +21,11 @@ FRONTEND = os.environ.get("ACCEPTANCE_FRONTEND_ORIGIN", "http://127.0.0.1:15173"
 
 
 def open_fixture_url(
-    url: str, *, data: bytes | None = None, headers: dict[str, str] | None = None
+    url: str,
+    *,
+    data: bytes | None = None,
+    headers: dict[str, str] | None = None,
+    timeout: float = 60,
 ) -> HTTPResponse:
     parsed = urlsplit(url)
     if (
@@ -32,7 +36,20 @@ def open_fixture_url(
     ):
         raise ValueError("Only a loopback HTTP acceptance stack is supported")
     request = Request(url, data=data, headers=headers or {})  # noqa: S310 - loopback HTTP only
-    return urlopen(request, timeout=60)  # noqa: S310 - validated loopback HTTP above
+    return urlopen(request, timeout=timeout)  # noqa: S310 - validated loopback HTTP above
+
+
+def wait_for_fixture_url(url: str) -> bytes:
+    """Wait for read-only startup probes; never replay a mutating smoke request."""
+    deadline = time.monotonic() + 180
+    while True:
+        try:
+            with open_fixture_url(url, timeout=min(5, deadline - time.monotonic())) as response:
+                return response.read()
+        except (URLError, HTTPException, ConnectionError, TimeoutError):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
 
 
 def request(path: str, body: dict[str, Any] | None = None) -> Any:
@@ -43,18 +60,11 @@ def request(path: str, body: dict[str, Any] | None = None) -> Any:
 
 
 def main() -> None:
-    deadline = time.monotonic() + 180
-    while True:
-        try:
-            request("/health")
-            break
-        except (URLError, TimeoutError):
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(1)
+    wait_for_fixture_url(API + "/health")
     assert request("/acceptance/identity") == {"fixture": True, "provider": "scripted"}
-    with open_fixture_url(FRONTEND + "/workspace") as response:
-        assert b'id="root"' in response.read(), "Frontend did not serve the workspace shell"
+    assert b'id="root"' in wait_for_fixture_url(FRONTEND + "/workspace"), (
+        "Frontend did not serve the workspace shell"
+    )
     thread = request("/assistant/threads", {"title": "Synthetic stack smoke"})
     reply = request(
         f"/assistant/threads/{thread['id']}/messages",
