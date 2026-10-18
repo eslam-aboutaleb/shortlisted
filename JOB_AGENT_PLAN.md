@@ -498,3 +498,16 @@ Do not wait for a complete redesign to expose working backend features. Ship eac
 - Approval review briefly prevented new real-browser execution because its usage
   limit had been reached. After the reset time and the candidate's continuation,
   review became available and the 86-test real-browser check above completed.
+
+### 2026-10-18 — acceptance startup readiness
+
+- GitHub run `39107778964` built the complete acceptance images and applied all
+  migrations, then exposed a startup race: the published API port closed its
+  first health connection before Uvicorn was ready. This was an API readiness
+  failure, before any search or queue action ran.
+- `scripts/acceptance_smoke.py` now waits for both API and frontend read-only
+  probes, accepting transient HTTP disconnects within a 180-second deadline and
+  using at most five seconds per probe. Mutating requests are never retried.
+- Three regression tests reproduce the initial disconnect, deadline exhaustion,
+  and the prohibition on replaying a mutating request; all pass. Ruff and format
+  checks pass. Full container smoke execution still requires the repaired CI run.
