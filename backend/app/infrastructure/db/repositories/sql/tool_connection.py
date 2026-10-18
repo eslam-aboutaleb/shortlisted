@@ -46,27 +46,44 @@ class SqlToolConnectionRepository(ToolConnectionRepository):
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def get(self, service_type: ServiceType) -> ConnectionCapability | None:
+    async def get(
+        self, service_type: ServiceType, *, candidate_id: str = "local-candidate"
+    ) -> ConnectionCapability | None:
         st_val = service_type.value if hasattr(service_type, "value") else str(service_type)
-        stmt = select(ToolConnectionModel).where(ToolConnectionModel.service_type == st_val)
+        stmt = select(ToolConnectionModel).where(
+            ToolConnectionModel.service_type == st_val,
+            ToolConnectionModel.candidate_id == candidate_id,
+        )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _conn_to_domain(row) if row is not None else None
 
-    async def list_all(self) -> list[ConnectionCapability]:
-        stmt = select(ToolConnectionModel).order_by(ToolConnectionModel.service_type)
+    async def list_all(
+        self, *, candidate_id: str = "local-candidate"
+    ) -> list[ConnectionCapability]:
+        stmt = (
+            select(ToolConnectionModel)
+            .where(ToolConnectionModel.candidate_id == candidate_id)
+            .order_by(ToolConnectionModel.service_type)
+        )
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_conn_to_domain(r) for r in rows]
 
-    async def upsert(self, connection: ConnectionCapability) -> ConnectionCapability:
+    async def upsert(
+        self, connection: ConnectionCapability, *, candidate_id: str = "local-candidate"
+    ) -> ConnectionCapability:
         st_val = (
             connection.service_type.value
             if hasattr(connection.service_type, "value")
             else str(connection.service_type)
         )
-        stmt = select(ToolConnectionModel).where(ToolConnectionModel.service_type == st_val)
+        stmt = select(ToolConnectionModel).where(
+            ToolConnectionModel.service_type == st_val,
+            ToolConnectionModel.candidate_id == candidate_id,
+        )
         model = (await self._session.execute(stmt)).scalar_one_or_none()
         if model is None:
             model = _conn_to_model(connection)
+            model.candidate_id = candidate_id
             self._session.add(model)
         else:
             model.name = connection.name
@@ -81,9 +98,14 @@ class SqlToolConnectionRepository(ToolConnectionRepository):
         await self._session.refresh(model)
         return _conn_to_domain(model)
 
-    async def delete(self, service_type: ServiceType) -> bool:
+    async def delete(
+        self, service_type: ServiceType, *, candidate_id: str = "local-candidate"
+    ) -> bool:
         st_val = service_type.value if hasattr(service_type, "value") else str(service_type)
-        stmt = select(ToolConnectionModel).where(ToolConnectionModel.service_type == st_val)
+        stmt = select(ToolConnectionModel).where(
+            ToolConnectionModel.service_type == st_val,
+            ToolConnectionModel.candidate_id == candidate_id,
+        )
         model = (await self._session.execute(stmt)).scalar_one_or_none()
         if model is None:
             return False

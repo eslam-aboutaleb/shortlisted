@@ -23,6 +23,10 @@ from app.workers.batch import execute_batch
 pytestmark = pytest.mark.unit
 
 
+async def prepare(item: BatchRunItemRecord) -> str:
+    return f"application-{item.job_id}"
+
+
 @pytest.mark.asyncio
 async def test_batch_worker_executes_items_successfully() -> None:
     shared = MemorySession()
@@ -76,11 +80,12 @@ async def test_batch_worker_executes_items_successfully() -> None:
         batch_run_id=batch_id,
         candidate_id=candidate_id,
         uow_factory=uow_factory,
+        processor=prepare,
     )
 
     assert result is not None
-    assert result.status == BatchRunStatus.COMPLETED
-    assert result.succeeded == 2
+    assert result.status == BatchRunStatus.NEEDS_ATTENTION
+    assert result.succeeded == 0
     assert result.failed == 0
 
     # Verify items were processed to NEEDS_CANDIDATE_ACTION (for review-each mode)
@@ -90,6 +95,7 @@ async def test_batch_worker_executes_items_successfully() -> None:
         for item in items:
             assert item.status == BatchItemStatus.NEEDS_CANDIDATE_ACTION
             assert item.attempt == 1
+            assert item.application_id is not None
 
 
 @pytest.mark.asyncio
@@ -147,9 +153,123 @@ async def test_batch_worker_respects_cancellation() -> None:
         batch_run_id=batch_id,
         candidate_id=candidate_id,
         uow_factory=uow_factory,
+        processor=prepare,
         cancel_event=cancel_event,
     )
 
     assert result is not None
     assert result.status == BatchRunStatus.CANCELLED
-    assert result.skipped == 2
+    assert result.succeeded == 0
+
+
+@pytest.mark.asyncio
+async def test_cancelled_batch_is_not_resurrected() -> None:
+    shared = MemorySession()
+
+    def factory() -> PersistentUnitOfWork:
+        return PersistentUnitOfWork(shared)
+
+    now = datetime.now(UTC)
+    record = BatchRunRecord(
+        id=BatchRunId("cancelled"),
+        candidate_id=CandidateId("c"),
+        mode=AutoApplyMode.REVIEW_EACH,
+        job_ids=(JobId("j"),),
+        idempotency_key="k",
+        status=BatchRunStatus.CANCELLED,
+        policy_id=None,
+        total=1,
+        succeeded=0,
+        failed=0,
+        skipped=0,
+        uncertain=0,
+        created_at=now,
+        started_at=None,
+        finished_at=now,
+    )
+    async with factory() as uow:
+        await uow.repositories.batch_runs.create(record)
+        await uow.commit()
+
+    async def must_not_run(item):
+        raise AssertionError("Cancelled work was executed")
+
+    result = await execute_batch(
+        batch_run_id=record.id,
+        candidate_id=record.candidate_id,
+        uow_factory=factory,
+        processor=must_not_run,
+    )
+    assert result == record
+
+
+@pytest.mark.asyncio
+async def test_pause_during_planning_stops_before_next_item() -> None:
+    from dataclasses import replace
+
+    shared = MemorySession()
+
+    def factory() -> PersistentUnitOfWork:
+        return PersistentUnitOfWork(shared)
+
+    now = datetime.now(UTC)
+    record = BatchRunRecord(
+        id=BatchRunId("paused"),
+        candidate_id=CandidateId("c"),
+        mode=AutoApplyMode.REVIEW_EACH,
+        job_ids=(JobId("j1"), JobId("j2")),
+        idempotency_key="k",
+        status=BatchRunStatus.QUEUED,
+        policy_id=None,
+        total=2,
+        succeeded=0,
+        failed=0,
+        skipped=0,
+        uncertain=0,
+        created_at=now,
+        started_at=None,
+        finished_at=None,
+    )
+    async with factory() as uow:
+        await uow.repositories.batch_runs.create(record)
+        for job in record.job_ids:
+            await uow.repositories.batch_runs.create_item(
+                BatchRunItemRecord(
+                    id=str(job),
+                    batch_run_id=record.id,
+                    candidate_id=record.candidate_id,
+                    job_id=job,
+                    status=BatchItemStatus.QUEUED,
+                    application_id=None,
+                    attempt=0,
+                    policy_version=1,
+                    error_detail=None,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        await uow.commit()
+    calls = []
+
+    async def prepare_and_pause(item):
+        calls.append(item.job_id)
+        async with factory() as uow:
+            batch = await uow.repositories.batch_runs.get(
+                record.id, candidate_id=record.candidate_id
+            )
+            await uow.repositories.batch_runs.update(replace(batch, status=BatchRunStatus.PAUSED))
+            await uow.commit()
+        return "real-application-id"
+
+    result = await execute_batch(
+        batch_run_id=record.id,
+        candidate_id=record.candidate_id,
+        uow_factory=factory,
+        processor=prepare_and_pause,
+    )
+    assert result.status == BatchRunStatus.PAUSED
+    assert calls == [JobId("j1")]
+    async with factory() as uow:
+        items = await uow.repositories.batch_runs.list_items(record.id)
+        assert items[0].application_id == "real-application-id"
+        assert items[1].status == BatchItemStatus.QUEUED

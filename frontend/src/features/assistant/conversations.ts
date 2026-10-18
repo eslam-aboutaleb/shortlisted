@@ -1,3 +1,4 @@
+import type { ToolCallReceipt } from "@/lib/api";
 import { getSession } from "@/lib/auth";
 import type { SearchSettings } from "@/lib/api";
 
@@ -54,6 +55,7 @@ export interface AssistantChatMessage {
   content: string;
   proposal?: PreferenceProposal;
   command?: AssistantCommand;
+  toolCalls?: ToolCallReceipt[];
   commandResult?: string;
   commandLink?: { label: string; href: string };
   error?: boolean;

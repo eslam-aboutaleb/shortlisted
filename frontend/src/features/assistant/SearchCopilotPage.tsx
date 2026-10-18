@@ -1,8 +1,4 @@
-/**
- * Conversational job-search mode backed by the AG-UI event protocol.
- * Suggestions arrive as typed custom events and render as editable, dynamic
- * preference cards. Saving a card and starting discovery are separate actions.
- */
+/** Conversational job search with persisted server messages and execution receipts. */
 
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -14,25 +10,16 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
 import { useSaveSettings, useSettings } from "@/features/settings/queries";
-import {
-  api,
-  streamAGUIRun,
-  type AGUIEvent,
-  type AGUIRunMessage,
-  type SettingsPayload,
-  type SettingsResponse,
-} from "@/lib/api";
+import { api, type SettingsPayload, type SettingsResponse } from "@/lib/api";
 import type { AppRoutePath } from "@/router";
 import { AssistantCommandCard } from "./AssistantCommandCard";
 import {
   assistantConversationStorageKey,
   compactTitle,
   createAssistantConversation,
-  isAssistantCommand,
   readAssistantConversations,
   writeAssistantConversations,
   type AssistantChatMessage,
-  type AssistantCommand,
   type AssistantPage,
   type PreferenceProposal,
   type PreferenceUpdates,
@@ -72,18 +59,6 @@ function createId(): string {
   return (
     globalThis.crypto?.randomUUID?.() ??
     `${Date.now()}-${Math.random().toString(16).slice(2)}`
-  );
-}
-
-function isProposal(value: unknown): value is PreferenceProposal {
-  if (typeof value !== "object" || value === null) return false;
-  const candidate = value as Partial<PreferenceProposal>;
-  return (
-    typeof candidate.updates === "object" &&
-    candidate.updates !== null &&
-    typeof candidate.reasoning === "string" &&
-    Array.isArray(candidate.evidence) &&
-    Array.isArray(candidate.clarifyingQuestions)
   );
 }
 
@@ -144,30 +119,45 @@ export function SearchCopilotPage() {
     endOfChat.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, busy]);
 
+  const serverThreads = useRef(new Set<string>());
   useEffect(() => {
     let mounted = true;
-    api
-      .listAssistantThreads()
-      .then((serverThreads) => {
-        if (!mounted || !serverThreads || serverThreads.length === 0) return;
-        setConversations((current) => {
-          const existingIds = new Set(current.map((c) => c.threadId || c.id));
-          const newConversations = serverThreads
-            .filter((st) => !existingIds.has(st.id))
-            .map((st) => ({
-              id: st.id,
-              threadId: st.id,
-              title: st.title || "New conversation",
-              updatedAt: new Date(st.updated_at).getTime(),
-              messages: [],
-            }));
-          if (newConversations.length === 0) return current;
-          return [...current, ...newConversations]
-            .sort((a, b) => b.updatedAt - a.updatedAt)
-            .slice(0, 15);
-        });
-      })
-      .catch((err) => console.warn("Could not sync server threads:", err));
+    void (async () => {
+      try {
+        const threads = await api.listAssistantThreads();
+        const restored = await Promise.all(
+          threads.slice(0, 15).map(async (thread) => {
+            const history = await api.listAssistantMessages(thread.id);
+            serverThreads.current.add(thread.id);
+            return {
+              id: thread.id,
+              threadId: thread.id,
+              title: thread.title,
+              updatedAt: new Date(thread.updated_at).getTime(),
+              messages: history
+                .filter((m) => m.role === "user" || m.role === "assistant")
+                .map((m): AssistantChatMessage => ({
+                  id: m.id,
+                  role: m.role as "user" | "assistant",
+                  content: m.content,
+                  toolCalls: m.tool_calls ?? [],
+                })),
+            };
+          }),
+        );
+        if (mounted && restored.length) {
+          setConversations(restored);
+          setActiveConversationId(restored[0]!.id);
+        }
+      } catch (error) {
+        if (mounted)
+          setNotice(
+            error instanceof Error
+              ? error.message
+              : "Server history could not be restored.",
+          );
+      }
+    })();
     return () => {
       mounted = false;
     };
@@ -209,7 +199,16 @@ export function SearchCopilotPage() {
     setNotice(null);
   };
 
-  const clearHistory = () => {
+  const clearHistory = async () => {
+    try {
+      await Promise.all(
+        [...serverThreads.current].map((id) => api.deleteAssistantThread(id)),
+      );
+      serverThreads.current.clear();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "History could not be deleted.");
+      return;
+    }
     const conversation = createAssistantConversation();
     setConversations([conversation]);
     setActiveConversationId(conversation.id);
@@ -235,70 +234,34 @@ export function SearchCopilotPage() {
     setBusy(true);
     const abort = new AbortController();
     controller.current = abort;
-    const wireMessages: AGUIRunMessage[] = history.slice(-11).map((message) => ({
-      id: message.id,
-      role: message.role,
-      // Feed executed tool outcomes back into later turns so references
-      // such as "open that application" have the right conversation state.
-      content: [
-        message.content,
-        message.commandResult ? `Action result: ${message.commandResult}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n")
-        .slice(-2_000),
-    }));
-
     try {
-      await streamAGUIRun(
-        { threadId, runId: createId(), messages: wireMessages },
-        (event: AGUIEvent) => {
-          if (event.type === "TEXT_MESSAGE_CONTENT" && typeof event.delta === "string") {
-            updateMessages(conversationId, (current) =>
-              current.map((message) =>
-                message.id === assistantMessage.id
-                  ? { ...message, content: message.content + event.delta }
-                  : message,
-              ),
-            );
-          }
-          if (
-            event.type === "CUSTOM" &&
-            event.name === "job_search_proposal" &&
-            isProposal(event.value)
-          ) {
-            updateMessages(conversationId, (current) =>
-              current.map((message) =>
-                message.id === assistantMessage.id
-                  ? { ...message, proposal: event.value as PreferenceProposal }
-                  : message,
-              ),
-            );
-          }
-          if (
-            event.type === "CUSTOM" &&
-            event.name === "assistant_command" &&
-            isAssistantCommand(event.value)
-          ) {
-            updateMessages(conversationId, (current) =>
-              current.map((message) =>
-                message.id === assistantMessage.id
-                  ? { ...message, command: event.value as AssistantCommand }
-                  : message,
-              ),
-            );
-          }
-          if (event.type === "RUN_ERROR") {
-            updateMessages(conversationId, (current) =>
-              current.map((message) =>
-                message.id === assistantMessage.id
-                  ? { ...message, error: true }
-                  : message,
-              ),
-            );
-          }
-        },
-        abort.signal,
+      let persistedThreadId = threadId;
+      if (!serverThreads.current.has(threadId)) {
+        const created = await api.createAssistantThread({ title: compactTitle(content) });
+        persistedThreadId = created.id;
+        serverThreads.current.add(created.id);
+        setConversations((current) =>
+          current.map((c) =>
+            c.id === conversationId ? { ...c, threadId: created.id } : c,
+          ),
+        );
+      }
+      const reply = await api.postAssistantMessage(persistedThreadId, {
+        content,
+        role: "user",
+        provenance: "USER_AUTHORITATIVE",
+      });
+      updateMessages(conversationId, (current) =>
+        current.map((m) =>
+          m.id === assistantMessage.id
+            ? {
+                ...m,
+                id: reply.id,
+                content: reply.content,
+                toolCalls: reply.tool_calls ?? [],
+              }
+            : m,
+        ),
       );
     } catch (error) {
       const wasStopped = error instanceof DOMException && error.name === "AbortError";
@@ -308,7 +271,8 @@ export function SearchCopilotPage() {
             message.id === assistantMessage.id
               ? {
                   ...message,
-                  content: "Stopped. Your search preferences were not changed.",
+                  content:
+                    "Stopped waiting. Check server history before retrying; an accepted request may still finish.",
                 }
               : message,
           ),
@@ -571,6 +535,24 @@ export function SearchCopilotPage() {
                           ? "Thinking through your search…"
                           : "")}
                     </div>
+                    {message.toolCalls?.length ? (
+                      <details className="mt-2 rounded-lg border p-3 text-sm">
+                        <summary className="cursor-pointer">
+                          Execution receipts ({message.toolCalls.length})
+                        </summary>
+                        {message.toolCalls.map((call) => (
+                          <div key={call.call_id} className="mt-2">
+                            <p>
+                              {call.tool_name}
+                              {call.error ? ` — failed: ${call.error}` : ""}
+                            </p>
+                            <pre className="overflow-auto whitespace-pre-wrap text-xs">
+                              {JSON.stringify(call.output_result, null, 2)}
+                            </pre>
+                          </div>
+                        ))}
+                      </details>
+                    ) : null}
                     {message.proposal ? (
                       <PreferenceProposalCard
                         key={message.id}
@@ -646,10 +628,10 @@ export function SearchCopilotPage() {
                 {busy ? (
                   <button
                     type="button"
-                    onClick={() => controller.current?.abort()}
+                    disabled
                     className="rounded-xl border border-border px-4 py-3 text-sm font-semibold hover:bg-raised"
                   >
-                    Stop
+                    Working…
                   </button>
                 ) : (
                   <button

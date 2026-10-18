@@ -72,18 +72,18 @@ def _message_to_domain(model: AssistantMessageModel) -> ThreadMessage:
                     arguments=tc.get("arguments") or tc.get("input_args", {}),
                     result_receipt=tc.get("result_receipt") or tc.get("output_result"),
                     error_detail=tc.get("error_detail") or tc.get("error"),
+                    status=tc.get("status", "COMPLETED"),
+                    executed_at=datetime.fromisoformat(tc["executed_at"])
+                    if tc.get("executed_at")
+                    else cast(datetime, model.created_at),
                 )
             )
     return ThreadMessage(
         id=str(model.id),
         thread_id=str(model.thread_id),
-        role=MessageRole(model.role) if hasattr(MessageRole, model.role) else MessageRole.USER,
+        role=MessageRole(model.role),
         content=model.content,
-        provenance=(
-            MessageProvenance(model.provenance)
-            if hasattr(MessageProvenance, model.provenance)
-            else MessageProvenance.USER_AUTHORITATIVE
-        ),
+        provenance=(MessageProvenance(model.provenance)),
         attachments=list(model.attachments or []),
         tool_calls=tool_calls,
         created_at=cast(datetime, model.created_at),
@@ -103,6 +103,7 @@ def _message_to_model(domain: ThreadMessage) -> AssistantMessageModel:
             "result_receipt": tc.result_receipt,
             "output_result": tc.output_result,
             "error_detail": tc.error_detail,
+            "status": tc.status,
             "error": tc.error,
             "executed_at": tc.executed_at.isoformat()
             if hasattr(tc.executed_at, "isoformat")

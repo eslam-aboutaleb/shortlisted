@@ -42,6 +42,7 @@ from app.domain.ports import (
     FieldKind,
     InterruptReason,
 )
+from app.infrastructure.browser.capture import capture_screenshot
 from app.infrastructure.browser.manager import BrowserManagerFactory
 from tests.fake_ats.server import port_of
 
@@ -261,7 +262,7 @@ class PlaywrightBrowserSession:
 
     async def capture_state(self, *, label: str) -> str:
         reference = f"object://screenshots/{label}.png"
-        await self.page.screenshot(path=str(self._resume_dir / f"{label}.png"), full_page=True)
+        await capture_screenshot(self.page, self._resume_dir / f"{label}.png")
         self.screenshots.append(reference)
         return reference
 

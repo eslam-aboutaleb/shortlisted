@@ -1,15 +1,14 @@
-"""Browser Control Lease API router (Plan 43 / Issue #2)."""
+"""Control leases bound to owned live browser runs and signed resume tokens."""
 
 from __future__ import annotations
 
-import logging
-import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.domain.browser.lease import ControlLease, LeaseState
+from app.domain.browser.lease import LeaseState
+from app.domain.common.ids import ApplicationId
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.routers.deps import Depends_principal
 from app.interfaces.api.schemas.browser_lease import (
@@ -18,12 +17,7 @@ from app.interfaces.api.schemas.browser_lease import (
     TakeoverRequest,
 )
 
-logger = logging.getLogger(__name__)
-
 router = APIRouter(prefix="/applications", tags=["browser-lease"])
-
-# In-memory lease registry keyed by application_id
-_ACTIVE_LEASES: dict[str, ControlLease] = {}
 
 
 def get_uow() -> SqlAlchemyUnitOfWork:
@@ -33,70 +27,127 @@ def get_uow() -> SqlAlchemyUnitOfWork:
 Depends_uow = Depends(get_uow)
 
 
-def _get_or_create_lease(application_id: str) -> ControlLease:
-    if application_id not in _ACTIVE_LEASES:
-        _ACTIVE_LEASES[application_id] = ControlLease(
-            session_id=str(uuid.uuid4()),
-            application_id=application_id,
-            state=LeaseState.AGENT_EXCLUSIVE,
-            acquired_at=datetime.now(UTC),
+async def _entry(
+    application_id: str, principal: Any, request: Request, uow: SqlAlchemyUnitOfWork
+) -> Any:
+    from app.interfaces.api.routers import applications
+
+    async with uow:
+        record = await applications._record(uow, principal.candidate_id, application_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Application not found")
+    entry = applications.get_run_registry(request).get(ApplicationId(application_id))
+    if entry is None:
+        raise HTTPException(
+            status_code=409,
+            detail="No live browser on this worker; open or recover the application first",
         )
-    return _ACTIVE_LEASES[application_id]
+    return entry
 
 
-def _to_lease_response(lease: ControlLease) -> ControlLeaseResponse:
+def _response(application_id: str, entry: Any) -> ControlLeaseResponse:
+    checkpoint = entry.run.checkpoint
     return ControlLeaseResponse(
-        session_id=lease.session_id,
-        application_id=lease.application_id,
-        state=lease.state,
-        intervention_type=lease.intervention_type,
-        intervention_reason=lease.intervention_reason,
-        taken_over_by=lease.taken_over_by,
-        acquired_at=lease.acquired_at,
-        last_checkpoint_url=lease.last_checkpoint_url,
-        last_checkpoint_at=lease.last_checkpoint_at,
-        checkpoint_verification_status=lease.checkpoint_verification_status,
-        metadata=lease.metadata,
+        session_id=str(checkpoint.session_id),
+        application_id=application_id,
+        state=LeaseState.USER_TAKEOVER if entry.control_owner else LeaseState.AGENT_EXCLUSIVE,
+        taken_over_by=entry.control_owner,
+        acquired_at=entry.control_metadata.get("acquired_at", datetime.now(UTC)),
+        last_checkpoint_url=checkpoint.url,
+        last_checkpoint_at=entry.control_metadata.get("checked_at"),
+        checkpoint_verification_status=entry.control_metadata.get("verification", "PENDING"),
+        metadata={},
     )
 
 
 @router.get("/{application_id}/browser/lease", response_model=ControlLeaseResponse)
 async def get_browser_lease(
     application_id: str,
-    principal: Any = Depends_principal,  # noqa: ARG001
-    uow: SqlAlchemyUnitOfWork = Depends_uow,  # noqa: ARG001
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
 ) -> ControlLeaseResponse:
-    """Get the current control lease status for the given application's browser session."""
-    lease = _get_or_create_lease(application_id)
-    return _to_lease_response(lease)
+    return _response(application_id, await _entry(application_id, principal, request, uow))
 
 
 @router.post("/{application_id}/browser/lease/takeover", response_model=ControlLeaseResponse)
 async def takeover_browser_lease(
     application_id: str,
     body: TakeoverRequest,
+    request: Request,
     principal: Any = Depends_principal,
-    uow: SqlAlchemyUnitOfWork = Depends_uow,  # noqa: ARG001
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
 ) -> ControlLeaseResponse:
-    """User takes over manual browser control from autonomous agent."""
-    lease = _get_or_create_lease(application_id)
-    user_id = body.user_id or str(getattr(principal, "candidate_id", "candidate"))
-    lease.takeover(user_id)
-    if body.reason:
-        lease.metadata["takeover_reason"] = body.reason
-    return _to_lease_response(lease)
+    from app.interfaces.api.routers import applications
+
+    _ = body
+    entry = await _entry(application_id, principal, request, uow)
+    registry = applications.get_run_registry(request)
+    async with registry.submit_guard(ApplicationId(application_id)):
+        if entry.control_owner:
+            if entry.control_owner != str(principal.candidate_id):
+                raise HTTPException(
+                    status_code=409, detail="Browser is controlled by another owner"
+                )
+            return _response(application_id, entry)
+        pause = await applications.pause_application(
+            application_id,
+            request=request,
+            principal=principal,
+            uow=uow,
+            ids=applications.get_ids(),
+            signer=applications.get_signer(request),
+            clock=applications.get_clock(),
+            registry=registry,
+        )
+        if not isinstance(pause, applications.PausePayload):
+            raise HTTPException(status_code=409, detail="Browser could not be paused")
+        entry.control_owner = str(principal.candidate_id)
+        entry.control_metadata = {
+            "resume_token": pause.resume_token,
+            "acquired_at": datetime.now(UTC),
+        }
+        return _response(application_id, entry)
 
 
 @router.post("/{application_id}/browser/lease/handback", response_model=ControlLeaseResponse)
 async def handback_browser_lease(
     application_id: str,
     body: HandbackRequest,
-    principal: Any = Depends_principal,  # noqa: ARG001
-    uow: SqlAlchemyUnitOfWork = Depends_uow,  # noqa: ARG001
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
 ) -> ControlLeaseResponse:
-    """User hands control lease back to the agent with checkpoint verification."""
-    lease = _get_or_create_lease(application_id)
-    lease.release_to_agent(verified=body.verified)
-    if body.notes:
-        lease.metadata["handback_notes"] = body.notes
-    return _to_lease_response(lease)
+    from app.interfaces.api.routers import applications
+
+    entry = await _entry(application_id, principal, request, uow)
+    registry = applications.get_run_registry(request)
+    async with registry.submit_guard(ApplicationId(application_id)):
+        if entry.control_owner != str(principal.candidate_id):
+            raise HTTPException(
+                status_code=409, detail="Take over this browser before handing it back"
+            )
+        token = entry.control_metadata.get("resume_token")
+        if not token or not body.verified:
+            raise HTTPException(
+                status_code=409, detail="A signed pause and explicit handback are required"
+            )
+        # Observe the actual browser before allowing the token-validated resume.
+        await entry.run.driver.page.title()
+        entry.control_owner = None
+        try:
+            await applications.resume_application(
+                application_id,
+                applications.ResumeRequest(token=token),
+                request=request,
+                principal=principal,
+                uow=uow,
+                ids=applications.get_ids(),
+                registry=registry,
+                spent=applications.get_spent_tokens(request),
+            )
+        except BaseException:
+            entry.control_owner = str(principal.candidate_id)
+            raise
+        entry.control_metadata = {"checked_at": datetime.now(UTC), "verification": "VERIFIED"}
+        return _response(application_id, entry)

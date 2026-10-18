@@ -1506,6 +1506,15 @@ async def prepare_application(
     candidate_id = _candidate(principal)
     async with uow:
         job = await _job(uow, candidate_id, body.job_id)
+        from app.application.job.filters import CompanyExclusionFilter
+        from app.application.settings.use_cases import get_settings as candidate_settings
+
+        saved_settings = await candidate_settings(uow=uow, candidate_id=candidate_id)
+        excluded = saved_settings.preferences.excluded_companies
+        if not CompanyExclusionFilter(names=excluded.names, mode=excluded.mode).is_satisfied_by(
+            job
+        ):
+            raise NeedsUserActionError("This employer is excluded by your saved preferences")
         replayed = await _repositories(uow).applications.get_by_idempotency_key(
             candidate_id=candidate_id, idempotency_key=body.idempotency_key
         )
@@ -1763,12 +1772,37 @@ async def get_application(
     )
 
 
+def _exclusive_browser_action(fn: Any) -> Any:
+    """Serialize browser writes and refuse while the candidate owns control."""
+    import inspect
+    from functools import wraps
+
+    signature = inspect.signature(fn)
+
+    @wraps(fn)
+    async def guarded(*args: Any, **kwargs: Any) -> Any:
+        bound = signature.bind(*args, **kwargs)
+        request = bound.arguments["request"]
+        registry = bound.arguments.get("registry") or get_run_registry(request)
+        application_id = ApplicationId(bound.arguments["application_id"])
+        async with registry.submit_guard(application_id):
+            entry = registry.get(application_id)
+            if entry is not None and entry.control_owner is not None:
+                raise NeedsUserActionError(
+                    "The candidate holds browser control; hand it back before agent actions"
+                )
+            return await fn(*args, **kwargs)
+
+    return guarded
+
+
 @router.post(
     "/{application_id}/start",
     response_model=StartResponse,
     summary="Open the application form and fill it",
     responses={status.HTTP_404_NOT_FOUND: {"description": "No such application"}},
 )
+@_exclusive_browser_action
 async def start_application(
     application_id: str,
     body: StartRequest | None = None,
@@ -1890,6 +1924,7 @@ async def start_application(
     summary="Surface the browser window for the candidate",
     responses={status.HTTP_404_NOT_FOUND: {"description": "No such application"}},
 )
+@_exclusive_browser_action
 async def pause_application(
     application_id: str,
     *,
@@ -1952,6 +1987,7 @@ async def pause_application(
     summary="Resume a paused run",
     responses={status.HTTP_404_NOT_FOUND: {"description": "No such application"}},
 )
+@_exclusive_browser_action
 async def resume_application(
     application_id: str,
     body: ResumeRequest,
@@ -2674,6 +2710,7 @@ def _reason_of(body: TransitionRequest | None) -> str:
     summary="Submit after explicit authorization, once, with proof",
     responses={status.HTTP_404_NOT_FOUND: {"description": "No such application"}},
 )
+@_exclusive_browser_action
 async def submit_application(
     application_id: str,
     body: SubmitRequest,
