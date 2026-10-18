@@ -7,14 +7,13 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.domain.assistant.thread import (
     AssistantThread,
     MessageProvenance,
     MessageRole,
     ThreadMessage,
-    ToolCallRecord,
 )
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.routers.deps import Depends_principal
@@ -226,6 +225,7 @@ async def list_messages(
 async def post_message(
     thread_id: str,
     body: AssistantMessageCreate,
+    request: Request,
     principal: Any = Depends_principal,
     uow: SqlAlchemyUnitOfWork = Depends_uow,
 ) -> AssistantMessageResponse:
@@ -233,6 +233,10 @@ async def post_message(
 
     If posted by candidate, generates assistant reply with tool context.
     """
+    if body.role != MessageRole.USER or body.provenance != MessageProvenance.USER_AUTHORITATIVE:
+        raise HTTPException(
+            status_code=422, detail="Only candidate-authored user messages are accepted"
+        )
     cand_id = _candidate(principal)
     th_uuid = _parse_thread_id(thread_id)
     async with uow:
@@ -252,7 +256,7 @@ async def post_message(
             created_at=now,
             metadata=body.metadata,
         )
-        saved_user_msg = await uow.repositories.assistant_threads.add_message(user_msg)
+        await uow.repositories.assistant_threads.add_message(user_msg)
 
         # Update thread title if first user message and default title
         if thread.title == "New Chat" and body.content:
@@ -260,65 +264,36 @@ async def post_message(
             thread.updated_at = now
             await uow.repositories.assistant_threads.update_thread(thread)
 
-        # If the posted message was from the user, generate an assistant reply with tool inspection
-        if body.role == MessageRole.USER:
-            tool_calls: list[ToolCallRecord] = []
-            lower_prompt = body.content.lower()
-
-            # Check for tool invocation triggers
-            if "search" in lower_prompt or "job" in lower_prompt or "find" in lower_prompt:
-                tool_calls.append(
-                    ToolCallRecord(
-                        id=str(uuid.uuid4())[:8],
-                        name="search_jobs",
-                        arguments={"query": body.content, "limit": 5},
-                        result_receipt={"status": "completed", "matches_found": 3},
-                        executed_at=datetime.now(UTC),
-                    )
-                )
-
-            if (
-                "salary" in lower_prompt
-                or "experience" in lower_prompt
-                or "profile" in lower_prompt
-                or "notice" in lower_prompt
-            ):
-                tool_calls.append(
-                    ToolCallRecord(
-                        id=str(uuid.uuid4())[:8],
-                        name="query_answer_memory",
-                        arguments={
-                            "topic": "candidate_profile",
-                            "provenance": "USER_AUTHORITATIVE",
-                        },
-                        result_receipt={"status": "found", "confidence": "high"},
-                        executed_at=datetime.now(UTC),
-                    )
-                )
-
-            reply_content = (
-                f"I processed your request: '{body.content}'. "
-                f"All required actions have been checked against your candidate preferences."
-            )
-            if tool_calls:
-                reply_content += f" Used {len(tool_calls)} tool(s) to verify data."
-
-            assistant_msg = ThreadMessage(
-                id=str(uuid.uuid4()),
-                thread_id=thread_id,
-                role=MessageRole.ASSISTANT,
-                content=reply_content,
-                provenance=MessageProvenance.TOOL_EVIDENCE
-                if tool_calls
-                else MessageProvenance.INFERRED,
-                tool_calls=tool_calls,
-                created_at=datetime.now(UTC),
-            )
-            saved_assistant_msg = await uow.repositories.assistant_threads.add_message(
-                assistant_msg
-            )
-            await uow.commit()
-            return _to_message_response(saved_assistant_msg)
-
+        history = await uow.repositories.assistant_threads.list_messages(th_uuid)
         await uow.commit()
-        return _to_message_response(saved_user_msg)
+
+    from app.application.assistant.runtime import run_turn
+    from app.interfaces.api.routers.assistant_tools import AssistantTools
+
+    tools = AssistantTools(request, principal, lambda: uow)
+    try:
+        content, receipts = await run_turn(
+            llm=getattr(request.app.state, "llm", None), history=history, execute=tools.execute
+        )
+    except Exception:
+        logger.exception("Assistant turn failed")
+        content, receipts = (
+            "AI assistance failed. Inspect the application ledger before retrying an action.",
+            [],
+        )
+    assistant_msg = ThreadMessage.create_assistant(
+        thread_id,
+        content,
+        tool_calls=receipts,
+        provenance=MessageProvenance.TOOL_EVIDENCE if receipts else MessageProvenance.INFERRED,
+    )
+    async with uow:
+        assert uow.repositories is not None
+        current = await uow.repositories.assistant_threads.get_thread(th_uuid)
+        if current is None or current.candidate_id != cand_id:
+            raise HTTPException(status_code=404, detail="Thread not found")
+        current.updated_at = datetime.now(UTC)
+        await uow.repositories.assistant_threads.update_thread(current)
+        result = await uow.repositories.assistant_threads.add_message(assistant_msg)
+        await uow.commit()
+        return _to_message_response(result)

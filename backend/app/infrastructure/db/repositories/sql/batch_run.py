@@ -41,9 +41,13 @@ class SqlBatchRunRepository(BatchRunRepository):
             batch_uuid = uuid.UUID(str(batch_run_id))
         except ValueError:
             return None
-        stmt = select(BatchRunModel).where(
-            BatchRunModel.id == batch_uuid,
-            BatchRunModel.candidate_id == str(candidate_id),
+        stmt = (
+            select(BatchRunModel)
+            .where(
+                BatchRunModel.id == batch_uuid,
+                BatchRunModel.candidate_id == str(candidate_id),
+            )
+            .with_for_update()
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return batch_run_to_domain(row) if row is not None else None

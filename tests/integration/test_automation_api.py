@@ -25,6 +25,17 @@ def app_client() -> TestClient:
     app.dependency_overrides[get_principal] = lambda: PRINCIPAL
 
     shared = MemorySession()
+    from types import SimpleNamespace
+
+    # The job repository must see candidate-owned records before batch enqueue.
+    shared.committed["jobs"] = [
+        {
+            "id": job_id,
+            "candidate_id": str(DEFAULT_CANDIDATE_ID),
+            "record": SimpleNamespace(id=job_id),
+        }
+        for job_id in ["job-uuid-1", "job-uuid-2", "job-uuid-3"]
+    ]
     app.dependency_overrides[automation.get_uow] = lambda: PersistentUnitOfWork(shared)
     app.dependency_overrides[automation.get_task_uow] = lambda: lambda: PersistentUnitOfWork(shared)
 

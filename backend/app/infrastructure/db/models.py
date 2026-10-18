@@ -1078,10 +1078,13 @@ class ToolConnection(_Stamped):
 
     __tablename__ = "tool_connections"
     __table_args__ = (
-        UniqueConstraint("service_type", name="uq_tool_connections_service_type"),
+        UniqueConstraint(
+            "candidate_id", "service_type", name="uq_tool_connections_candidate_service"
+        ),
         Index("ix_tool_connections_service_type", "service_type"),
     )
 
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False, default="local-candidate")
     service_type: Mapped[str] = mapped_column(Text, nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False)

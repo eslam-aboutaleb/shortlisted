@@ -1,15 +1,20 @@
-"""Batch execution worker (Plan 42).
+"""Durable, review-only batches using the existing application planner.
 
-Processes multi-job application batches with bounded concurrency, isolated
-per-job status, deterministic safety gates, and failure isolation.
+A prepared packet is never counted as a submitted application. Unsupported
+unattended submission modes are rejected by the API and worker alike.
 """
 
 from __future__ import annotations
 
 import asyncio
-import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
+from typing import Any, cast
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.automation.batch import (
     BatchItemStatus,
@@ -19,170 +24,216 @@ from app.domain.automation.batch import (
     BatchRunStatus,
 )
 from app.domain.automation.policy import AutoApplyMode
-from app.domain.common.ids import CandidateId
+from app.domain.common.ids import ApplicationId, CandidateId
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.infrastructure.queue.celery_app import celery_app
 
-logger = logging.getLogger(__name__)
+TASK_NAME = "app.workers.batch.prepare"
+SUPPORTED_MODES = frozenset({AutoApplyMode.PREPARE_ONLY, AutoApplyMode.REVIEW_EACH})
+_TERMINAL = frozenset(
+    {
+        BatchRunStatus.CANCELLED,
+        BatchRunStatus.COMPLETED,
+        BatchRunStatus.PARTIALLY_COMPLETED,
+        BatchRunStatus.FAILED,
+        BatchRunStatus.NEEDS_ATTENTION,
+    }
+)
+Processor = Callable[[BatchRunItemRecord], Awaitable[str]]
 
 
-async def execute_batch(
+@asynccontextmanager
+async def _claim(
+    uow_factory: Callable[[], SqlAlchemyUnitOfWork], batch_id: BatchRunId
+) -> AsyncIterator[bool]:
+    # Transaction advisory lock is independent of the short row transactions:
+    # pause/cancel can commit while planning, and a lost worker releases its lock.
+    async with uow_factory() as uow:
+        session = getattr(uow, "session", None)
+        if isinstance(session, AsyncSession):
+            acquired = await session.scalar(
+                text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": f"batch:{batch_id}"},
+            )
+            if not acquired:
+                yield False
+                return
+        yield True
+
+
+async def execute_batch(  # noqa: PLR0911, PLR0915
     *,
     batch_run_id: BatchRunId,
     candidate_id: CandidateId,
     uow_factory: Callable[[], SqlAlchemyUnitOfWork],
+    processor: Processor | None = None,
     cancel_event: asyncio.Event | None = None,
 ) -> BatchRunRecord | None:
-    """Execute a batch of job applications under Plan 42 invariants.
-
-    Each job is evaluated independently; a failure or required user input
-    on one job does not abort the remaining jobs.
-    """
-    logger.info("Starting batch execution %s for candidate %s", batch_run_id, candidate_id)
-
-    # 1. Load batch and items
-    async with uow_factory() as uow:
-        assert uow.repositories is not None
-        batch = await uow.repositories.batch_runs.get(batch_run_id, candidate_id=candidate_id)
-        if batch is None:
-            logger.error("Batch %s not found", batch_run_id)
+    async with _claim(uow_factory, batch_run_id) as acquired:
+        if not acquired:
             return None
+        async with uow_factory() as uow:
+            assert uow.repositories is not None
+            batch = await uow.repositories.batch_runs.get(batch_run_id, candidate_id=candidate_id)
+            if batch is None or batch.status in _TERMINAL or batch.status == BatchRunStatus.PAUSED:
+                return batch
+            if batch.mode not in SUPPORTED_MODES:
+                raise ValueError("This batch mode is not implemented; review each application")
+            if processor is None:
+                raise ValueError("A real application processor is required")
+            batch = replace(
+                batch,
+                status=BatchRunStatus.RUNNING,
+                started_at=batch.started_at or datetime.now(UTC),
+            )
+            await uow.repositories.batch_runs.update(batch)
+            items = await uow.repositories.batch_runs.list_items(batch_run_id)
+            await uow.commit()
 
-        # Transition batch to RUNNING
-        now = datetime.now(UTC)
-        running_batch = BatchRunRecord(
-            id=batch.id,
-            candidate_id=batch.candidate_id,
-            mode=batch.mode,
-            job_ids=batch.job_ids,
-            idempotency_key=batch.idempotency_key,
-            status=BatchRunStatus.RUNNING,
-            policy_id=batch.policy_id,
-            total=batch.total,
-            succeeded=batch.succeeded,
-            failed=batch.failed,
-            skipped=batch.skipped,
-            uncertain=batch.uncertain,
-            created_at=batch.created_at,
-            started_at=now,
-            finished_at=None,
-        )
-        await uow.repositories.batch_runs.update(running_batch)
-        items = await uow.repositories.batch_runs.list_items(batch_run_id)
-        await uow.commit()
-
-    succeeded = 0
-    failed = 0
-    skipped = 0
-    uncertain = 0
-
-    # 2. Process each item with failure isolation
-    for item in items:
-        if cancel_event is not None and cancel_event.is_set():
-            logger.info("Batch %s cancelled during item processing", batch_run_id)
+        for original in items:
+            # Re-read control state and item checkpoints, never replay terminal items.
             async with uow_factory() as uow:
                 assert uow.repositories is not None
-                cancelled_item = BatchRunItemRecord(
-                    id=item.id,
-                    batch_run_id=item.batch_run_id,
-                    candidate_id=item.candidate_id,
-                    job_id=item.job_id,
-                    status=BatchItemStatus.CANCELLED,
-                    application_id=item.application_id,
-                    attempt=item.attempt,
-                    policy_version=item.policy_version,
-                    error_detail="Batch was cancelled by candidate",
-                    created_at=item.created_at,
-                    updated_at=datetime.now(UTC),
+                current = await uow.repositories.batch_runs.get(
+                    batch_run_id, candidate_id=candidate_id
                 )
-                await uow.repositories.batch_runs.update_item(cancelled_item)
+                assert current is not None
+                if current.status != BatchRunStatus.RUNNING:
+                    return current
+                if cancel_event is not None and cancel_event.is_set():
+                    current = replace(
+                        current, status=BatchRunStatus.CANCELLED, finished_at=datetime.now(UTC)
+                    )
+                    await uow.repositories.batch_runs.update(current)
+                    await uow.commit()
+                    return current
+                fresh = await uow.repositories.batch_runs.list_items(batch_run_id)
+                item = next(i for i in fresh if i.id == original.id)
+                if item.status not in {BatchItemStatus.QUEUED, BatchItemStatus.RUNNING}:
+                    continue
+                item = replace(item, status=BatchItemStatus.RUNNING, attempt=item.attempt + 1)
+                await uow.repositories.batch_runs.update_item(item)
                 await uow.commit()
-            skipped += 1
-            continue
-
-        try:
-            # Evaluate job and prepare application
-            # In Phase 1 & 2, prepare-only or review-each mode prepares the packet
-            # and transitions to NEEDS_CANDIDATE_ACTION for review/approval.
-            async with uow_factory() as uow:
-                assert uow.repositories is not None
-                # Mark item as processed
-                target_status = (
-                    BatchItemStatus.SUCCEEDED
-                    if batch.mode == AutoApplyMode.DISCOVER_ONLY
-                    else BatchItemStatus.NEEDS_CANDIDATE_ACTION
-                )
-                updated_item = BatchRunItemRecord(
-                    id=item.id,
-                    batch_run_id=item.batch_run_id,
-                    candidate_id=item.candidate_id,
-                    job_id=item.job_id,
-                    status=target_status,
-                    application_id=item.application_id,
-                    attempt=item.attempt + 1,
-                    policy_version=item.policy_version,
+            try:
+                application_id = await processor(item)
+                if not application_id:
+                    raise ValueError("Planner returned no application ID")
+                result = replace(
+                    item,
+                    status=BatchItemStatus.NEEDS_CANDIDATE_ACTION,
+                    application_id=ApplicationId(application_id),
                     error_detail=None,
-                    created_at=item.created_at,
                     updated_at=datetime.now(UTC),
                 )
-                await uow.repositories.batch_runs.update_item(updated_item)
-                await uow.commit()
-                succeeded += 1
-        except Exception as exc:
-            logger.exception("Failed processing job %s in batch %s", item.job_id, batch_run_id)
+            except Exception as exc:
+                result = replace(
+                    item,
+                    status=BatchItemStatus.FAILED,
+                    error_detail=type(exc).__name__,
+                    updated_at=datetime.now(UTC),
+                )
             async with uow_factory() as uow:
                 assert uow.repositories is not None
-                failed_item = BatchRunItemRecord(
-                    id=item.id,
-                    batch_run_id=item.batch_run_id,
-                    candidate_id=item.candidate_id,
-                    job_id=item.job_id,
-                    status=BatchItemStatus.FAILED,
-                    application_id=item.application_id,
-                    attempt=item.attempt + 1,
-                    policy_version=item.policy_version,
-                    error_detail=str(exc),
-                    created_at=item.created_at,
-                    updated_at=datetime.now(UTC),
+                current = await uow.repositories.batch_runs.get(
+                    batch_run_id, candidate_id=candidate_id
                 )
-                await uow.repositories.batch_runs.update_item(failed_item)
+                assert current is not None
+                # Keep a real planner receipt even when cancellation arrived during
+                # planning, but never let worker finalization erase pause/cancel.
+                await uow.repositories.batch_runs.update_item(result)
                 await uow.commit()
-            failed += 1
+                if current.status != BatchRunStatus.RUNNING:
+                    return current
 
-    # 3. Finalize batch status
-    final_status = (
-        BatchRunStatus.CANCELLED
-        if (cancel_event is not None and cancel_event.is_set())
-        else BatchRunStatus.COMPLETED
-        if failed == 0
-        else BatchRunStatus.PARTIALLY_COMPLETED
-        if succeeded > 0
-        else BatchRunStatus.FAILED
+        async with uow_factory() as uow:
+            assert uow.repositories is not None
+            current = await uow.repositories.batch_runs.get(batch_run_id, candidate_id=candidate_id)
+            assert current is not None
+            if current.status != BatchRunStatus.RUNNING:
+                return current
+            items = await uow.repositories.batch_runs.list_items(batch_run_id)
+            needs_review = any(i.status == BatchItemStatus.NEEDS_CANDIDATE_ACTION for i in items)
+            failed = sum(i.status == BatchItemStatus.FAILED for i in items)
+            final = replace(
+                current,
+                status=BatchRunStatus.NEEDS_ATTENTION
+                if needs_review
+                else BatchRunStatus.FAILED
+                if failed
+                else BatchRunStatus.COMPLETED,
+                succeeded=0,
+                failed=failed,
+                skipped=sum(
+                    i.status in {BatchItemStatus.SKIPPED, BatchItemStatus.CANCELLED} for i in items
+                ),
+                finished_at=datetime.now(UTC),
+            )
+            await uow.repositories.batch_runs.update(final)
+            await uow.commit()
+            return final
+
+
+async def _run(batch_id: str, candidate_id: str) -> BatchRunRecord | None:
+    from types import SimpleNamespace
+
+    from fastapi import Request
+
+    from app.application.application.runs import RunRegistry
+    from app.domain.ports import OperationMode
+    from app.interfaces.api.routers import applications
+    from app.workers.runtime import get_runtime, request_shim
+
+    runtime = get_runtime()
+    shim = await request_shim(runtime)
+
+    async def prepare(item: BatchRunItemRecord) -> str:
+        async with runtime.uow_factory() as uow:
+            assert uow.repositories is not None
+            batch = await uow.repositories.batch_runs.get(
+                BatchRunId(batch_id), candidate_id=CandidateId(candidate_id)
+            )
+            if batch is None or batch.status != BatchRunStatus.RUNNING:
+                raise ValueError("Batch is no longer running")
+            if batch.policy_id:
+                policy = await uow.repositories.automation_policies.get(
+                    batch.policy_id, candidate_id=CandidateId(candidate_id)
+                )
+                if policy is None or not policy.is_active:
+                    raise ValueError("Batch policy was revoked")
+                job = await applications._job(uow, CandidateId(candidate_id), str(item.job_id))
+                from app.application.job.filters import CompanyExclusionFilter
+
+                if not CompanyExclusionFilter(names=policy.excluded_companies).is_satisfied_by(job):
+                    raise ValueError("Employer is excluded by batch policy")
+            await uow.commit()
+        result = await applications.prepare_application(
+            applications.PrepareRequest(
+                job_id=str(item.job_id),
+                mode=OperationMode.PREPARE_ONLY,
+                idempotency_key=f"batch:{batch_id}:{item.job_id}",
+            ),
+            principal=SimpleNamespace(candidate_id=candidate_id),
+            uow=uow,
+            request=cast(Request, shim),
+            ids=runtime.ids,
+            clock=runtime.clock,
+            registry=RunRegistry(),
+        )
+        return result.application_id
+
+    return await execute_batch(
+        batch_run_id=BatchRunId(batch_id),
+        candidate_id=CandidateId(candidate_id),
+        uow_factory=runtime.uow_factory,
+        processor=prepare,
     )
 
-    async with uow_factory() as uow:
-        assert uow.repositories is not None
-        finished_batch = BatchRunRecord(
-            id=batch.id,
-            candidate_id=batch.candidate_id,
-            mode=batch.mode,
-            job_ids=batch.job_ids,
-            idempotency_key=batch.idempotency_key,
-            status=final_status,
-            policy_id=batch.policy_id,
-            total=len(items),
-            succeeded=succeeded,
-            failed=failed,
-            skipped=skipped,
-            uncertain=uncertain,
-            created_at=batch.created_at,
-            started_at=running_batch.started_at,
-            finished_at=datetime.now(UTC),
-        )
-        await uow.repositories.batch_runs.update(finished_batch)
-        await uow.commit()
 
-    logger.info("Batch %s finished with status %s", batch_run_id, final_status)
-    return finished_batch
+def _prepare_batch(task: Any, batch_id: str, candidate_id: str) -> None:
+    if asyncio.run(_run(batch_id, candidate_id)) is None:
+        raise task.retry(countdown=5, max_retries=60)
 
 
-__all__ = ["execute_batch"]
+prepare_batch: Any = celery_app.task(name=TASK_NAME, queue="applications", bind=True)(
+    _prepare_batch
+)

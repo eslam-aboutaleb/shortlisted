@@ -215,7 +215,7 @@ USER app
 CMD ["bash", "-c", "\
     set -e && \
     echo '== browser suite ==' && \
-    Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp -ac & \
+    Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp -ac & \
     XVFB_PID=$!; \
     trap 'kill $XVFB_PID 2>/dev/null || true' EXIT; \
     tries=0; \

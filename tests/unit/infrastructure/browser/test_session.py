@@ -76,6 +76,9 @@ class _FakePage:
     def locator(self, _selector: str) -> _FakeLocator:
         return _FakeLocator(self)
 
+    async def bring_to_front(self) -> None:
+        pass
+
     async def screenshot(self, *, path: str, full_page: bool) -> None:
         self.screenshots.append((path, full_page))
         Path(path).write_bytes(b"PNG-BYTES")  # noqa: ASYNC240 - the write is the assertion

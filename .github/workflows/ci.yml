@@ -116,17 +116,17 @@ jobs:
         run: .venv/bin/python -m playwright install --with-deps chromium
 
       - name: Unit and integration tests
-        run: xvfb-run -a .venv/bin/pytest -c pyproject.toml -m "not llm and not eval" --cov --cov-report=xml
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" .venv/bin/pytest -c pyproject.toml -m "not llm and not eval" --cov --cov-report=xml
 
       - name: Browser tests
-        run: xvfb-run -a .venv/bin/pytest -c pyproject.toml ../tests/browser -m ""
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" .venv/bin/pytest -c pyproject.toml ../tests/browser -m ""
 
       - name: Upload coverage
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: coverage
-          path: backend/htmlcov
+          path: backend/coverage.xml
           if-no-files-found: ignore
 
   frontend:

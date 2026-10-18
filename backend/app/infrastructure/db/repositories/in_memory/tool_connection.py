@@ -23,59 +23,85 @@ class InMemoryToolConnectionRepository(MemoryRepository, ToolConnectionRepositor
     def __init__(self, session: MemorySession) -> None:
         super().__init__(session)
 
-    async def get(self, service_type: ServiceType) -> ConnectionCapability | None:
+    async def get(
+        self, service_type: ServiceType, *, candidate_id: str = "local-candidate"
+    ) -> ConnectionCapability | None:
         row = await self._find(
-            service_type=str(service_type.value if hasattr(service_type, "value") else service_type)
+            candidate_id=candidate_id,
+            service_type=str(
+                service_type.value if hasattr(service_type, "value") else service_type
+            ),
         )
         if row is not None:
             return cast(ConnectionCapability, row["record"])
         for staged in self._session.pending.get(self.table, []):
-            if staged.get("service_type") == str(
+            if staged.get("candidate_id") == candidate_id and staged.get("service_type") == str(
                 service_type.value if hasattr(service_type, "value") else service_type
             ):
                 return cast(ConnectionCapability, staged["record"])
         return None
 
-    async def list_all(self) -> list[ConnectionCapability]:
+    async def list_all(
+        self, *, candidate_id: str = "local-candidate"
+    ) -> list[ConnectionCapability]:
         records: dict[str, ConnectionCapability] = {}
         for row in self._session.committed_rows(self.table):
+            if row.get("candidate_id") != candidate_id:
+                continue
             rec = cast(ConnectionCapability, row["record"])
             records[rec.service_type.value] = rec
         for staged in self._session.pending.get(self.table, []):
+            if staged.get("candidate_id") != candidate_id:
+                continue
             rec = cast(ConnectionCapability, staged["record"])
             records[rec.service_type.value] = rec
         return list(records.values())
 
-    async def upsert(self, connection: ConnectionCapability) -> ConnectionCapability:
+    async def upsert(
+        self, connection: ConnectionCapability, *, candidate_id: str = "local-candidate"
+    ) -> ConnectionCapability:
         st_val = (
             connection.service_type.value
             if hasattr(connection.service_type, "value")
             else str(connection.service_type)
         )
         await self._replace(
-            {"service_type": st_val}, {"service_type": st_val, "record": connection}
+            {"service_type": st_val, "candidate_id": candidate_id},
+            {"service_type": st_val, "candidate_id": candidate_id, "record": connection},
         )
         # Also update in pending
         found = False
         for i, staged in enumerate(self._session.pending.get(self.table, [])):
-            if staged.get("service_type") == st_val:
+            if staged.get("service_type") == st_val and staged.get("candidate_id") == candidate_id:
                 self._session.pending[self.table][i] = {
                     "service_type": st_val,
+                    "candidate_id": candidate_id,
                     "record": connection,
                 }
                 found = True
                 break
         if not found:
-            self._session.stage(self.table, {"service_type": st_val, "record": connection})
+            self._session.stage(
+                self.table,
+                {"service_type": st_val, "candidate_id": candidate_id, "record": connection},
+            )
         return connection
 
-    async def delete(self, service_type: ServiceType) -> bool:
+    async def delete(
+        self, service_type: ServiceType, *, candidate_id: str = "local-candidate"
+    ) -> bool:
         st_val = service_type.value if hasattr(service_type, "value") else str(service_type)
         committed = self._session.committed.get(self.table, [])
         initial_len = len(committed)
         self._session.committed[self.table] = [
-            r for r in committed if r.get("service_type") != st_val
+            r
+            for r in committed
+            if not (r.get("service_type") == st_val and r.get("candidate_id") == candidate_id)
         ]
         pending = self._session.pending.get(self.table, [])
-        self._session.pending[self.table] = [r for r in pending if r.get("service_type") != st_val]
+        self._session.pending[self.table] = [
+            r
+            for r in pending
+            if not (r.get("service_type") == st_val and r.get("candidate_id") == candidate_id)
+        ]
         return len(self._session.committed.get(self.table, [])) < initial_len

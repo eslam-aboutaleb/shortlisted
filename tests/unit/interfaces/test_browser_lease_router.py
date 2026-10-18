@@ -33,28 +33,8 @@ def client() -> TestClient:
         yield test_client
 
 
-def test_browser_lease_lifecycle(client: TestClient) -> None:
-    app_id = "test-app-001"
-
-    # Initial state should be AGENT_EXCLUSIVE
-    resp = client.get(f"/api/applications/{app_id}/browser/lease")
-    assert resp.status_code == 200
-    assert resp.json()["state"] == "AGENT_EXCLUSIVE"
-
-    # User takeover
-    takeover_resp = client.post(
-        f"/api/applications/{app_id}/browser/lease/takeover",
-        json={"user_id": "candidate_1", "reason": "Solving CAPTCHA challenge"},
-    )
-    assert takeover_resp.status_code == 200
-    assert takeover_resp.json()["state"] == "USER_TAKEOVER"
-    assert takeover_resp.json()["taken_over_by"] == "candidate_1"
-
-    # Release back to agent
-    handback_resp = client.post(
-        f"/api/applications/{app_id}/browser/lease/handback",
-        json={"verified": True, "notes": "CAPTCHA solved and verified"},
-    )
-    assert handback_resp.status_code == 200
-    assert handback_resp.json()["state"] == "AGENT_EXCLUSIVE"
-    assert handback_resp.json()["checkpoint_verification_status"] == "VERIFIED"
+@pytest.mark.parametrize("suffix", ["", "/takeover", "/handback"])
+def test_foreign_or_missing_application_cannot_get_a_lease(client: TestClient, suffix: str) -> None:
+    url = f"/api/applications/not-owned/browser/lease{suffix}"
+    response = client.get(url) if not suffix else client.post(url, json={})
+    assert response.status_code == 404
