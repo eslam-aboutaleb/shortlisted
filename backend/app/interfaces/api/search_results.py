@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import Request
 
+from app.application.job.interest import dismissed_job_ids
 from app.application.job.search_review import review_search_listing
 from app.application.matching.ranking import JobRanker
 from app.application.settings.use_cases import get_settings
@@ -42,6 +43,9 @@ async def inspect_search_results(
     # Exclusions can change while source requests are in flight.
     current = await get_settings(uow=uow, candidate_id=candidate_id)
     policy = await uow.repositories.automation_policies.get_active(candidate_id)
+    dismissed = await dismissed_job_ids(
+        uow=uow, candidate_id=candidate_id, job_ids=(record.id for record in refreshed)
+    )
     found: list[dict[str, Any]] = []
     excluded: list[dict[str, Any]] = []
     by_id = {record.id: record for record in refreshed}
@@ -58,6 +62,8 @@ async def inspect_search_results(
             fx=get_fx_provider(request),
             clock=SystemClock(),
         )
+        if job.id in dismissed:
+            review = replace(review, reasons=(*review.reasons, "candidate_not_interested"))
         evidence = job.raw_source_data.get("agent_listing_evidence", {})
         explained = {
             "version": 1,
