@@ -53,6 +53,7 @@ def test_geography_is_separate_from_remote_status_and_personal_work_authorizatio
 async def test_details_refresh_is_bounded_attributed_and_never_trusts_upstream_attestation(outcome):
     raw = _raw_job(index=1)
     job = normalize_raw_job(raw, id_generator=SequentialGenerator("job"))
+    job = replace(job, raw_source_data={"agent_search_review": {"checks": {"fit": "stale"}}})
     calls = []
 
     class Source(FakeSource):
@@ -94,6 +95,7 @@ async def test_details_refresh_is_bounded_attributed_and_never_trusts_upstream_a
     )
     assert refreshed.job.id == job.id
     assert refreshed.job.raw_source_data[EVIDENCE_KEY] == evidence
+    assert "agent_search_review" not in refreshed.job.raw_source_data
     assert "user_approved" not in str(evidence)
     if outcome == "disabled":
         assert calls == []

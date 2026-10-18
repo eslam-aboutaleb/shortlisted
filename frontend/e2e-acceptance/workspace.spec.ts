@@ -156,4 +156,21 @@ test("typed remote search shows geographic evidence without inventing personal f
     "unknown",
   );
   expect(detail.search_review.checks.fit).toBe("unscored");
+  await page.getByRole("button", { name: "Inspect role", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Eligibility country" })).toHaveValue(
+    "EG",
+  );
+  const refreshed = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/jobs/${id}/refresh`) &&
+      response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Refresh listing evidence" }).click();
+  const refreshResponse = await refreshed;
+  expect(refreshResponse.request().postDataJSON()).toEqual({ eligibility_country: "EG" });
+  const refreshedDetail = (await refreshResponse.json()) as Pick<
+    typeof detail,
+    "listing_evidence"
+  >;
+  expect(refreshedDetail.listing_evidence.geographic_eligibility.state).toBe("confirmed");
 });

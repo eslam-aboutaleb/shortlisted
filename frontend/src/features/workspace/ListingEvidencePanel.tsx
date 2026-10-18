@@ -12,7 +12,7 @@ export function ListingEvidencePanel({
   review?: SearchReview | null;
 }) {
   const client = useQueryClient();
-  const [country, setCountry] = useState("");
+  const [country, setCountry] = useState(evidence?.geographic_eligibility.country ?? "");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const refresh = async () => {
@@ -45,6 +45,9 @@ export function ListingEvidencePanel({
         >
           <option value="">Not specified</option>
           <option value="EG">Egypt</option>
+          {country && country !== "EG" ? (
+            <option value={country}>{country}</option>
+          ) : null}
         </select>
       </label>
       <button
