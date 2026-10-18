@@ -116,6 +116,8 @@ jobs:
         run: .venv/bin/python -m playwright install --with-deps chromium
 
       - name: Unit and integration tests
+        # Manual takeover promotes Chromium to a headed 1440x900 viewport.
+        # Keep the virtual display larger than that browser and its chrome.
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" .venv/bin/pytest -c pyproject.toml -m "not llm and not eval" --cov --cov-report=xml
 
       - name: Browser tests
