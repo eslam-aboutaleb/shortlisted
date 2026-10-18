@@ -579,3 +579,34 @@ Do not wait for a complete redesign to expose working backend features. Ship eac
   All **3** real HTTP/SQL/Chromium workspace journeys pass in 11.0s, including
   country-preserving refresh; frontend types/lint and 16 workspace tests pass.
   A clean complete backend rerun for the final boundaries is running.
+
+### 2026-10-18 — atomic rediscovery and candidate decisions
+
+- The clean integrated search rerun on `84c3ac0` passed **4,438 tests**, with 23
+  skips, 180 deselections and 8 expected failures in 314.70s. Statement+branch
+  coverage was **87.63%**, above the unchanged 87% gate.
+- SQL job upsert now uses PostgreSQL's existing candidate/fingerprint unique
+  constraint atomically. Simultaneous first discoveries return the original owned
+  identity. The discovery store preserves status in the conflict update itself,
+  avoiding an earlier read that could be stale. Discovery writes acquire job
+  locks in fingerprint order and return records in the caller's order.
+- Shortlist/unshortlist use an owned status compare-and-set that writes only
+  status. An intervening terminal transition returns a conflict; two requests
+  reaching the same desired state remain idempotent. Fresh source fields cannot
+  be overwritten by a stale shortlist record. Memory repositories mirror the
+  status contract and collapse repeated staged upserts before commit.
+- Native result screening now reads the existing `job_not_interested` store
+  after detail I/O. Repeating a search retains the same ID and the candidate's
+  reason, with a separately inspectable exclusion rather than another suggestion.
+  No new decision table or policy engine is introduced.
+- Real PostgreSQL tests hold an initial insert uncommitted while a second search
+  writes, retain a stale ORM row across a concurrent shortlist commit, and pause
+  actual HTTP shortlist requests while a different transaction changes source
+  details/status. They also verify foreign-candidate status refusal and a saved
+  dismissal across rediscovery. **440** focused SQL/job/HTTP/memory regressions
+  pass in 12.50s; all **3** real workspace browser journeys pass in 10.4s.
+  Ruff, formatting and all three architecture contracts pass. Final integrated
+  typing/full regression and Linux CI are pending for this last slice.
+- This closes concurrent exact-fingerprint writes and shortlist field conflicts.
+  Cross-source identity reconciliation, explainable fuzzy merges and duplicate
+  external submissions across workers/campaigns remain separate roadmap work.

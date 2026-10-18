@@ -13,7 +13,6 @@ schema, and the repository scopes every access by it.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import replace
 from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,16 +45,14 @@ class SqlJobStore:
         those analyses must use the id the row carries rather
         than the one this cycle minted.
         """
-        stored: list[JobRecord] = []
-        for job in jobs:
-            previous = await self._jobs.get_by_fingerprint(
-                job.fingerprint, candidate_id=candidate_id
-            )
+        # Overlapping search transactions take conflict-row locks in one order.
+        # Preserve the caller's result order after writing, without deadlocking
+        # when two providers returned the same postings in opposite orders.
+        stored: dict[str, JobRecord] = {}
+        for job in sorted(jobs, key=lambda entry: entry.fingerprint):
             incoming = job_to_record(job, candidate_id=candidate_id, discovered_at=discovered_at)
-            if previous is not None:
-                incoming = replace(incoming, status=previous.status)
-            stored.append(await self._jobs.upsert(incoming))
-        return stored
+            stored[job.fingerprint] = await self._jobs.upsert(incoming, preserve_status=True)
+        return [stored[job.fingerprint] for job in jobs]
 
 
 __all__ = ["SqlJobStore"]

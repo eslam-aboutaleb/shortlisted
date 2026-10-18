@@ -1010,11 +1010,22 @@ class OperationMode(StrEnum):
 
 @runtime_checkable
 class JobRepository(Protocol):
+    """Persistence for normalised jobs."""
+
     async def save_listing_details(self, record: JobRecord) -> JobRecord:
         """Update source details without replacing candidate workflow state."""
         ...
 
-    """Persistence for normalised jobs."""
+    async def compare_and_set_status(
+        self,
+        job_id: JobId,
+        *,
+        candidate_id: CandidateId,
+        expected: JobStatus,
+        status: JobStatus,
+    ) -> JobRecord | None:
+        """Change only workflow status, returning None if its prior state changed."""
+        ...
 
     async def get(self, job_id: JobId, *, candidate_id: CandidateId) -> JobRecord | None: ...
 
