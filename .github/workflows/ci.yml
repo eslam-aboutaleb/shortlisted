@@ -168,6 +168,26 @@ jobs:
       - name: Build
         run: pnpm build
 
+  acceptance:
+    name: acceptance (full fixture stack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and smoke the complete acceptance stack
+        run: |
+          docker compose -f docker-compose.acceptance.yml up -d --build
+          python3 scripts/acceptance_smoke.py
+
+      - name: Acceptance stack diagnostics
+        if: failure()
+        run: docker compose -f docker-compose.acceptance.yml logs --no-color --tail=150
+
+      - name: Stop acceptance stack
+        if: always()
+        run: docker compose -f docker-compose.acceptance.yml down --volumes --remove-orphans
+
   browser:
     name: browser (playwright)
     runs-on: ubuntu-latest
@@ -240,22 +260,6 @@ jobs:
           name: playwright-report
           path: frontend/playwright-report
           if-no-files-found: ignore
-
-      - name: Build and smoke the complete acceptance stack
-        working-directory: .
-        run: |
-          docker compose -f docker-compose.acceptance.yml up -d --build
-          python3 scripts/acceptance_smoke.py
-
-      - name: Acceptance stack diagnostics
-        if: failure()
-        working-directory: .
-        run: docker compose -f docker-compose.acceptance.yml logs --no-color --tail=150
-
-      - name: Stop acceptance stack
-        if: always()
-        working-directory: .
-        run: docker compose -f docker-compose.acceptance.yml down --volumes --remove-orphans
 
   # llm and eval suites hit a real provider and are slow, so they run on a
   # schedule and on prompt/model changes rather than on every push.
