@@ -71,9 +71,9 @@ its output is not evidence of a live model's planning quality or employer suppor
 The default `docker-compose.yml` remains the normal development stack. Chromium
 is included by the acceptance stack's existing `Dockerfile.test` browser target.
 Local Docker commands did not respond in this session; equivalent services were
-run natively for the checks below. CI built the images and applied migrations,
-then exposed a startup readiness race. Complete container smoke verification is
-pending the readiness repair.
+run natively for the checks below. GitHub run `39108540329` built the complete
+stack, applied migrations, and passed HTTP search/preparation and real queued
+preparation after the startup readiness repair. No submissions were performed.
 
 ```sh
 # With PostgreSQL/pgvector and Redis available (test ports are configurable):
@@ -107,8 +107,8 @@ Represent preferences as structured, versioned candidate data rather than hardco
 
 ## Phase 0 — establish a trustworthy baseline (P0)
 
-- [ ] Inspect PR #5 CI and resolve failures caused by these changes.
-- [ ] Create/reuse a reproducible development stack with PostgreSQL, Redis, Celery applications worker, API, frontend, and Playwright browser dependencies.
+- [x] Inspect PR #5 CI and resolve failures caused by these changes.
+- [x] Create/reuse a reproducible development stack with PostgreSQL, Redis, Celery applications worker, API, frontend, and Playwright browser dependencies.
 - [x] Apply migration 0018 on a clean database and an upgraded fixture containing legacy connection rows.
 - [x] Verify candidate isolation through SQL repositories and HTTP routes, not only in-memory fakes.
 - [x] Exercise actual batch claim locks, duplicate deliveries, worker termination/redelivery, immediate pause/resume, and cancellation racing finalization.
@@ -553,3 +553,29 @@ Do not wait for a complete redesign to expose working backend features. Ship eac
   personal fit, full eligibility/application availability, cross-run global source
   quotas and atomic discovery/decision deduplication. Durable chat/events,
   submission grants/outcome reconciliation and the remaining issues stay open.
+
+### 2026-10-18 — final search boundaries and stack proof
+
+- GitHub run `39108540329` passed the actual acceptance image build/start and
+  smoke: API and frontend, persisted HTTP search/preparation, and real Redis/
+  Celery queued preparation. This supersedes the earlier container limitation.
+- PR #5's historical run `39044374031` failed migration upgrade/downgrade,
+  screenshot capture and the 87% coverage gate (86.29%). The foundation fixes
+  retain the unchanged coverage threshold and pass the repaired SQL migrations,
+  coverage and real-browser checks. PR #5 is still open and unchanged; this work
+  is reviewed in stacked draft PR #6.
+- A complete search backend run passed **4,431 tests** (23 skipped, 180 deselected,
+  8 expected failures) in 313.11s, with **87.58%** statement+branch coverage.
+  Backend typing passes for **348 files**, and all three architecture contracts
+  pass. The temporary worktree shared the main checkout's virtualenv; final
+  typing was verified from the integrated main working directory.
+- Native chat search now lowers large budgets to its own cap while preserving
+  smaller saved discovery/shortlist limits and zero preparation/submission
+  budgets. A zero discovery budget makes no source request. Partial detail
+  checks remain partial even if every result is excluded. The detail drawer
+  preserves the selected eligibility country when refreshing evidence.
+- After these boundary changes, **473** focused backend tests pass, including
+  the source-less worker preparation veto and stale screening invalidation.
+  All **3** real HTTP/SQL/Chromium workspace journeys pass in 11.0s, including
+  country-preserving refresh; frontend types/lint and 16 workspace tests pass.
+  A clean complete backend rerun for the final boundaries is running.
