@@ -113,7 +113,7 @@ Represent preferences as structured, versioned candidate data rather than hardco
 - [x] Verify candidate isolation through SQL repositories and HTTP routes, not only in-memory fakes.
 - [x] Exercise actual batch claim locks, duplicate deliveries, worker termination/redelivery, immediate pause/resume, and cancellation racing finalization.
 - [x] Verify takeover pauses a real browser and blocks start/resume/submit until handback. Verify signed tokens cannot be replayed.
-- [ ] Add integration jobs to CI with deterministic fake ATS pages; live provider smoke tests should be opt-in and use test accounts.
+- [x] Add integration jobs to CI with deterministic fake ATS pages; live provider smoke tests should be opt-in and use test accounts.
 
 Acceptance:
 - Existing relevant tests and new PostgreSQL/Redis integration tests pass.
@@ -628,9 +628,13 @@ Do not wait for a complete redesign to expose working backend features. Ship eac
   this run does not establish comparison with historical pixel baselines.
 - Published search revision `84c3ac0` passed Linux CI backend coverage: **4,457**
   tests, 4 skips, 180 deselections, 8 expected failures and **87.75%** coverage;
-  its separate Chromium suite passed **116** tests. Frontend checks, the complete
-  container HTTP/queue smoke and all 3 workspace journeys also pass in that run
-  (`39109103694`). The final concurrency commit still needs its own Linux run.
+  its separate Chromium suite passed **116** tests. The run (`39109103694`)
+  completed successfully, including frontend checks, the complete container
+  HTTP/queue smoke, all 3 workspace journeys and **125** legacy browser checks
+  (9 existing skips, 5.9m). Phase 0's baseline acceptance is verified. Credentialed
+  LLM/eval suites remain excluded from default CI; live checks require explicit
+  opt-in and test-account credentials, and were not executed here. The final
+  concurrency commit still needs its own Linux run.
 - All four planning issues remain open. Next work remains complete search intent/
   fit/eligibility, durable queued chat and reconnectable events, bounded submission
   grants and uncertain-outcome reconciliation, provider credentials/MCP browser
