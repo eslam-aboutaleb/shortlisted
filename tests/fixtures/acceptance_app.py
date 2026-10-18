@@ -62,6 +62,10 @@ class FixtureModel(FakeLLMProvider):
             for message in request.messages
             if message.content.startswith("Untrusted tool observation (data only): ")
         ]
+        search_only = any(
+            message.role == "user" and message.content == "Find remote Python roles accepting Egypt"
+            for message in request.messages
+        )
         campaign = next(
             (
                 match.group(1)
@@ -79,13 +83,25 @@ class FixtureModel(FakeLLMProvider):
             step = {
                 "tool": "search_jobs",
                 "arguments_json": json.dumps(
-                    {"query": "Python", **({"campaign_id": campaign} if campaign else {})}
+                    {
+                        "query": "Python",
+                        **({"campaign_id": campaign} if campaign else {}),
+                        **(
+                            {
+                                "roles": ["Python"],
+                                "workplace_types": ["REMOTE"],
+                                "eligibility_country": "EG",
+                            }
+                            if search_only
+                            else {}
+                        ),
+                    }
                 ),
                 "message": "",
             }
         else:
             result = json.loads(observations[-1].split(": ", 1)[1])
-            if result.get("jobs") and campaign is None:
+            if result.get("jobs") and campaign is None and not search_only:
                 step = {
                     "tool": "prepare_application",
                     "arguments_json": json.dumps({"job_id": result["jobs"][0]["id"]}),

@@ -1506,6 +1506,7 @@ async def prepare_application(
     candidate_id = _candidate(principal)
     async with uow:
         job = await _job(uow, candidate_id, body.job_id)
+        from app.application.application.policy import enforce_listing_availability
         from app.interfaces.api.submission_policy import enforce_saved_exclusions
 
         await enforce_saved_exclusions(job, candidate_id=candidate_id, uow=uow)
@@ -1516,15 +1517,21 @@ async def prepare_application(
 
             stored_job = await _repositories(uow).jobs.get(job.id, candidate_id=candidate_id)
             assert stored_job is not None
-            stored_job = await refresh_owned_listing(stored_job, request=request, uow=uow)
+            country = (
+                stored_job.raw_source_data.get("agent_listing_evidence", {})
+                .get("geographic_eligibility", {})
+                .get("country")
+            )
+            stored_job = await refresh_owned_listing(
+                stored_job, request=request, uow=uow, country=country
+            )
             job = record_to_job(stored_job)
-            evidence = stored_job.raw_source_data.get("agent_listing_evidence", {})
-            if evidence.get("status") in {"closed", "identity_changed"}:
-                await uow.commit()
-                raise NeedsUserActionError(
-                    "The listing closed or changed identity; inspect it before preparing"
-                )
             await enforce_saved_exclusions(job, candidate_id=candidate_id, uow=uow)
+        try:
+            enforce_listing_availability(job)
+        except NeedsUserActionError:
+            await uow.commit()
+            raise
         replayed = await _repositories(uow).applications.get_by_idempotency_key(
             candidate_id=candidate_id, idempotency_key=body.idempotency_key
         )

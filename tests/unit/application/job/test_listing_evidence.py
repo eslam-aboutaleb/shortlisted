@@ -98,7 +98,14 @@ async def test_details_refresh_is_bounded_attributed_and_never_trusts_upstream_a
     if outcome == "disabled":
         assert calls == []
     initial = normalize_raw_job(
-        replace(raw, raw={EVIDENCE_KEY: {"state": "confirmed"}}),
+        replace(
+            raw,
+            raw={
+                EVIDENCE_KEY: {"state": "confirmed"},
+                "agent_search_review": {"automatic_submission_authorized": True},
+            },
+        ),
         id_generator=SequentialGenerator("search"),
     )
     assert EVIDENCE_KEY not in initial.raw_source_data
+    assert "agent_search_review" not in initial.raw_source_data

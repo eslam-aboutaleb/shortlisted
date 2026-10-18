@@ -157,6 +157,15 @@ class RankedJob:
         return self.weighted_score + self.exploration_boost
 
 
+@dataclass(frozen=True, slots=True)
+class QueryRankedJob:
+    """An ordering by stated query terms and date, with no invented fit score."""
+
+    job: Job
+    matched_terms: tuple[str, ...]
+    reasons: tuple[str, ...]
+
+
 class JobRanker:
     """Ranks analyzed postings and persists the result."""
 
@@ -189,6 +198,34 @@ class JobRanker:
     @property
     def candidate_id(self) -> CandidateId:
         return self._candidate_id
+
+    @staticmethod
+    def rank_by_query(
+        jobs: Sequence[Job], *, preferences: SearchPreferences
+    ) -> list[QueryRankedJob]:
+        wanted = _tokens((*preferences.included_roles, *preferences.technologies))
+        entries = []
+        for job in jobs:
+            matched = tuple(sorted(wanted & _tokens((job.title, job.description, *job.skills))))
+            entries.append(
+                QueryRankedJob(
+                    job,
+                    matched,
+                    (
+                        "Query terms: " + (", ".join(matched) if matched else "no literal matches"),
+                        "Posted: " + (job.posted_at.isoformat() if job.posted_at else "unknown"),
+                        "Personal fit has not been scored",
+                    ),
+                )
+            )
+        return sorted(
+            entries,
+            key=lambda entry: (
+                -len(entry.matched_terms),
+                -entry.job.posted_at.timestamp() if entry.job.posted_at else math.inf,
+                entry.job.fingerprint,
+            ),
+        )
 
     async def rank(
         self,

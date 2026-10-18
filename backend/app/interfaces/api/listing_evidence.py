@@ -1,10 +1,12 @@
-"""Bind source refresh to the existing owned job repository and application services."""
+"""Bind source refresh to owned jobs; overlap provider I/O, serialize SQL writes."""
 
+import asyncio
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from fastapi import Request
 
-from app.application.job.evidence import refresh_listing
+from app.application.job.evidence import RefreshedListing, refresh_listing
 from app.domain.common.clock import UuidGenerator
 from app.domain.connections.capability import ServiceType
 from app.domain.ports import JobRecord
@@ -20,26 +22,51 @@ async def refresh_owned_listing(
     uow: SqlAlchemyUnitOfWork,
     country: str | None = None,
 ) -> JobRecord:
+    refreshed = await refresh_owned_listings([record], request=request, uow=uow, country=country)
+    return refreshed[0]
+
+
+async def refresh_owned_listings(
+    records: Sequence[JobRecord],
+    *,
+    request: Request,
+    uow: SqlAlchemyUnitOfWork,
+    country: str | None = None,
+) -> list[JobRecord]:
+    if not records:
+        return []
+    owner = str(records[0].candidate_id)
+    if len(records) > 10 or any(str(record.candidate_id) != owner for record in records):
+        raise ValueError("A refresh batch must contain at most ten jobs for one candidate")
     registry = getattr(request.app.state, "sources", None)
     sources = tuple(registry.job_sources()) if isinstance(registry, SourceRegistry) else ()
-    source = next((item for item in sources if item.name == record.source), None)
     assert uow.repositories is not None
-    connection = await uow.repositories.tool_connections.get(
-        ServiceType.SEARCH, candidate_id=str(record.candidate_id)
-    )
+    connection = await uow.repositories.tool_connections.get(ServiceType.SEARCH, candidate_id=owner)
     if connection is not None and not connection.enabled:
-        source = None
-    refreshed = await refresh_listing(
-        record_to_job(record),
-        source=source,
-        country=country,
-        now=datetime.now(UTC),
-        ids=UuidGenerator(),
-    )
-    return await uow.repositories.jobs.save_listing_details(
-        job_to_record(
-            refreshed.job,
-            candidate_id=record.candidate_id,
-            discovered_at=record.discovered_at,
+        sources = ()
+    adapters = {source.name: source for source in sources}
+    slots = asyncio.Semaphore(3)
+
+    async def fetch(record: JobRecord) -> RefreshedListing:
+        async with slots:
+            return await refresh_listing(
+                record_to_job(record),
+                source=adapters.get(record.source),
+                country=country,
+                now=datetime.now(UTC),
+                ids=UuidGenerator(),
+            )
+
+    refreshed = await asyncio.gather(*(fetch(record) for record in records))
+    stored = []
+    for record, result in zip(records, refreshed, strict=True):
+        stored.append(
+            await uow.repositories.jobs.save_listing_details(
+                job_to_record(
+                    result.job,
+                    candidate_id=record.candidate_id,
+                    discovered_at=record.discovered_at,
+                )
+            )
         )
-    )
+    return stored

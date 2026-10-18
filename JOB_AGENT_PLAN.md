@@ -26,7 +26,7 @@ PR #5 introduced:
 
 Still limited:
 - Chat is synchronous and bounded, with no durable conversational task orchestration or live event stream.
-- Search returns unverified results; it is not yet a complete ingest/rank/verify/prepare pipeline.
+- Native search refreshes details and screens known constraints, but personal fit and full eligibility/application availability remain unverified.
 - Automatic batch submission is explicitly unsupported. Preparation is not submission.
 - Connection settings do not provide secure provider credential onboarding; unsupported credential payloads are rejected.
 - Browser control is tied to a live process-local run; cross-worker routing/recovery needs implementation.
@@ -41,7 +41,7 @@ is closed by the changes below.
 
 | GitHub issue | Verified slice in this change | Outstanding work |
 | --- | --- | --- |
-| [#1 Core runtime](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/1) | Real SQL claim/recovery tests; persisted search campaigns and preference snapshots; serialized policy versions/revocation; bounded concurrent source searches; owned persisted job IDs; attributed listing refresh and conservative geographic hiring evidence | Campaign submission grants/expiry, eligibility adjudication, durable conversational runs/events, automated submissions, schedules |
+| [#1 Core runtime](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/1) | Real SQL claim/recovery tests; persisted campaign snapshots; serialized policy versions/revocation; bounded concurrent searches and detail refresh; typed search dimensions; owned IDs; attributed geographic evidence; explainable query ordering with current exclusion and salary checks | Personal fit and complete eligibility, campaign submission grants/expiry, durable conversational runs/events, automated submissions, schedules |
 | [#2 Agent experience](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/2) | Candidate-scoped SQL/HTTP history and connection checks; receipts saved before the next provider call; real-browser takeover/handback and replay regression | Full domain capability coverage, secure provider onboarding, cross-worker browser recovery, follow-through integrations |
 | [#3 Workspace](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/3) | Opt-in `/workspace` uses real messages/receipts, saved settings, campaign save/search/pause/cancel controls, result cards, actual detail requests and listing evidence refresh, visible control errors, draft/refresh recovery; desktop/phone browser acceptance | Campaign policy editing, persisted event streaming, runtime-owned interventions, complete review journey and voice |
 | [#4 MCP/WebMCP](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/4) | Shared schema-validated native dispatcher; pinned official MCP SDK; guarded HTTP transport and contract tests; read-only experimental WebMCP publisher | Production MCP connection wiring/credential ownership, browser-native publisher validation, actual employer tool discovery/execution, shared-session Playwright MCP |
@@ -70,9 +70,10 @@ its output is not evidence of a live model's planning quality or employer suppor
 
 The default `docker-compose.yml` remains the normal development stack. Chromium
 is included by the acceptance stack's existing `Dockerfile.test` browser target.
-Local Docker commands did not respond in this session; the compose configuration
-was validated, and equivalent services were run natively for the checks below.
-The container build/start still needs verification.
+Local Docker commands did not respond in this session; equivalent services were
+run natively for the checks below. CI built the images and applied migrations,
+then exposed a startup readiness race. Complete container smoke verification is
+pending the readiness repair.
 
 ```sh
 # With PostgreSQL/pgvector and Redis available (test ports are configurable):
@@ -511,3 +512,44 @@ Do not wait for a complete redesign to expose working backend features. Ship eac
 - Three regression tests reproduce the initial disconnect, deadline exhaustion,
   and the prohibition on replaying a mutating request; all pass. Ruff and format
   checks pass. Full container smoke execution still requires the repaired CI run.
+
+### 2026-10-18 — typed search and persisted screening follow-through
+
+- Native `search_jobs` accepts schema-validated role, location, technology, work
+  arrangement and geographic hiring country fields. Requested unknowns are
+  explicit in the receipt. Egypt hiring criteria do not become an Egypt office
+  filter. Existing campaigns retain their immutable snapshots; changing criteria
+  requires a new campaign. The campaign API/UI now saves work arrangements.
+- `search_intent.py`, the existing `JobRanker` and `search_review.py` reuse the
+  existing discovery pipeline, hard filters, salary policy and exclusion gate.
+  Results are ordered by literal query terms and recency, with reasons; this
+  neither fabricates a personal fit score nor changes `job_matches` scores.
+- `listing_evidence.py` overlaps up to three provider detail fetches within each
+  existing per-listing deadline, then serializes SQL writes. After I/O,
+  `search_results.py` rereads current settings and the active policy. Known
+  employer/domain, geography, listing identity/liveness, salary and saved filter
+  vetoes appear as separately inspectable excluded results. Unknown geography,
+  salary/FX, personal authorization, availability and fit remain explicit.
+- Owned job metadata retains the actual checks, query reasons, content and
+  preferences hashes, settings version, policy ID/version and check timestamp.
+  Source payloads cannot forge either reserved evidence namespace. A refresh
+  clears old screening metadata. Detail writes preserve candidate decisions.
+- Preparation and the existing submission callback preserve the requested country
+  during refresh and reject a known geographic veto through the shared service
+  guard, including callers without a source registry. No automatic submission is
+  enabled. The workspace shows the persisted evidence and query reasons, offers
+  inspection for excluded roles, and keeps personal authorization separate.
+- Validation so far: **466** focused backend tests, **3** SQL integration tests,
+  **623** complete frontend tests, frontend types/lint/build and backend Ruff
+  checks pass. Initial gzip is **117.5 KB**, with 50 chunks. All **3** Chromium
+  workspace journeys pass in 10.7s against real HTTP/PostgreSQL; listings and the
+  model are synthetic. The new exact prompt fixture proves typed dispatch and
+  persistence, not live model search-planning quality. Complete backend regression
+  and final typing validation are running.
+- The previous foundation's Linux CI backend coverage run passed **4,438** tests,
+  with 4 skips, 180 deselections, 8 expected failures and **87.62%** coverage.
+  Its separate real-browser suite passed **116** tests, including handback.
+- Remaining Phase 1 work includes complete typed salary/seniority intent,
+  personal fit, full eligibility/application availability, cross-run global source
+  quotas and atomic discovery/decision deduplication. Durable chat/events,
+  submission grants/outcome reconciliation and the remaining issues stay open.

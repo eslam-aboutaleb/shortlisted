@@ -416,6 +416,7 @@ export interface JobSummary {
 
 export interface JobDetail extends JobSummary {
   listing_evidence?: ListingEvidence | null;
+  search_review?: SearchReview | null;
   description_text: string;
   requirements: string[];
   preferred_requirements: string[];
@@ -423,6 +424,23 @@ export interface JobDetail extends JobSummary {
   fit_model_version: string | null;
   fit_prompt_version: string | null;
   explanations: FitExplanation[];
+}
+
+export interface SearchReview {
+  content_hash: string;
+  checked_at: string;
+  checks: {
+    listing: string;
+    geographic_hiring: string;
+    eligibility_country: string | null;
+    personal_work_authorization: string;
+    salary: string;
+    application_availability: string;
+    fit: string;
+    automatic_submission_authorized: false;
+  };
+  excluded_reasons: string[];
+  ranking: { basis: string; reasons: string[] };
 }
 
 export interface ListingEvidence {
@@ -695,6 +713,7 @@ export interface SearchSettings {
   role_aliases: Record<string, string>;
   locations: string[];
   remote_scope: string;
+  workplace_types?: string[];
   employment_types: string[];
   seniority_levels: string[];
   min_experience_years: number;
@@ -1035,10 +1054,18 @@ export const api = {
   // Assistant Threads & Messages (Plan 43 / Issue #2)
   listAssistantThreads: () => request<AssistantThread[]>("/assistant/threads"),
   listSearchCampaigns: () => request<SearchCampaign[]>("/campaigns"),
-  createSearchCampaign: (query: string, eligibilityCountry?: string) =>
+  createSearchCampaign: (
+    query: string,
+    eligibilityCountry?: string,
+    remoteOnly?: boolean,
+  ) =>
     request<SearchCampaign>("/campaigns", {
       method: "POST",
-      body: JSON.stringify({ query, eligibility_country: eligibilityCountry }),
+      body: JSON.stringify({
+        query,
+        eligibility_country: eligibilityCountry,
+        ...(remoteOnly ? { workplace_types: ["REMOTE"] } : {}),
+      }),
     }),
   changeSearchCampaign: (campaign: SearchCampaign, status: SearchCampaign["status"]) =>
     request<SearchCampaign>(`/campaigns/${encodeURIComponent(campaign.id)}`, {

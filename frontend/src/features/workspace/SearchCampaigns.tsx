@@ -16,6 +16,7 @@ export function SearchCampaigns({
   const campaigns = useQuery({ queryKey: key, queryFn: api.listSearchCampaigns });
   const [query, setQuery] = useState("");
   const [country, setCountry] = useState("");
+  const [remoteOnly, setRemoteOnly] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,7 +25,7 @@ export function SearchCampaigns({
     setPending(true);
     setError(null);
     try {
-      await api.createSearchCampaign(query.trim(), country || undefined);
+      await api.createSearchCampaign(query.trim(), country || undefined, remoteOnly);
       setQuery("");
       await client.invalidateQueries({ queryKey: key });
     } catch {
@@ -97,6 +98,14 @@ export function SearchCampaigns({
           >
             Save campaign
           </button>
+          <label className="flex items-center gap-2 p-2">
+            <input
+              type="checkbox"
+              checked={remoteOnly}
+              onChange={(event) => setRemoteOnly(event.target.checked)}
+            />
+            Remote only
+          </label>
         </form>
         {campaigns.isError ? (
           <p role="alert">
@@ -116,6 +125,10 @@ export function SearchCampaigns({
               </p>
               <p className="text-xs">
                 Eligibility country: {campaign.eligibility_country ?? "Not specified"}
+              </p>
+              <p className="text-xs">
+                Work arrangement:{" "}
+                {campaign.preferences.workplace_types?.join(", ") || "Not specified"}
               </p>
               <p className="text-xs">
                 Excluded employers:{" "}

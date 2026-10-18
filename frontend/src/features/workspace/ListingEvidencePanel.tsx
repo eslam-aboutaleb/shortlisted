@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, type ListingEvidence } from "@/lib/api";
+import { api, type ListingEvidence, type SearchReview } from "@/lib/api";
 
 export function ListingEvidencePanel({
   jobId,
   evidence,
+  review,
 }: {
   jobId: string;
   evidence?: ListingEvidence | null;
+  review?: SearchReview | null;
 }) {
   const client = useQueryClient();
   const [country, setCountry] = useState("");
@@ -53,6 +55,21 @@ export function ListingEvidencePanel({
         {pending ? "Refreshing listing…" : "Refresh listing evidence"}
       </button>
       {error ? <p role="alert">{error}</p> : null}
+      {review ? (
+        <div>
+          <p>Query match order · Personal fit: {review.checks.fit}</p>
+          <ul>
+            {review.ranking.reasons.map((reason) => (
+              <li key={reason}>{reason}</li>
+            ))}
+          </ul>
+          <p>Salary check: {review.checks.salary.replaceAll("_", " ").toLowerCase()}</p>
+          <p>Application availability: {review.checks.application_availability}</p>
+          {review.excluded_reasons.length ? (
+            <p>Excluded: {review.excluded_reasons.join(", ")}</p>
+          ) : null}
+        </div>
+      ) : null}
       {evidence ? (
         <>
           {evidence.content_changed ? (

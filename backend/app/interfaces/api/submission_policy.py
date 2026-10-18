@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import Request
 
-from app.application.application.policy import enforce_exclusions
+from app.application.application.policy import enforce_exclusions, enforce_listing_availability
 from app.application.application.submit import SubmissionRequest
 from app.application.settings.use_cases import get_settings
 from app.domain.common.errors import NeedsUserActionError
@@ -42,13 +42,16 @@ def submission_policy_check(
             raise NeedsUserActionError("The owned listing is unavailable")
         await enforce_saved_exclusions(record_to_job(current), candidate_id=candidate_id, uow=uow)
         if not refreshed and getattr(request.app.state, "sources", None) is not None:
-            current = await refresh_owned_listing(current, request=request, uow=uow)
-            refreshed = True
-        evidence = current.raw_source_data.get("agent_listing_evidence", {})
-        if evidence.get("status") in {"closed", "identity_changed"}:
-            raise NeedsUserActionError(
-                "The listing closed or changed identity; review the application again"
+            country = (
+                current.raw_source_data.get("agent_listing_evidence", {})
+                .get("geographic_eligibility", {})
+                .get("country")
             )
+            current = await refresh_owned_listing(
+                current, request=request, uow=uow, country=country
+            )
+            refreshed = True
+        enforce_listing_availability(record_to_job(current))
         planned_hash = submission.outcome.plan.listing_content_hash
         if current.description_text != submission.job.description or (
             planned_hash is not None and planned_hash != stable_hash(current.description_text)

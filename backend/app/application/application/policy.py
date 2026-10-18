@@ -9,6 +9,18 @@ from app.domain.job.job import Job
 from app.domain.job_search.preferences import SearchPreferences
 
 
+def enforce_listing_availability(job: Job) -> None:
+    evidence = job.raw_source_data.get("agent_listing_evidence", {})
+    if (
+        evidence.get("status") in {"closed", "identity_changed"}
+        or evidence.get("geographic_eligibility", {}).get("state") == "excluded"
+    ):
+        raise NeedsUserActionError(
+            "The listing closed, changed identity or excludes the requested country; "
+            "refresh its evidence before preparing or submitting"
+        )
+
+
 def enforce_exclusions(
     job: Job,
     *,
