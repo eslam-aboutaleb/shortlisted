@@ -42,7 +42,6 @@ simply do not offer a dismissed posting until the decision is undone.
 
 from __future__ import annotations
 
-import dataclasses
 from collections.abc import Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final
@@ -56,7 +55,7 @@ from app.application.job.interest import (
     dismissed_job_ids,
     record_not_interested,
 )
-from app.domain.common.errors import PermanentError
+from app.domain.common.errors import NeedsUserActionError, PermanentError
 from app.domain.common.ids import CandidateId, JobId
 from app.domain.common.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Cursor, clamp_page_size
 from app.domain.common.text_norm import JobStatus
@@ -547,6 +546,21 @@ def _unshortlist_target(record: JobRecord) -> JobStatus:
     return UNSHORTLISTED if record.status is JobStatus.SHORTLISTED else record.status
 
 
+async def _save_shortlist_status(
+    uow: SqlAlchemyUnitOfWork, record: JobRecord, target: JobStatus
+) -> None:
+    jobs = _repositories(uow).jobs
+    changed = await jobs.compare_and_set_status(
+        record.id, candidate_id=record.candidate_id, expected=record.status, status=target
+    )
+    if changed is None:
+        current = await jobs.get(record.id, candidate_id=record.candidate_id)
+        if current is None or current.status is not target:
+            raise NeedsUserActionError(
+                "Job state changed; refresh its details before changing the shortlist"
+            )
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -710,7 +724,7 @@ async def shortlist_job(
             target = _shortlist_target(record)
         except _NotShortlistableError as refusal:
             return _shortlist_refusal(request, str(record.id), refusal)
-        await _repositories(uow).jobs.upsert(dataclasses.replace(record, status=target))
+        await _save_shortlist_status(uow, record, target)
         await uow.commit()
     return ShortlistResponse(job_id=str(record.id), status=target.value, shortlisted=True)
 
@@ -739,8 +753,7 @@ async def unshortlist_job(
         if record is None:
             return _no_job(request, job_id)
         target = _unshortlist_target(record)
-        if target is not record.status:
-            await _repositories(uow).jobs.upsert(dataclasses.replace(record, status=target))
+        await _save_shortlist_status(uow, record, target)
         await uow.commit()
     return ShortlistResponse(job_id=str(record.id), status=target.value, shortlisted=False)
 
