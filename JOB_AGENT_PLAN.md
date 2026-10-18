@@ -41,7 +41,7 @@ is closed by the changes below.
 
 | GitHub issue | Verified slice in this change | Outstanding work |
 | --- | --- | --- |
-| [#1 Core runtime](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/1) | Real SQL claim/recovery tests; persisted campaign snapshots; serialized policy versions/revocation; bounded concurrent searches and detail refresh; typed search dimensions; owned IDs; attributed geographic evidence; explainable query ordering with current exclusion and salary checks | Personal fit and complete eligibility, campaign submission grants/expiry, durable conversational runs/events, automated submissions, schedules |
+| [#1 Core runtime](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/1) | Real SQL claim/recovery tests; persisted campaign snapshots; serialized policy versions/revocation; bounded searches/detail refresh; typed search dimensions; atomic exact-key ingestion and retained candidate decisions; attributed geographic evidence; explainable query ordering with exclusion/salary checks | Personal fit and complete eligibility, campaign submission grants/expiry, durable conversational runs/events, automated submissions, schedules |
 | [#2 Agent experience](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/2) | Candidate-scoped SQL/HTTP history and connection checks; receipts saved before the next provider call; real-browser takeover/handback and replay regression | Full domain capability coverage, secure provider onboarding, cross-worker browser recovery, follow-through integrations |
 | [#3 Workspace](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/3) | Opt-in `/workspace` uses real messages/receipts, saved settings, campaign save/search/pause/cancel controls, result cards, actual detail requests and listing evidence refresh, visible control errors, draft/refresh recovery; desktop/phone browser acceptance | Campaign policy editing, persisted event streaming, runtime-owned interventions, complete review journey and voice |
 | [#4 MCP/WebMCP](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/4) | Shared schema-validated native dispatcher; pinned official MCP SDK; guarded HTTP transport and contract tests; read-only experimental WebMCP publisher | Production MCP connection wiring/credential ownership, browser-native publisher validation, actual employer tool discovery/execution, shared-session Playwright MCP |
@@ -610,3 +610,28 @@ Do not wait for a complete redesign to expose working backend features. Ship eac
 - This closes concurrent exact-fingerprint writes and shortlist field conflicts.
   Cross-source identity reconciliation, explainable fuzzy merges and duplicate
   external submissions across workers/campaigns remain separate roadmap work.
+
+### 2026-10-18 — final integrated regression results
+
+- Clean complete backend check on `e49a3bc`: **4,446 passed**, 23 skipped,
+  180 deselected and 8 expected failures in 335.57s. Statement+branch coverage
+  is **87.62%**, above the unchanged 87% gate. Native PostgreSQL, Redis and
+  Chromium were used; container-specific fixtures remain skipped locally.
+- Backend strict mypy passes for **348 files**; all three architecture contracts,
+  repository-wide pre-commit, Ruff and formatting pass. The complete frontend
+  suite passed **623** tests; final frontend types/lint, 16 workspace regressions
+  and production build pass (117.5 KB initial gzip, 50 chunks).
+- Final source changes pass all **3** workspace acceptance journeys in 10.4s.
+  The full existing frontend E2E suite passes **125** tests, with its 9 existing
+  skips, in 4.2m on a fresh throwaway database and separate API/ATS ports. The
+  command matches CI's `--update-snapshots`; generated images are discarded, and
+  this run does not establish comparison with historical pixel baselines.
+- Published search revision `84c3ac0` passed Linux CI backend coverage: **4,457**
+  tests, 4 skips, 180 deselections, 8 expected failures and **87.75%** coverage;
+  its separate Chromium suite passed **116** tests. Frontend checks, the complete
+  container HTTP/queue smoke and all 3 workspace journeys also pass in that run
+  (`39109103694`). The final concurrency commit still needs its own Linux run.
+- All four planning issues remain open. Next work remains complete search intent/
+  fit/eligibility, durable queued chat and reconnectable events, bounded submission
+  grants and uncertain-outcome reconciliation, provider credentials/MCP browser
+  integration, complete review UI, scheduling/tracking and voice.
