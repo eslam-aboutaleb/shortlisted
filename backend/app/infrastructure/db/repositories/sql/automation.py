@@ -46,6 +46,7 @@ class SqlAutomationPolicyRepository(AutomationPolicyRepository):
                 desc(AutomationPolicyModel.id),
             )
             .limit(1)
+            .execution_options(populate_existing=True)
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return policy_to_domain(row) if row is not None else None

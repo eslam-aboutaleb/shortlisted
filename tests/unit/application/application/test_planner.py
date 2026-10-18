@@ -682,6 +682,7 @@ async def test_the_plan_carries_the_complexity_estimate_and_only_values(
         "mode",
         "complexity",
         "warnings",
+        "listing_content_hash",
     }
     assert not any(callable(getattr(plan, entry.name)) for entry in dataclasses.fields(plan))
 

@@ -29,6 +29,7 @@ def _domain(row: Model) -> SearchCampaign:
         last_run_key=row.last_run_key,
         created_at=cast(datetime, row.created_at),
         updated_at=cast(datetime, row.updated_at),
+        eligibility_country=row.eligibility_country,
     )
 
 
@@ -40,6 +41,7 @@ class SqlSearchCampaignRepository:
         self.session.add(
             Model(
                 id=uuid.UUID(campaign.id),
+                eligibility_country=campaign.eligibility_country,
                 candidate_id=str(campaign.candidate_id),
                 name=campaign.name,
                 query=campaign.query,

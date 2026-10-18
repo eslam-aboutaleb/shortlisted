@@ -30,3 +30,4 @@ class SearchCampaign:
     last_run_key: str | None
     created_at: datetime
     updated_at: datetime
+    eligibility_country: str | None = None

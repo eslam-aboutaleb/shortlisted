@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,13 +33,56 @@ class SqlJobRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    async def save_listing_details(self, record: JobRecord) -> JobRecord:
+        mapped = record_to_model(record)
+        fields = (
+            "description_text",
+            "locations",
+            "remote_type",
+            "employment_type",
+            "seniority",
+            "salary_min",
+            "salary_max",
+            "salary_currency",
+            "salary_period",
+            "salary_kind",
+            "salary_state",
+            "salary_raw",
+            "salary_data",
+            "requirements",
+            "preferred_requirements",
+            "skills",
+            "tags",
+            "posted_at",
+            "deadline",
+            "apply_url",
+            "easy_apply",
+            "raw_source_data",
+        )
+        result = await self._session.execute(
+            update(JobModel)
+            .where(
+                JobModel.id == uuid.UUID(str(record.id)),
+                JobModel.candidate_id == str(record.candidate_id),
+            )
+            .values(**{name: getattr(mapped, name) for name in fields})
+            .returning(JobModel)
+            .execution_options(populate_existing=True)
+        )
+        row = result.scalar_one_or_none()
+        if row is None:
+            raise PermanentError("Job not found")
+        return model_to_record(row)
+
     async def get(self, job_id: JobId, *, candidate_id: CandidateId) -> JobRecord | None:
         row = (
             await self._session.execute(
-                select(JobModel).where(
+                select(JobModel)
+                .where(
                     JobModel.id == uuid.UUID(str(job_id)),
                     JobModel.candidate_id == str(candidate_id),
                 )
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
         return model_to_record(row) if row is not None else None

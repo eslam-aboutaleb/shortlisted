@@ -44,6 +44,7 @@ from tests.fake_ats.session import (
     RecordingATSAdapter,
     browser_settings,
 )
+from tests.fixtures.submission_policy import allow_fixture_submission
 
 from app.application.application.execute import FillOutcome, StartedRun
 from app.application.application.interrupts import ExecutionCheckpoint, ExecutionPhase
@@ -445,6 +446,7 @@ def _request(
 
 def _use_case(repository: InMemoryApplicationRepository, bus: RecordingEventBus) -> Any:
     return SubmitApplicationUseCase(
+        check_policy=allow_fixture_submission,
         repository=repository,
         state_machine=ApplicationStateMachineAdapter(repository),
         events=bus,

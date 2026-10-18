@@ -8,6 +8,7 @@ both implementations.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 
 from app.domain.common.ids import CandidateId
@@ -39,15 +40,13 @@ class InMemoryJobStore:
         """
         stored: list[JobRecord] = []
         for job in jobs:
-            stored.append(
-                await self._jobs.upsert(
-                    job_to_record(
-                        job,
-                        candidate_id=candidate_id,
-                        discovered_at=discovered_at,
-                    )
-                )
+            previous = await self._jobs.get_by_fingerprint(
+                job.fingerprint, candidate_id=candidate_id
             )
+            incoming = job_to_record(job, candidate_id=candidate_id, discovered_at=discovered_at)
+            if previous is not None:
+                incoming = replace(incoming, status=previous.status)
+            stored.append(await self._jobs.upsert(incoming))
         return stored
 
 

@@ -808,6 +808,7 @@ class SearchCampaign(_Stamped):
     )
 
     candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    eligibility_country: Mapped[str | None] = mapped_column(Text)
     name: Mapped[str] = mapped_column(Text, nullable=False)
     query: Mapped[str] = mapped_column(Text, nullable=False)
     preferences: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)

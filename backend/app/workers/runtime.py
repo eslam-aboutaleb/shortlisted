@@ -35,7 +35,9 @@ from app.domain.common.clock import Clock, IdGenerator, SystemClock, UuidGenerat
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import DEFAULT_CANDIDATE_ID
 from app.domain.job.events import JobScorer
+from app.domain.job.job import Job
 from app.domain.ports import EventBus, FXRateProvider, JobSource, LLMProvider
+from app.infrastructure.db.mappers.job import record_to_job
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.events.bus import InProcessEventBus
 from app.workers.checkpoints import SqlWorkflowRunStore, WorkflowRunWriter
@@ -255,7 +257,7 @@ class _Workspace:
     """One unit of work, with the execution engine bound to it."""
 
     record: Any
-    job: Any
+    job: Job
     resumes: tuple[Any, ...]
     answers: Mapping[str, str]
     engine: Any
@@ -283,17 +285,20 @@ def application_workspace(
         async with runtime.uow_factory() as uow:
             repositories = _repositories(uow)
             record = await repositories.applications.get_by_id(request.application_id)
-            if record is None:
+            if record is None or record.candidate_id != request.candidate_id:
                 raise PermanentError(
                     "the application does not exist",
                     details={"application_id": str(request.application_id)},
                 )
-            job = await repositories.jobs.get(record.job_id, candidate_id=request.candidate_id)
-            if job is None:
+            stored_job = await repositories.jobs.get(
+                record.job_id, candidate_id=request.candidate_id
+            )
+            if stored_job is None:
                 raise PermanentError(
                     "the application's job does not exist",
                     details={"job_id": str(record.job_id)},
                 )
+            job = record_to_job(stored_job)
             engine = await api_applications._engine(  # shared composition, deliberately
                 uow=uow,
                 request=cast("Request", shim),
