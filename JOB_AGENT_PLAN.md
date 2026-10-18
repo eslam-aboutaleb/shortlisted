@@ -388,3 +388,17 @@ Do not wait for a complete redesign to expose working backend features. Ship eac
 - CI's browser job now builds/starts the actual isolated acceptance compose
   stack and runs that smoke, with failure logs and cleanup. This container check
   is pending GitHub execution; native smoke success does not certify the image.
+
+### 2026-10-18 — CI environment repair
+
+- GitHub run `39080069854` passed frontend validation but failed backend setup:
+  the session environment fixture removed CI's LLM roles before module-scoped
+  migration subprocesses ran. The developer `.env` masked this locally. The
+  session fixture now installs a complete synthetic environment and preserves
+  explicit test database URLs; function-level negative configuration tests still
+  start without those settings.
+- The same CI run hit a Chromium screenshot error after headed takeover.
+  CI and the browser test image now provide a 1920x1080 X display for the
+  1440x900 browser viewport. Remote verification of that display change is pending.
+- Focused SQL migration/UoW/policy, configuration and real-browser regressions:
+  51 passed in 27.18s. No checks were skipped or thresholds lowered.
