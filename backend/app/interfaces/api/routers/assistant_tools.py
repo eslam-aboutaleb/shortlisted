@@ -17,7 +17,6 @@ from app.domain.common.clock import SystemClock, UuidGenerator
 from app.domain.common.ids import CandidateId
 from app.domain.connections.capability import ServiceType
 from app.domain.job_search.campaign import CampaignStatus
-from app.domain.job_search.preferences import SearchLimits
 from app.domain.ports import OperationMode
 from app.interfaces.api.routers import applications, campaigns, jobs
 from app.interfaces.api.routers.discovery import get_event_bus, get_fx_provider, get_sources
@@ -174,8 +173,23 @@ class AssistantTools:
                 else search_preferences(settings.preferences, query=query, criteria=args)
             )
             country = campaign.eligibility_country if campaign else args.get("eligibility_country")
+            if effective.limits.discover == 0:
+                return {
+                    "status": "blocked",
+                    "reason": "Your saved discovery limit is zero",
+                    "sources_queried": 0,
+                    "matches_found": 0,
+                    "jobs": [],
+                }
             preferences = replace(
-                effective, limits=SearchLimits(discover=10, shortlist=10, prepare=1, submit=1)
+                effective,
+                limits=replace(
+                    effective.limits,
+                    discover=min(effective.limits.discover, 10),
+                    shortlist=min(effective.limits.shortlist, 10),
+                    prepare=min(effective.limits.prepare, 1),
+                    submit=min(effective.limits.submit, 1),
+                ),
             )
             run_key = f"assistant:{candidate_id}:{uuid4()}"
             sources = sources[:5]
@@ -221,7 +235,7 @@ class AssistantTools:
         return {
             "status": "partial"
             if summary.sources_skipped
-            or any(job["verification"]["listing"] != "refreshed" for job in found)
+            or any(job["verification"]["listing"] != "refreshed" for job in [*found, *excluded])
             else ("completed" if summary.sources_queried else "unavailable"),
             "run_key": summary.run_key,
             "campaign_id": campaign.id if campaign else None,

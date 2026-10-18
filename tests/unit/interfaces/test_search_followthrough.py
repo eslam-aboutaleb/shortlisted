@@ -11,7 +11,7 @@ from fastapi import FastAPI, Request
 from app.application.application.runs import RunRegistry
 from app.application.settings.use_cases import get_settings
 from app.domain.common.ids import CandidateId, JobId
-from app.domain.job_search.preferences import CompanyFilter
+from app.domain.job_search.preferences import CompanyFilter, SearchLimits
 from app.domain.ports import Principal, RawJob
 from app.infrastructure.db.repositories.in_memory._base import MemorySession
 from app.infrastructure.db.uow import InMemoryUnitOfWork
@@ -31,6 +31,7 @@ class Source:
 
     def __init__(self):
         self.fetched = []
+        self.queries = []
         self.started = asyncio.Event()
         self.release = asyncio.Event()
         self.delayed = False
@@ -59,7 +60,8 @@ class Source:
         return True
 
     async def search(self, query):
-        return list(self.raw.values())
+        self.queries.append(query)
+        return list(self.raw.values())[: query.limit]
 
     async def get_job(self, url):
         self.fetched.append(url)
@@ -108,7 +110,10 @@ def harness():
     return app, tools, source, factory, owner
 
 
-async def test_country_and_unknown_results_have_actual_details_and_exclusion_vetoes():
+@pytest.mark.parametrize("sources_available", [True, False])
+async def test_country_and_unknown_results_have_actual_details_and_exclusion_vetoes(
+    sources_available,
+):
     app, tools, source, factory, owner = harness()
     result = await tools.execute(
         "search_jobs",
@@ -139,6 +144,9 @@ async def test_country_and_unknown_results_have_actual_details_and_exclusion_vet
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
+        if not sources_available:
+            # Worker preparation uses a request shim without a source registry.
+            del app.state.sources
         reply = await client.post(
             "/applications/prepare",
             json={
@@ -175,4 +183,42 @@ async def test_exclusion_saved_during_detail_fetch_wins_before_results_are_recom
     assert any(
         "current_employer_or_domain_exclusion" in entry["excluded_reasons"]
         for entry in result["excluded_jobs"]
+    )
+
+
+@pytest.mark.parametrize("limit", [0, 1])
+async def test_chat_search_never_raises_a_smaller_saved_budget(limit):
+    _, tools, source, factory, owner = harness()
+    async with factory() as uow:
+        saved = await get_settings(uow=uow, candidate_id=owner)
+        limits = SearchLimits(
+            discover=limit, shortlist=limit, prepare=0, submit=0, overfetch_factor=1
+        )
+        await uow.repositories.settings.update(
+            owner, replace(saved.preferences, limits=limits), saved.version
+        )
+        await uow.commit()
+    result = await tools.execute("search_jobs", {"query": "Python", "roles": ["Python"]})
+    if limit == 0:
+        assert result["status"] == "blocked"
+        assert result["sources_queried"] == 0
+        assert source.queries == [] and source.fetched == []
+    else:
+        assert result["matches_found"] == 1
+        assert all(query.limit == 1 for query in source.queries)
+        assert result["query_plan"]["effective_preferences"]["limits"] == limits.to_dict()
+
+
+async def test_failed_detail_checks_stay_partial_when_every_listing_is_excluded(monkeypatch):
+    _, tools, source, _, _ = harness()
+
+    async def changed_identity(url):
+        return replace(source.raw[url], external_id="foreign-listing")
+
+    monkeypatch.setattr(source, "get_job", changed_identity)
+    result = await tools.execute("search_jobs", {"query": "Python"})
+    assert result["status"] == "partial"
+    assert result["jobs"] == [] and len(result["excluded_jobs"]) == 3
+    assert all(
+        "listing_identity_changed" in job["excluded_reasons"] for job in result["excluded_jobs"]
     )

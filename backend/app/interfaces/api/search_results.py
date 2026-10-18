@@ -30,7 +30,9 @@ async def inspect_search_results(
     uow: SqlAlchemyUnitOfWork,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     assert uow.repositories is not None
-    selected = JobRanker.rank_by_query(candidates, preferences=preferences)[:10]
+    selected = JobRanker.rank_by_query(candidates, preferences=preferences)[
+        : min(preferences.limits.shortlist, 10)
+    ]
     records = []
     for entry in selected:
         record = await uow.repositories.jobs.get(entry.job.id, candidate_id=candidate_id)
