@@ -411,7 +411,10 @@ class _RunRegistry:
         """
         key = self._key(candidate_id, run_key)
         held = self._runs.get(key)
-        if held is not None and held.in_progress:
+        # A completed run committed its row before publishing this status.
+        # Another request may have read "no row" just before that commit, then
+        # arrive here just after completion. Preserve the completed claim too.
+        if held is not None and (held.in_progress or held.status == STATUS_COMPLETED):
             return None
         run = _LiveRun(
             candidate_id=candidate_id,
