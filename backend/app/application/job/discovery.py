@@ -412,6 +412,7 @@ class DiscoverySummary:
     sources_unavailable: tuple[str, ...] = ()
     #: The shortlist itself; empty on a replay.
     shortlist: tuple[Job, ...] = ()
+    candidates: tuple[Job, ...] = ()
     #: The expanded search matrix; `None` on a replay.
     matrix: SearchMatrix | None = None
     #: True when the run replayed a recorded outcome.
@@ -805,6 +806,7 @@ class DiscoverJobsUseCase:
             sources_queried=sources_queried,
             sources_unavailable=sources_unavailable,
             shortlist=tuple(_persisted(job, stored_ids) for job in shortlist),
+            candidates=tuple(_persisted(job, stored_ids) for job in kept),
             matrix=matrix,
         )
 
@@ -1264,7 +1266,9 @@ def normalize_raw_job(raw: RawJob, *, id_generator: IdGenerator) -> Job:
         job_url=raw.url,
         apply_url=raw.url,
         raw_source_data={
-            key: value for key, value in raw.raw.items() if key != "agent_listing_evidence"
+            key: value
+            for key, value in raw.raw.items()
+            if key not in {"agent_listing_evidence", "agent_search_review"}
         },
         fingerprint=JobFingerprint.compute(
             company=raw.company_raw,

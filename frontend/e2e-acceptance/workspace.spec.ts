@@ -72,6 +72,7 @@ test("a saved campaign can be searched, paused and cancelled across reload", asy
   await panel.locator("summary").click();
   await panel.getByRole("textbox", { name: "Role keywords" }).fill("Python");
   await panel.getByRole("combobox", { name: "Eligibility country" }).selectOption("EG");
+  await panel.getByRole("checkbox", { name: "Remote only" }).check();
   const response = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/campaigns") && response.request().method() === "POST",
@@ -80,8 +81,10 @@ test("a saved campaign can be searched, paused and cancelled across reload", asy
   const campaign = (await (await response).json()) as {
     id: string;
     eligibility_country: string;
+    preferences: { workplace_types: string[] };
   };
   expect(campaign.eligibility_country).toBe("EG");
+  expect(campaign.preferences.workplace_types).toEqual(["REMOTE"]);
   const row = panel.getByRole("listitem").filter({ hasText: "Python · ACTIVE" }).first();
   await row.getByRole("button", { name: "Search Python", exact: true }).click();
   await expect(page.getByText("Execution receipts (1)")).toBeVisible();
@@ -107,4 +110,50 @@ test("a saved campaign can be searched, paused and cancelled across reload", asy
     .filter({ hasText: "Python · CANCELLED" })
     .first();
   await expect(cancelled.getByRole("button")).toHaveCount(0);
+});
+
+test("typed remote search shows geographic evidence without inventing personal fit", async ({
+  page,
+}) => {
+  await page.goto("/workspace");
+  await page.getByRole("button", { name: "New conversation" }).click();
+  await page
+    .getByRole("textbox", { name: "Message the assistant" })
+    .fill("Find remote Python roles accepting Egypt");
+  const response = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/messages") && response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Send message" }).click();
+  const reply = (await (await response).json()) as {
+    tool_calls: {
+      tool_name: string;
+      output_result: {
+        jobs: { id: string }[];
+        query_plan: { requested: { locations: null; eligibility_country: string } };
+      };
+    }[];
+  };
+  expect(reply.tool_calls.map((call) => call.tool_name)).toEqual(["search_jobs"]);
+  expect(reply.tool_calls[0]!.output_result.query_plan.requested.locations).toBeNull();
+  expect(
+    reply.tool_calls[0]!.output_result.query_plan.requested.eligibility_country,
+  ).toBe("EG");
+  await expect(page.getByText(/Geographic hiring: confirmed/)).toBeVisible();
+  await expect(
+    page.getByText("Personal fit has not been scored", { exact: true }),
+  ).toBeVisible();
+  const id = reply.tool_calls[0]!.output_result.jobs[0]!.id;
+  const saved = await page.request.get(`/api/jobs/${id}`);
+  const detail = (await saved.json()) as {
+    listing_evidence: {
+      geographic_eligibility: { state: string; work_authorization: string };
+    };
+    search_review: { checks: { fit: string } };
+  };
+  expect(detail.listing_evidence.geographic_eligibility.state).toBe("confirmed");
+  expect(detail.listing_evidence.geographic_eligibility.work_authorization).toBe(
+    "unknown",
+  );
+  expect(detail.search_review.checks.fit).toBe("unscored");
 });

@@ -11,6 +11,7 @@ from fastapi import HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 
 from app.application.job.discovery import DiscoverJobsUseCase
+from app.application.job.search_intent import SEARCH_FIELDS, requested_criteria, search_preferences
 from app.application.settings.use_cases import get_settings
 from app.domain.common.clock import SystemClock, UuidGenerator
 from app.domain.common.ids import CandidateId
@@ -21,6 +22,7 @@ from app.domain.ports import OperationMode
 from app.interfaces.api.routers import applications, campaigns, jobs
 from app.interfaces.api.routers.discovery import get_event_bus, get_fx_provider, get_sources
 from app.interfaces.api.schemas.jobs import RefreshListingRequest
+from app.interfaces.api.search_results import inspect_search_results
 
 
 class AssistantTools:
@@ -150,6 +152,8 @@ class AssistantTools:
                 campaign = await uow.repositories.search_campaigns.get(
                     str(args["campaign_id"]), candidate_id=CandidateId(str(candidate_id))
                 )
+                if any(key in args for key in SEARCH_FIELDS):
+                    raise HTTPException(409, "Create a new campaign to change its search criteria")
                 if campaign is None:
                     raise HTTPException(404, "Campaign not found")
                 if campaign.status != CampaignStatus.ACTIVE:
@@ -163,10 +167,15 @@ class AssistantTools:
                         "reason": "Campaign sources are unavailable",
                         "jobs": [],
                     }
+            requested = requested_criteria(args)
+            effective = (
+                campaign.preferences
+                if campaign
+                else search_preferences(settings.preferences, query=query, criteria=args)
+            )
+            country = campaign.eligibility_country if campaign else args.get("eligibility_country")
             preferences = replace(
-                campaign.preferences if campaign else settings.preferences,
-                included_roles=campaign.preferences.included_roles if campaign else (query,),
-                limits=SearchLimits(discover=10, shortlist=10, prepare=1, submit=1),
+                effective, limits=SearchLimits(discover=10, shortlist=10, prepare=1, submit=1)
             )
             run_key = f"assistant:{candidate_id}:{uuid4()}"
             sources = sources[:5]
@@ -197,35 +206,36 @@ class AssistantTools:
                     campaign = await uow.repositories.search_campaigns.get(
                         campaign.id, candidate_id=CandidateId(str(candidate_id))
                     )
-            found: list[dict[str, Any]] = []
-            for job in summary.shortlist:
-                found.append(
-                    {
-                        "id": str(job.id),
-                        "title": job.title,
-                        "company": job.company,
-                        "url": job.job_url,
-                        "location": list(job.location),
-                        "eligibility": "unknown",
-                        "salary": job.salary.to_dict() if job.salary else None,
-                        "evidence": {"url": job.job_url, "excerpt": job.description[:1000]},
-                    }
-                )
+            # Keep the ingested jobs and completed search checkpoint even if
+            # a later verification/provider operation cannot finish.
+            await uow.commit()
+            found, excluded = await inspect_search_results(
+                summary.candidates or summary.shortlist,
+                preferences=preferences,
+                country=country,
+                candidate_id=CandidateId(str(candidate_id)),
+                request=self.request,
+                uow=uow,
+            )
             await uow.commit()
         return {
             "status": "partial"
             if summary.sources_skipped
+            or any(job["verification"]["listing"] != "refreshed" for job in found)
             else ("completed" if summary.sources_queried else "unavailable"),
             "run_key": summary.run_key,
             "campaign_id": campaign.id if campaign else None,
-            "eligibility_country": campaign.eligibility_country if campaign else None,
+            "eligibility_country": country,
+            "query_plan": {"requested": requested, "effective_preferences": preferences.to_dict()},
             "sources_queried": len(summary.sources_queried),
             "sources_unavailable": list(summary.sources_unavailable),
             "matches_found": len(found),
             "jobs": found,
+            "excluded_jobs": excluded,
             "errors": [{"source": name, "status": "failed"} for name in summary.sources_skipped],
             "note": (
-                "Persisted listings retain source evidence. Eligibility and liveness "
-                "remain unverified; no application was submitted."
+                "Listings retain detail verification and ordering reasons. Geographic hiring, "
+                "salary and personal work authorization are separate checks. Query order is not "
+                "a personal fit score. Unknown checks remain unknown; no application was submitted."
             ),
         }
