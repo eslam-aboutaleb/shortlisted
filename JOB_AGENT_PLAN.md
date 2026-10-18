@@ -385,7 +385,7 @@ Do not wait for a complete redesign to expose working backend features. Ship eac
   production queued batch task, and stored plan/zero submitted counts. The same
   smoke passed locally with native PostgreSQL/Redis and the acceptance API,
   frontend, worker and synthetic ATS; temporary child processes were cleaned up.
-- CI's browser job now builds/starts the actual isolated acceptance compose
+- CI's independent acceptance job builds/starts the actual isolated acceptance compose
   stack and runs that smoke, with failure logs and cleanup. This container check
   is pending GitHub execution; native smoke success does not certify the image.
 
@@ -469,3 +469,32 @@ Do not wait for a complete redesign to expose working backend features. Ship eac
 - The actual acceptance image build/start remains pending CI; native browser
   success does not verify the container. The next GitHub run must validate the
   complete repaired backend suite and actual container smoke.
+
+
+### 2026-10-18 — clean coverage and browser capture recovery
+
+- A clean complete backend rerun on `030c1f3` passed **4,416 tests**, with 23
+  skipped, 180 deselected and 8 expected failures in 303.62s. Statement+branch
+  coverage was **87.50%**, above the unchanged 87% threshold. This supersedes the
+  earlier full-run failure followed by a focused worker repair check.
+- GitHub run `39083247969` passed frontend checks and 4,434 backend tests,
+  including container-dependent SQL checks, but failed one real-browser handback
+  capture with Chromium's `Page.captureScreenshot: Unable to capture screenshot`.
+  Its coverage gate passed at 87.61%. The virtual display change alone did not
+  eliminate this intermittent failure.
+- `infrastructure/browser/capture.py` now activates the current tab and retries
+  only that specific compositor refusal, at most three captures. Other errors
+  and persistent refusals propagate. Production sessions and the synthetic ATS
+  browser session share this capture function; no image or evidence is fabricated.
+  The official [Playwright headful background-tab issue](https://github.com/microsoft/playwright/issues/16307)
+  documents a related rendering condition; it does not establish this failure's
+  exact cause.
+- Focused capture/manager/session and actual Chromium application/takeover
+  regressions: **86 passed in 31.07s**. Backend Ruff/formatting, mypy (345 files),
+  and all three import contracts pass. Linux CI validation is pending.
+- The complete acceptance image build/smoke now runs in its own CI job, independent
+  of the backend/browser jobs, with a 20-minute timeout, failure logs and cleanup.
+  An unrelated test failure can no longer skip this deployment validation.
+- Approval review briefly prevented new real-browser execution because its usage
+  limit had been reached. After the reset time and the candidate's continuation,
+  review became available and the 86-test real-browser check above completed.
