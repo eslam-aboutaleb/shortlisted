@@ -14,6 +14,7 @@ from typing import Any
 
 from app.config.settings import load_settings
 from app.domain.ports import JobQuery, LLMRequest, LLMResponse, LLMUsage, RawJob
+from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
 from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
 from app.infrastructure.sources.registry import SourceRegistry
 from app.interfaces.api.app import create_app
@@ -136,7 +137,14 @@ def app_factory():
     settings = fixture_settings()
     sources = SourceRegistry()
     sources.register_job_source(FixtureSource())
-    app = create_app(settings, llm_provider=FixtureModel(), sources=sources)
+    app = create_app(
+        settings,
+        llm_provider=FixtureModel(),
+        sources=sources,
+        # Keep this journey's persisted plans out of the normal shell suite's
+        # empty candidate, even when the two suites share one test database.
+        auth_provider=LocalSingleUserAuth(candidate_id="a6d63512-b6a0-4f27-84c3-1c3cabc14019"),
+    )
 
     @app.get("/api/acceptance/identity")
     async def fixture_identity():
