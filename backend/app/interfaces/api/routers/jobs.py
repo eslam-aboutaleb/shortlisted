@@ -3,18 +3,10 @@
 Three things in this module are deliberate, and are the reason it is not
 a thin repository wrapper.
 
-**The listing spans every status, and the cursor survives that.**
-`JobRepository.list_by_status` requires an explicit status - there is no
-"everything" query - so a listing with no `status` filter reads one
-page *per* status and merges them. The merge is correct because the
-repository's cursor is the `(discovered_at, id)` key, and that key is a
-total order over rows rather than over statuses: every status is asked
-for the rows strictly after the *same* cursor, so the union of those
-answers is exactly the answer a status-agnostic query would give. The
-cursor this endpoint emits is the position of the last row it
-returned, so rows a text filter discarded between it and the scan's
-frontier are re-read and discarded again - never skipped, never
-repeated.
+**Filters span the full candidate-owned dataset before pagination.** Text and
+remote predicates run in the repository, then the application layer streams
+salary comparisons and exclusions before cutting a visible page. Cursors bind
+the query and settings revision, and discarded rows never count as matches.
 
 **A fit score is read or it is absent.** `job_matches` is the only
 source of a score, and a posting no analysis has been written for is
@@ -43,10 +35,11 @@ simply do not offer a dismissed posting until the decision is undone.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
-from typing import TYPE_CHECKING, Any, Final
+from dataclasses import asdict
+from decimal import Decimal
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi import status as http_status
 from fastapi.responses import JSONResponse
 
@@ -55,15 +48,19 @@ from app.application.job.interest import (
     dismissed_job_ids,
     record_not_interested,
 )
+from app.application.job.listing import list_filtered_jobs
+from app.application.job.salary_comparison import CachedFX, SalaryComparisonPolicy
+from app.domain.common.clock import SystemClock
 from app.domain.common.errors import NeedsUserActionError, PermanentError
 from app.domain.common.ids import CandidateId, JobId
+from app.domain.common.money import SalaryPeriod
 from app.domain.common.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Cursor, clamp_page_size
-from app.domain.common.text_norm import JobStatus
+from app.domain.common.text_norm import JobStatus, stable_hash
 from app.domain.job.interest import NotInterestedDecision
 from app.domain.job.salary import MoneyRange, NormalizedSalary, SalaryInfo
 from app.domain.matching.fit_score import DimensionScore
 from app.domain.matching.ports import JobMatchRecord
-from app.domain.ports import JobRecord
+from app.domain.ports import FXRateProvider, JobRecord
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.middleware.errors import PROBLEM_TYPE, problem, trace_id_of
 from app.interfaces.api.routers.deps import Depends_principal
@@ -130,7 +127,6 @@ UNSHORTLISTED: Final[JobStatus] = JobStatus.SCORED
 #: sparse query has to read past rows it will not return. This bounds that
 #: read: a request stops after this many rows per status and reports
 #: `has_more`, so a page is never assembled by scanning an unbounded table.
-MAX_SCAN_ROWS_PER_STATUS: Final[int] = 4 * MAX_PAGE_SIZE
 
 
 # ---------------------------------------------------------------------------
@@ -239,11 +235,6 @@ def _repositories(uow: SqlAlchemyUnitOfWork) -> _RepositoryBag:
     if repositories is None:
         raise PermanentError("the Unit ofWork is not active")
     return repositories
-
-
-def _order_key(record: JobRecord) -> tuple[datetime, str]:
-    """The key the repository's cursor orders by, as a comparable pair."""
-    return (record.discovered_at, str(record.id))
 
 
 def _money(value: Any) -> MoneyPayload | None:
@@ -466,61 +457,6 @@ def _matches_search(record: JobRecord, needle: str) -> bool:
     return any(needle in value.casefold() for value in haystacks)
 
 
-def _statuses_in_scope(requested: JobStatus | None) -> tuple[JobStatus, ...]:
-    """The statuses one listing reads: the one asked for, or all of them."""
-    return (requested,) if requested is not None else tuple(JobStatus)
-
-
-async def _scan(
-    uow: SqlAlchemyUnitOfWork,
-    *,
-    candidate_id: CandidateId,
-    statuses: tuple[JobStatus, ...],
-    source: str | None,
-    needle: str,
-    cursor: Cursor | None,
-    limit: int,
-) -> tuple[list[JobRecord], bool]:
-    """Read forward from `cursor` across every status in scope.
-
-    Returns the merged rows in the cursor's order, and whether a status was
-    still truncated when the scan stopped. Truncation is reported rather than
-    resolved: a status that still holds rows *may* hold a match further on,
-    and only the next page can say so.
-    """
-    repositories = _repositories(uow)
-    positions: dict[JobStatus, Cursor | None] = dict.fromkeys(statuses, cursor)
-    remaining = MAX_SCAN_ROWS_PER_STATUS
-    found: list[JobRecord] = []
-    while True:
-        batch: list[JobRecord] = []
-        truncated = False
-        for job_status in statuses:
-            page = await repositories.jobs.list_by_status(
-                candidate_id=candidate_id,
-                status=job_status,
-                source=source,
-                cursor=positions[job_status],
-                limit=limit,
-            )
-            if not page.items:
-                continue
-            last = page.items[-1]
-            positions[job_status] = Cursor(created_at=last.discovered_at, entity_id=str(last.id))
-            batch.extend(page.items)
-            truncated = truncated or page.has_more
-            remaining -= len(page.items)
-        if not batch:
-            return (found, False)
-        batch.sort(key=_order_key)
-        found.extend(record for record in batch if _matches_search(record, needle))
-        if not truncated:
-            # Every status ran dry, so this is the whole result.
-            return (found, False)
-        if len(found) >= limit or remaining <= 0:
-            return (found, True)
-
-
 def _shortlist_target(record: JobRecord) -> JobStatus:
     """The status a shortlist puts this job in, or the refusal that stops it.
 
@@ -573,62 +509,97 @@ async def _save_shortlist_status(
 )
 async def list_jobs(
     *,
+    request: Request,
     principal: Any = Depends_principal,
     uow: SqlAlchemyUnitOfWork = Depends_uow,
     status: JobStatus | None = None,
     source: str | None = None,
     search: str | None = None,
+    remote_type: Literal["REMOTE", "HYBRID", "ONSITE", "UNKNOWN"] | None = None,
+    salary_amount: Annotated[Decimal | None, Query(ge=0, le=1000000000000)] = None,
+    salary_currency: str = "USD",
+    salary_period: SalaryPeriod = SalaryPeriod.MONTH,
+    salary_unknown: Literal["INCLUDE_WITH_LABEL", "EXCLUDE", "REVIEW"] = "INCLUDE_WITH_LABEL",
+    salary_basis: Literal["GROSS", "NET", "UNKNOWN"] = "UNKNOWN",
+    fx_version: str = "latest",
     cursor: str | None = None,
     limit: int = DEFAULT_PAGE_SIZE,
 ) -> JobListResponse:
-    """One page of the candidate's jobs, oldest discovery first.
-
-    Scoped to the principal: there is no parameter that could widen it, and
-    a `candidate_id` on the query string is not one. With no `status` the
-    listing spans every status in the lifecycle; the order and the cursor are
-    the repository's own, so a job discovered between two pages cannot shift
-    the window the second page reads.
-    """
     candidate_id = _candidate(principal)
     size = clamp_page_size(limit)
-    needle = search.strip().casefold() if search else ""
-    async with uow:
-        rows, truncated = await _scan(
-            uow,
-            candidate_id=candidate_id,
-            statuses=_statuses_in_scope(status),
-            source=source,
-            needle=needle,
-            cursor=(Cursor.decode(cursor) if cursor else None),
-            limit=size,
+    salary = (
+        SalaryComparisonPolicy(
+            salary_amount,
+            salary_currency,
+            salary_period,
+            unknown_handling=salary_unknown,
+            fx_version=fx_version,
+            tax_basis=salary_basis,
         )
-        # A dismissed posting is dropped before the page is cut, exactly
-        # as a row the text filter discarded is: the cursor stays the
-        # position of the last row returned, so a dismissal between two
-        # pages is re-read and dropped again - never skipped, never
-        # repeated.
-        dismissed = await _dismissed(uow, candidate_id, rows)
-        rows = [record for record in rows if str(record.id) not in dismissed]
-        page = rows[:size]
-        # More rows either survived the merge past the page boundary, or a
-        # status was still being read - and a status still being read may
-        # hold a match further on. Both are reported; neither is guessed.
-        has_more = truncated or len(rows) > size
-        matches = await _matches_for(uow, candidate_id, page)
-        await uow.commit()
-    last = page[-1] if page else None
-    return JobListResponse(
-        # Every row of the page is one the candidate has not dismissed,
-        # so `not_interested` stays null on a listing by construction and
-        # is not looked up per row.
-        items=[JobSummary(**_job_fields(record, matches.get(str(record.id)))) for record in page],
-        next_cursor=(
-            Cursor(created_at=last.discovered_at, entity_id=str(last.id)).encode()
-            if has_more and last is not None
-            else None
-        ),
-        has_more=has_more,
+        if salary_amount is not None
+        else None
     )
+    clock = SystemClock()
+    fx = CachedFX(cast(FXRateProvider | None, getattr(request.app.state, "fx_provider", None)))
+    async with uow:
+        settings = await _repositories(uow).settings.get(candidate_id)
+        preferences, version = settings if settings else (None, 0)
+        binding = stable_hash(
+            str((candidate_id, status, source, search, remote_type, salary, version))
+        )[:24]
+        position = Cursor.decode(cursor) if cursor else None
+        if position and "@" in position.entity_id:
+            prefix, _, entity = position.entity_id.partition("@")
+            if prefix != binding:
+                raise PermanentError("This cursor belongs to different job filters or settings.")
+            position = Cursor(created_at=position.created_at, entity_id=entity)
+        elif position and (salary or remote_type or search or source or status):
+            raise PermanentError("This job cursor is missing its filter scope.")
+        result = await list_filtered_jobs(
+            jobs=_repositories(uow).jobs,
+            interests=_repositories(uow).not_interested,
+            candidate_id=candidate_id,
+            preferences=preferences,
+            status=status,
+            source=source,
+            search=search.strip() if search else "",
+            remote_type=remote_type,
+            position=position,
+            limit=size,
+            salary=salary,
+            fx=fx,
+            clock=clock,
+        )
+        page = result.page
+        matches = await _matches_for(uow, candidate_id, list(page.items))
+        await uow.commit()
+    next_cursor = None
+    if page.next_cursor:
+        token = Cursor.decode(page.next_cursor)
+        next_cursor = Cursor(
+            created_at=token.created_at, entity_id=f"{binding}@{token.entity_id}"
+        ).encode()
+    items = []
+    for record in page.items:
+        comparison = result.comparisons.get(str(record.id))
+        fields = _job_fields(record, matches.get(str(record.id)))
+        if comparison:
+            fields["salary_comparison"] = {
+                **asdict(comparison),
+                "currency": salary_currency,
+                "period": salary_period.value,
+                "floor": str(salary_amount),
+                "fx_rate": {
+                    "source": comparison.fx_rate.source,
+                    "rate_timestamp": comparison.fx_rate.rate_timestamp.isoformat(),
+                    "fetched_at": comparison.fx_rate.fetched_at.isoformat(),
+                    "rate": str(comparison.fx_rate.rate),
+                }
+                if comparison.fx_rate
+                else None,
+            }
+        items.append(JobSummary(**fields))
+    return JobListResponse(items=items, next_cursor=next_cursor, has_more=page.has_more)
 
 
 @router.get(
@@ -829,7 +800,6 @@ async def restore_interested_job(
 
 
 __all__ = [
-    "MAX_SCAN_ROWS_PER_STATUS",
     "NOT_SHORTLISTABLE",
     "SHORTLISTABLE",
     "UNSHORTLISTED",

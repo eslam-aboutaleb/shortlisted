@@ -232,6 +232,7 @@ export function jobList(
 export interface JobHandlerOptions {
   /** Pages returned in order, one per `cursor` request. */
   readonly pages?: JobListResponse[];
+  readonly salaryRejectedIds?: string[];
   readonly details?: Record<string, JobDetail>;
   /** Recorded query strings, one per list request. */
   readonly listQueries?: string[];
@@ -270,6 +271,7 @@ export function jobHandlers(options: JobHandlerOptions = {}) {
   );
   for (const id of Object.keys(options.details ?? {})) known.add(id);
   let served = 0;
+  let lastFilter = "";
 
   const handlers: RequestHandler[] = [
     http.get("/api/jobs", ({ request }) => {
@@ -278,14 +280,27 @@ export function jobHandlers(options: JobHandlerOptions = {}) {
       // The cursor is opaque and the fixture's cursors are not numbers,
       // so the page is served by request order rather than by parsing
       // it: a test can choose any cursor value it likes.
-      const page = pages[served] ?? jobList([]);
-      served += 1;
+      const filter = new URLSearchParams(url.searchParams);
+      filter.delete("cursor");
+      const signature = new URLSearchParams([...filter.entries()].sort()).toString();
+      if (signature !== lastFilter) {
+        served = 0;
+        lastFilter = signature;
+      }
+      const page = pages[Math.min(served++, pages.length - 1)] ?? jobList([]);
       // The server, not the page, leaves a dismissed posting out — so a
       // dismissal made after this handler list was built is still gone
       // from the next read.
       return HttpResponse.json({
         ...page,
-        items: page.items.filter((item) => !dismissed.has(item.id)),
+        items: page.items.filter(
+          (item) =>
+            !dismissed.has(item.id) &&
+            (!url.searchParams.get("remote_type") ||
+              item.remote_type === url.searchParams.get("remote_type")) &&
+            (!url.searchParams.get("salary_amount") ||
+              !options.salaryRejectedIds?.includes(item.id)),
+        ),
       });
     }),
   ];

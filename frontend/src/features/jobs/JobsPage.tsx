@@ -12,9 +12,8 @@
  * page shows no "no jobs discovered" heading, because that would be a
  * claim about the candidate's postings that nobody made.
  *
- * **A posting that never stated a salary is never filtered away.** It
- * is not a posting that pays nothing, so a salary floor keeps it and
- * the card labels it "Salary not stated".
+ * **Unknown salary stays unknown.** The default keeps it for review; the
+ * candidate can explicitly exclude unknown salary or unavailable FX.
  *
  * **"Not interested" is a decision the server keeps.** Dismissing a
  * posting and undoing it are writes to their own endpoint, so the
@@ -24,8 +23,9 @@
  * narrowed.
  */
 
-import { useEffect, useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { useSettings } from "@/features/settings/queries";
 
 import { PageHeader } from "@/components/layout/AppShell";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
@@ -56,8 +56,7 @@ import {
 import {
   EMPTY_JOB_FILTERS,
   hasAnyFilter,
-  hasLocalFilters,
-  passesLocalFilters,
+  validSalaryFilter,
   type JobFilters,
 } from "./types";
 
@@ -68,8 +67,62 @@ const PAGE_SIZE = 20;
 const SEARCH_DEBOUNCE_MS = 250;
 
 export function JobsPage() {
-  const [filters, setFilters] = useState<JobFilters>(EMPTY_JOB_FILTERS);
-  const [searchText, setSearchText] = useState("");
+  const navigate = useNavigate();
+  const searchString = useRouterState({ select: (state) => state.location.searchStr });
+  const savedSettings = useSettings();
+  const filters = useMemo<JobFilters>(() => {
+    const params = new URLSearchParams(searchString);
+    // TanStack preserves numeric-looking strings as JSON in the URL.
+    const read = (key: string): string | null => {
+      const text = params.get(key);
+      if (text?.startsWith('"')) {
+        try {
+          const value: unknown = JSON.parse(text);
+          if (typeof value === "string") return value;
+        } catch {
+          /* Keep malformed text visible for correction. */
+        }
+      }
+      return text;
+    };
+    const saved = Object.entries(savedSettings.data?.salary_floors ?? {})[0];
+    const [currency, period] = saved?.[0].split("/") ?? ["USD", "MONTH"];
+    return {
+      status: read("status") ?? "",
+      source: read("source") ?? "",
+      search: read("search") ?? "",
+      remoteType: read("remote_type") ?? "",
+      salaryFloor: params.has("salary_amount")
+        ? (read("salary_amount") ?? "")
+        : saved
+          ? String(saved[1])
+          : "",
+      salaryCurrency: read("salary_currency") ?? currency ?? "USD",
+      salaryPeriod: read("salary_period") ?? period ?? "MONTH",
+      salaryUnknown: read("salary_unknown") ?? "INCLUDE_WITH_LABEL",
+    };
+  }, [searchString, savedSettings.data]);
+  const setFilters = useCallback(
+    (next: JobFilters | ((current: JobFilters) => JobFilters)) => {
+      const value = typeof next === "function" ? next(filters) : next;
+      void navigate({
+        to: "/jobs",
+        search: {
+          status: value.status || undefined,
+          source: value.source || undefined,
+          search: value.search || undefined,
+          remote_type: value.remoteType || undefined,
+          salary_amount: value.salaryFloor,
+          salary_currency: value.salaryCurrency ?? "USD",
+          salary_period: value.salaryPeriod ?? "MONTH",
+          salary_unknown: value.salaryUnknown ?? "INCLUDE_WITH_LABEL",
+        },
+      });
+    },
+    [filters, navigate],
+  );
+  const [searchText, setSearchText] = useState(filters.search);
+  useEffect(() => setSearchText(filters.search), [filters.search]);
   const [notice, setNotice] = useState<string | null>(null);
   const [autoFillResult, setAutoFillResult] = useState<StartResponse | null>(null);
   const [multiSelect, setMultiSelect] = useState<MultiSelectState>(
@@ -80,7 +133,12 @@ export function JobsPage() {
   const [batchConsent, setBatchConsent] = useState(false);
   const [batchStartedId, setBatchStartedId] = useState<string | null>(null);
 
-  const query = useJobPages(filters, PAGE_SIZE);
+  const query = useJobPages(
+    filters,
+    PAGE_SIZE,
+    !savedSettings.isPending,
+    String(savedSettings.data?.version ?? 0),
+  );
   const page = useMemo(() => jobPageState(query.pages), [query.pages]);
   const shortlist = useShortlistJob();
   const unshortlist = useUnshortlistJob();
@@ -121,10 +179,7 @@ export function JobsPage() {
     );
   };
 
-  const visible = useMemo(
-    () => page.items.filter((job) => passesLocalFilters(job, filters)),
-    [page.items, filters],
-  );
+  const visible = page.items;
   const sources = useMemo(
     () => [...new Set(page.items.map((job) => job.source))].sort(),
     [page.items],
@@ -146,7 +201,7 @@ export function JobsPage() {
       setNotice(null);
     }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [searchText, filters.search]);
+  }, [searchText, filters.search, setFilters]);
 
   // Search lives in two places: the box shows every keystroke, the
   // query waits for a pause. Clearing only `filters` would leave the
@@ -165,7 +220,7 @@ export function JobsPage() {
   // changing, a shortlist write invalidating the list — keeps the rows
   // on screen and says it is updating, rather than replacing them with
   // a spinner the candidate did not ask for.
-  const firstLoad = query.isPending;
+  const firstLoad = query.isPending && validSalaryFilter(filters);
   // The decision writes are actions too: while one is in flight the
   // card it is about is still on screen, and a second click would ask
   // the server for a decision that is already recorded.
@@ -184,7 +239,6 @@ export function JobsPage() {
     prepare.error ??
     autoFill.error ??
     startBatch.error) as ApiProblem | null;
-  const localFiltering = hasLocalFilters(filters);
 
   return (
     <>
@@ -298,20 +352,17 @@ export function JobsPage() {
             </p>
           ) : null}
 
-          {page.items.length === 0 ? (
+          {!validSalaryFilter(filters) ? (
+            <p role="status">Correct the salary amount to update results.</p>
+          ) : page.items.length === 0 ? (
             <EmptyState
-              title="No jobs discovered"
-              description="Configure your search on the Settings page, then start a job search. Postings with no stated salary are kept and labelled, never hidden."
+              title={hasAnyFilter(filters) ? "No matching jobs" : "No jobs discovered"}
+              description={
+                hasAnyFilter(filters)
+                  ? "No saved posting matches these filters. Widen the filters or configure your search on the Settings page."
+                  : "Configure your search on the Settings page, then start a job search."
+              }
             />
-          ) : visible.length === 0 ? (
-            <p
-              role="status"
-              className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-secondary"
-            >
-              No posting on this page matches these filters. Postings with no stated
-              salary are kept, so try widening the salary floor, or configure your search
-              on the Settings page to widen what discovery returns.
-            </p>
           ) : (
             <ul className="flex flex-col gap-4">
               {visible.map((job) => (
@@ -538,14 +589,6 @@ export function JobsPage() {
                 </div>
               </div>
             </div>
-          ) : null}
-
-          {localFiltering ? (
-            <p className="mt-4 text-xs text-muted-safe">
-              Filtering loaded results only. Remote type and salary filters apply to the
-              pages loaded in this browser. Load more results or clear these filters to
-              widen the view.
-            </p>
           ) : null}
 
           {page.canLoadMore ? (

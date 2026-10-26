@@ -490,7 +490,7 @@ test.describe("accessibility", () => {
         if (el.closest('[aria-hidden="true"]')) return false;
         const tabIndex = el.getAttribute("tabindex");
         if (tabIndex !== null && Number(tabIndex) < 0) return false;
-        if (el.getClientRects().length === 0) return false;
+        if (!el.checkVisibility()) return false;
         if (el instanceof HTMLInputElement && el.type === "radio") {
           const group = Array.from(
             document.querySelectorAll<HTMLInputElement>(

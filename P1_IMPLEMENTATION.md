@@ -57,3 +57,30 @@ creation timestamps. Keep the P0 deployment safeguards in place.
 This batch implements #30 and #31. Salary normalization and full server-backed job
 filtering (#32) are the next P1 issue; the current remote/salary controls explicitly
 name their loaded-result scope. Later P1 issues are not represented as complete.
+
+## Continuation: #32 — global salary and remote filters
+
+Supersedes the loaded-result limitation above. Salary/remote predicates now run
+across the entire owned job stream before pagination. Candidate dismissals and
+saved employer exclusions precede comparisons. Cursors bind candidate, filters
+and saved-settings revision; the response explicitly declines to invent totals.
+
+| Requirement                                          | Implementation                                                                               | Evidence                                                                                                                                           |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Explicit amount/currency/cadence and unknown policy  | `application/job/salary_comparison.py`, jobs list API                                        | Fourteen deterministic comparison cases including S1–S10 and invalid FX                                                                            |
+| Original evidence and exact Decimal threshold        | Existing `domain/job/salary_policy.py`; original salary and recorded work schedule preserved | A failing boundary regression demonstrated rounded FX falsely passing; exact multiplication now passes all 42 domain/comparison checks             |
+| Filters before pagination and tenant isolation       | `application/job/listing.py`, SQL/memory `list_for_candidate`                                | Real SQL 65-row test finds later-page matches, omits onsite/foreign-candidate records and rejects changed-filter cursors                           |
+| URL/defaults/validation and server query state       | `JobsPage`, `JobFilters`, `queries`, `types`                                                 | 27 jobs UI tests; numeric URL strings round-trip without embedded quotes; full frontend suite 631 passed                                           |
+| Unknown/possible/confirmed labels and FX attribution | Jobs API comparison metadata and `JobCard`                                                   | Real API/SQL salary browser acceptance checks currency, cadence, unknown FX, negative input, navigation, unknown exclusion and axe at 375/834/1440 |
+
+Validation: 43 focused backend tests passed, all six real API/SQL acceptance tests
+passed, production build/bundle budget passed, backend Ruff and frontend ESLint
+passed. The broader browser run passed 140 tests with three existing deprecated
+skips; its four failures were the three intentionally changed jobs baselines and
+a keyboard test counting controls inside a closed disclosure. The visibility
+predicate was corrected to the browser's `checkVisibility()`; the four affected
+checks were rerun successfully, with only the three jobs baselines updated.
+No external employer submission or live paid model call was used for this slice.
+
+#12 is the next issue; its country parser work is tracked separately and is not
+claimed complete by these salary changes.
