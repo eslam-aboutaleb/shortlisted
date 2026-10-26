@@ -39,7 +39,10 @@ test("journey 2 - saved exclusions and salary floor retain only eligible jobs", 
     page.getByRole("heading", { name: "Senior Backend Engineer", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("ExcludedCo", { exact: true })).toHaveCount(0);
-  await page.getByLabel("Minimum salary (posting currency)").fill("1000");
+  await page
+    .getByLabel(/Minimum pay/)
+    .first()
+    .fill("1000");
   await expect(
     page.getByRole("heading", { name: "Backend low salary", exact: true }),
   ).toHaveCount(0);

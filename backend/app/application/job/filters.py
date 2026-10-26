@@ -167,7 +167,10 @@ class CompanyExclusionFilter(Specification):
         return FilterReason.EXCLUDED_COMPANY
 
     def is_satisfied_by(self, job: Job) -> bool:
-        return not any(self._excludes(name, job.company) for name in self.names)
+        return self.allows_company(job.company)
+
+    def allows_company(self, company: str) -> bool:
+        return not any(self._excludes(name, company) for name in self.names)
 
     def _excludes(self, name: str, company: str) -> bool:
         if company_key(company) == company_key(name):

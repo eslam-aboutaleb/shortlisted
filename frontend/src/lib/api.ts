@@ -412,6 +412,15 @@ export interface JobSummary {
    * where the pipeline put it.
    */
   not_interested?: NotInterestedPayload | null;
+  salary_comparison?: {
+    classification: "PASSES_CONFIRMED" | "POSSIBLY_MATCHES" | "BELOW_MINIMUM" | "UNKNOWN";
+    reason: string;
+    currency: string;
+    period: string;
+    floor: string;
+    assumptions_version: string;
+    fx_rate: { source: string; rate_timestamp: string; rate: string } | null;
+  } | null;
 }
 
 export interface JobDetail extends JobSummary {

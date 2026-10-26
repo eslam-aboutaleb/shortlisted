@@ -186,6 +186,27 @@ class SqlJobRepository:
         cursor: Cursor | None = None,
         limit: int = 50,
     ) -> Page[JobRecord]:
+        return await self.list_for_candidate(
+            candidate_id=candidate_id,
+            status=status,
+            source=source,
+            posted_since=posted_since,
+            cursor=cursor,
+            limit=limit,
+        )
+
+    async def list_for_candidate(
+        self,
+        *,
+        candidate_id: CandidateId,
+        status: JobStatus | None = None,
+        search: str = "",
+        remote_type: str | None = None,
+        source: str | None = None,
+        posted_since: datetime | None = None,
+        cursor: Cursor | None = None,
+        limit: int = 50,
+    ) -> Page[JobRecord]:
         """Jobs of one candidate in a status, newest discovery first.
 
         The cursor is the `(discovered_at, id)` position of the
@@ -195,8 +216,21 @@ class SqlJobRepository:
         size = clamp_page_size(limit)
         stmt = select(JobModel).where(
             JobModel.candidate_id == str(candidate_id),
-            JobModel.status == status.value,
         )
+        if status is not None:
+            stmt = stmt.where(JobModel.status == status.value)
+        if search:
+            stmt = stmt.where(
+                or_(
+                    JobModel.title.icontains(search, autoescape=True),
+                    JobModel.company.icontains(search, autoescape=True),
+                    func.array_to_string(JobModel.locations, " ").icontains(
+                        search, autoescape=True
+                    ),
+                )
+            )
+        if remote_type:
+            stmt = stmt.where(JobModel.remote_type == remote_type)
         if source is not None:
             stmt = stmt.where(JobModel.source == source)
         if posted_since is not None:

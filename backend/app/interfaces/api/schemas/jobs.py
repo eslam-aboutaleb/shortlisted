@@ -124,6 +124,7 @@ class JobSummary(BaseModel):
     #: A decision about the candidate, never a posting state: `status`
     #: above is the employer's, and dismissing a posting does not move it.
     not_interested: NotInterestedPayload | None = None
+    salary_comparison: dict[str, Any] | None = None
 
 
 class JobDetail(JobSummary):
@@ -148,6 +149,8 @@ class RefreshListingRequest(BaseModel):
 class JobListResponse(BaseModel):
     """One page of the candidate's jobs, in the cursor's order."""
 
+    count_available: bool = False
+    total_matching: int | None = None
     items: list[JobSummary] = Field(default_factory=list)
     next_cursor: str | None = None
     has_more: bool = False

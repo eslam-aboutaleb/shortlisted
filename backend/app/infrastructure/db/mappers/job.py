@@ -167,7 +167,7 @@ def apply_record_to_model(row: JobModel, record: JobRecord) -> None:
     row.salary_max = _money_amount(record.salary_max)
     row.salary_currency = record.salary_currency
     row.salary_period = record.salary_period
-    row.salary_kind = "UNKNOWN"
+    row.salary_kind = record.salary_kind
     row.salary_state = (
         salary.state.value if salary is not None else SalaryState.SALARY_UNKNOWN.value
     )
@@ -185,7 +185,6 @@ def apply_record_to_model(row: JobModel, record: JobRecord) -> None:
 
 def model_to_record(row: JobModel) -> JobRecord:
     """A row as a persistence record."""
-    salary_data = row.salary_data
     return JobRecord(
         id=JobId(str(row.id)),
         candidate_id=CandidateId(row.candidate_id),
@@ -204,11 +203,12 @@ def model_to_record(row: JobModel) -> JobRecord:
         remote_type=row.remote_type or "UNKNOWN",
         employment_type=row.employment_type or "UNKNOWN",
         seniority=enum_or_unknown(Seniority, row.seniority),
-        salary=SalaryInfo.from_dict(salary_data) if salary_data is not None else None,
+        salary=_salary_from_row(row),
         salary_min=_money_like(row.salary_min, row.salary_currency),
         salary_max=_money_like(row.salary_max, row.salary_currency),
         salary_currency=row.salary_currency,
         salary_period=row.salary_period or "UNKNOWN",
+        salary_kind=row.salary_kind or "UNKNOWN",
         status=JobStatus(row.status) if row.status else JobStatus.DISCOVERED,
         posted_at=row.posted_at,
         tags=tuple(row.tags or ()),
@@ -253,3 +253,33 @@ __all__ = [
     "record_to_job",
     "record_to_model",
 ]
+
+
+def _salary_from_row(row: JobModel) -> SalaryInfo | None:
+    """Legacy explicit columns remain evidence; never infer absent bounds or FX."""
+    if row.salary_data is not None:
+        return SalaryInfo.from_dict(row.salary_data)
+    if row.salary_state != "SALARY_KNOWN" or not row.salary_currency:
+        return None
+    from app.domain.common.errors import PermanentError
+    from app.domain.common.money import Money, SalaryPeriod
+    from app.domain.job.salary_parser import ParsedSalary
+
+    try:
+        if row.salary_min is None and row.salary_max is None:
+            return None
+        return SalaryInfo.from_parsed(
+            ParsedSalary(
+                min=Money.of(row.salary_min, row.salary_currency)
+                if row.salary_min is not None
+                else None,
+                max=Money.of(row.salary_max, row.salary_currency)
+                if row.salary_max is not None
+                else None,
+                currency=row.salary_currency,
+                period=SalaryPeriod(row.salary_period),
+                raw_text=row.salary_raw or "",
+            )
+        )
+    except (PermanentError, ValueError):
+        return None
