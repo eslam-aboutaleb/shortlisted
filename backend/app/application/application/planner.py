@@ -52,6 +52,7 @@ from app.application.application.complexity import (
     ComplexityEstimate,
     estimate_complexity,
 )
+from app.application.llm_scope import budgeted_application
 from app.domain.application.state_machine import (
     SUBMITTING_MODES as _SUBMITTING_MODES,
 )
@@ -360,6 +361,7 @@ class ApplicationPlanner:
         """Answers the candidate typed for this application, by field id."""
         return dict(self._user_answers)
 
+    @budgeted_application
     async def plan(
         self,
         job: Job,

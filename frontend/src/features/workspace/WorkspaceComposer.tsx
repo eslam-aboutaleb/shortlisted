@@ -96,6 +96,23 @@ export function WorkspaceComposer({
           ) : null}
         </div>
       ) : null}
+      <button
+        type="button"
+        disabled={!draft || isSubmitting}
+        onClick={() => {
+          setDraft("");
+          if (draftKey) {
+            try {
+              localStorage.removeItem(draftKey);
+            } catch {
+              /* Optional draft storage. */
+            }
+          }
+        }}
+        className="mb-2 text-xs text-secondary"
+      >
+        Clear drafts on this device
+      </button>
       {isPlayingAudio && onStopAudio ? (
         <button type="button" onClick={onStopAudio}>
           <Square className="size-4" /> Stop audio

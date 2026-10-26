@@ -492,6 +492,7 @@ describe("the submit carries a key of its own", () => {
         HttpResponse.json({
           application_id: "app-1",
           approved: true,
+          authorization_id: "fixture-authorization",
           eeo_legal: "skipped",
         }),
       ),
@@ -514,10 +515,12 @@ describe("the submit carries a key of its own", () => {
       await result.current.mutateAsync({
         approval: { approved: true, eeo_legal: "skipped", notes: "" },
         resumeId: null,
+        previewToken: "fixture-preview-v1",
       });
       await result.current.mutateAsync({
         approval: { approved: true, eeo_legal: "skipped", notes: "" },
         resumeId: null,
+        previewToken: "fixture-preview-v1",
       });
     });
 
@@ -532,6 +535,7 @@ describe("the submit carries a key of its own", () => {
         HttpResponse.json({
           application_id: "app-1",
           approved: true,
+          authorization_id: "fixture-authorization",
           eeo_legal: "skipped",
         }),
       ),
@@ -563,6 +567,7 @@ describe("the submit carries a key of its own", () => {
         .mutateAsync({
           approval: { approved: true, eeo_legal: "skipped", notes: "" },
           resumeId: null,
+          previewToken: "fixture-preview-v1",
         })
         .catch((error: unknown) => error);
     });

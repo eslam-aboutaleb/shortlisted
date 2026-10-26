@@ -34,7 +34,11 @@ from tests.fixtures.submission_policy import allow_fixture_submission
 
 from app.application.application.execute import FillOutcome, StartedRun
 from app.application.application.interrupts import ExecutionCheckpoint, ExecutionPhase
-from app.application.application.planner import ApplicationPlan, FieldOrigin, PlannedField
+from app.application.application.planner import (
+    ApplicationPlan,
+    FieldOrigin,
+    PlannedField,
+)
 from app.application.application.submit import (
     ApprovalDecision,
     SubmissionRequest,
@@ -57,7 +61,9 @@ from app.domain.ports import (
     OperationMode,
 )
 from app.infrastructure.db.repositories.in_memory._base import MemorySession
-from app.infrastructure.db.repositories.in_memory.application import InMemoryApplicationRepository
+from app.infrastructure.db.repositories.in_memory.application import (
+    InMemoryApplicationRepository,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -309,6 +315,7 @@ async def _harness(
         plan=_plan(),
     )
     request = SubmissionRequest(
+        authorize=allow_fixture_submission,
         application_id=APPLICATION_ID,
         candidate_id=CANDIDATE,
         job_id=JOB_ID,

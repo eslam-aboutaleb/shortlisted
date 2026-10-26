@@ -815,6 +815,14 @@ async def test_real_browser_takeover_excludes_agent_actions_and_handback_spends_
     registry = RunRegistry()
     registry.put(APPLICATION, RunEntry(run=started.run, outcome=outcome))
     app = FastAPI()
+    # This browser test uses an in-memory application repository. Cross-worker
+    # PostgreSQL ownership is independently covered by test_ats_journal_lease.
+    from unittest.mock import AsyncMock
+
+    from app.infrastructure.browser.execution_lease import SqlBrowserExecutionLease
+
+    monkeypatch.setattr(SqlBrowserExecutionLease, "acquire", AsyncMock(return_value=True))
+    monkeypatch.setattr(SqlBrowserExecutionLease, "release", AsyncMock())
     app.state.settings = settings
     app.state.run_registry = registry
     app.state.event_bus = bus

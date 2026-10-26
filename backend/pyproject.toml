@@ -193,6 +193,8 @@ markers = [
     "browser: needs Playwright chromium",
     "llm: hits a real LLM provider (nightly only)",
     "eval: scoring/regression eval suites",
+    "eval_offline: deterministic evaluation with fake ports and pinned datasets",
+    "eval_live: trusted explicitly budgeted real provider evaluations",
     "slow: long running",
     "api: HTTP contract tests against the real app factory",
 ]

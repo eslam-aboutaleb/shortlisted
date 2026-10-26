@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -53,8 +53,6 @@ export function AssistantCommandCard({
   const [resumeId, setResumeId] = useState("");
   const [instructions, setInstructions] = useState(command.instructions ?? "");
   const [filtersConfirmed, setFiltersConfirmed] = useState(false);
-  const [yoloAutoSubmit, setYoloAutoSubmit] = useState(false);
-  const yoloSubmitKey = useRef<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const needsJob = JOB_ACTIONS.has(command.action);
@@ -82,7 +80,6 @@ export function AssistantCommandCard({
   const execute = async () => {
     setPending(true);
     setError(null);
-    let yoloApplicationId: string | null = null;
     try {
       switch (command.action) {
         case "navigate": {
@@ -157,70 +154,7 @@ export function AssistantCommandCard({
             mode: "REVIEW_AND_SUBMIT",
             idempotency_key: `assistant-auto-fill:${job.id}`,
           });
-          yoloApplicationId = prepared.application_id;
           const started = await api.startApplication(prepared.application_id);
-          if (yoloAutoSubmit && !started.pause) {
-            const needsPersonalDecision = started.plan.fields.some(
-              (field) =>
-                ["SALARY", "EEO", "LEGAL", "WORK_AUTHORIZATION", "SPONSORSHIP"].includes(
-                  field.category.toUpperCase(),
-                ) ||
-                /salary|compensation|expected pay|visa|work authorization|sponsorship/i.test(
-                  `${field.label} ${field.category}`,
-                ),
-            );
-            if (needsPersonalDecision) {
-              await Promise.all([
-                queryClient.invalidateQueries({ queryKey: ["applications"] }),
-                queryClient.invalidateQueries({
-                  queryKey: ["application", prepared.application_id],
-                }),
-              ]);
-              onComplete(
-                `YOLO mode stopped for ${job.title} at ${job.company}. It asks for a salary, demographic, legal, work authorization, or sponsorship decision, so it has not been submitted. Review those questions first.`,
-                applicationLink(prepared.application_id, "Review application", "review"),
-              );
-              return;
-            }
-            const approval = {
-              approved: true,
-              eeo_legal: "skipped",
-              source: "assistant_yolo" as const,
-              notes:
-                "Assistant YOLO mode: candidate opted into automatic submission for this selected posting.",
-            };
-            await api.approveApplication(prepared.application_id, approval);
-            const submitKey =
-              yoloSubmitKey.current ??
-              `assistant-yolo:${prepared.application_id}:${createRequestId()}`;
-            yoloSubmitKey.current = submitKey;
-            const submitted = await api.submitApplication(
-              prepared.application_id,
-              { approval, resume_id: null },
-              submitKey,
-            );
-            await Promise.all([
-              queryClient.invalidateQueries({ queryKey: ["applications"] }),
-              queryClient.invalidateQueries({
-                queryKey: ["application", prepared.application_id],
-              }),
-              queryClient.invalidateQueries({ queryKey: ["dashboard-summary"] }),
-            ]);
-            if (submitted.submitted) {
-              onComplete(
-                submitted.duplicate
-                  ? `The application for ${job.title} at ${job.company} was already submitted. No second submission was made.`
-                  : `YOLO mode submitted the application for ${job.title} at ${job.company}. ${submitted.confirmation ? "The employer confirmation was recorded." : "The submission status is recorded."}`,
-                applicationLink(prepared.application_id, "View application", "review"),
-              );
-              return;
-            }
-            onComplete(
-              `The application for ${job.title} at ${job.company} was not submitted. Review the application to see what needs attention.`,
-              applicationLink(prepared.application_id, "Review application", "review"),
-            );
-            return;
-          }
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["applications"] }),
             queryClient.invalidateQueries({
@@ -232,9 +166,7 @@ export function AssistantCommandCard({
           onComplete(
             started.pause
               ? `The application for ${job.title} needs your input in the browser. It has not been submitted.`
-              : yoloAutoSubmit
-                ? `The application for ${job.title} was not auto-submitted. Review it before continuing.`
-                : `The application for ${job.title} is ready for your review. It has not been submitted.`,
+              : `The application for ${job.title} is ready for your review. It has not been submitted.`,
             applicationLink(
               prepared.application_id,
               started.pause ? "Continue in browser" : "Review application",
@@ -274,16 +206,6 @@ export function AssistantCommandCard({
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The requested action failed.");
-      if (yoloAutoSubmit && yoloApplicationId) {
-        void queryClient.invalidateQueries({ queryKey: ["applications"] });
-        void queryClient.invalidateQueries({
-          queryKey: ["application", yoloApplicationId],
-        });
-        onComplete(
-          "YOLO mode did not confirm a submission. Inspect this application before retrying.",
-          applicationLink(yoloApplicationId, "Inspect application status", "review"),
-        );
-      }
     } finally {
       setPending(false);
     }
@@ -334,8 +256,6 @@ export function AssistantCommandCard({
                 selected={selectedJobId === job.id}
                 onSelect={() => {
                   setSelectedJobId(job.id);
-                  setYoloAutoSubmit(false);
-                  yoloSubmitKey.current = null;
                 }}
               />
             ))}
@@ -479,31 +399,6 @@ export function AssistantCommandCard({
         </p>
       ) : null}
 
-      {command.action === "auto_fill_application" &&
-      selectedJob &&
-      !linkedIn &&
-      !completed ? (
-        <label className="mt-3 flex cursor-pointer items-start gap-3 rounded-lg border border-status-danger/40 bg-status-danger-surface p-3">
-          <input
-            type="checkbox"
-            checked={yoloAutoSubmit}
-            onChange={(event) => setYoloAutoSubmit(event.target.checked)}
-            disabled={pending}
-            className="mt-1 accent-accent"
-          />
-          <span className="text-xs leading-5">
-            <span className="block font-semibold text-primary">
-              YOLO mode: auto-submit this application
-            </span>
-            <span className="mt-1 block text-secondary">
-              This authorizes submission for this posting when the form is ready. If it
-              pauses for input or asks about salary, demographics, legal terms, work
-              authorization, or sponsorship, it stops so you can review it.
-            </span>
-          </span>
-        </label>
-      ) : null}
-
       {error ? (
         <p
           role="alert"
@@ -544,17 +439,11 @@ export function AssistantCommandCard({
             onClick={() => void execute()}
             className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-white hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {pending
-              ? "Working…"
-              : command.action === "auto_fill_application" && yoloAutoSubmit
-                ? "Fill & submit automatically"
-                : actionButtonLabel(command)}
+            {pending ? "Working…" : actionButtonLabel(command)}
           </button>
           {command.action === "auto_fill_application" ? (
             <span className="text-xs text-secondary">
-              {yoloAutoSubmit
-                ? "One selected posting only. Uncheck YOLO mode to stop for review."
-                : "Stops at your review. Enable YOLO mode to submit this selected posting when ready."}
+              Stops for your review. Review the exact answers and CV before submission.
             </span>
           ) : null}
         </div>
@@ -705,10 +594,7 @@ function actionDescription(command: AssistantCommand): string {
     case "prepare_application":
       return "Creates a draft plan. Review it before you continue.";
     case "auto_fill_application":
-      return (
-        "Fills one selected supported application. By default it stops for review; " +
-        "optional YOLO mode submits it when ready."
-      );
+      return "Fills one selected supported application and stops for your review.";
     case "rate_resume":
       return "Compare an original CV with the selected job's stated requirements.";
     case "tailor_resume":

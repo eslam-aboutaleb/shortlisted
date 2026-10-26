@@ -15,7 +15,7 @@ import pytest
 from app.domain.matching.requirements import parse_requirements
 from tests.evals.support import MIN_EXAMPLES, EvalExample, load_dataset
 
-pytestmark = pytest.mark.eval
+pytestmark = [pytest.mark.eval, pytest.mark.eval_offline]
 
 BEHAVIOUR = "job_fit_accuracy"
 dataset = load_dataset(BEHAVIOUR)

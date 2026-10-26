@@ -6,27 +6,8 @@ import { RouterProvider } from "@tanstack/react-router";
 import { createAppRouter } from "@/router";
 import { QUERY_DEFAULTS } from "@/lib/queries";
 import { loadAuthSession } from "@/lib/auth";
+import { retireTestWorker } from "@/lib/retire-test-worker";
 import "@/styles/globals.css";
-
-/**
- * E2E mocking switch. The Playwright suites that need a
- * controlled API (journeys, errors, visual baselines) set
- * `localStorage["job-agent.msw"] = "on"` via an init
- * script before the first navigation; every other session
- * - including the dev server and the shell e2e suite -
- * talks to the real API. The service worker only
- * intercepts requests once started, so the flag costs
- * nothing when it is off.
- */
-const MOCKING_STORAGE_KEY = "job-agent.msw";
-
-function mockingEnabled(): boolean {
-  try {
-    return window.localStorage.getItem(MOCKING_STORAGE_KEY) === "on";
-  } catch {
-    return false;
-  }
-}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -41,11 +22,14 @@ const container = document.getElementById("root");
 async function bootstrap() {
   if (!container) throw new Error("#root is missing from index.html");
 
-  if (mockingEnabled()) {
-    // Started before the first render so no request escapes
-    // to the real API during the initial page load.
-    const { startMockServiceWorker } = await import("@/test/browser");
-    await startMockServiceWorker();
+  if (import.meta.env.DEV && import.meta.env.MODE === "e2e") {
+    const { bootstrapTestMocks } = await import("@/test/browser");
+    await bootstrapTestMocks();
+  } else if (
+    await retireTestWorker(new URL(import.meta.env.BASE_URL, window.location.href))
+  ) {
+    window.location.reload();
+    return;
   }
 
   // The session is read before the first render, not in a component: the
@@ -69,4 +53,12 @@ async function bootstrap() {
   );
 }
 
-void bootstrap();
+void bootstrap().catch(() => {
+  // Cleanup failures must not allow a stale interceptor to serve candidate data.
+  if (container) {
+    const alert = document.createElement("p");
+    alert.setAttribute("role", "alert");
+    alert.textContent = "The app could not start safely. Reload to retry.";
+    container.replaceChildren(alert);
+  }
+});

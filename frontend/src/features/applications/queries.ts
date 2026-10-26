@@ -179,13 +179,23 @@ export function useSubmitApplication(applicationId: string) {
     mutationFn: async (input: {
       approval: { approved: boolean; eeo_legal: string; notes: string };
       resumeId: string | null;
+      previewToken: string;
     }) => {
-      await api.approveApplication(applicationId, input.approval);
+      const authorization = await api.approveApplication(applicationId, {
+        ...input.approval,
+        preview_token: input.previewToken,
+        resume_id: input.resumeId,
+      });
+      if (!authorization.authorization_id)
+        throw new Error(
+          "The server did not authorize this submission. Review the final preview again.",
+        );
       return api.submitApplication(
         applicationId,
         {
           approval: input.approval,
           resume_id: input.resumeId,
+          authorization_id: authorization.authorization_id,
         },
         submitKey.current,
       );

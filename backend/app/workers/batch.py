@@ -16,6 +16,7 @@ from typing import Any, cast
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.application.llm_scope import budgeted_worker
 from app.domain.automation.batch import (
     BatchItemStatus,
     BatchRunId,
@@ -61,7 +62,8 @@ async def _claim(
         yield True
 
 
-async def execute_batch(  # noqa: PLR0911, PLR0915
+@budgeted_worker
+async def execute_batch(  # noqa: PLR0911, PLR0912, PLR0915
     *,
     batch_run_id: BatchRunId,
     candidate_id: CandidateId,
@@ -100,6 +102,15 @@ async def execute_batch(  # noqa: PLR0911, PLR0915
                 assert current is not None
                 if current.status != BatchRunStatus.RUNNING:
                     return current
+                if current.policy_id:
+                    policy = await uow.repositories.automation_policies.get_active(candidate_id)
+                    if policy is None or policy.id != current.policy_id:
+                        current = replace(
+                            current, status=BatchRunStatus.CANCELLED, finished_at=datetime.now(UTC)
+                        )
+                        await uow.repositories.batch_runs.update(current)
+                        await uow.commit()
+                        return current
                 if cancel_event is not None and cancel_event.is_set():
                     current = replace(
                         current, status=BatchRunStatus.CANCELLED, finished_at=datetime.now(UTC)

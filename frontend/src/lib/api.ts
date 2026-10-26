@@ -871,6 +871,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(decision),
     }),
+  getSubmissionPreview: (applicationId: string, resumeId: string | null) =>
+    request<SubmissionPreview>(
+      `/applications/${applicationId}/submission-preview${resumeId ? `?resume_id=${encodeURIComponent(resumeId)}` : ""}`,
+    ),
   submitApplication: (
     applicationId: string,
     body: SubmitRequest,
@@ -1052,6 +1056,31 @@ export const api = {
     request<BatchRun>(`/automation/batches/${batchId}/resume`, { method: "POST" }),
 
   // Assistant Threads & Messages (Plan 43 / Issue #2)
+  getAutomationCapabilities: () =>
+    request<AutomationCapabilities>("/automation/capabilities"),
+  getLlmBudget: () =>
+    request<{
+      currency: string;
+      spent: string;
+      reserved: string;
+      daily_limit: string;
+      remaining: string;
+      next_reset: string;
+      unknown_charges: number;
+      denials: string[];
+    }>("/budgets/llm"),
+  getAtsCapabilities: () =>
+    request<{
+      scope: string;
+      providers: {
+        provider: string;
+        fixture_cases_passed: number;
+        fixture_cases_total: number;
+        fixture_verified: boolean;
+        live_portal_verification: string;
+        limitations: string[];
+      }[];
+    }>("/ats/capabilities"),
   listAssistantThreads: () => request<AssistantThread[]>("/assistant/threads"),
   listSearchCampaigns: () => request<SearchCampaign[]>("/campaigns"),
   createSearchCampaign: (
@@ -1101,6 +1130,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  deleteAssistantHistory: () =>
+    request<{ deleted_count: number; failed_ids: string[] }>(
+      "/assistant/threads?confirm=true",
+      { method: "DELETE" },
+    ),
 
   // Connections Center (Plan 43 / Issue #2)
   listAgentCapabilities: () => request<AgentCapability[]>("/assistant/capabilities"),
@@ -1370,19 +1404,52 @@ export interface ApproveRequest {
   approved: boolean;
   eeo_legal: string;
   notes: string;
-  source?: "review" | "assistant_yolo";
+  source?: "review";
+  preview_token?: string;
+  resume_id?: string | null;
 }
 
 export interface ApproveResponse {
   application_id: string;
   approved: boolean;
   eeo_legal: string;
+  authorization_id?: string;
+}
+
+export interface SubmissionPreview {
+  preview_token: string;
+  snapshot: {
+    application_id: string;
+    employer: string;
+    recipient: string;
+    posting_url: string;
+    resume_id: string | null;
+    resume_hash: string | null;
+    resume_label: string | null;
+    attachments: string[];
+    fields: {
+      field_id: string;
+      label: string;
+      answer: string;
+      category: string;
+      origin: string;
+      required: boolean;
+      resume_id: string | null;
+    }[];
+    observed_fields: {
+      id: string;
+      label: string;
+      value: string | null;
+      required: boolean;
+    }[];
+  };
 }
 
 /** The submit call: the decision travels with it. */
 export interface SubmitRequest {
   approval: ApproveRequest | null;
   resume_id: string | null;
+  authorization_id?: string;
 }
 
 /** The proof a vendor received the application. */
@@ -1695,6 +1762,18 @@ export type AutoApplyMode =
   | "REVIEW_EACH"
   | "BATCH_CONFIRMED"
   | "AUTO_APPLY_ELIGIBLE";
+
+export interface AutomationCapabilities {
+  supports_unattended_submission: boolean;
+  policy_revision: number;
+  modes: {
+    mode: AutoApplyMode;
+    available: boolean;
+    batch_available: boolean;
+    reason: string | null;
+    required_setup: string[];
+  }[];
+}
 
 export type SalaryUnknownPolicy = "ACCEPT" | "REJECT" | "PREFER_STATED";
 

@@ -18,6 +18,7 @@ const models = Object.fromEntries(
 );
 export default defineConfig({
   testDir: "./e2e-acceptance",
+  outputDir: "test-results-acceptance",
   workers: 1,
   timeout: 45000,
   use: { baseURL: "http://127.0.0.1:15178", headless: true, trace: "retain-on-failure" },
@@ -37,8 +38,12 @@ export default defineConfig({
         ...models,
         PYTHONPATH: `${resolve(root, "backend")}:${root}`,
         APP_ENVIRONMENT: "test",
-        APP_DATABASE__URL: `postgresql+asyncpg://jobagent:jobagent@127.0.0.1:${databasePort}/jobagent`,
-        APP_DATABASE__SYNC_URL: `postgresql+psycopg://jobagent:jobagent@127.0.0.1:${databasePort}/jobagent`,
+        APP_DATABASE__URL:
+          process.env.E2E_DATABASE_URL ??
+          `postgresql+asyncpg://jobagent:jobagent@127.0.0.1:${databasePort}/jobagent`,
+        APP_DATABASE__SYNC_URL:
+          process.env.E2E_DATABASE_SYNC_URL ??
+          `postgresql+psycopg://jobagent:jobagent@127.0.0.1:${databasePort}/jobagent`,
         APP_SECURITY__MASTER_KEY: "acceptance-only-master-key-not-a-secret",
         ACCEPTANCE_ATS_URL: "http://127.0.0.1:18931/",
       },

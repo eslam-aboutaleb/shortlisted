@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.domain.assistant.thread import (
     AssistantThread,
@@ -121,13 +121,34 @@ async def list_capabilities(principal: Any = Depends_principal) -> list[dict[str
 async def list_threads(
     principal: Any = Depends_principal,
     uow: SqlAlchemyUnitOfWork = Depends_uow,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
 ) -> list[AssistantThreadResponse]:
     """List assistant chat threads for the current candidate."""
     cand_id = _candidate(principal)
     async with uow:
         assert uow.repositories is not None
-        threads = await uow.repositories.assistant_threads.list_threads(cand_id)
+        threads = await uow.repositories.assistant_threads.list_threads(
+            cand_id, limit=limit, offset=offset
+        )
         return [_to_thread_response(t) for t in threads]
+
+
+@router.delete("/threads")
+async def delete_all_history(
+    confirm: bool = Query(default=False),
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+) -> dict[str, Any]:
+    from app.application.assistant.history import delete_history
+
+    if not confirm:
+        raise HTTPException(status_code=422, detail="Confirm account-wide conversation deletion.")
+    async with uow:
+        assert uow.repositories is not None
+        count = await delete_history(uow.repositories.assistant_threads, _candidate(principal))
+        await uow.commit()
+    return {"deleted_count": count, "failed_ids": []}
 
 
 @router.post(

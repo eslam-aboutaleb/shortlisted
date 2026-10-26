@@ -18,6 +18,7 @@ from app.domain.automation.batch import (
     BatchRunRecord,
     BatchRunStatus,
 )
+from app.domain.automation.capabilities import POLICY_MODES, UNAVAILABLE_REASON, require_policy_mode
 from app.domain.automation.policy import (
     AutoApplyMode,
     PolicyRecord,
@@ -42,6 +43,24 @@ from app.workers.batch import SUPPORTED_MODES, TASK_NAME
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/automation", tags=["automation"])
+
+
+@router.get("/capabilities")
+async def automation_capabilities(principal: Any = Depends_principal) -> dict[str, Any]:  # noqa: ARG001
+    return {
+        "policy_revision": 1,
+        "supports_unattended_submission": False,
+        "modes": [
+            {
+                "mode": mode.value,
+                "available": mode in POLICY_MODES,
+                "batch_available": mode in SUPPORTED_MODES,
+                "reason": None if mode in POLICY_MODES else UNAVAILABLE_REASON,
+                "required_setup": [],
+            }
+            for mode in AutoApplyMode
+        ],
+    }
 
 
 def get_uow() -> SqlAlchemyUnitOfWork:
@@ -152,6 +171,7 @@ async def create_or_update_policy(
 ) -> AutomationPolicyResponse:
     candidate_id = _candidate(principal)
     mode = AutoApplyMode(body.mode)
+    require_policy_mode(mode)
     if body.is_recurring_submit and mode != AutoApplyMode.AUTO_APPLY_ELIGIBLE:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -209,6 +229,7 @@ async def preview_policy(
     body: AutomationPolicyCreate,
     principal: Any = Depends_principal,  # noqa: ARG001
 ) -> PolicyPreviewResponse:
+    require_policy_mode(AutoApplyMode(body.mode))
     roles_summary = ", ".join(body.roles) if body.roles else "Any target role"
     locations_summary = ", ".join(body.locations) if body.locations else "Any location"
     summary = f"Matching {roles_summary} in {locations_summary} with score >= {body.min_fit_score}"
@@ -636,6 +657,13 @@ async def resume_batch(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Batch run not found",
             )
+        if batch.mode not in SUPPORTED_MODES:
+            require_policy_mode(batch.mode)
+            raise HTTPException(status_code=422, detail=UNAVAILABLE_REASON)
+        if batch.policy_id:
+            active = await uow.repositories.automation_policies.get_active(candidate_id)
+            if active is None or active.id != batch.policy_id:
+                raise HTTPException(status_code=409, detail="The policy was changed or revoked.")
         if batch.status != BatchRunStatus.PAUSED:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

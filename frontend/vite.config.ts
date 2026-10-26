@@ -2,6 +2,7 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 
 /**
  * The SPA and the API are different origins in development (5173 vs the API
@@ -12,8 +13,41 @@ import path from "node:path";
 const API_PORT = process.env.APP_API_PORT ?? "8010";
 const API_ORIGIN = process.env.APP_API_ORIGIN ?? `http://127.0.0.1:${API_PORT}`;
 
-export default defineConfig({
-  plugins: [react(), tailwindcss()],
+export default defineConfig(({ command, mode }) => ({
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: "fixture-boundary",
+      configureServer(server) {
+        if (mode !== "e2e") return;
+        server.middlewares.use((request, response, next) => {
+          if (request.url?.split("?")[0] !== "/mockServiceWorker.js") return next();
+          response.setHeader("Content-Type", "text/javascript");
+          response.setHeader("Cache-Control", "no-store");
+          response.end(
+            readFileSync(
+              path.resolve(
+                import.meta.dirname,
+                "node_modules/msw/lib/mockServiceWorker.js",
+              ),
+            ),
+          );
+        });
+      },
+      generateBundle(_options, bundle) {
+        if (command !== "build") return;
+        for (const file of Object.values(bundle)) {
+          if (file.type !== "chunk") continue;
+          for (const id of Object.keys(file.modules)) {
+            if (/\/src\/test\/|\/msw\/|@mswjs/.test(id)) {
+              this.error(`Test fixture module in production build: ${id}`);
+            }
+          }
+        }
+      },
+    },
+  ],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
@@ -50,4 +84,4 @@ export default defineConfig({
     include: ["src/**/*.test.{ts,tsx}"],
     css: true,
   },
-});
+}));

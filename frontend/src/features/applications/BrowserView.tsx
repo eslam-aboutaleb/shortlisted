@@ -207,6 +207,7 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
   const [live, setLive] = useState<{
     status?: string;
     fieldsFilled?: number;
+    fieldIds?: string[];
   }>({});
   const [surfaced, setSurfaced] = useState(false);
   const [controlError, setControlError] = useState<string | null>(null);
@@ -230,9 +231,10 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
       "application.interrupted",
       "application.needs_input",
       "application.resumed",
+      "application.fields_filled",
     ],
     onEvent: (event: DomainEvent) => {
-      if (event.application_id && event.application_id !== applicationId) {
+      if (event.application_id !== applicationId) {
         return;
       }
       const fields = event.payload["fields_filled"];
@@ -243,13 +245,23 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
             ? event.payload["current"]
             : previous.status,
         fieldsFilled: typeof fields === "number" ? fields : previous.fieldsFilled,
+        fieldIds:
+          event.payload["snapshot_version"] === 2 &&
+          Array.isArray(event.payload["field_ids"]) &&
+          event.payload["field_ids"].every((id) => typeof id === "string")
+            ? event.payload["field_ids"]
+            : previous.fieldIds,
       }));
     },
   });
 
   const merged = useMemo<StartResponse | null>(() => {
     if (!detail.data) return null;
-    if (live.status === undefined && live.fieldsFilled === undefined) {
+    if (
+      live.status === undefined &&
+      live.fieldsFilled === undefined &&
+      live.fieldIds === undefined
+    ) {
       return detail.data;
     }
     return {
@@ -257,7 +269,7 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
       status: live.status ?? detail.data.status,
       // The stream reports a count, not field identities. Keep only the IDs
       // observed by the server snapshot; never mark the first N fields filled.
-      fields_filled: detail.data.fields_filled,
+      fields_filled: live.fieldIds ?? detail.data.fields_filled,
     };
   }, [detail.data, live]);
 

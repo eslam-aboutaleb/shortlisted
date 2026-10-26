@@ -110,7 +110,12 @@ from app.domain.common.ids import (
     SessionId,
 )
 from app.domain.job.job import Job
-from app.domain.ports import ApplicationRecord, DomainEvent, InterruptReason, OperationMode
+from app.domain.ports import (
+    ApplicationRecord,
+    DomainEvent,
+    InterruptReason,
+    OperationMode,
+)
 from app.domain.resume.resume import Resume, ResumeKind
 from app.domain.resume.selection import GeneralStrategy
 from app.infrastructure.application.state_machine import ApplicationStateMachineAdapter
@@ -539,6 +544,7 @@ async def _submit(
         plan=outcome.plan,
     )
     request = SubmissionRequest(
+        authorize=allow_fixture_submission,
         application_id=outcome.application_id,
         candidate_id=outcome.candidate_id,
         job_id=outcome.job_id,

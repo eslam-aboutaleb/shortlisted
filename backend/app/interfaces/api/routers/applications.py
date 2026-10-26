@@ -25,6 +25,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import logging
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -425,7 +426,9 @@ class ApproveRequest(BaseModel):
     approved: bool
     eeo_legal: str = "skipped"
     notes: str = ""
-    source: Literal["review", "assistant_yolo"] = "review"
+    source: Literal["review"] = "review"
+    preview_token: str | None = None
+    resume_id: str | None = None
 
 
 class ApproveResponse(BaseModel):
@@ -434,6 +437,7 @@ class ApproveResponse(BaseModel):
     application_id: str
     approved: bool
     eeo_legal: str
+    authorization_id: str | None = None
 
 
 class TransitionRequest(BaseModel):
@@ -473,6 +477,7 @@ class SubmitRequest(BaseModel):
 
     approval: ApproveRequest | None = None
     resume_id: str | None = None
+    authorization_id: str | None = None
 
 
 class ConfirmationPayload(BaseModel):
@@ -1763,6 +1768,44 @@ async def get_application(
             return _no_application(request, application_id)
         rows = await _answer_rows(uow, candidate_id, record.id)
         entry = registry.get(record.id)
+        persisted_ids: list[str] = []
+        persisted_checkpoint = None
+        if entry is None:
+            from sqlalchemy.ext.asyncio import AsyncSession
+
+            if isinstance(uow.session, AsyncSession):
+                from sqlalchemy import select
+
+                from app.infrastructure.db.models import (
+                    ATSStepJournalRow,
+                )
+                from app.infrastructure.db.models import (
+                    BrowserSession as BrowserSessionRow,
+                )
+
+                journals = (
+                    await uow.session.scalars(
+                        select(ATSStepJournalRow).where(
+                            ATSStepJournalRow.candidate_id == str(candidate_id),
+                            ATSStepJournalRow.application_id == uuid.UUID(application_id),
+                        )
+                    )
+                ).all()
+                persisted_ids = list(
+                    dict.fromkeys(
+                        item["field_id"]
+                        for journal in journals
+                        for item in journal.payload.get("field_journal", [])
+                        if item.get("filled")
+                    )
+                )
+                browser_row = await uow.session.scalar(
+                    select(BrowserSessionRow).where(
+                        BrowserSessionRow.candidate_id == str(candidate_id),
+                        BrowserSessionRow.application_id == uuid.UUID(application_id),
+                    )
+                )
+                persisted_checkpoint = browser_row.checkpoint if browser_row else None
         await uow.commit()
     outcome = entry.outcome if entry is not None else None
     pause = _pause_of(entry) if entry is not None else None
@@ -1777,11 +1820,11 @@ async def get_application(
         checkpoint=(
             outcome.checkpoint.to_payload()
             if outcome is not None
-            else (entry.run.checkpoint.to_payload() if entry is not None else None)
+            else (entry.run.checkpoint.to_payload() if entry is not None else persisted_checkpoint)
         ),
         pause=_pause_payload(pause) if pause is not None else None,
         steps_filled=list(outcome.steps_filled) if outcome is not None else [],
-        fields_filled=list(outcome.fields_filled) if outcome is not None else [],
+        fields_filled=list(outcome.fields_filled) if outcome is not None else persisted_ids,
         attachments=(
             [str(resume_id) for resume_id in outcome.attachments] if outcome is not None else []
         ),
@@ -1803,12 +1846,52 @@ def _exclusive_browser_action(fn: Any) -> Any:
         registry = bound.arguments.get("registry") or get_run_registry(request)
         application_id = ApplicationId(bound.arguments["application_id"])
         async with registry.submit_guard(application_id):
+            settings = getattr(request.app.state, "settings", None)
+            if settings is not None and fn.__name__ == "start_application":
+                await StopPolicy.from_settings(settings).refuse_if_stopped(
+                    candidate_id=bound.arguments["principal"].candidate_id,
+                    clock=bound.arguments["clock"],
+                    events=bound.arguments["event_bus"],
+                    counter=metrics.SYSTEM_STOPS,
+                    trace_id=trace_id_of(request),
+                    application_id=application_id,
+                )
+            if settings is not None:
+                from app.infrastructure.browser.execution_lease import SqlBrowserExecutionLease
+                from app.infrastructure.db.engine import build_engine
+
+                if not hasattr(request.app.state, "browser_worker_id"):
+                    request.app.state.browser_worker_id = str(uuid.uuid4())
+                principal = bound.arguments["principal"]
+                engine = build_engine(settings)
+                try:
+                    acquired = await SqlBrowserExecutionLease(engine).acquire(
+                        str(application_id),
+                        str(principal.candidate_id),
+                        request.app.state.browser_worker_id,
+                    )
+                    if not acquired:
+                        return _no_application(request, str(application_id))
+                finally:
+                    await engine.dispose()
             entry = registry.get(application_id)
             if entry is not None and entry.control_owner is not None:
                 raise NeedsUserActionError(
                     "The candidate holds browser control; hand it back before agent actions"
                 )
-            return await fn(*args, **kwargs)
+            try:
+                return await fn(*args, **kwargs)
+            finally:
+                if settings is not None and registry.get(application_id) is None:
+                    cleanup_engine = build_engine(settings)
+                    try:
+                        await SqlBrowserExecutionLease(cleanup_engine).release(
+                            str(application_id),
+                            str(principal.candidate_id),
+                            request.app.state.browser_worker_id,
+                        )
+                    finally:
+                        await cleanup_engine.dispose()
 
     return guarded
 
@@ -2210,6 +2293,36 @@ async def patch_answer(
         )
 
 
+@router.get("/{application_id}/submission-preview")
+@_exclusive_browser_action
+async def get_submission_preview(
+    application_id: str,
+    *,
+    request: Request,  # noqa: ARG001 — used by the browser ownership decorator
+    resume_id: str | None = None,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+    registry: RunRegistry = Depends_run_registry,
+    clock: Clock = Depends_clock,
+    signer: TokenSigner = Depends_signer,
+) -> dict[str, Any]:
+    from app.interfaces.api.submission_preview import final_snapshot, preview_token
+
+    candidate = _candidate(principal)
+    async with uow:
+        record = await _record(uow, candidate, application_id)
+        if record is None:
+            raise PermanentError("The application is unavailable.")
+        snapshot = await final_snapshot(
+            record=record,
+            job=await _job(uow, candidate, str(record.job_id)),
+            entry=registry.get(record.id),
+            resumes=await _resumes(uow, candidate),
+            resume_id=resume_id,
+        )
+        return {"snapshot": snapshot, "preview_token": preview_token(snapshot, clock.now(), signer)}
+
+
 @router.post(
     "/{application_id}/approve",
     response_model=ApproveResponse,
@@ -2224,6 +2337,8 @@ async def approve_application(
     principal: Any = Depends_principal,
     uow: SqlAlchemyUnitOfWork = Depends_uow,
     registry: RunRegistry = Depends_run_registry,
+    clock: Clock = Depends_clock,
+    signer: TokenSigner = Depends_signer,
 ) -> ApproveResponse | JSONResponse:
     """Record the candidate's explicit decision about an application.
 
@@ -2243,6 +2358,44 @@ async def approve_application(
                 "the application has no open run to approve",
                 details={"application_id": application_id},
             )
+        authorization_id = None
+        if body.approved:
+            from app.domain.application.authorization import snapshot_hash
+            from app.infrastructure.application.submission_authorization import (
+                SqlSubmissionAuthorizer,
+            )
+            from app.infrastructure.db.engine import build_engine
+            from app.interfaces.api.submission_preview import final_snapshot, verify_preview
+
+            snapshot = await final_snapshot(
+                record=record,
+                job=await _job(uow, candidate_id, str(record.job_id)),
+                entry=entry,
+                resumes=await _resumes(uow, candidate_id),
+                resume_id=body.resume_id,
+            )
+            verify_preview(body.preview_token, snapshot, clock.now(), signer)
+            engine = build_engine(request.app.state.settings)
+            try:
+                grant = await SqlSubmissionAuthorizer(engine).issue(
+                    str(candidate_id), application_id, snapshot_hash(snapshot), clock.now()
+                )
+                authorization_id = grant.id
+            finally:
+                await engine.dispose()
+        if not body.approved:
+            from app.infrastructure.application.submission_authorization import (
+                SqlSubmissionAuthorizer,
+            )
+            from app.infrastructure.db.engine import build_engine
+
+            engine = build_engine(request.app.state.settings)
+            try:
+                await SqlSubmissionAuthorizer(engine).revoke_application(
+                    application_id, str(candidate_id)
+                )
+            finally:
+                await engine.dispose()
         decision = ApprovalDecision(
             approved=body.approved,
             eeo_legal=body.eeo_legal,
@@ -2255,6 +2408,7 @@ async def approve_application(
             application_id=str(record.id),
             approved=decision.approved,
             eeo_legal=decision.eeo_legal,
+            authorization_id=authorization_id,
         )
 
 
@@ -2792,7 +2946,38 @@ async def submit_application(
         job = await _job(uow, candidate_id, str(record.job_id))
         approval = _approval_of(body)
         applications = _repositories(uow).applications
+        if not body.authorization_id:
+            raise NeedsUserActionError(
+                "Review the final application preview and confirm this submission."
+            )
         from app.interfaces.api.submission_policy import submission_policy_check
+
+        async def authorize_click(_submission: SubmissionRequest) -> None:
+            from app.domain.application.authorization import snapshot_hash
+            from app.infrastructure.application.submission_authorization import (
+                SqlSubmissionAuthorizer,
+            )
+            from app.infrastructure.db.engine import build_engine
+            from app.interfaces.api.submission_preview import final_snapshot
+
+            snapshot = await final_snapshot(
+                record=record,
+                job=job,
+                entry=entry,
+                resumes=await _resumes(uow, candidate_id),
+                resume_id=body.resume_id,
+            )
+            engine = build_engine(request.app.state.settings)
+            try:
+                await SqlSubmissionAuthorizer(engine).claim(
+                    body.authorization_id or "",
+                    str(candidate_id),
+                    application_id,
+                    snapshot_hash(snapshot),
+                    clock.now(),
+                )
+            finally:
+                await engine.dispose()
 
         use_case = SubmitApplicationUseCase(
             repository=applications,
@@ -2826,6 +3011,7 @@ async def submit_application(
                         ),
                         trace_id=trace_id_of(request),
                         submit_guard=guard,
+                        authorize=authorize_click,
                     )
                 )
             except NeedsUserActionError:
