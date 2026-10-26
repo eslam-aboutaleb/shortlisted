@@ -1135,6 +1135,9 @@ class ApplicationRepository(Protocol):
         status: ApplicationStatus | None = None,
         cursor: Cursor | None = None,
         limit: int = 50,
+        sort: str = "created",
+        job_id: JobId | None = None,
+        company: str | None = None,
     ) -> Page[ApplicationRecord]: ...
 
 
@@ -1199,6 +1202,12 @@ class ApplicationRecord:
     created_at: datetime
     updated_at: datetime
     blocked_reason: str | None = None
+    job_title: str | None = None
+    company: str | None = None
+    submitted_at: datetime | None = None
+    confirmation_ref: str | None = None
+    confirmation_evidence: Mapping[str, Any] | None = None
+    status_changed_at: datetime | None = None
 
 
 # ---------------------------------------------------------------------------

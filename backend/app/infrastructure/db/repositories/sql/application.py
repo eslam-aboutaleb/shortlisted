@@ -12,15 +12,18 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
-from datetime import datetime
+from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, and_, or_, select, update
+from sqlalchemy import CursorResult, DateTime, and_, case, func, literal, or_, select, update
+from sqlalchemy import cast as sql_cast
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.application.listing import ATTENTION_STATUSES
 from app.domain.common.errors import PermanentError
-from app.domain.common.ids import ApplicationId, CandidateId
+from app.domain.common.ids import ApplicationId, CandidateId, JobId
 from app.domain.common.pagination import Cursor, Page, clamp_page_size
 from app.domain.ports import (
     ApplicationRecord,
@@ -31,6 +34,7 @@ from app.infrastructure.db.mappers.application import (
     application_to_model,
 )
 from app.infrastructure.db.models import Application as ApplicationModel
+from app.infrastructure.db.models import Job as JobModel
 
 
 def _captured_at(confirmation: Mapping[str, Any] | None) -> datetime | None:
@@ -223,41 +227,113 @@ class SqlApplicationRepository:
         status: ApplicationStatus | None = None,
         cursor: Cursor | None = None,
         limit: int = 50,
+        sort: str = "created",
+        job_id: JobId | None = None,
+        company: str | None = None,
     ) -> Page[ApplicationRecord]:
-        """One candidate's applications, newest first.
-
-        The cursor is the `(created_at, id)` position of the
-        last row of the previous page, so an application
-        created between two pages cannot shift the window.
-        """
         size = clamp_page_size(limit)
-        stmt = select(ApplicationModel).where(ApplicationModel.candidate_id == str(candidate_id))
+        evidence = ApplicationModel.confirmation_evidence
+        captured = evidence["captured_at"].astext
+        # PostgreSQL validates legacy JSON before casting it. A corrupt receipt
+        # sorts as unknown rather than crashing or acquiring a made-up date.
+        confirmed_time = case(
+            (
+                and_(
+                    ApplicationModel.status == "SUBMITTED",
+                    evidence["text"].astext != "",
+                    evidence["url"].astext != "",
+                    captured.op("~")(r"(Z|[+-][0-9]{2}:[0-9]{2})$"),
+                    func.pg_input_is_valid(captured, literal("timestamp with time zone")),
+                ),
+                sql_cast(captured, DateTime(timezone=True)),
+            ),
+            else_=None,
+        )
+        stage = case(
+            (
+                and_(ApplicationModel.status == "SUBMITTED", confirmed_time.is_(None)),
+                "SUBMISSION_UNCERTAIN",
+            ),
+            else_=ApplicationModel.status,
+        )
+        priority = (
+            case((stage.in_(ATTENTION_STATUSES), 0), else_=1) if sort == "attention" else literal(0)
+        )
+        moment = (
+            func.coalesce(confirmed_time, datetime(1970, 1, 1, tzinfo=UTC))
+            if sort == "submitted"
+            else ApplicationModel.created_at
+            if sort == "created"
+            else func.greatest(ApplicationModel.updated_at, ApplicationModel.status_changed_at)
+        )
+        stmt = (
+            select(ApplicationModel, JobModel.title, JobModel.company, priority, moment)
+            .outerjoin(
+                JobModel,
+                and_(
+                    JobModel.id == ApplicationModel.job_id,
+                    JobModel.candidate_id == ApplicationModel.candidate_id,
+                ),
+            )
+            .where(ApplicationModel.candidate_id == str(candidate_id))
+        )
         if status is not None:
-            stmt = stmt.where(ApplicationModel.status == status.value)
+            stmt = stmt.where(
+                (stage if sort != "created" else ApplicationModel.status) == status.value
+            )
+        if company:
+            stmt = stmt.where(func.lower(JobModel.company) == company.strip().lower())
+        if job_id is not None:
+            try:
+                job_uuid = uuid.UUID(str(job_id))
+            except ValueError:
+                return Page(items=[], has_more=False, next_cursor=None)
+            stmt = stmt.where(ApplicationModel.job_id == job_uuid)
         if cursor is not None:
+            if sort == "created":
+                rank, entity = 0, cursor.entity_id
+            else:
+                try:
+                    order, rank_text, entity = cursor.entity_id.split(":", 2)
+                    rank = int(rank_text)
+                    if order != sort:
+                        raise ValueError("different ordering")
+                except ValueError as exc:
+                    raise PermanentError(
+                        "The application cursor belongs to another sort order."
+                    ) from exc
+            try:
+                entity_uuid = uuid.UUID(entity)
+            except ValueError as exc:
+                raise PermanentError("Invalid application cursor.") from exc
             stmt = stmt.where(
                 or_(
-                    ApplicationModel.created_at < cursor.created_at,
+                    priority > rank,
                     and_(
-                        ApplicationModel.created_at == cursor.created_at,
-                        ApplicationModel.id < uuid.UUID(cursor.entity_id),
+                        priority == rank,
+                        or_(
+                            moment < cursor.created_at,
+                            and_(moment == cursor.created_at, ApplicationModel.id < entity_uuid),
+                        ),
                     ),
                 )
             )
-        stmt = stmt.order_by(ApplicationModel.created_at.desc(), ApplicationModel.id.desc()).limit(
+        stmt = stmt.order_by(priority.asc(), moment.desc(), ApplicationModel.id.desc()).limit(
             size + 1
         )
-        rows = (await self._session.execute(stmt)).scalars().all()
+        rows = (await self._session.execute(stmt)).all()
         has_more = len(rows) > size
         page_rows = rows[:size]
-        next_cursor: str | None = None
+        next_cursor = None
         if has_more and page_rows:
-            last = page_rows[-1]
-            next_cursor = Cursor(
-                created_at=cast(datetime, last.created_at), entity_id=str(last.id)
-            ).encode()
+            last, _title, _company, rank, timestamp = page_rows[-1]
+            entity = str(last.id) if sort == "created" else f"{sort}:{rank}:{last.id}"
+            next_cursor = Cursor(created_at=timestamp, entity_id=entity).encode()
         return Page(
-            items=[application_to_domain(row) for row in page_rows],
+            items=[
+                replace(application_to_domain(row), job_title=title, company=company)
+                for row, title, company, _rank, _time in page_rows
+            ],
             next_cursor=next_cursor,
             has_more=has_more,
         )

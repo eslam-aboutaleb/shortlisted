@@ -179,10 +179,17 @@ test.describe("api surface", () => {
     const response = await request.get(`${API_BASE}/api/health/ready`);
     expect([200, 503]).toContain(response.status());
     const body = (await response.json()) as {
-      dependencies: Array<{ name: string }>;
+      dependencies: Array<{ name: string; healthy: boolean; detail: string | null }>;
     };
     const names = body.dependencies.map((d) => d.name);
     expect(names).toEqual(expect.arrayContaining(["database", "redis", "llm_gateway"]));
+    // This server must never inherit a developer's paid provider key.
+    expect(
+      body.dependencies.find((dependency) => dependency.name === "llm_gateway"),
+    ).toMatchObject({
+      healthy: false,
+      detail: "no API key configured (optional)",
+    });
   });
 
   test("a scaffold route returns 501 with a stable problem body", async ({ request }) => {

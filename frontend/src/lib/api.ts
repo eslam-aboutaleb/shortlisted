@@ -838,6 +838,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  getApplicationConfirmation: (applicationId: string) =>
+    request<SubmissionConfirmation>(`/applications/${applicationId}/confirmation`),
   getApplication: (applicationId: string) =>
     request<StartResponse>(`/applications/${applicationId}`),
   startApplication: (applicationId: string, body?: StartRequest) =>
@@ -1292,6 +1294,15 @@ export interface ApplicationSummary {
   created_at: string;
   updated_at: string;
   blocked_reason: string | null;
+  job_title: string | null;
+  company: string | null;
+  canonical_posting_id: string | null;
+  stage: string;
+  submitted_at: string | null;
+  last_activity_at: string;
+  last_activity_kind: string;
+  next_action: string;
+  confirmation_ref: string | null;
 }
 
 /**

@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime
 from typing import cast
 
+from app.domain.application.listing import confirmation_time
 from app.domain.common.ids import ApplicationId, CandidateId, JobId
 from app.domain.ports import (
     ApplicationRecord,
@@ -35,6 +36,12 @@ def application_to_model(record: ApplicationRecord) -> ApplicationModel:
         attempt=record.attempt,
         submission_token=record.submission_token,
         blocked_reason=record.blocked_reason,
+        submitted_at=record.submitted_at,
+        confirmation_evidence=dict(record.confirmation_evidence)
+        if record.confirmation_evidence
+        else None,
+        confirmation_reference=record.confirmation_ref,
+        status_changed_at=record.status_changed_at,
         created_at=record.created_at,
         updated_at=record.updated_at,
     )
@@ -54,6 +61,12 @@ def application_to_domain(row: ApplicationModel) -> ApplicationRecord:
         created_at=cast(datetime, row.created_at),
         updated_at=cast(datetime, row.updated_at),
         blocked_reason=row.blocked_reason,
+        submitted_at=confirmation_time(row.confirmation_evidence)
+        if row.status == "SUBMITTED"
+        else None,
+        confirmation_ref=row.confirmation_reference,
+        confirmation_evidence=row.confirmation_evidence,
+        status_changed_at=row.status_changed_at,
     )
 
 
