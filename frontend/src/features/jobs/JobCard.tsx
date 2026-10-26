@@ -135,6 +135,35 @@ export function JobCard({
             Salary
           </dt>
           <dd className="font-medium">{salaryLabel(job.salary)}</dd>
+          {job.salary_comparison ? (
+            <dd className="text-xs text-secondary">
+              <p>
+                {
+                  {
+                    PASSES_CONFIRMED: "Meets stated minimum",
+                    POSSIBLY_MATCHES: "Possibly matches minimum",
+                    BELOW_MINIMUM: "Below minimum",
+                    UNKNOWN: "Salary comparison unknown",
+                  }[job.salary_comparison.classification]
+                }
+              </p>
+              {job.salary_comparison.classification === "UNKNOWN" ? (
+                <p>
+                  {job.salary_comparison.reason.startsWith("fx_")
+                    ? "FX not verified"
+                    : "Salary undisclosed or not comparable"}
+                </p>
+              ) : null}
+              {job.salary_comparison.fx_rate ? (
+                <p>
+                  FX: {job.salary_comparison.fx_rate.source} ·{" "}
+                  {new Date(
+                    job.salary_comparison.fx_rate.rate_timestamp,
+                  ).toLocaleDateString()}
+                </p>
+              ) : null}
+            </dd>
+          ) : null}
         </div>
         <div className="flex flex-col gap-0.5">
           <dt className="text-xs font-medium uppercase tracking-wide text-muted-safe">

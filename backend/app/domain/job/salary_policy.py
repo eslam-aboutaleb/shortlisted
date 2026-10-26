@@ -29,7 +29,7 @@ from enum import StrEnum
 from typing import Final
 
 from app.domain.common.clock import Clock
-from app.domain.common.money import SalaryPeriod
+from app.domain.common.money import Money, SalaryPeriod
 from app.domain.job.salary import MoneyRange, PeriodAssumptions, SalaryInfo
 from app.domain.ports import FXRate, FXRateProvider
 
@@ -90,7 +90,7 @@ _SEVERITY: Final[dict[SalaryOutcome, int]] = {
 
 async def evaluate(
     job_salary: SalaryInfo | None,
-    salary_floors: Mapping[tuple[str, str], int],
+    salary_floors: Mapping[tuple[str, str], int | Decimal],
     require_disclosed_salary: bool,
     fx_provider: FXRateProvider,
     *,
@@ -121,7 +121,24 @@ async def evaluate(
             ("salary_not_disclosed",),
         )
 
-    annual = job_salary.normalized.annual
+    # Compare original evidence at full precision. Rounded display projections
+    # must never move a salary across the candidate's minimum.
+    if job_salary.original.period is SalaryPeriod.UNKNOWN:
+        return SalaryVerdict(SalaryOutcome.SALARY_UNKNOWN, ("unknown_period",))
+    multiplier = job_salary.assumptions.annual_multiplier(job_salary.original.period)
+    original = job_salary.original
+    annual = (
+        MoneyRange(
+            min=Money(original.min.amount * multiplier, original.min.currency)
+            if original.min
+            else None,
+            max=Money(original.max.amount * multiplier, original.max.currency)
+            if original.max
+            else None,
+        )
+        if original.min or original.max
+        else None
+    )
     job_currency = job_salary.original.currency
     if annual is None or job_currency is None:
         return SalaryVerdict(
@@ -163,13 +180,13 @@ async def evaluate(
     return SalaryVerdict(overall, reasons, tuple(results))
 
 
-async def _evaluate_floor(
+async def _evaluate_floor(  # noqa: PLR0911 — explicit fail-closed floor outcomes
     *,
     annual: MoneyRange,
     job_currency: str,
     floor_currency: str,
     period: str,
-    floor: int,
+    floor: int | Decimal,
     fx_provider: FXRateProvider,
     clock: Clock,
     max_rate_age_days: float,
@@ -203,7 +220,14 @@ async def _evaluate_floor(
                 SalaryOutcome.STALE,
                 "fx_rate_stale",
             )
-        converted = annual.convert(rate.rate, floor_currency)
+        if not rate.rate.is_finite() or rate.rate <= 0:
+            return FloorResult(
+                floor_currency, period, SalaryOutcome.SALARY_UNKNOWN, "fx_rate_invalid"
+            )
+        converted = MoneyRange(
+            min=Money(annual.min.amount * rate.rate, floor_currency) if annual.min else None,
+            max=Money(annual.max.amount * rate.rate, floor_currency) if annual.max else None,
+        )
 
     if converted.max is not None and converted.max.amount < floor_annual:
         return FloorResult(floor_currency, period, SalaryOutcome.REJECT, "below_minimum")

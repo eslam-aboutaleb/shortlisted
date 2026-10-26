@@ -65,6 +65,7 @@ class AssistantTools:
             return verification
         if name == "list_jobs":
             result = await jobs.list_jobs(
+                request=self.request,
                 principal=self.principal,
                 uow=self.uow_factory(),
                 search=str(args.get("search", "")),
