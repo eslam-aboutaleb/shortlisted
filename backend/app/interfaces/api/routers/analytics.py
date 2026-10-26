@@ -331,7 +331,10 @@ async def _count(
                 limit=COUNT_PAGE_SIZE,
             )
             page_items, has_more, next_cursor = (
-                len(application_page.items),
+                sum(
+                    item.status is not ApplicationStatus.SUBMITTED or item.submitted_at is not None
+                    for item in application_page.items
+                ),
                 application_page.has_more,
                 application_page.next_cursor,
             )
@@ -537,7 +540,15 @@ def _rate(
 def _count_of(applications: Sequence[ApplicationRecord], *statuses: ApplicationStatus) -> int:
     """How many applications carry one of `statuses`."""
     wanted = set(statuses)
-    return sum(1 for application in applications if application.status in wanted)
+    return sum(
+        1
+        for application in applications
+        if application.status in wanted
+        and (
+            application.status is not ApplicationStatus.SUBMITTED
+            or application.submitted_at is not None
+        )
+    )
 
 
 async def _matches_for(
@@ -649,7 +660,7 @@ def _timeline(applications: Sequence[ApplicationRecord]) -> list[WeeklyOutcome]:
     """
     buckets: dict[tuple[str, datetime], list[ApplicationRecord]] = {}
     for application in applications:
-        label, monday = _iso_week(application.created_at)
+        label, monday = _iso_week(application.submitted_at or application.created_at)
         buckets.setdefault((label, monday), []).append(application)
 
     weeks: list[WeeklyOutcome] = []

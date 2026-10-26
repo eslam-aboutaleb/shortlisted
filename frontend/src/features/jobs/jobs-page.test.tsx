@@ -433,7 +433,7 @@ describe("jobs list — filters", () => {
     expect(screen.queryByRole("heading", { name: "Paid Backend Engineer" })).toBeNull();
     // The note tells the candidate to clear the filters; the action it
     // asks for is now on screen rather than merely named.
-    expect(screen.getByText(/clear the filters to see everything/i)).toBeInTheDocument();
+    expect(screen.getByText(/Filtering loaded results only/i)).toBeInTheDocument();
     const clear = screen.getByRole("button", { name: "Clear filters" });
 
     await user.click(clear);
@@ -444,7 +444,7 @@ describe("jobs list — filters", () => {
     // With nothing applied there is nothing to clear, so the control
     // is gone and the note is gone with it.
     expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
-    expect(screen.queryByText(/clear the filters to see everything/i)).toBeNull();
+    expect(screen.queryByText(/Filtering loaded results only/i)).toBeNull();
     expect(screen.getByLabelText<HTMLInputElement>(/minimum salary/i).value).toBe("");
   });
 
@@ -467,7 +467,7 @@ describe("jobs list — filters", () => {
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
     // The note explains *local* narrowing and stays out of this
     // conversation: the API did this one itself.
-    expect(screen.queryByText(/clear the filters to see everything/i)).toBeNull();
+    expect(screen.queryByText(/Filtering loaded results only/i)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
 
@@ -488,7 +488,7 @@ describe("jobs list — filters", () => {
     ).toBeInTheDocument();
     // Absence at the boundary is what keeps a clean filter bar clean.
     expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
-    expect(screen.queryByText(/clear the filters to see everything/i)).toBeNull();
+    expect(screen.queryByText(/Filtering loaded results only/i)).toBeNull();
   });
 
   it("keeps a cleared search cleared once the debounce window has passed", async () => {

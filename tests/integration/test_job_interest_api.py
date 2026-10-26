@@ -70,9 +70,9 @@ T0 = datetime(2026, 5, 1, tzinfo=UTC)
 #: database, exactly as `conftest.py` resolves it.
 _PORT = os.environ.get("POSTGRES_PORT") or os.environ.get("APP_DATABASE__PORT") or "5432"
 TEST_DSN = os.environ.get(
-    "APP_DATABASE__URL",
+    "APP_TEST__DATABASE_URL",
     os.environ.get(
-        "APP_TEST__DATABASE_URL",
+        "APP_DATABASE__URL",
         f"postgresql+asyncpg://jobagent:jobagent@127.0.0.1:{_PORT}/jobagent",
     ),
 )
