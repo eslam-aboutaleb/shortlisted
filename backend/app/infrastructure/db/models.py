@@ -949,9 +949,7 @@ class LLMCallLog(_Base):
     job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    cost_usd: Mapped[Decimal] = mapped_column(
-        Numeric(12, 6), default=Decimal("0"), server_default="0"
-    )
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
     latency_ms: Mapped[int | None] = mapped_column(Integer)
     finish_reason: Mapped[str | None] = mapped_column(Text)
     is_schema_valid: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
@@ -1156,3 +1154,60 @@ __all__ = [
     "WorkflowEvent",
     "WorkflowRun",
 ]
+
+
+class ATSStepJournalRow(Base):
+    __tablename__ = "ats_step_journal"
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    candidate_id: Mapped[str] = mapped_column(Text)
+    application_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    session_id: Mapped[str] = mapped_column(Text)
+    step_index: Mapped[int] = mapped_column(Integer)
+    phase: Mapped[str] = mapped_column(Text)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BrowserExecutionLeaseRow(Base):
+    __tablename__ = "browser_execution_leases"
+    application_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    candidate_id: Mapped[str] = mapped_column(Text)
+    owner: Mapped[str] = mapped_column(Text)
+    acquired_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SubmissionAuthorizationRow(Base):
+    __tablename__ = "submission_authorizations"
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    candidate_id: Mapped[str] = mapped_column(Text)
+    application_id: Mapped[str] = mapped_column(Text)
+    snapshot_hash: Mapped[str] = mapped_column(Text)
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked: Mapped[bool] = mapped_column(Boolean, server_default="false")
+
+
+class SubmissionAttemptRow(Base):
+    __tablename__ = "application_submission_attempts"
+    application_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    candidate_id: Mapped[str] = mapped_column(Text)
+    authorization_id: Mapped[str] = mapped_column(Text)
+    snapshot_hash: Mapped[str] = mapped_column(Text)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LLMBudgetEntry(Base):
+    __tablename__ = "llm_budget_entries"
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    candidate_id: Mapped[str] = mapped_column(Text)
+    run_id: Mapped[str | None] = mapped_column(Text)
+    application_id: Mapped[str | None] = mapped_column(Text)
+    billing_day: Mapped[date] = mapped_column(Date)
+    idempotency_key: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(Text)
+    price_version: Mapped[str | None] = mapped_column(Text)
+    quoted_max: Mapped[Decimal | None] = mapped_column(Numeric(30, 16))
+    actual_cost: Mapped[Decimal | None] = mapped_column(Numeric(30, 16))
+    state: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

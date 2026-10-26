@@ -48,7 +48,7 @@ import pytest_asyncio
 from app.application.answers.generate import AnswerGenerationService
 from app.application.matching.cascade import FitScoringCascade
 from app.application.matching.fit_analysis import FitAnalysisAgent
-from app.config.settings import DOTENV_PATH, Settings, load_settings
+from app.config.settings import Settings, load_settings
 from app.domain.application_answer.classification import (
     ApplicationQuestion,
     QuestionCategory,
@@ -56,10 +56,11 @@ from app.domain.application_answer.classification import (
 from app.domain.job_search.preferences import SearchPreferences
 from app.domain.ports import LLMMessage, LLMProvider, LLMRequest
 from app.infrastructure.llm.fakes.fake_llm import FakeEmbeddingProvider
-from app.infrastructure.llm.gateway import LiteLLMGateway, check_llm_gateway
+from app.infrastructure.llm.gateway import LiteLLMGateway
 
 pytestmark = [
     pytest.mark.llm,
+    pytest.mark.eval_live,
     # LiteLLM builds a fresh AsyncOpenAI client per model and caches it in
     # process state (litellm/llms/openai/openai.py constructs one at four
     # call sites). `close_litellm_async_clients()` closes the aiohttp handler
@@ -134,21 +135,14 @@ NEGATION_MARKERS = ("no", "not", "n't", "never", "without", "lack", "neither")
 
 
 def _configured_api_key() -> str:
-    """`APP_LLM__API_KEY` from the developer's `.env`, or empty.
+    """Live runs require explicit opt-in; never inherit a developer .env key."""
+    import os
 
-    Read from the file rather than the environment on purpose. The shared
-    `isolated_environment` fixture strips every `APP_*` key before each test,
-    which is what keeps the offline suites hermetic - and would also strip
-    this one, so a test that read `os.environ` could never see it. The key is
-    a credential, so it is read once and never logged.
-    """
-    try:
-        from dotenv import dotenv_values
-    except ImportError:  # pragma: no cover - python-dotenv ships with litellm
-        return ""
-    if not DOTENV_PATH.is_file():
-        return ""
-    return str(dotenv_values(DOTENV_PATH).get("APP_LLM__API_KEY") or "")
+    return (
+        os.environ.get("EVAL_LIVE_API_KEY", "")
+        if os.environ.get("EVAL_LIVE_ENABLED") == "1"
+        else ""
+    )
 
 
 def _real_settings(api_key: str) -> Settings:
@@ -171,48 +165,22 @@ def _real_settings(api_key: str) -> Settings:
     return load_settings(
         _env_file=None,
         environment="local",
-        llm={"api_key": api_key, "models": dict(REAL_MODELS)},
-        # An empty database URL is deliberate. The gateway opens its audit sink
-        # on first use whenever a database *is* configured, which would write
-        # `llm_call_log` rows into whatever database is configured and hold a
-        # connection open for the life of the suite. This suite is about the
-        # provider, not the audit trail: with no URL `_default_recorder` returns
-        # `None`, so no engine is ever built and the real database is neither
-        # written to nor connected to. (It mattered in practice - a configured
-        # URL left an unclosed Postgres socket that surfaced much later as an
-        # unraisable exception attributed to an innocent test.)
-        database={"url": "", "sync_url": ""},
+        llm={
+            "api_key": api_key,
+            "models": dict(REAL_MODELS),
+            "budget": {
+                "per_run_usd": "0.25",
+                "per_application_usd": "0.10",
+                "daily_usd": "0.50",
+            },
+        },
+        database={
+            "url": __import__("os").environ.get("EVAL_DATABASE_URL", ""),
+            "sync_url": "",
+        },
         redis={"url": "redis://127.0.0.1:6379/15"},
         security={"master_key": "test-master-key-not-a-real-secret"},
     )
-
-
-async def _probe_failure_reason(settings: Settings) -> str | None:
-    """Why the readiness probe failed, or `None` if a direct call works.
-
-    `check_llm_gateway` gives itself five seconds, and LiteLLM can spend more
-    than that before the first real call arrives: it retries a remote
-    model-cost-map fetch, which on a network without GitHub egress burns a
-    couple of seconds and falls back. So a failed probe does not by itself mean
-    an unusable provider. This makes one generous direct call and reports the
-    cause, or `None` when the provider does in fact answer - which is the
-    difference between "slow here" and "broken here".
-    """
-    import litellm
-
-    try:
-        await litellm.acompletion(
-            model=settings.llm.model_for("classification"),
-            messages=[{"role": "user", "content": "ping"}],
-            max_tokens=1,
-            api_key=settings.llm.api_key,
-            timeout=30,
-        )
-    except Exception as exc:
-        # The exception text *is* the report: naming the failure is the whole
-        # point of this helper, so it is formatted rather than re-raised.
-        return f"{type(exc).__name__}: {str(exc)[:300]}"
-    return None
 
 
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
@@ -230,22 +198,35 @@ async def real_llm() -> AsyncIterator[LLMProvider]:
     if not api_key:
         pytest.skip("APP_LLM__API_KEY is not set in .env; nothing to test against")
     settings = _real_settings(api_key)
-    # Probe before anything asserts. A key that the provider rejects is a
-    # configuration problem, not a behaviour one, and a suite that reports
-    # "6 failed" for one bad credential hides every real failure behind it -
-    # so it skips, naming the reason. This is the same probe the API's
-    # readiness check uses, so a skip here also says the deployment would
-    # report the gateway unhealthy.
-    if not await check_llm_gateway(settings):
-        reason = await _probe_failure_reason(settings)
-        if reason is not None:
-            pytest.skip(f"the LLM provider is not usable here: {reason}")
-        # The five-second probe was too tight for this network, but the
-        # provider does answer: run the suite rather than hide it.
-    gateway = LiteLLMGateway(settings)
+    if not settings.database.url:
+        pytest.skip("SKIPPED_WITH_REASON: persistent evaluation budget ledger unavailable")
+    from uuid import uuid4
+
+    from app.domain.llm_budget import BudgetScope
+
+    gateway = LiteLLMGateway(settings, budget_scope=BudgetScope("live-evaluation", str(uuid4())))
     try:
         yield gateway
     finally:
+        import asyncio
+        import json
+        from pathlib import Path
+
+        output = Path("var/evaluations")
+        await asyncio.to_thread(output.mkdir, parents=True, exist_ok=True)
+        status = await gateway.budget_ledger().status(gateway._scope())
+        await asyncio.to_thread(
+            (output / "live.json").write_text,
+            json.dumps({"state": "EXECUTED", "usage": status, "models": REAL_MODELS}, indent=2),
+        )
+        await asyncio.to_thread(
+            (output / "live.md").write_text,
+            "# Budgeted live evaluations\n\nUSD spent: "
+            + status["spent"]
+            + "\nUSD reserved (including unknown charges): "
+            + status["reserved"]
+            + "\n",
+        )
         await gateway.aclose()
         # Close what LiteLLM lets us close, then force the collection that would
         # otherwise happen at an arbitrary later moment. Together these make the

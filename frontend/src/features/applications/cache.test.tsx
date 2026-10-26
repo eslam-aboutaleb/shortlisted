@@ -104,6 +104,7 @@ describe("what a transition invalidates", () => {
       await result.current.mutateAsync({
         approval: { approved: true, eeo_legal: "skipped", notes: "" },
         resumeId: "resume-1",
+        previewToken: "fixture-preview-v1",
       });
     });
 

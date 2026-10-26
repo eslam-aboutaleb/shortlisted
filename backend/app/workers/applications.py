@@ -45,6 +45,7 @@ from app.application.application.execute import (
     StartApplicationUseCase,
 )
 from app.application.application.interrupts import ResumeInput
+from app.application.llm_scope import budgeted_worker
 from app.application.system.stop_policy import StopPolicy
 from app.config.settings import Settings
 from app.domain.common.clock import Clock, IdGenerator
@@ -249,6 +250,7 @@ class ApplicationDeps:
         return self.settings.applications.max_retries + 1
 
 
+@budgeted_worker
 async def execute_application(
     request: ApplicationRequest,
     deps: ApplicationDeps,

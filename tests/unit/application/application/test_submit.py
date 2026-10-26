@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -140,7 +141,7 @@ def _field(
 class _Driver:
     """The page a submit is clicked through."""
 
-    page: Any = field(default_factory=object)
+    page: Any = field(default_factory=lambda: SimpleNamespace(url=REVIEW_URL))
 
 
 @dataclass
@@ -308,6 +309,7 @@ def _request(
 ) -> SubmissionRequest:
     chosen = plan if plan is not None else _plan()
     return SubmissionRequest(
+        authorize=allow_fixture_submission,
         application_id=APPLICATION_ID,
         candidate_id=CANDIDATE,
         job_id=JOB_ID,

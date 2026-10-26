@@ -7,6 +7,7 @@ import { assistantConversationStorageKey } from "@/features/assistant/conversati
 import { ActivityGroup } from "./ActivityGroup";
 import { CapabilitiesDialog } from "./CapabilitiesDialog";
 import { WorkspaceComposer } from "./WorkspaceComposer";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { WorkspaceDrawer } from "./WorkspaceDrawer";
 import { receiptActivity } from "./receipts";
 import { SearchResults } from "./SearchResults";
@@ -20,6 +21,7 @@ export function WorkspacePage() {
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [drawer, setDrawer] = useState<DrawerTarget>(null);
   const [error, setError] = useState<string | null>(null);
+  const [deleteScope, setDeleteScope] = useState<"active" | "all" | null>(null);
   const [sending, setSending] = useState(false);
   const [creatingThread, setCreatingThread] = useState(false);
   const [localMessages, setLocalMessages] = useState<AssistantMessage[]>([]);
@@ -65,6 +67,35 @@ export function WorkspacePage() {
       sessionStorage.setItem(selectionKey, id);
     } catch {
       /* Optional selection cache. */
+    }
+  };
+  const deleteConversations = async () => {
+    try {
+      if (deleteScope === "all") {
+        const result = await api.deleteAssistantHistory();
+        if (result.failed_ids.length)
+          throw new Error(
+            "Some conversations could not be deleted. Refresh history before retrying.",
+          );
+      } else if (threadId) await api.deleteAssistantThread(threadId);
+      generation.current += 1;
+      setLocalMessages([]);
+      setError(null);
+      try {
+        sessionStorage.removeItem(selectionKey);
+      } catch {
+        /* Optional cache. */
+      }
+      await client.invalidateQueries({ queryKey: ["assistant-threads"] });
+      const refreshed = await threads.refetch();
+      setThreadId(refreshed.data?.[0]?.id ?? null);
+      client.removeQueries({ queryKey: ["assistant-messages"] });
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Conversation deletion failed. Saved history is retained.",
+      );
     }
   };
   const newThread = async () => {
@@ -178,6 +209,25 @@ export function WorkspacePage() {
           </button>
         }
       />
+      <ConfirmDialog
+        open={Boolean(deleteScope)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteScope(null);
+        }}
+        title={
+          deleteScope === "all"
+            ? "Delete all conversations?"
+            : "Delete this conversation?"
+        }
+        description={
+          deleteScope === "all"
+            ? "Deletes all saved conversations from your account, including other devices and conversations not shown. This cannot be undone."
+            : "Deletes this saved conversation from your account on all devices. This cannot be undone."
+        }
+        confirmLabel="Delete permanently"
+        variant="destructive"
+        onConfirm={() => void deleteConversations()}
+      />
       <div className="grid gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
         <aside
           aria-label="Conversation history"
@@ -191,6 +241,25 @@ export function WorkspacePage() {
           >
             New conversation
           </button>
+          <div className="mb-3 flex flex-wrap gap-2 text-xs">
+            <button
+              type="button"
+              disabled={!threadId || sending}
+              onClick={() => setDeleteScope("active")}
+            >
+              Delete conversation
+            </button>
+            <button
+              type="button"
+              disabled={!threads.data?.length || sending}
+              onClick={() => setDeleteScope("all")}
+            >
+              Delete all conversations
+            </button>
+          </div>
+          <p className="mb-2 text-xs text-secondary">
+            Showing the 50 most recent saved conversations.
+          </p>
           {threads.isError ? (
             <p role="alert">
               History unavailable.{" "}

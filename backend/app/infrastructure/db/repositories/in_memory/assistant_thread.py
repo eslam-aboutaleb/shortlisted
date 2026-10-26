@@ -31,7 +31,9 @@ class InMemoryAssistantThreadRepository(MemoryRepository, AssistantThreadReposit
                 return cast(AssistantThread, staged["record"])
         return None
 
-    async def list_threads(self, candidate_id: str, *, limit: int = 50) -> list[AssistantThread]:
+    async def list_threads(
+        self, candidate_id: str, *, limit: int = 50, offset: int = 0
+    ) -> list[AssistantThread]:
         threads: list[AssistantThread] = []
         for row in self._session.committed_rows(self.table):
             if row.get("candidate_id") == candidate_id:
@@ -40,7 +42,20 @@ class InMemoryAssistantThreadRepository(MemoryRepository, AssistantThreadReposit
             if staged.get("candidate_id") == candidate_id:
                 threads.append(cast(AssistantThread, staged["record"]))
         threads.sort(key=lambda t: t.updated_at, reverse=True)
-        return threads[:limit]
+        return threads[offset : offset + limit]
+
+    async def delete_all_for_candidate(self, candidate_id: str) -> int:
+        rows = self._session.committed_rows(self.table)
+        ids = {str(row["id"]) for row in rows if row.get("candidate_id") == candidate_id}
+        for thread_id in ids:
+            await self.delete_thread(thread_id)
+        for store in (self._session.committed, self._session.pending):
+            store[self.messages_table] = [
+                row
+                for row in store.get(self.messages_table, [])
+                if str(row.get("thread_id")) not in ids
+            ]
+        return len(ids)
 
     async def create_thread(self, thread: AssistantThread) -> AssistantThread:
         self._session.stage(

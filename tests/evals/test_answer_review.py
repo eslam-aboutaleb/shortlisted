@@ -39,7 +39,7 @@ from tests.evals.support import (
     synthetic_knowledge,
 )
 
-pytestmark = pytest.mark.eval
+pytestmark = [pytest.mark.eval, pytest.mark.eval_offline]
 
 BEHAVIOUR = "answer_review"
 dataset = load_dataset(BEHAVIOUR)

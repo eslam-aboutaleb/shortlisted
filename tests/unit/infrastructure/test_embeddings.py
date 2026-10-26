@@ -23,6 +23,7 @@ from typing import Any
 
 import litellm
 import pytest
+from tests.fixtures.embedding_gateway import FixtureEmbeddingGateway
 
 from app.infrastructure.embeddings.litellm_embeddings import (
     CACHE_MAX_ENTRIES,
@@ -88,7 +89,7 @@ def _provider() -> LiteLLMEmbeddingProvider:
     # A settings stand-in rather than the real one: a test must not need the
     # `.env` the real loader reads, and only `llm.models` is ever consulted.
     settings = _AppSettings(llm=_LLMSettings(models={"embeddings": "test/embeddings"}))
-    return LiteLLMEmbeddingProvider(settings)  # type: ignore[arg-type]
+    return LiteLLMEmbeddingProvider(settings, gateway=FixtureEmbeddingGateway(settings))  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------

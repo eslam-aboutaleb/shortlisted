@@ -50,7 +50,7 @@ def test_e2e_automation_policy_workflow(app_client: TestClient) -> None:
 
     # 2. Preview candidate's search policy before committing
     preview_req = {
-        "mode": "BATCH_CONFIRMED",
+        "mode": "PREPARE_ONLY",
         "roles": ["Senior AI Engineer"],
         "locations": ["Berlin", "Remote"],
         "min_fit_score": 75,
@@ -65,7 +65,7 @@ def test_e2e_automation_policy_workflow(app_client: TestClient) -> None:
     assert create_resp.status_code == 200
     policy = create_resp.json()
     assert policy["policy_version"] == 1
-    assert policy["mode"] == "BATCH_CONFIRMED"
+    assert policy["mode"] == "PREPARE_ONLY"
     assert policy["is_active"] is True
     assert policy["allows_auto_submit"] is False  # BATCH_CONFIRMED never unattended auto-submits
 
@@ -138,3 +138,23 @@ def test_e2e_batch_application_workflow(app_client: TestClient) -> None:
     cancel_resp = app_client.post(f"/api/automation/batches/{batch_id}/cancel")
     assert cancel_resp.status_code == 200
     assert cancel_resp.json()["status"] == "CANCELLED"
+
+
+@pytest.mark.parametrize("mode", ["BATCH_CONFIRMED", "AUTO_CONFIRMED"])
+def test_unsupported_mode_is_rejected_at_every_creation_boundary(app_client, mode):
+    capabilities = app_client.get("/api/automation/capabilities").json()
+    assert capabilities["supports_unattended_submission"] is False
+    for path in ["/api/automation/policy", "/api/automation/policy/preview"]:
+        response = app_client.post(
+            path, json={"mode": mode, "roles": ["Engineer"], "locations": ["Remote"]}
+        )
+        assert response.status_code == 422
+    response = app_client.post(
+        "/api/automation/batches",
+        json={
+            "mode": mode,
+            "job_ids": ["job-uuid-1"],
+            "idempotency_key": "unsupported-" + mode,
+        },
+    )
+    assert response.status_code == 422

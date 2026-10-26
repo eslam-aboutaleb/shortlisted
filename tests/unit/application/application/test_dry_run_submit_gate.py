@@ -35,7 +35,11 @@ from app.application.application.interrupts import (
     ExecutionCheckpoint,
     ExecutionPhase,
 )
-from app.application.application.planner import ApplicationPlan, FieldOrigin, PlannedField
+from app.application.application.planner import (
+    ApplicationPlan,
+    FieldOrigin,
+    PlannedField,
+)
 from app.application.application.runs import RunRegistry
 from app.application.application.submit import (
     ApprovalDecision,
@@ -247,6 +251,7 @@ def _request(
     submit_guard: Any = None,
 ) -> SubmissionRequest:
     return SubmissionRequest(
+        authorize=allow_fixture_submission,
         application_id=APPLICATION_ID,
         candidate_id=CANDIDATE,
         job_id=JOB_ID,

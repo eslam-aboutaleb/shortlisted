@@ -257,6 +257,10 @@ def _include_routers(app: FastAPI) -> None:
     is why a replaced path is *removed* from it rather than left to be shadowed.
     """
     app.include_router(health.router, prefix=API_PREFIX)
+    from app.interfaces.api.routers import ats_capabilities, budgets
+
+    app.include_router(ats_capabilities.router, prefix=API_PREFIX)
+    app.include_router(budgets.router, prefix=API_PREFIX)
     app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(profile.router, prefix=API_PREFIX)
     app.include_router(resumes.router, prefix=API_PREFIX)

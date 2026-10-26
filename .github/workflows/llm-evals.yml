@@ -1,0 +1,66 @@
+name: Budgeted live model evaluations
+
+on:
+  # Daily at 03:00 UTC; intentionally independent of Cairo daylight saving time.
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-model-evaluations
+  cancel-in-progress: false
+
+jobs:
+  live-evals:
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      EVAL_LIVE_ENABLED: "1"
+      EVAL_LIVE_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      EVAL_DATABASE_URL: ${{ secrets.EVAL_DATABASE_URL }}
+      APP_DATABASE__URL: ${{ secrets.EVAL_DATABASE_URL }}
+      APP_ENVIRONMENT: ci
+      APP_SECURITY__MASTER_KEY: test-only-live-eval-master-key
+      APP_LLM__MODELS__EXTRACTION: openai/gpt-4o-mini
+      APP_LLM__MODELS__CLASSIFICATION: openai/gpt-4o-mini
+      APP_LLM__MODELS__EMBEDDINGS: openai/text-embedding-3-small
+      APP_LLM__MODELS__JOB_MATCHING: openai/gpt-4o-mini
+      APP_LLM__MODELS__ANSWER_GENERATION: openai/gpt-4o-mini
+      APP_LLM__MODELS__VALIDATION: openai/gpt-4o-mini
+    steps:
+      - uses: actions/checkout@v4
+      - name: Explicit credential preflight
+        id: preflight
+        shell: bash
+        run: |
+          mkdir -p var/evaluations
+          if [ -z "$EVAL_LIVE_API_KEY" ] || [ -z "$EVAL_DATABASE_URL" ]; then
+            echo 'SKIPPED_WITH_REASON: live credential or persistent budget ledger unavailable'
+            echo '{"state":"SKIPPED_WITH_REASON","reason":"credential_or_persistent_ledger_unavailable","provider_calls":0}' > var/evaluations/live.json
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: astral-sh/setup-uv@v5
+        if: steps.preflight.outputs.enabled == 'true'
+        with:
+          version: "0.12.22"
+      - run: uv python install 3.12
+        if: steps.preflight.outputs.enabled == 'true'
+      - run: uv sync --all-groups --frozen
+        working-directory: backend
+        if: steps.preflight.outputs.enabled == 'true'
+      - run: .venv/bin/alembic upgrade head
+        working-directory: backend
+        if: steps.preflight.outputs.enabled == 'true'
+      - name: Run real evaluations through the atomic budget gate
+        if: steps.preflight.outputs.enabled == 'true'
+        run: backend/.venv/bin/python -m pytest -c backend/pyproject.toml tests/evals -m eval_live --junitxml=var/evaluations/live.junit.xml -q
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: budgeted-live-evaluations
+          path: var/evaluations

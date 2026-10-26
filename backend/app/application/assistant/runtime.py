@@ -17,6 +17,7 @@ from app.domain.capabilities import (
     ExecutionContext,
     ToolOrigin,
 )
+from app.domain.common.errors import BlockedError
 from app.domain.ports import LLMMessage, LLMRequest
 
 TOOLS = {
@@ -224,11 +225,14 @@ async def run_turn(
                     ),
                     response_schema(registry),
                 )
-        except Exception:
-            return (
-                "The model provider failed. Recorded tool results are retained; "
+        except Exception as exc:
+            failure = (
+                f"{exc.code}: {exc.message} No further work was started."
+                if isinstance(exc, BlockedError)
+                else "The model provider failed. Recorded tool results are retained; "
                 "no further work was started."
-            ), receipts
+            )
+            return failure, receipts
         parsed = response.parsed or {}
         tool = parsed.get("tool")
         message = str(parsed.get("message") or "").strip()

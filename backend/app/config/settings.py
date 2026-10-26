@@ -12,6 +12,7 @@ connection or decode failure.
 from __future__ import annotations
 
 import ipaddress
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -207,9 +208,9 @@ class SecuritySettings(_Group):
 class LLMBudgetSettings(_Group):
     """Hard spend caps. Loops must terminate within them."""
 
-    per_run_usd: float = Field(default=2.00, gt=0)
-    per_application_usd: float = Field(default=0.40, gt=0)
-    daily_usd: float = Field(default=10.00, gt=0)
+    per_run_usd: Decimal = Field(default=Decimal("2.00"), gt=0)
+    per_application_usd: Decimal = Field(default=Decimal("0.40"), gt=0)
+    daily_usd: Decimal = Field(default=Decimal("10.00"), gt=0)
 
 
 class LLMSettings(_Group):
@@ -220,6 +221,10 @@ class LLMSettings(_Group):
     max_retries: int = Field(default=2, ge=0, le=10)
     fallback_enabled: bool = True
     temperature: float = Field(default=0.1, ge=0.0, le=2.0)
+    max_output_tokens: int = Field(default=4096, ge=1, le=128000)
+    # Explicit, versioned USD/token bounds for custom/proxy models. An unknown
+    # model without an override is blocked, never billed as zero locally.
+    prices: dict[str, dict[str, Decimal | str]] = Field(default_factory=dict)
     budget: LLMBudgetSettings = Field(default_factory=LLMBudgetSettings)
     models: dict[str, str] = Field(default_factory=dict)
 

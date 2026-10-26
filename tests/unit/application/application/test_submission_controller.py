@@ -30,7 +30,11 @@ from tests.fixtures.submission_policy import allow_fixture_submission
 
 from app.application.application.execute import FillOutcome, StartedRun
 from app.application.application.interrupts import ExecutionCheckpoint, ExecutionPhase
-from app.application.application.planner import ApplicationPlan, FieldOrigin, PlannedField
+from app.application.application.planner import (
+    ApplicationPlan,
+    FieldOrigin,
+    PlannedField,
+)
 from app.application.application.submit import (
     APPROVED,
     SKIPPED,
@@ -54,7 +58,9 @@ from app.domain.ports import (
     OperationMode,
 )
 from app.infrastructure.db.repositories.in_memory._base import MemorySession
-from app.infrastructure.db.repositories.in_memory.application import InMemoryApplicationRepository
+from app.infrastructure.db.repositories.in_memory.application import (
+    InMemoryApplicationRepository,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -361,6 +367,7 @@ async def _harness(
         else None
     )
     request = SubmissionRequest(
+        authorize=allow_fixture_submission,
         application_id=APPLICATION_ID,
         candidate_id=CANDIDATE,
         job_id=JOB_ID,
@@ -560,21 +567,14 @@ async def test_a_missing_submit_control_records_the_evidence_and_fails() -> None
     assert "no submit control" in row["error"]
 
 
-async def test_an_adapter_that_raises_records_the_evidence_and_fails() -> None:
-    """A vendor that stops answering mid-click still leaves a record."""
+async def test_an_adapter_timeout_records_uncertain_and_never_claims_failure() -> None:
     harness = await _harness()
     harness.adapter.raises_on_submit = True
-
-    with pytest.raises(PermanentError):
-        await harness.use_case.execute(harness.request)
-
-    application_id, evidence, error = harness.repository.failure_writes[0]
-    assert application_id == str(APPLICATION_ID)
-    assert error == evidence["error"]
-    assert "never responded" in error
-    row = await harness.row()
-    assert row["status"] == "FAILED"
-    assert row["failure_evidence"]["screenshot"] == FAILURE_SHOT
+    result = await harness.use_case.execute(harness.request)
+    assert result.submitted is False
+    assert result.status is ApplicationStatus.SUBMISSION_UNCERTAIN
+    assert harness.adapter.submit_calls == 1
+    assert (await harness.row())["status"] == "SUBMISSION_UNCERTAIN"
 
 
 async def test_a_missing_session_still_records_the_error() -> None:

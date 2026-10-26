@@ -180,6 +180,9 @@ If a native Postgres or another project already holds port 5432, change
 
 ## Commands
 
+Frontend browser targets, production fixture isolation and regression coverage
+are documented in [frontend/TESTING.md](frontend/TESTING.md).
+
 ```
 make bootstrap      install toolchain + dependencies (idempotent)
 make up / down      start / stop PostgreSQL and Redis

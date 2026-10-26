@@ -191,8 +191,16 @@ async def test_browser_action_guard_refuses_when_candidate_holds_control():
 
     guarded = _exclusive_browser_action(browser_action)
     with pytest.raises(NeedsUserActionError):
-        await guarded("a", request=SimpleNamespace(), registry=registry)
+        await guarded(
+            "a",
+            request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
+            registry=registry,
+        )
     assert calls == []
     entry.control_owner = None
-    await guarded("a", request=SimpleNamespace(), registry=registry)
+    await guarded(
+        "a",
+        request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
+        registry=registry,
+    )
     assert calls == ["a"]

@@ -687,7 +687,38 @@ class _ExecutionEngine:
                 checkpoint,
                 phase=ExecutionPhase.FILLED,
                 filled_field_ids=tuple(walk.state.fields_filled[already:]),
+                field_journal=(
+                    *checkpoint.field_journal,
+                    *[
+                        {
+                            "field_id": field.field_id,
+                            "step": form.step_index,
+                            "label": field.label,
+                            "kind": field.kind.value,
+                            "origin": field.origin.value,
+                            "evidence_ids": list(field.evidence_ids),
+                            "filled": field.field_id in walk.state.fields_filled[already:],
+                            "resume_id": str(field.resume_id) if field.resume_id else None,
+                            "resume_hash": next(
+                                (
+                                    resume.content_hash
+                                    for resume in walk.request.resumes
+                                    if resume.id == field.resume_id
+                                ),
+                                None,
+                            ),
+                            "screenshots": list(walk.state.screenshots),
+                        }
+                        for field in plan.fields
+                    ],
+                ),
             )
+        )
+        await self._publish(
+            walk.state,
+            "application.fields_filled",
+            snapshot_version=2,
+            field_ids=list(walk.state.fields_filled),
         )
 
     async def _fill_candidate_answers(

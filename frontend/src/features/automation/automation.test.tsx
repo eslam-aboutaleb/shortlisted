@@ -49,27 +49,12 @@ describe("Automation Control Center", () => {
     const autoApplyRadio = screen.getByLabelText(/Auto-apply eligible jobs/i);
     await user.click(autoApplyRadio);
 
-    // Explicit safety consent required
+    expect(autoApplyRadio).toBeDisabled();
     expect(
-      await screen.findByText(/Explicit Consent Required for Unattended Auto-Apply/i),
-    ).toBeInTheDocument();
-
-    const submitButton = screen.getByRole("button", { name: "Update Policy" });
-    await user.click(submitButton);
-
-    // Form blocked without checkbox confirmation
-    expect(
-      await screen.findByText(
-        "Explicit unattended submit confirmation is required for Auto-apply eligible mode.",
-      ),
-    ).toBeInTheDocument();
-
-    // Check consent and submit
-    const consentCheckbox = screen.getByRole("checkbox", {
-      name: /I explicitly authorize unattended recurring applications/i,
-    });
-    await user.click(consentCheckbox);
-    await user.click(submitButton);
+      screen.queryByRole("checkbox", { name: /unattended recurring/i }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText(/Prepare automatically/i));
+    await user.click(screen.getByRole("button", { name: "Update Policy" }));
 
     // Returns to policy view after save
     expect(

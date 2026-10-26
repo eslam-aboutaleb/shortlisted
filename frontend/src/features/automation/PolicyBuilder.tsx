@@ -17,7 +17,7 @@ import {
   type AutomationPolicy,
   type AutomationPolicyCreate,
 } from "./types";
-import { useCreatePolicy } from "./queries";
+import { useCreatePolicy, useAutomationCapabilities } from "./queries";
 
 interface PolicyBuilderProps {
   initialPolicy?: AutomationPolicy | null;
@@ -31,6 +31,10 @@ export function PolicyBuilder({
   onCancel,
 }: PolicyBuilderProps) {
   const createMutation = useCreatePolicy();
+  const capabilities = useAutomationCapabilities();
+  const available = (choice: AutoApplyMode) =>
+    capabilities.data?.modes.some((item) => item.mode === choice && item.available) ??
+    false;
 
   const [mode, setMode] = useState<AutoApplyMode>(initialPolicy?.mode ?? "REVIEW_EACH");
   const [rolesText, setRolesText] = useState(
@@ -56,6 +60,10 @@ export function PolicyBuilder({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    if (!available(mode)) {
+      setErrorMsg("This mode is unavailable. Choose a supported review mode.");
+      return;
+    }
 
     const roles = rolesText
       .split(",")
@@ -126,6 +134,7 @@ export function PolicyBuilder({
                 <div
                   key={m}
                   onClick={() => {
+                    if (!available(m)) return;
                     setMode(m);
                     if (m !== "AUTO_APPLY_ELIGIBLE") setIsRecurringSubmit(false);
                   }}
@@ -142,6 +151,7 @@ export function PolicyBuilder({
                       name="autonomyMode"
                       value={m}
                       checked={mode === m}
+                      disabled={!available(m)}
                       onChange={() => setMode(m)}
                       className="text-primary focus:ring-primary"
                     />
@@ -154,6 +164,12 @@ export function PolicyBuilder({
                   </div>
                   <p className="mt-2 text-xs text-muted-foreground">
                     {AUTO_APPLY_MODE_DESCRIPTIONS[m]}
+                    {!available(m) ? (
+                      <span className="block">
+                        {capabilities.data?.modes.find((item) => item.mode === m)
+                          ?.reason ?? "Capability status unavailable"}
+                      </span>
+                    ) : null}
                   </p>
                 </div>
               ))}
@@ -261,7 +277,7 @@ export function PolicyBuilder({
               Cancel
             </Button>
           )}
-          <Button type="submit" disabled={createMutation.isPending}>
+          <Button type="submit" disabled={createMutation.isPending || !available(mode)}>
             {createMutation.isPending
               ? "Saving..."
               : initialPolicy
