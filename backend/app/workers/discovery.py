@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
 from app.application.job.discovery import DiscoverJobsUseCase
+from app.application.llm_scope import budgeted_worker
 from app.config.settings import Settings
 from app.domain.common.clock import Clock, IdGenerator
 from app.domain.common.errors import PermanentError
@@ -169,6 +170,7 @@ class DiscoveryDeps:
         return self.settings.applications.max_retries + 1
 
 
+@budgeted_worker
 async def discover(
     request: DiscoveryRequest,
     deps: DiscoveryDeps,

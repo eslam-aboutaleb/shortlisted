@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { AtsCapabilitiesPanel } from "./AtsCapabilitiesPanel";
 import { PageHeader } from "@/components/layout/AppShell";
 import { LoadingState } from "@/components/ui/page-states";
 import { Badge } from "@/components/ui/badge";
@@ -348,6 +349,7 @@ export function ConnectionsPage() {
         title="Tools & Connections Center"
         description="Monitor system capability health, configure integrations, and inspect ATS compatibility."
       />
+      <AtsCapabilitiesPanel />
 
       {/* Provenance and Security Notice Banner */}
       <div className="rounded-lg border border-border bg-card p-4 text-xs text-muted-foreground shadow-sm">

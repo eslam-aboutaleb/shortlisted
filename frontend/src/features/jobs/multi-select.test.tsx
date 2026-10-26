@@ -132,7 +132,7 @@ describe("Jobs page multi-select and batch actions", () => {
     ).not.toBeChecked();
   });
 
-  it("opens batch modal and requires explicit consent for AUTO_APPLY_ELIGIBLE mode", async () => {
+  it("blocks unsupported automatic submission and sends PREPARE_ONLY", async () => {
     let batchRequest: BatchStartRequest | null = null;
     server.use(
       ...jobHandlers({ pages: [jobList([jobOne, jobTwo])] }),
@@ -172,21 +172,11 @@ describe("Jobs page multi-select and batch actions", () => {
       screen.getByText(/You are starting a batch for 2 selected jobs/i),
     ).toBeInTheDocument();
 
-    // Switch mode to AUTO_APPLY_ELIGIBLE
     const modeSelect = screen.getByLabelText("Processing Mode");
-    await user.selectOptions(modeSelect, "AUTO_APPLY_ELIGIBLE");
-
-    expect(screen.getByText("Autonomous Submission Notice")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Automated submission/i })).toBeDisabled();
+    await user.selectOptions(modeSelect, "PREPARE_ONLY");
     const startBatchBtn = screen.getByRole("button", { name: "Start Batch (2)" });
-    expect(startBatchBtn).toBeDisabled();
-
-    // Confirm consent
-    const consentCheckbox = screen.getByRole("checkbox", {
-      name: /I confirm and authorize autonomous submissions for this batch/i,
-    });
-    await user.click(consentCheckbox);
-    expect(startBatchBtn).not.toBeDisabled();
-
+    expect(startBatchBtn).toBeEnabled();
     // Submit batch
     await user.click(startBatchBtn);
 
@@ -196,7 +186,7 @@ describe("Jobs page multi-select and batch actions", () => {
     });
 
     expect(
-      screen.getByText(/Started batch run for 2 jobs in AUTO_APPLY_ELIGIBLE mode/i),
+      screen.getByText(/Started batch run for 2 jobs in PREPARE_ONLY mode/i),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: /View batch runs in Automation/i }),
@@ -206,6 +196,6 @@ describe("Jobs page multi-select and batch actions", () => {
     expect(batchRequest).not.toBeNull();
     const req = batchRequest as unknown as BatchStartRequest;
     expect(req.job_ids).toEqual(["job-1", "job-2"]);
-    expect(req.mode).toBe("AUTO_APPLY_ELIGIBLE");
+    expect(req.mode).toBe("PREPARE_ONLY");
   });
 });

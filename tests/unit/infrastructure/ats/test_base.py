@@ -85,7 +85,7 @@ async def test_a_partial_label_hit_is_the_third_step_not_the_first() -> None:
 
 async def test_the_fallback_chain_runs_in_spec_94_order() -> None:
     page = FakePage(FORM_HTML)
-    page.will_find("get_by_name", "first_name")
+    page.will_find("locator", '[name="first_name"]')
     adapter = BaseATSAdapter()
 
     resolution = await adapter.resolve_field(page, _field())
@@ -97,7 +97,7 @@ async def test_the_fallback_chain_runs_in_spec_94_order() -> None:
         ("get_by_role", "textbox"),
         ("get_by_label", "~First name"),
         ("get_by_placeholder", "Ada"),
-        ("get_by_name", "first_name"),
+        ("locator", '[name="first_name"]'),
     ]
 
 
@@ -179,7 +179,7 @@ async def test_an_unresolved_field_reports_every_attempt() -> None:
 
 async def test_every_fallback_step_is_logged() -> None:
     page = FakePage(FORM_HTML)
-    page.will_find("get_by_name", "first_name")
+    page.will_find("locator", '[name="first_name"]')
     adapter = BaseATSAdapter()
 
     with structlog.testing.capture_logs() as logs:

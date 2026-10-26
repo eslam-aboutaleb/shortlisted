@@ -31,7 +31,7 @@ import { PageHeader } from "@/components/layout/AppShell";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
 import type { ApiProblem, AutoApplyMode, JobSummary, StartResponse } from "@/lib/api";
-import { useStartBatch } from "@/features/automation/queries";
+import { useStartBatch, useAutomationCapabilities } from "@/features/automation/queries";
 
 import { JobCard } from "./JobCard";
 import { JobFilterBar } from "./JobFilters";
@@ -89,9 +89,15 @@ export function JobsPage() {
   const prepare = usePrepareApplication();
   const autoFill = useAutoFillApplication();
   const startBatch = useStartBatch();
+  const capabilities = useAutomationCapabilities();
+  const batchAvailable =
+    capabilities.data?.modes.some(
+      (item) => item.mode === batchMode && item.batch_available,
+    ) ?? false;
 
   const handleStartBatch = () => {
     if (multiSelect.selectedIds.size === 0) return;
+    if (!batchAvailable) return;
     if (batchMode === "AUTO_APPLY_ELIGIBLE" && !batchConsent) return;
 
     const idempotencyKey = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -450,10 +456,26 @@ export function JobsPage() {
                     <option value="REVIEW_EACH">
                       Review each (Safe: fills forms, stops before submit)
                     </option>
-                    <option value="AUTO_APPLY_ELIGIBLE">
-                      Auto-apply eligible (Submits on confirmed allowlisted sites)
+                    <option
+                      value="AUTO_APPLY_ELIGIBLE"
+                      disabled={
+                        !capabilities.data?.modes.find(
+                          (item) => item.mode === "AUTO_APPLY_ELIGIBLE",
+                        )?.batch_available
+                      }
+                    >
+                      Automated submission — unavailable
                     </option>
-                    <option value="MANUAL">Manual (Prepares packets only)</option>
+                    <option
+                      value="PREPARE_ONLY"
+                      disabled={
+                        !capabilities.data?.modes.find(
+                          (item) => item.mode === "PREPARE_ONLY",
+                        )?.batch_available
+                      }
+                    >
+                      Prepare packets only
+                    </option>
                   </select>
                 </div>
 
@@ -504,7 +526,8 @@ export function JobsPage() {
                     onClick={handleStartBatch}
                     disabled={
                       startBatch.isPending ||
-                      (batchMode === "AUTO_APPLY_ELIGIBLE" && !batchConsent)
+                      (batchMode === "AUTO_APPLY_ELIGIBLE" && !batchConsent) ||
+                      !batchAvailable
                     }
                     className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-on-primary hover:bg-primary-hover disabled:opacity-50"
                   >

@@ -59,7 +59,7 @@ class RecordedCall:
     prompt_hash: str
     prompt_tokens: int
     completion_tokens: int
-    cost_usd: Decimal
+    cost_usd: Decimal | None
     latency_ms: int
     is_schema_valid: bool
     error: str | None
@@ -140,7 +140,7 @@ class SqlLLMCallRecorder:
         tokens = usage or LLMUsage()
         cost = (
             tokens.cost_usd
-            if isinstance(tokens.cost_usd, Decimal)
+            if tokens.cost_usd is None or isinstance(tokens.cost_usd, Decimal)
             else Decimal(str(tokens.cost_usd))
         )
         recorded = RecordedCall(
@@ -158,7 +158,7 @@ class SqlLLMCallRecorder:
             error=error_code_of(error),
         )
         row = LLMCallLogModel(
-            candidate_id=self._candidate_id,
+            candidate_id=metadata.get("candidate_id", self._candidate_id),
             purpose=purpose,
             model=model,
             prompt_version=prompt_version,

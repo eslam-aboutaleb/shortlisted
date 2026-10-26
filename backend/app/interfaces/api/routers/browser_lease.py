@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -133,7 +134,17 @@ async def handback_browser_lease(
                 status_code=409, detail="A signed pause and explicit handback are required"
             )
         # Observe the actual browser before allowing the token-validated resume.
-        await entry.run.driver.page.title()
+        page = entry.run.driver.page
+        checkpoint = entry.run.checkpoint
+        if urlsplit(str(page.url)).netloc != urlsplit(checkpoint.url).netloc:
+            raise HTTPException(
+                status_code=409, detail="The employer origin changed during takeover"
+            )
+        if not await entry.run.adapter.detect_application(page):
+            raise HTTPException(status_code=409, detail="The employer form could not be verified")
+        # Re-extract the form rather than treating a responsive tab as a verified
+        # checkpoint. Resume still checks challenges and the signed pause token.
+        await entry.run.adapter.extract_form(page, step_index=checkpoint.step_index)
         entry.control_owner = None
         try:
             await applications.resume_application(

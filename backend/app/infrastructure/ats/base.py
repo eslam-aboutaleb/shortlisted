@@ -30,6 +30,7 @@ state of its own.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from typing import Any, ClassVar
@@ -662,7 +663,7 @@ class BaseATSAdapter:
                 continue
             attempts.append(strategy)
             locator, description = probe
-            if await locator.count() > 0:
+            if await locator.count() == 1:
                 return self._resolved(field, strategy, description, attempts), locator
             _log.info(
                 "ats.selector.fallback",
@@ -676,7 +677,7 @@ class BaseATSAdapter:
             attempts.append(ResolutionStrategy.PLATFORM)
             selector = guard_selector(self.FIELD_SELECTORS[key])
             locator = page.locator(selector)
-            if await locator.count() > 0:
+            if await locator.count() == 1:
                 return (
                     self._resolved(field, ResolutionStrategy.PLATFORM, selector, attempts),
                     locator,
@@ -697,7 +698,7 @@ class BaseATSAdapter:
             attempts.append(strategy)
             selector = guard_selector(field.selector)
             locator = page.locator(selector)
-            if await locator.count() > 0:
+            if await locator.count() == 1:
                 return self._resolved(field, strategy, selector, attempts), locator
             _log.info(
                 "ats.selector.fallback",
@@ -738,7 +739,8 @@ class BaseATSAdapter:
                 f"get_by_placeholder({field.placeholder!r})",
             )
         elif strategy is ResolutionStrategy.NAME and field.name:
-            probe = (page.get_by_name(field.name), f"get_by_name({field.name!r})")
+            selector = f"[name={json.dumps(field.name)}]"
+            probe = (page.locator(selector), selector)
         elif (
             strategy is ResolutionStrategy.ID
             and self.ids_are_stable

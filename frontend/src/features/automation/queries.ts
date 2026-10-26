@@ -13,6 +13,14 @@ export const AUTOMATION_KEYS = {
   batchItems: (id: string) => ["automation", "batches", id, "items"] as const,
 };
 
+export function useAutomationCapabilities() {
+  return useQuery({
+    queryKey: ["automation", "capabilities"],
+    queryFn: api.getAutomationCapabilities,
+    retry: false,
+  });
+}
+
 export function useAutomationPolicy() {
   return useQuery({
     queryKey: AUTOMATION_KEYS.policy,

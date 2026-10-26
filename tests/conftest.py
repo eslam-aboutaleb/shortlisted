@@ -92,6 +92,10 @@ def isolated_environment(
     test_sync_dsn = os.environ["APP_TEST__DATABASE_SYNC_URL"]
     for key in [k for k in os.environ if k.startswith("APP_")]:
         monkeypatch.delenv(key, raising=False)
+    # A function-scoped override may resolve the shared Settings fixture only
+    # after this fixture starts. Keep its explicitly selected test DSNs available.
+    monkeypatch.setenv("APP_TEST__DATABASE_URL", test_dsn)
+    monkeypatch.setenv("APP_TEST__DATABASE_SYNC_URL", test_sync_dsn)
     module_name = request.module.__name__ if request.module else ""
     if not (
         module_name.endswith("test_settings")
@@ -170,7 +174,17 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
             ),
         },
         redis={"url": "redis://127.0.0.1:6379/15"},
-        llm={"models": LLM_MODELS},
+        llm={
+            "models": LLM_MODELS,
+            "prices": {
+                model: {
+                    "input_per_token": "0",
+                    "output_per_token": "0",
+                    "version": "explicit-synthetic-free-fixture-v1",
+                }
+                for model in LLM_MODELS.values()
+            },
+        },
         browser={
             "user_data_dir": tmp_path / "browser",
             "profile_dir": tmp_path / "browser" / "profile",

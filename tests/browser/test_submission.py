@@ -432,6 +432,7 @@ def _request(
     mode: OperationMode = OperationMode.REVIEW_AND_SUBMIT,
 ) -> SubmissionRequest:
     return SubmissionRequest(
+        authorize=allow_fixture_submission,
         application_id=APPLICATION_ID,
         candidate_id=CANDIDATE,
         job_id=JOB_ID,
