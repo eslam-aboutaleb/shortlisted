@@ -227,6 +227,22 @@ export function applicationSummary(
 ): ApplicationSummary {
   return {
     job_id: "job-1",
+    job_title: "Senior Backend Engineer",
+    company: "Example Labs",
+    canonical_posting_id: "job-1",
+    stage: overrides.status ?? "READY_FOR_REVIEW",
+    submitted_at: overrides.status === "SUBMITTED" ? "2026-10-04T11:30:00Z" : null,
+    last_activity_at: overrides.updated_at ?? "2026-10-03T09:05:00Z",
+    last_activity_kind: "Status changed",
+    next_action:
+      overrides.status === "SUBMITTED"
+        ? "View confirmation"
+        : overrides.status === "FAILED"
+          ? "Review failure"
+          : overrides.status === "SUBMISSION_UNCERTAIN"
+            ? "Check submission"
+            : "Review and submit",
+    confirmation_ref: null,
     status: "READY_FOR_REVIEW",
     mode: "REVIEW_AND_SUBMIT",
     attempt: 1,
@@ -273,7 +289,7 @@ export function applicationHandlers(options: {
   listStatus?: number;
 }) {
   const handlers = [
-    http.get("/api/applications", () => {
+    http.get("/api/applications", ({ request }) => {
       if (options.listStatus) {
         return problem(
           options.listStatus,
@@ -281,7 +297,17 @@ export function applicationHandlers(options: {
           "The application list failed.",
         );
       }
-      return HttpResponse.json(options.list ?? applicationList([]));
+      const params = new URL(request.url).searchParams;
+      const list = options.list ?? applicationList([]);
+      return HttpResponse.json({
+        ...list,
+        items: list.items.filter(
+          (item) =>
+            (!params.get("status") ||
+              (item.stage ?? item.status) === params.get("status")) &&
+            (!params.get("job_id") || item.job_id === params.get("job_id")),
+        ),
+      });
     }),
   ];
   for (const [id, detail] of Object.entries(options.details ?? {})) {

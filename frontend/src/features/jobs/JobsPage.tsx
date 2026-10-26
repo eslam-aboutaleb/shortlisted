@@ -540,10 +540,11 @@ export function JobsPage() {
             </div>
           ) : null}
 
-          {localFiltering && page.items.length > 0 ? (
+          {localFiltering ? (
             <p className="mt-4 text-xs text-muted-safe">
-              Some filters are applied to the pages loaded in this browser; the API has no
-              parameter for them. Clear the filters to see everything the list returned.
+              Filtering loaded results only. Remote type and salary filters apply to the
+              pages loaded in this browser. Load more results or clear these filters to
+              widen the view.
             </p>
           ) : null}
 

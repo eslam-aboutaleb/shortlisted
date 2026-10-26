@@ -1,3 +1,4 @@
+import { applicationSummary } from "@/features/applications/msw";
 /**
  * The job details screen (spec §40).
  *
@@ -341,7 +342,7 @@ describe("job details — an existing application", () => {
         applications: {
           ...NO_APPLICATION,
           items: [
-            {
+            applicationSummary({
               id: "app-1",
               job_id: "example-job",
               status: "READY_FOR_REVIEW",
@@ -350,7 +351,7 @@ describe("job details — an existing application", () => {
               created_at: "2026-10-03T09:00:00Z",
               updated_at: "2026-10-03T09:05:00Z",
               blocked_reason: null,
-            },
+            }),
           ],
         },
       }),
@@ -361,7 +362,7 @@ describe("job details — an existing application", () => {
     expect(await within(status).findByText("Ready for review")).toBeInTheDocument();
     // Complexity 3 is a real number from the plan, not an estimate.
     expect(within(status).getByText("3")).toBeInTheDocument();
-    expect(within(status).getByRole("link", { name: /review app-1/i })).toHaveAttribute(
+    expect(within(status).getByRole("link", { name: /resume review/i })).toHaveAttribute(
       "href",
       "/applications/app-1/review",
     );
@@ -373,7 +374,7 @@ describe("job details — an existing application", () => {
         applications: {
           ...NO_APPLICATION,
           items: [
-            {
+            applicationSummary({
               id: "app-2",
               job_id: "example-job",
               status: "BLOCKED",
@@ -382,7 +383,7 @@ describe("job details — an existing application", () => {
               created_at: "2026-10-03T09:00:00Z",
               updated_at: "2026-10-03T09:30:00Z",
               blocked_reason: "A required question needs your answer.",
-            },
+            }),
           ],
         },
       }),
@@ -774,4 +775,33 @@ describe("job details — the not-interested decision", () => {
     expect(screen.getByText("Reason: Too senior for me.")).toBeInTheDocument();
     expect(dismissed.has("example-job")).toBe(true);
   });
+});
+
+it("looks up the job's application independently of the first global list page", async () => {
+  const requests: string[] = [];
+  server.use(...detailHandlers());
+  server.use(
+    http.get("/api/applications", ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      requests.push(params.toString());
+      if (params.get("job_id") !== "example-job")
+        return HttpResponse.json(
+          { detail: "Global list must not be scanned" },
+          { status: 500 },
+        );
+      return HttpResponse.json({
+        items: [applicationSummary({ id: "app-page-9", job_id: "example-job" })],
+        has_more: false,
+        next_cursor: null,
+      });
+    }),
+  );
+  await renderDetails();
+  await screen.findByRole("region", { name: /application status/i });
+  expect(
+    requests.some((query) => new URLSearchParams(query).get("job_id") === "example-job"),
+  ).toBe(true);
+  expect(
+    screen.queryByRole("button", { name: "Prepare application" }),
+  ).not.toBeInTheDocument();
 });

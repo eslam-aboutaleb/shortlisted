@@ -21,12 +21,13 @@ import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
 import type { ApplicationListResponse, ApplicationSummary } from "@/lib/api";
 
+import { applicationSummary } from "./msw";
 import { applicationPageState } from "./queries";
 import { renderAt, waitForRoute } from "./test-render";
 
 /** A page-agnostic summary, so the rows read as the API wrote them. */
 function summary(overrides: Partial<ApplicationSummary>): ApplicationSummary {
-  return {
+  return applicationSummary({
     id: "app-x",
     job_id: "job-1",
     status: "READY_FOR_REVIEW",
@@ -36,7 +37,7 @@ function summary(overrides: Partial<ApplicationSummary>): ApplicationSummary {
     created_at: "2026-10-01T09:00:00Z",
     updated_at: "2026-10-01T09:00:00Z",
     ...overrides,
-  };
+  });
 }
 
 function page(

@@ -1,0 +1,59 @@
+# P1 application list and pagination
+
+Issues #30 (priority 09) and #31 (priority 10) continue directly after the P0
+batch in commit `289418a`.
+
+## Behavior and evidence
+
+| Requirement                 | Implementation                                                                                                                                               | Tests                                                                                            |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| Identify role/employer      | Single SQL outer join scoped by both application and job candidate; missing/foreign posting gives explicit unavailable title                                 | `test_application_summary_projection.py`, real API application-list browser test                 |
+| Truthful submitted dates    | Use aware `captured_at` from stored confirmation with text and URL; never creation or a bare SUBMITTED status; unproven legacy submission displays uncertain | Projection test with deliberately incorrect legacy `submitted_at`; frontend application tests    |
+| Receipt access              | Candidate-owned read-only confirmation API and one-click dialog; missing evidence is actionable, foreign record 404                                          | Projection and real API browser tests                                                            |
+| Activity and primary action | Domain action mapping, attention-first server sorting; activity/submitted sorting; UTC API and candidate-local display; mode/attempt/creation under Details  | Full cursor walks for each sort, frontend application tests                                      |
+| Full-dataset filters        | Server status/job/company filtering before cursor pagination; URL preserves filter/sort; query keys include parameters                                       | 95-row SQL regression and real API browser global-filter test                                    |
+| Cursor scope                | Opaque composite position bound to candidate, status, job, company and sort; reject changed-query cursors; candidate scope remains in SQL                    | 95-row filter switching, new-row race and tenant isolation checks                                |
+| Honest counts               | `count_available=false`, no dropdown counts calculated from a loaded page                                                                                    | API and frontend regression checks                                                               |
+| Direct job association      | `GET /applications?job_id=...&limit=1&sort=activity`; validates owned job and chooses latest activity; no global-page scan                                   | Direct-lookup unit, SQL and real API browser checks; opening the job creates no application      |
+| Jobs filter scope           | Remote/salary controls explicitly say “Filtering loaded results only” until #32 moves them to server semantics                                               | Jobs page unit tests                                                                             |
+| Summary consistency         | Dashboard and analytics count verified submissions; timeline uses actual confirmation time                                                                   | Dashboard/analytics integration and rate unit tests                                              |
+| Mobile/accessibility        | Stacked readable table rows at 375px, contextual action, keyboard sorting, axe scan and screenshots at 375/834/1440                                          | `e2e-acceptance/application-list-semantics.spec.ts`; committed application/job-details baselines |
+
+Run the commands in [P0 evidence](P0_IMPLEMENTATION.md), plus the real API tests:
+
+```sh
+pnpm --dir frontend exec playwright test --config=playwright.acceptance.config.ts
+```
+
+The new acceptance fixture seeds synthetic SQL records only. It makes no employer
+submission calls. Its 95-record population is scoped to `PaginationFixture` so it
+cannot change assertions about the separate receipt fixture. The regular shell readiness probes and their recorded cost are documented in
+the [P0 test-isolation correction](P0_IMPLEMENTATION.md#test-isolation-correction).
+
+## Final local validation
+
+- Backend unit, contract, CI and PostgreSQL/Redis integration: **4,382 passed**,
+  23 skipped, 8 expected failures. A 95-record tenant/race regression also passed
+  independently after adding the foreign-candidate record.
+- Frontend: **631 unit tests passed**, typecheck and ESLint passed.
+- Browser matrix: **144 passed**, 3 existing deprecated skips; all critical
+  journeys run. The isolated real-shell rerun passed 25 tests after disabling
+  inherited provider keys.
+- Production startup and build: **4 passed**. Real API/SQL acceptance: **5 passed**.
+- Backend Ruff check/format and mypy passed. Migration 0024 applied successfully.
+- Six changed job-details/application baselines were intentionally updated locally;
+  the subsequent full browser run compared all committed-baseline candidates.
+
+## Deployment
+
+Apply migration `0024_application_list_indexes` before rolling out the API. It
+adds candidate/activity and candidate/job/activity indexes without rewriting
+candidate data. This projection intentionally leaves historical records intact;
+missing receipt evidence is displayed as uncertain, rather than backfilled from
+creation timestamps. Keep the P0 deployment safeguards in place.
+
+## Remaining P1 scope
+
+This batch implements #30 and #31. Salary normalization and full server-backed job
+filtering (#32) are the next P1 issue; the current remote/salary controls explicitly
+name their loaded-result scope. Later P1 issues are not represented as complete.

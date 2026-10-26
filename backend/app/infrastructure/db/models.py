@@ -527,6 +527,10 @@ class Application(_Stamped):
         Index("ix_applications_candidate_id", "candidate_id"),
         Index("ix_applications_candidate_id_status", "candidate_id", "status"),
         Index("ix_applications_candidate_id_created_at", "candidate_id", "created_at"),
+        Index("ix_applications_candidate_activity", "candidate_id", "updated_at", "id"),
+        Index(
+            "ix_applications_candidate_job_activity", "candidate_id", "job_id", "updated_at", "id"
+        ),
     )
 
     candidate_id: Mapped[str] = mapped_column(Text, nullable=False)

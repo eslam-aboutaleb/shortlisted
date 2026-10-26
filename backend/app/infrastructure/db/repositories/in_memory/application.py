@@ -11,11 +11,12 @@ cursor means the same thing in both implementations.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
+from app.domain.application.listing import ATTENTION_STATUSES, confirmation_time, display_stage
 from app.domain.common.errors import PermanentError
-from app.domain.common.ids import ApplicationId, CandidateId
+from app.domain.common.ids import ApplicationId, CandidateId, JobId
 from app.domain.common.pagination import Cursor, Page, clamp_page_size
 from app.domain.ports import (
     ApplicationRecord,
@@ -159,45 +160,100 @@ class InMemoryApplicationRepository(MemoryRepository):
         status: ApplicationStatus | None = None,
         cursor: Cursor | None = None,
         limit: int = 50,
+        sort: str = "created",
+        job_id: JobId | None = None,
+        company: str | None = None,
     ) -> Page[ApplicationRecord]:
         size = clamp_page_size(limit)
+        jobs = {
+            str(row["id"]): row.get("record")
+            for row in self._session.committed_rows("jobs")
+            if row.get("candidate_id") == str(candidate_id)
+        }
+
+        def key(row: dict[str, Any]) -> tuple[int, datetime, str]:
+            record = _record_of(row)
+            assert record is not None
+            rank = (
+                int(
+                    display_stage(record.status.value, record.submitted_at)
+                    not in ATTENTION_STATUSES
+                )
+                if sort == "attention"
+                else 0
+            )
+            moment = (
+                (record.submitted_at or datetime(1970, 1, 1, tzinfo=UTC))
+                if sort == "submitted"
+                else (
+                    record.created_at
+                    if sort == "created"
+                    else max(record.updated_at, record.status_changed_at or record.updated_at)
+                )
+            )
+            return (-rank, moment, str(record.id))
+
         rows = [
             row
             for row in self._session.committed_rows(self.table)
             if row.get("candidate_id") == str(candidate_id)
-            and (status is None or row.get("status") == status.value)
-        ]
-        rows.sort(
-            key=lambda row: (
-                _as_datetime(row.get("created_at")),
-                str(row.get("id", "")),
-            ),
-            reverse=True,
-        )
-        if cursor is not None:
-            rows = [
-                row
-                for row in rows
-                if (
-                    _as_datetime(row.get("created_at")),
-                    str(row.get("id", "")),
+            and (
+                status is None
+                or (
+                    display_stage(
+                        str(row.get("status")), confirmation_time(row.get("confirmation_evidence"))
+                    )
+                    if sort != "created"
+                    else row.get("status")
                 )
-                < (cursor.created_at, cursor.entity_id)
-            ]
-        has_more = len(rows) > size
+                == status.value
+            )
+            and (
+                not company
+                or str(getattr(jobs.get(str(row.get("job_id"))), "company", "")).strip().casefold()
+                == company.strip().casefold()
+            )
+            and (job_id is None or str(row.get("job_id")) == str(job_id))
+        ]
+        rows.sort(key=key, reverse=True)
+        if cursor is not None:
+            rank, entity = 0, cursor.entity_id
+            if sort != "created":
+                try:
+                    order, text_rank, entity = entity.split(":", 2)
+                    rank = int(text_rank)
+                    if order != sort:
+                        raise ValueError("different ordering")
+                except ValueError as exc:
+                    raise PermanentError(
+                        "The application cursor belongs to another sort order."
+                    ) from exc
+            rows = [row for row in rows if key(row) < (-rank, cursor.created_at, entity)]
         page_rows = rows[:size]
-        next_cursor: str | None = None
+        has_more = len(rows) > size
+        next_cursor = None
         if has_more and page_rows:
-            last = page_rows[-1]
+            neg_rank, moment, entity = key(page_rows[-1])
             next_cursor = Cursor(
-                created_at=_as_datetime(last.get("created_at")),
-                entity_id=str(last.get("id", "")),
+                created_at=moment,
+                entity_id=entity if sort == "created" else f"{sort}:{-neg_rank}:{entity}",
             ).encode()
-        return Page(
-            items=[record for record in map(_record_of, page_rows) if record is not None],
-            next_cursor=next_cursor,
-            has_more=has_more,
-        )
+
+        from dataclasses import replace
+
+        items = []
+        for row in page_rows:
+            record = _record_of(row)
+            if record is not None:
+                job = jobs.get(str(record.job_id))
+                items.append(
+                    replace(
+                        record,
+                        job_title=getattr(job, "title", None),
+                        company=getattr(job, "company", None),
+                    )
+                )
+        return Page(items=items, next_cursor=next_cursor, has_more=has_more)
 
     def _staged(self, match: dict[str, Any]) -> bool:
         return _first_staged(self._session, self.table, match) is not None
@@ -228,6 +284,10 @@ def _to_row(record: ApplicationRecord) -> dict[str, Any]:
         "created_at": record.created_at,
         "updated_at": record.updated_at,
         "blocked_reason": record.blocked_reason,
+        "submitted_at": record.submitted_at,
+        "confirmation_evidence": record.confirmation_evidence,
+        "confirmation_reference": record.confirmation_ref,
+        "status_changed_at": record.status_changed_at,
     }
 
 
@@ -246,6 +306,12 @@ def _record_of(row: dict[str, Any] | None) -> ApplicationRecord | None:
         created_at=_as_datetime(row.get("created_at")),
         updated_at=_as_datetime(row.get("updated_at")),
         blocked_reason=row.get("blocked_reason"),
+        submitted_at=confirmation_time(row.get("confirmation_evidence"))
+        if row["status"] == "SUBMITTED"
+        else None,
+        confirmation_ref=row.get("confirmation_reference"),
+        confirmation_evidence=row.get("confirmation_evidence"),
+        status_changed_at=row.get("status_changed_at"),
     )
 
 
