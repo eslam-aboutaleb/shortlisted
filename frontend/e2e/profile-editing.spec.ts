@@ -211,11 +211,16 @@ async function stubApi(page: Page): Promise<{ writes: RecordedWrite[] }> {
   // routes in the reverse order they are registered, so the specific
   // routes below take precedence over this one. It answers everything
   // else the shell asks for on the way in - the session read at
-  // bootstrap, and the agent-status event stream the shell opens - with
+  // bootstrap, and the event stream the shell opens - with
   // an empty 200, so nothing the shell polls puts an error state on the
   // page under test.
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
 
+  await page.route("**/api/work-items**", (route) =>
+    route.fulfill({
+      json: { items: [], open_count: 0, has_more: false, next_cursor: null },
+    }),
+  );
   await page.route("**/api/auth/session", (route) => route.fulfill({ json: SESSION }));
   await page.route("**/api/health/ready", (route) =>
     route.fulfill({ json: readiness() }),

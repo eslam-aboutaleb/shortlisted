@@ -840,7 +840,10 @@ class _ExecutionEngine:
     ) -> FillOutcome:
         """Record the pause as the run's position, publish it, and report it."""
         paused_at = replace(
-            checkpoint, phase=ExecutionPhase.PAUSED, url=pause.url or checkpoint.url
+            checkpoint,
+            phase=ExecutionPhase.PAUSED,
+            url=pause.url or checkpoint.url,
+            intervention_reason=pause.reason.value,
         )
         await self._save(paused_at)
         await self._publish(

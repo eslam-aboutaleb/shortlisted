@@ -407,6 +407,8 @@ async def test_a_one_time_code_page_pauses_with_the_challenge_and_a_token(
     assert pause is not None
     assert pause.kind is PauseKind.NEEDS_INPUT
     assert pause.reason is InterruptReason.OTP_REQUIRED
+    assert outcome.checkpoint.intervention_reason == "OTP_REQUIRED"
+    assert outcome.checkpoint.to_payload()["intervention_reason"] == "OTP_REQUIRED"
     assert pause.otp is not None
     assert pause.otp.field_id == "otp"
     assert "read it where it arrived" in pause.otp.delivery_hint

@@ -55,4 +55,20 @@ def origin_to_column(origin: str) -> str:
     return ORIGIN_TO_COLUMN.get(origin, "UNKNOWN")
 
 
-__all__ = ["ApplicationAnswerRecord", "PriorUserAnswerRecord", "origin_to_column"]
+def restored_review_origin(origin: str) -> str:
+    """Restore only provenance this row can attest to after a process restart.
+
+    CV/model evidence IDs are not persisted in answer rows. Without that
+    evidence a reconstructed plan must ask for review rather than invent it.
+    """
+    return {"PROFILE": "PROFILE", "MANUAL": "USER_PROVIDED", "ANSWER_BANK": "PREVIOUS_ANSWER"}.get(
+        origin, "NEEDS_USER"
+    )
+
+
+__all__ = [
+    "ApplicationAnswerRecord",
+    "PriorUserAnswerRecord",
+    "origin_to_column",
+    "restored_review_origin",
+]

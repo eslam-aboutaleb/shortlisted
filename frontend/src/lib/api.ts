@@ -799,7 +799,44 @@ export interface SessionResponse {
   token?: string;
 }
 
+export interface ActionableWorkItem {
+  id: string;
+  kind:
+    | "NEEDS_ANSWER"
+    | "REQUIRES_BROWSER_TAKEOVER"
+    | "REVIEW_READY"
+    | "SUBMISSION_UNCERTAIN"
+    | "RUN_FAILED";
+  run_id: string | null;
+  job_id: string;
+  application_id: string;
+  status: "open";
+  required_actor: "CANDIDATE";
+  action_url: string;
+  created_at: string;
+  reason_code: string;
+  company: string | null;
+  job_title: string | null;
+}
+export interface WorkItemsPage {
+  items: ActionableWorkItem[];
+  open_count: number;
+  has_more: boolean;
+  next_cursor: string | null;
+}
+
 export const api = {
+  workItems: async (params: Record<string, string> = {}) => {
+    const page = await request<WorkItemsPage>(`/work-items${query(params)}`);
+    if (
+      !Array.isArray(page.items) ||
+      !Number.isInteger(page.open_count) ||
+      page.open_count < 0
+    ) {
+      throw new Error("Work items returned an invalid response");
+    }
+    return page;
+  },
   health: () => request<HealthResponse>("/health"),
   readiness: () => request<ReadinessResponse>("/health/ready"),
   auth: {
