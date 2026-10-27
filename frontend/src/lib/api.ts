@@ -412,6 +412,7 @@ export interface JobSummary {
    * where the pipeline put it.
    */
   not_interested?: NotInterestedPayload | null;
+  remote_eligibility?: RemoteEligibilityEvidence | null;
   salary_comparison?: {
     classification: "PASSES_CONFIRMED" | "POSSIBLY_MATCHES" | "BELOW_MINIMUM" | "UNKNOWN";
     reason: string;
@@ -452,7 +453,24 @@ export interface SearchReview {
   ranking: { basis: string; reasons: string[] };
 }
 
+export interface RemoteEligibilityEvidence {
+  status: "ELIGIBLE" | "INELIGIBLE" | "UNKNOWN" | "CONFLICT";
+  candidate_country_iso2: string | null;
+  allowed_countries: string[];
+  excluded_countries: string[];
+  location_scope: string;
+  work_authorization_text: string;
+  supporting_excerpts: string[];
+  posting_url: string;
+  observed_at: string;
+  source_name: string;
+  posting_hash: string;
+  group_version: string;
+  verified: boolean;
+}
+
 export interface ListingEvidence {
+  remote_eligibility?: RemoteEligibilityEvidence | null;
   content_changed?: boolean;
   status: "refreshed" | "unknown" | "closed" | "identity_changed";
   url: string;
@@ -651,6 +669,8 @@ export interface SearchOverrides {
   included_roles?: string[];
   locations?: string[];
   workplace_types?: string[];
+  eligibility_country?: string | null;
+  eligibility_policy?: string;
   seniority_levels?: string[];
   technologies?: string[];
   employment_types?: string[];
@@ -723,6 +743,8 @@ export interface SearchSettings {
   locations: string[];
   remote_scope: string;
   workplace_types?: string[];
+  eligibility_country?: string | null;
+  eligibility_policy?: string;
   employment_types: string[];
   seniority_levels: string[];
   min_experience_years: number;

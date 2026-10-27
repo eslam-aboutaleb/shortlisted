@@ -51,7 +51,7 @@ class Source:
                 [
                     "We are accepting applicants in Egypt.",
                     "We cannot hire applicants in Egypt.",
-                    "Remote worldwide. Geographic hiring rules not stated.",
+                    "Remote, CET overlap. Geographic hiring rules not stated.",
                 ]
             )
         }

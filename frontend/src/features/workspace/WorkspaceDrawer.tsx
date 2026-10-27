@@ -34,7 +34,7 @@ export function WorkspaceDrawer({
         if (!open) onClose();
       }}
     >
-      <DialogContent>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogTitle>
           {target?.type === "job" ? "Job details" : "Application details"}
         </DialogTitle>

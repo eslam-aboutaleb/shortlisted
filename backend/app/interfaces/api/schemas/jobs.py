@@ -124,6 +124,7 @@ class JobSummary(BaseModel):
     #: A decision about the candidate, never a posting state: `status`
     #: above is the employer's, and dismissing a posting does not move it.
     not_interested: NotInterestedPayload | None = None
+    remote_eligibility: dict[str, Any] | None = None
     salary_comparison: dict[str, Any] | None = None
 
 

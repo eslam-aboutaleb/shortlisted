@@ -57,6 +57,7 @@ import {
   EMPTY_JOB_FILTERS,
   hasAnyFilter,
   validSalaryFilter,
+  validResidenceFilter,
   type JobFilters,
 } from "./types";
 
@@ -100,6 +101,12 @@ export function JobsPage() {
       salaryCurrency: read("salary_currency") ?? currency ?? "USD",
       salaryPeriod: read("salary_period") ?? period ?? "MONTH",
       salaryUnknown: read("salary_unknown") ?? "INCLUDE_WITH_LABEL",
+      eligibilityCountry:
+        read("eligibility_country") ?? savedSettings.data?.eligibility_country ?? "",
+      eligibilityPolicy:
+        read("eligibility_policy") ??
+        savedSettings.data?.eligibility_policy ??
+        "ALLOW_UNKNOWN_FOR_REVIEW",
     };
   }, [searchString, savedSettings.data]);
   const setFilters = useCallback(
@@ -116,6 +123,8 @@ export function JobsPage() {
           salary_currency: value.salaryCurrency ?? "USD",
           salary_period: value.salaryPeriod ?? "MONTH",
           salary_unknown: value.salaryUnknown ?? "INCLUDE_WITH_LABEL",
+          eligibility_country: value.eligibilityCountry ?? "",
+          eligibility_policy: value.eligibilityPolicy ?? "ALLOW_UNKNOWN_FOR_REVIEW",
         },
       });
     },
@@ -220,7 +229,8 @@ export function JobsPage() {
   // changing, a shortlist write invalidating the list — keeps the rows
   // on screen and says it is updating, rather than replacing them with
   // a spinner the candidate did not ask for.
-  const firstLoad = query.isPending && validSalaryFilter(filters);
+  const firstLoad =
+    query.isPending && validSalaryFilter(filters) && validResidenceFilter(filters);
   // The decision writes are actions too: while one is in flight the
   // card it is about is still on screen, and a second click would ask
   // the server for a decision that is already recorded.
@@ -352,8 +362,10 @@ export function JobsPage() {
             </p>
           ) : null}
 
-          {!validSalaryFilter(filters) ? (
-            <p role="status">Correct the salary amount to update results.</p>
+          {!validSalaryFilter(filters) || !validResidenceFilter(filters) ? (
+            <p role="status">
+              Correct the salary amount or residence country to update results.
+            </p>
           ) : page.items.length === 0 ? (
             <EmptyState
               title={hasAnyFilter(filters) ? "No matching jobs" : "No jobs discovered"}

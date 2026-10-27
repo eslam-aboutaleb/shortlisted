@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import asdict
+from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
 
@@ -57,6 +58,7 @@ from app.domain.common.money import SalaryPeriod
 from app.domain.common.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Cursor, clamp_page_size
 from app.domain.common.text_norm import JobStatus, stable_hash
 from app.domain.job.interest import NotInterestedDecision
+from app.domain.job.remote_eligibility import ISO_COUNTRIES, EligibilityPolicy
 from app.domain.job.salary import MoneyRange, NormalizedSalary, SalaryInfo
 from app.domain.matching.fit_score import DimensionScore
 from app.domain.matching.ports import JobMatchRecord
@@ -522,11 +524,15 @@ async def list_jobs(
     salary_unknown: Literal["INCLUDE_WITH_LABEL", "EXCLUDE", "REVIEW"] = "INCLUDE_WITH_LABEL",
     salary_basis: Literal["GROSS", "NET", "UNKNOWN"] = "UNKNOWN",
     fx_version: str = "latest",
+    eligibility_country: str | None = None,
+    eligibility_policy: EligibilityPolicy = EligibilityPolicy.ALLOW_UNKNOWN_FOR_REVIEW,
     cursor: str | None = None,
     limit: int = DEFAULT_PAGE_SIZE,
 ) -> JobListResponse:
     candidate_id = _candidate(principal)
     size = clamp_page_size(limit)
+    if eligibility_country and eligibility_country not in ISO_COUNTRIES:
+        raise PermanentError("Choose a valid ISO residence country code.")
     salary = (
         SalaryComparisonPolicy(
             salary_amount,
@@ -545,7 +551,19 @@ async def list_jobs(
         settings = await _repositories(uow).settings.get(candidate_id)
         preferences, version = settings if settings else (None, 0)
         binding = stable_hash(
-            str((candidate_id, status, source, search, remote_type, salary, version))
+            str(
+                (
+                    candidate_id,
+                    status,
+                    source,
+                    search,
+                    remote_type,
+                    salary,
+                    version,
+                    eligibility_country,
+                    eligibility_policy,
+                )
+            )
         )[:24]
         position = Cursor.decode(cursor) if cursor else None
         if position and "@" in position.entity_id:
@@ -553,7 +571,9 @@ async def list_jobs(
             if prefix != binding:
                 raise PermanentError("This cursor belongs to different job filters or settings.")
             position = Cursor(created_at=position.created_at, entity_id=entity)
-        elif position and (salary or remote_type or search or source or status):
+        elif position and (
+            salary or remote_type or search or source or status or eligibility_country
+        ):
             raise PermanentError("This job cursor is missing its filter scope.")
         result = await list_filtered_jobs(
             jobs=_repositories(uow).jobs,
@@ -567,6 +587,8 @@ async def list_jobs(
             position=position,
             limit=size,
             salary=salary,
+            eligibility_country=eligibility_country,
+            eligibility_policy=eligibility_policy,
             fx=fx,
             clock=clock,
         )
@@ -583,6 +605,8 @@ async def list_jobs(
     for record in page.items:
         comparison = result.comparisons.get(str(record.id))
         fields = _job_fields(record, matches.get(str(record.id)))
+        if str(record.id) in result.eligibility:
+            fields["remote_eligibility"] = result.eligibility[str(record.id)].to_dict()
         if comparison:
             fields["salary_comparison"] = {
                 **asdict(comparison),
@@ -600,6 +624,31 @@ async def list_jobs(
             }
         items.append(JobSummary(**fields))
     return JobListResponse(items=items, next_cursor=next_cursor, has_more=page.has_more)
+
+
+@router.get("/source-health", summary="Observed source coverage for the candidate's latest run")
+async def source_health(
+    *,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+) -> dict[str, Any]:
+    async with uow:
+        run = await _repositories(uow).search_runs.find_last_run(candidate_id=_candidate(principal))
+    now = SystemClock().now()
+    observations = []
+    for saved in (run or {}).get("source_health", {}).values():
+        item = dict(saved)
+        try:
+            last = datetime.fromisoformat(item["last_successful_fetch"])
+            item["liveness_age_seconds"] = max(0, (now - last).total_seconds())
+        except (KeyError, TypeError, ValueError):
+            item["liveness_age_seconds"] = None
+        observations.append(item)
+    return {
+        "sources": observations,
+        "checked_at": now.isoformat(),
+        "coverage": "observed_results_only",
+    }
 
 
 @router.get(

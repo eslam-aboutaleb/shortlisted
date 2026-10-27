@@ -90,6 +90,8 @@ export interface JobFilters {
   readonly salaryCurrency?: string;
   readonly salaryPeriod?: string;
   readonly salaryUnknown?: string;
+  readonly eligibilityCountry?: string;
+  readonly eligibilityPolicy?: string;
 }
 
 export const EMPTY_JOB_FILTERS: JobFilters = {
@@ -112,6 +114,10 @@ export function validSalaryFilter(filters: JobFilters): boolean {
   );
 }
 
+export function validResidenceFilter(filters: JobFilters): boolean {
+  return !filters.eligibilityCountry || /^[A-Z]{2}$/.test(filters.eligibilityCountry);
+}
+
 /** All displayed filters are server predicates; original decimal text is preserved. */
 export function jobQueryParams(filters: JobFilters): Record<string, string> {
   const params: Record<string, string> = {};
@@ -119,6 +125,10 @@ export function jobQueryParams(filters: JobFilters): Record<string, string> {
   if (filters.source) params.source = filters.source;
   if (filters.search.trim()) params.search = filters.search.trim();
   if (filters.remoteType) params.remote_type = filters.remoteType;
+  if (filters.eligibilityCountry) {
+    params.eligibility_country = filters.eligibilityCountry;
+    params.eligibility_policy = filters.eligibilityPolicy ?? "ALLOW_UNKNOWN_FOR_REVIEW";
+  }
   if (filters.salaryFloor) {
     params.salary_amount = filters.salaryFloor;
     params.salary_currency = filters.salaryCurrency ?? "USD";
@@ -135,6 +145,7 @@ export function hasAnyFilter(filters: JobFilters): boolean {
     filters.source.length > 0 ||
     filters.search.trim().length > 0 ||
     filters.remoteType.length > 0 ||
-    filters.salaryFloor.trim().length > 0
+    filters.salaryFloor.trim().length > 0 ||
+    Boolean(filters.eligibilityCountry)
   );
 }

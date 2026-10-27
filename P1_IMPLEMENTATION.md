@@ -84,3 +84,41 @@ No external employer submission or live paid model call was used for this slice.
 
 #12 is the next issue; its country parser work is tracked separately and is not
 claimed complete by these salary changes.
+
+## Continuation: #12 — residence eligibility and observed source coverage
+
+Residence eligibility now uses a typed `RemoteEligibilityEvidence` result:
+ELIGIBLE, INELIGIBLE, UNKNOWN or CONFLICT. It records candidate country, explicit
+country sets, scope, separate authorization text, exact excerpts, URL, source,
+observation time, posting hash and geographic vocabulary version. The existing
+geographic display remains a compatibility projection of this result.
+
+| Requirement                                  | Implementation                                                                      | Evidence                                                                                                                                                   |
+| -------------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Explicit scope and conflicting restrictions  | `domain/job/remote_eligibility.py`, compatibility `evidence.py`                     | E01–E10 dataset; Germany/US/Japan, Unicode punctuation, explicit exceptions, negated hiring, instruction/question and citizenship cases                    |
+| Candidate-specific evidence and invalidation | `application/job/eligibility.py`, owned refresh/SQL stores                          | SQL policy/paging test changes country, posting text and evidence age; stale or changed evidence becomes UNKNOWN                                           |
+| Policy before expensive scoring              | Existing discovery pipeline; saved country/policy in SearchPreferences              | Fake source/scorer tests prove excluded/strict-unknown listings never reach scoring; rejected geography remains persisted for inspection                   |
+| Fail-closed execution under saved policy     | Existing preparation/submission policy reads current preferences and fresh evidence | SQL guard blocks unknown residence; fit score is not an input. Unsupported autonomous submission remains disabled by the P0 gate                           |
+| Observed source health                       | SearchRun source-health JSON, `/jobs/source-health`, search receipt coverage        | SQL 429 test preserves previous successful fetch timestamp and all saved results; checked/failed/duplicate/verified-scope counts persist                   |
+| Browser evidence and country controls        | Global jobs filters, source/excerpt details and workspace evidence panel            | Seven real API/SQL acceptance tests passed; residence test switches Egypt/Germany, strict/review, reload, source links and axe/screenshots at 375/834/1440 |
+| Shared salary semantics                      | #32 implementation above                                                            | Original currency/cadence and unknown FX retained                                                                                                          |
+
+Backend validation: **4,434 passed, 23 skipped, 8 expected failures** across unit,
+contract, CI and PostgreSQL/Redis integration tests. Frontend: **631 unit tests
+passed**, typecheck, ESLint and production build passed. All seven real API/SQL
+acceptance checks passed. The full mocked browser comparison is also run against
+committed baselines; no CI snapshot-update behavior was changed.
+
+Apply migration `0025_source_observations` before deployment. It adds a JSONB
+observation column to search runs; no existing candidate data is rewritten.
+
+Geographic vocabulary is versioned `residence-groups-2026-10-27-v1`.
+[EU membership](https://european-union.europa.eu/principles-countries-history/eu-countries_en)
+and [UN M49 Europe/Africa](https://unstats.un.org/unsd/methodology/m49/overview)
+were checked against primary sources. Middle East is an explicit product grouping
+including Egypt, as required by E03; it is not a universal employer payroll
+footprint. English scope aliases and explicit ISO codes are deterministic;
+unrecognized names, ambiguous/unsupported language and missing employer evidence
+remain unknown. Live verification expires after 24 hours. Inspecting a fresh
+result can reuse the source check; an explicit refresh or submission refresh
+still asks the source again.

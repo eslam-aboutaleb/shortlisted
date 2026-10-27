@@ -173,6 +173,35 @@ export function JobCard({
         </div>
       </dl>
 
+      {job.remote_eligibility ? (
+        <details className="mt-3 text-sm">
+          <summary className="cursor-pointer font-medium">
+            Residence:{" "}
+            {job.remote_eligibility.status === "ELIGIBLE"
+              ? "Verified eligible"
+              : job.remote_eligibility.status === "CONFLICT"
+                ? "Conflicting evidence"
+                : "Requires verification"}{" "}
+            · {job.remote_eligibility.candidate_country_iso2}
+          </summary>
+          <p>
+            {job.remote_eligibility.source_name} ·{" "}
+            {new Date(job.remote_eligibility.observed_at).toLocaleString()}
+          </p>
+          <a href={job.remote_eligibility.posting_url} target="_blank" rel="noreferrer">
+            Employer posting evidence
+          </a>
+          {job.remote_eligibility.supporting_excerpts.map((text) => (
+            <blockquote key={text} className="mt-1 border-l-2 border-border pl-2">
+              {text}
+            </blockquote>
+          ))}
+          <p>Work authorization requires separate verification.</p>
+          {job.remote_eligibility.work_authorization_text ? (
+            <p>{job.remote_eligibility.work_authorization_text}</p>
+          ) : null}
+        </details>
+      ) : null}
       {job.easy_apply !== null ? (
         <p className="mt-2 text-xs text-secondary">
           {linkedInApplication

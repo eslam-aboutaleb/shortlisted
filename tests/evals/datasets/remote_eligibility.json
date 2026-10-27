@@ -1,0 +1,62 @@
+[
+  {
+    "id": "E01",
+    "text": "Remote - US only",
+    "country": "EG",
+    "status": "INELIGIBLE"
+  },
+  {
+    "id": "E02",
+    "text": "Anywhere worldwide, remote",
+    "country": "EG",
+    "status": "ELIGIBLE"
+  },
+  {
+    "id": "E03",
+    "text": "Europe and Middle East",
+    "country": "EG",
+    "status": "ELIGIBLE"
+  },
+  {
+    "id": "E04",
+    "text": "Remote, CET overlap",
+    "country": "EG",
+    "status": "UNKNOWN"
+  },
+  {
+    "id": "E05",
+    "text": "US citizenship required",
+    "country": "EG",
+    "status": "UNKNOWN"
+  },
+  {
+    "id": "E06",
+    "text": "Worldwide. US residents only.",
+    "country": "EG",
+    "status": "CONFLICT"
+  },
+  {
+    "id": "E07",
+    "text": "Remote, European Union only",
+    "country": "EG",
+    "status": "INELIGIBLE"
+  },
+  {
+    "id": "E08",
+    "text": "Build reliable Python applications.",
+    "country": "EG",
+    "status": "UNKNOWN"
+  },
+  {
+    "id": "E09",
+    "text": "No visa sponsorship",
+    "country": "EG",
+    "status": "UNKNOWN"
+  },
+  {
+    "id": "E10",
+    "text": "Remote in Egypt",
+    "country": "EG",
+    "status": "ELIGIBLE"
+  }
+]

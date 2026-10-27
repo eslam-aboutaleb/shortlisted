@@ -351,6 +351,7 @@ class SearchRun(_Stamped):
     jobs_fetched_raw: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     jobs_unique_live: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     discover_deficit: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    source_health: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     error: Mapped[str | None] = mapped_column(Text)
 
 
