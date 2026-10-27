@@ -127,3 +127,51 @@ The E01-E10 residence corpus is registered with the strict offline evaluation
 contract and uses its standard acceptable/forbidden outcome schema. All ten
 classifications and negative classification checks run in the offline quality
 gate; the dataset is neither ignored nor exempted from validation.
+
+## Continuation: #29 — persisted actionable work
+
+The permanent generic Agent status indicator is removed on desktop and mobile.
+A quiet header shows a count only when current durable state requires candidate
+action; its link names a concrete owned application. SSE history and reconnect
+state never become global execution status.
+
+| Requirement                                | Implementation                                                                                                                                   | Evidence                                                                                                                                                           |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Typed actionable state                     | `domain/work.py`, injected `application/work/items.py`                                                                                           | 15 pure cases cover the five action kinds, routine states, stable identity and resolution                                                                          |
+| Current durable projection and real counts | One owned SQL snapshot of applications, unanswered fields, latest browser checkpoint and workflow identity; `GET /work-items?status=open&cursor` | Real SQL API test covers six interventions, paging, deduplication, count, manual-answer resolution, legacy stale flags and cross-account cursor/deep-link refusals |
+| Real pause reason                          | Execution checkpoints and SQL browser sessions retain `intervention_reason`                                                                      | All 15 fake-employer interruption browser tests pass, including explicit OTP checkpoint reason assertions                                                          |
+| Event behavior                             | Header event subscription only invalidates the query for relevant application events; writes invalidate it too                                   | UI tests replay 100 routine events and three duplicate interventions; transport reconnect produces no status, one durable subject produces one action              |
+| Concrete answer deep link                  | Work-item URL opens the exact persisted field in review; successful PATCH clears its flag                                                        | Real API/SQL browser flow saves the answer and verifies the intervention disappears after reload; no employer call                                                 |
+| Restart-safe review                        | Reconstructed plans use compatible conservative origin labels; unavailable CV/model evidence is not invented                                     | Browser regression exposed and fixed an UNKNOWN-origin crash; existing review tests pass                                                                           |
+| Mobile, keyboard and accessibility         | Real work-item browser flow scans axe and captures 375/834/1440 viewport images                                                                  | Header and work queue contain no overlapping content; generic Agent assertions replaced with quiet-header checks                                                   |
+
+Validation: **4,450 backend tests passed**, 23 skipped and 8 expected
+failures; **634 frontend tests passed**; all **8 real API/SQL acceptance tests
+passed**; Ruff, ESLint, mypy, typecheck and production build passed. Sixteen focused
+SQL/interruption checks also passed after adding legacy-answer and pause metadata
+assertions. The global snapshot pass is one query and exact over the owned
+application set; it has no arbitrary scan cap. It can become an indexed durable
+projection if application volumes warrant it.
+
+The 33 page baselines were intentionally regenerated for the header change. A
+local updater accidentally included the deliberate-drift negative test; the
+normal dashboard baseline was regenerated, visually inspected, and the updater
+was rerun with only `visual baselines` selected. All 33 normal page comparisons passed in the broader browser run; the negative
+drift guard also passed. A precondition now rejects updater mode before that
+negative test can touch a baseline. CI still never updates baselines.
+
+The broader run passed 141 browser checks and failed three profile fixtures that
+returned `{}` for the newly added endpoint. Those fixtures now return its real
+empty contract. The client also rejects malformed work data without crashing the
+shell. The three profile journeys and the drift guard then passed together: 144
+unique browser checks verified, with three existing deprecated skips. Production
+startup/no-MSW checks: four passed. Seventeen focused work-item/cursor checks
+passed after the final validation refinements.
+
+This projection currently covers application-associated work. Standalone
+campaign/discovery failure actions await the durable-run followthrough in #23;
+SSE does not synthesize those missing persisted subjects. #29 remains open for
+that remaining scope.
+
+#22 (effective provider capabilities) follows this slice. No issue is closed or
+published merely because a local implementation exists.

@@ -111,6 +111,7 @@ export function originBadge(origin: FieldOrigin): OriginBadge {
     case "PREVIOUS_ANSWER":
       return { label: "Previous answer", tone: "info" };
     case "NEEDS_USER":
+    default:
       return { label: "Needs you", tone: "uncertain" };
   }
 }

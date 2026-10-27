@@ -130,7 +130,12 @@ class SqlAnswerRepository:
                 AnswerModel.id == uuid.UUID(answer_id),
                 AnswerModel.candidate_id == str(candidate_id),
             )
-            .values(value=value, origin="MANUAL", edited_by_user=True)
+            .values(
+                value=value,
+                origin="MANUAL",
+                edited_by_user=True,
+                needs_user_input=False if value.strip() else AnswerModel.needs_user_input,
+            )
             .execution_options(synchronize_session="fetch")
         )
         return bool(cast(CursorResult[Any], result).rowcount == 1)

@@ -153,6 +153,7 @@ class ExecutionCheckpoint:
     occurred_at: datetime
     filled_field_ids: tuple[str, ...] = ()
     field_journal: tuple[dict[str, Any], ...] = ()
+    intervention_reason: str | None = None
 
     def with_field(self, field_id: str) -> ExecutionCheckpoint:
         """The same position with one more field recorded as filled."""
@@ -176,7 +177,14 @@ class ExecutionCheckpoint:
         left behind. Carrying it forward would make the engine skip fields
         on the next page that happen to share a field id with the old one.
         """
-        return replace(self, step_index=step_index, url=url, phase=phase, filled_field_ids=())
+        return replace(
+            self,
+            step_index=step_index,
+            url=url,
+            phase=phase,
+            filled_field_ids=(),
+            intervention_reason=None,
+        )
 
     @property
     def is_step_filled(self) -> bool:
@@ -200,6 +208,11 @@ class ExecutionCheckpoint:
             "occurred_at": self.occurred_at.isoformat(),
             "filled_field_ids": list(self.filled_field_ids),
             **({"field_journal": list(self.field_journal)} if self.field_journal else {}),
+            **(
+                {"intervention_reason": self.intervention_reason}
+                if self.intervention_reason
+                else {}
+            ),
         }
 
     @classmethod
@@ -221,6 +234,7 @@ class ExecutionCheckpoint:
                 occurred_at=datetime.fromisoformat(str(payload["occurred_at"])),
                 filled_field_ids=tuple(str(item) for item in payload.get("filled_field_ids", ())),
                 field_journal=tuple(dict(item) for item in payload.get("field_journal", ())),
+                intervention_reason=payload.get("intervention_reason"),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise PermanentError(

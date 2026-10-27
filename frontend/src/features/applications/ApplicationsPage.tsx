@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
+import { WorkItems } from "@/features/work/WorkItems";
 import { PageHeader } from "@/components/layout/AppShell";
 import { StatusBadge } from "@/components/ui/status-badge";
 import {
@@ -105,6 +106,7 @@ export function ApplicationsPage() {
         title="Applications"
         description="Every application, its status, and the answers awaiting your review."
       />
+      <WorkItems />
       {isPending ? <LoadingState label="Loading applications" /> : null}
       {error ? <ErrorState error={error} /> : null}
       {!isPending && !error && items.length === 0 ? (

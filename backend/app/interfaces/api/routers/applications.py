@@ -142,6 +142,7 @@ from app.infrastructure.crypto.cipher import (
 from app.infrastructure.db.mappers.answer import (
     ApplicationAnswerRecord,
     origin_to_column,
+    restored_review_origin,
 )
 from app.infrastructure.db.mappers.job import record_to_job
 from app.infrastructure.db.repositories.sql.unmatched import (
@@ -3259,7 +3260,7 @@ def _plan_from_rows(
                 required=False,
                 category="unknown",
                 answer=row.value or "",
-                origin=row.origin,
+                origin=restored_review_origin(row.origin),
                 confidence=0.0,
                 evidence_ids=[],
                 resume_id=None,
