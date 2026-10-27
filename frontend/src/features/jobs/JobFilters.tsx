@@ -232,6 +232,38 @@ export function JobFilterBar({
               </select>
             </label>
           </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label>
+              Residence country (ISO code)
+              <Input
+                aria-label="Residence country (ISO code)"
+                placeholder="e.g. EG or DE"
+                maxLength={2}
+                value={filters.eligibilityCountry ?? ""}
+                onChange={(event) =>
+                  onChange({ eligibilityCountry: event.target.value.toUpperCase() })
+                }
+              />
+            </label>
+            <label>
+              Residence evidence policy
+              <select
+                className="mt-1 block min-h-10 w-full rounded border border-border bg-canvas px-3"
+                aria-label="Residence evidence policy"
+                value={filters.eligibilityPolicy ?? "ALLOW_UNKNOWN_FOR_REVIEW"}
+                onChange={(event) => onChange({ eligibilityPolicy: event.target.value })}
+              >
+                <option value="ALLOW_UNKNOWN_FOR_REVIEW">
+                  Include unknown for review
+                </option>
+                <option value="STRICT_VERIFIED">Verified eligible only</option>
+              </select>
+            </label>
+          </div>
+          <p className="mt-2 text-xs">
+            Remote work alone does not establish residence eligibility. Evidence expires
+            after 24 hours; refresh the employer listing to verify it.
+          </p>
           <p className="mt-2 text-xs">
             Hourly and daily comparisons use the posting's recorded work schedule; the
             default is 2,080 hours / 260 days per year. Gross/net differences are never

@@ -69,6 +69,7 @@ from typing import Any, Final, Protocol, runtime_checkable
 from app.application.job.dedup import dedup
 from app.application.job.filters import HardFilterChain
 from app.application.job.search_matrix import SearchMatrix, expand, fetch_limit
+from app.application.job.source_health import observed_source_health
 from app.application.matching.ranking import JobRanker
 from app.domain.common.clock import (
     Clock,
@@ -414,6 +415,7 @@ class DiscoverySummary:
     shortlist: tuple[Job, ...] = ()
     candidates: tuple[Job, ...] = ()
     #: The expanded search matrix; `None` on a replay.
+    source_health: Mapping[str, Any] = field(default_factory=dict)
     matrix: SearchMatrix | None = None
     #: True when the run replayed a recorded outcome.
     replayed: bool = False
@@ -455,6 +457,7 @@ class DiscoverySummary:
             # written before the counters existed reads zero too.
             unique_live=int(row.get("jobs_unique_live") or 0),
             discover_deficit=int(row.get(DISCOVER_DEFICIT) or 0),
+            source_health=row.get("source_health") or {},
             replayed=True,
         )
 
@@ -609,36 +612,18 @@ class DiscoverJobsUseCase:
                 )
             )
 
-        survivors: list[Job] = []
-        salary_rejected = 0
-        salary_unverified = 0
-        for job in deduplicated.unique:
-            verdict = await evaluate(
-                job.salary,
-                preferences.salary_floors,
-                preferences.require_disclosed_salary,
-                self.fx_provider,
-                clock=self.clock,
-            )
-            if verdict.passes:
-                # Kept, but only sound if the floor was actually compared.
-                # SALARY_UNKNOWN (and a rate too old to trust) means the
-                # posting was never checked against the candidate's floor.
-                if verdict.outcome is not SalaryOutcome.ELIGIBLE:
-                    salary_unverified += 1
-                survivors.append(job)
-            else:
-                salary_rejected += 1
-                await self.event_bus.publish(
-                    job_filtered(
-                        occurred_at=self.clock.now(),
-                        candidate_id=candidate_id,
-                        job=job,
-                        reasons=verdict.reasons or (SALARY_BELOW_MINIMUM,),
-                        stage=STAGE_SALARY,
-                        trace_id=trace_id,
-                    )
-                )
+        eligible, residence_rejected = await self._verify_residence(
+            deduplicated.unique,
+            preferences=preferences,
+            candidate_id=candidate_id,
+            trace_id=trace_id,
+        )
+        survivors, salary_rejected, salary_unverified = await self._apply_salary_floor(
+            eligible,
+            preferences,
+            candidate_id=candidate_id,
+            trace_id=trace_id,
+        )
 
         chain = HardFilterChain(
             clock=self.clock,
@@ -715,7 +700,7 @@ class DiscoverJobsUseCase:
         # orphaned and write a second one beside it.
         stored = await self.job_store.save_discovered(
             candidate_id=candidate_id,
-            jobs=kept,
+            jobs=[*kept, *residence_rejected],
             discovered_at=discovered_at,
         )
         stored_ids = {record.fingerprint: JobId(str(record.id)) for record in stored}
@@ -751,17 +736,34 @@ class DiscoverJobsUseCase:
             )
 
         window_end = self.clock.now()
+        previous_health: Mapping[str, Any] = {}
+        if isinstance(self.search_run_store, DiscoverCarryStore):
+            previous_run = await self.search_run_store.find_last_run(candidate_id=candidate_id)
+            previous_health = (previous_run or {}).get("source_health") or {}
+        source_health = observed_source_health(
+            jobs=jobs,
+            checked=[*eligible, *residence_rejected] if preferences.eligibility_country else [],
+            queried=sources_queried,
+            failed=sources_skipped,
+            unavailable=sources_unavailable,
+            now=window_end,
+            previous=previous_health,
+        )
         await self.search_run_store.insert_run(
             run={
                 "candidate_id": str(candidate_id),
                 "run_key": run_key,
                 "preferences_hash": _preferences_hash(preferences),
+                "source_health": source_health,
                 "window_start": since,
                 "window_end": window_end,
                 "status": "COMPLETED",
                 "jobs_discovered": len(jobs),
                 "jobs_deduplicated": len(deduplicated.exact_duplicates),
-                "jobs_filtered_out": salary_rejected + len(rejected) + liveness_dropped,
+                "jobs_filtered_out": salary_rejected
+                + len(rejected)
+                + len(residence_rejected)
+                + liveness_dropped,
                 # Persisted beside the rejections because it is the number a
                 # candidate needs to know the floor was not enforced. The
                 # arithmetic above still holds: an unverified posting is
@@ -792,8 +794,11 @@ class DiscoverJobsUseCase:
             fuzzy_candidates=len(deduplicated.fuzzy_candidates),
             salary_rejected=salary_rejected,
             salary_unverified=salary_unverified,
-            filtered=len(rejected),
-            filtered_out=salary_rejected + len(rejected) + liveness_dropped,
+            filtered=len(rejected) + len(residence_rejected),
+            filtered_out=salary_rejected
+            + len(rejected)
+            + len(residence_rejected)
+            + liveness_dropped,
             shortlisted=len(shortlist),
             scored=scored,
             liveness_checked=liveness_checked,
@@ -806,9 +811,71 @@ class DiscoverJobsUseCase:
             sources_queried=sources_queried,
             sources_unavailable=sources_unavailable,
             shortlist=tuple(_persisted(job, stored_ids) for job in shortlist),
-            candidates=tuple(_persisted(job, stored_ids) for job in kept),
+            candidates=tuple(_persisted(job, stored_ids) for job in [*kept, *residence_rejected]),
             matrix=matrix,
+            source_health=source_health,
         )
+
+    async def _verify_residence(
+        self,
+        jobs: Sequence[Job],
+        *,
+        preferences: SearchPreferences,
+        candidate_id: CandidateId,
+        trace_id: str | None,
+    ) -> tuple[list[Job], list[Job]]:
+        # Local import avoids the normalizer/refresh dependency cycle. The same
+        # identity-checked refresh is used by interactive search and submission.
+        from app.application.job.evidence import refresh_listing
+        from app.domain.job.remote_eligibility import assess_remote_eligibility
+
+        if not preferences.eligibility_country:
+            return list(jobs), []
+        adapters = {source.name: source for source in self.sources}
+        slots = asyncio.Semaphore(max(1, self.source_concurrency))
+
+        async def verify(job: Job) -> Job:
+            async with slots:
+                result = await refresh_listing(
+                    job,
+                    source=adapters.get(job.source),
+                    country=preferences.eligibility_country,
+                    now=self.clock.now(),
+                    ids=self.id_generator,
+                    timeout_seconds=min(self.source_timeout_seconds, 3),
+                )
+                return result.job
+
+        verified = await asyncio.gather(*(verify(job) for job in jobs))
+        kept, rejected = [], []
+        for job in verified:
+            saved = job.raw_source_data["agent_listing_evidence"]
+            evidence = assess_remote_eligibility(
+                job.description,
+                candidate_country=preferences.eligibility_country,
+                posting_url=job.job_url,
+                observed_at=self.clock.now(),
+                source_name=job.source,
+                verified=saved["status"] == "refreshed",
+            )
+            if saved["status"] in {
+                "closed",
+                "identity_changed",
+            } or not preferences.eligibility_policy.accepts(evidence):
+                rejected.append(job)
+                await self.event_bus.publish(
+                    job_filtered(
+                        occurred_at=self.clock.now(),
+                        candidate_id=candidate_id,
+                        job=job,
+                        reasons=("residence_" + evidence.status.value.lower(),),
+                        stage="residence_eligibility",
+                        trace_id=trace_id,
+                    )
+                )
+            else:
+                kept.append(job)
+        return kept, rejected
 
     def _sponsorship_tiers(self, jobs: Sequence[Job]) -> dict[str, int]:
         """The tier histogram over every posting the chain reads.

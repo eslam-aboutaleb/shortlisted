@@ -22,7 +22,7 @@ import {
 import { api, type JobListResponse, type JobSummary } from "@/lib/api";
 
 import type { JobFilters } from "./types";
-import { jobQueryParams, validSalaryFilter } from "./types";
+import { jobQueryParams, validSalaryFilter, validResidenceFilter } from "./types";
 
 const RESOURCE_STALE_MS = 30_000;
 
@@ -104,7 +104,7 @@ export function useJobPages(
     ],
     queryFn: ({ pageParam }) =>
       api.listJobs({ ...jobListRequest(filters, pageParam), limit: String(pageSize) }),
-    enabled: enabled && validSalaryFilter(filters),
+    enabled: enabled && validSalaryFilter(filters) && validResidenceFilter(filters),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.next_cursor,
     placeholderData: keepPreviousData,
