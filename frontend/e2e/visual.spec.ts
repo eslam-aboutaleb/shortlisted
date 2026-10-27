@@ -237,6 +237,10 @@ test.describe("visual baselines", () => {
 test("visual comparison rejects deliberate drift and preserves its baseline", async ({
   page,
 }, testInfo) => {
+  expect(
+    ["all", "changed"],
+    "Run the deliberate-drift check in comparison mode. Regenerate pages with -g 'visual baselines'.",
+  ).not.toContain(testInfo.config.updateSnapshots);
   await enableMocking(page);
   await page.clock.install({ time: GREETING_MOMENT });
   await page.setViewportSize({ width: 1440, height: 900 });
