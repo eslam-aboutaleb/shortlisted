@@ -2,6 +2,8 @@ import type { ToolCallReceipt } from "@/lib/api";
 
 const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
+const scalar = (value: unknown, fallback: string) =>
+  typeof value === "string" || typeof value === "number" ? String(value) : fallback;
 const strings = (value: unknown): string[] =>
   Array.isArray(value)
     ? value.filter((entry): entry is string => typeof entry === "string")
@@ -32,6 +34,41 @@ export function SearchResults({
           Some sources or listing checks were unavailable. Available results are shown
           below; expand the receipt for details.
         </p>
+      ) : null}
+      {Object.entries(record(record(output).source_health)).length ? (
+        <details>
+          <summary className="cursor-pointer font-medium">
+            Observed source coverage
+          </summary>
+          <p>
+            These checks describe this search's observed results, not every employer
+            board.
+          </p>
+          <ul className="space-y-2 text-sm">
+            {Object.entries(record(record(output).source_health)).map(([name, value]) => {
+              const health = record(value);
+              return (
+                <li key={name}>
+                  <strong>{name}</strong>: {scalar(health.last_fetch_status, "unknown")} ·
+                  {scalar(health.checked_count, "0")} checked ·{" "}
+                  {scalar(health.failed_count, "0")} failed ·
+                  {scalar(health.verified_geographic_scope_count, "0")} with verified
+                  geographic scope · Duplicate ratio:{" "}
+                  {typeof health.duplicate_ratio === "number"
+                    ? `${Math.round(health.duplicate_ratio * 100)}%`
+                    : "unknown"}
+                  .
+                  <p>
+                    Last successful fetch:{" "}
+                    {typeof health.last_successful_fetch === "string"
+                      ? new Date(health.last_successful_fetch).toLocaleString()
+                      : "Never verified"}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        </details>
       ) : null}
       {jobs.slice(0, 20).map((item) => {
         if (

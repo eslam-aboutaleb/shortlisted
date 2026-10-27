@@ -17,6 +17,16 @@ describe("evidence-backed search results", () => {
           input_args: {},
           output_result: {
             status: "partial",
+            source_health: {
+              example: {
+                last_fetch_status: "failed",
+                checked_count: 4,
+                failed_count: 1,
+                verified_geographic_scope_count: 2,
+                duplicate_ratio: 0.25,
+                last_successful_fetch: "2026-10-27T00:00:00Z",
+              },
+            },
             jobs: [
               {
                 id: "owned-good",
@@ -42,6 +52,9 @@ describe("evidence-backed search results", () => {
       "Personal work authorization: unknown",
     );
     expect(screen.getByText("Personal fit has not been scored")).toBeVisible();
+    await userEvent.click(screen.getByText("Observed source coverage"));
+    expect(screen.getByText(/Duplicate ratio:/)).toHaveTextContent("25%");
+    expect(screen.getByText(/These checks describe/)).toBeVisible();
     await userEvent.click(screen.getByText("Excluded listings (1)"));
     const excluded = screen.getByText("Excluded Role").closest("li")!;
     expect(

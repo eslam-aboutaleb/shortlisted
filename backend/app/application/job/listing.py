@@ -6,6 +6,7 @@ injected policy as discovery, and candidate exclusions precede FX requests.
 
 from dataclasses import dataclass
 
+from app.application.job.eligibility import listing_remote_evidence
 from app.application.job.filters import CompanyExclusionFilter
 from app.application.job.salary_comparison import (
     CachedFX,
@@ -18,6 +19,7 @@ from app.domain.common.ids import CandidateId
 from app.domain.common.pagination import Cursor, Page
 from app.domain.common.text_norm import JobStatus
 from app.domain.job.interest import NotInterestedRepository
+from app.domain.job.remote_eligibility import EligibilityPolicy, RemoteEligibilityEvidence
 from app.domain.job_search.preferences import SearchPreferences
 from app.domain.ports import JobRecord, JobRepository
 
@@ -26,6 +28,7 @@ from app.domain.ports import JobRecord, JobRepository
 class ListedJobs:
     page: Page[JobRecord]
     comparisons: dict[str, SalaryComparison]
+    eligibility: dict[str, RemoteEligibilityEvidence]
 
 
 async def list_filtered_jobs(
@@ -43,9 +46,12 @@ async def list_filtered_jobs(
     salary: SalaryComparisonPolicy | None,
     fx: CachedFX,
     clock: Clock,
+    eligibility_country: str | None = None,
+    eligibility_policy: EligibilityPolicy = EligibilityPolicy.ALLOW_UNKNOWN_FOR_REVIEW,
 ) -> ListedJobs:
     found: list[JobRecord] = []
     comparisons: dict[str, SalaryComparison] = {}
+    eligibility: dict[str, RemoteEligibilityEvidence] = {}
     excluded = (
         CompanyExclusionFilter(
             preferences.excluded_companies.names, mode=preferences.excluded_companies.mode
@@ -70,7 +76,14 @@ async def list_filtered_jobs(
             geographic = record.raw_source_data.get("agent_listing_evidence", {}).get(
                 "geographic_eligibility", {}
             )
-            if geographic.get("state") == "excluded":
+            if eligibility_country:
+                residence = listing_remote_evidence(
+                    record, country=eligibility_country, now=clock.now()
+                )
+                if not eligibility_policy.accepts(residence):
+                    continue
+                eligibility[str(record.id)] = residence
+            elif geographic.get("state") == "excluded":
                 continue
             if salary:
                 comparison = await compare_salary(
@@ -91,7 +104,10 @@ async def list_filtered_jobs(
                         ).encode(),
                     ),
                     comparisons,
+                    eligibility,
                 )
         if not raw.has_more or not raw.next_cursor:
-            return ListedJobs(Page(items=found, has_more=False, next_cursor=None), comparisons)
+            return ListedJobs(
+                Page(items=found, has_more=False, next_cursor=None), comparisons, eligibility
+            )
         position = Cursor.decode(raw.next_cursor)
