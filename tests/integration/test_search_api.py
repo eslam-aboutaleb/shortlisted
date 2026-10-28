@@ -25,9 +25,11 @@ import contextlib
 import os
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from collections.abc import Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -182,6 +184,7 @@ class _SlowSource:
         self.search_calls: list[JobQuery] = []
         self.batches_served = 0
         self.closed = False
+        self.release: threading.Event | None = None
 
     @property
     def requires_credentials(self) -> bool:
@@ -192,6 +195,8 @@ class _SlowSource:
 
     async def search(self, query: JobQuery) -> list[RawJob]:
         self.search_calls.append(query)
+        if self.release is not None:
+            await asyncio.to_thread(self.release.wait)
         if self._delay:
             await asyncio.sleep(self._delay)
         if len(self.search_calls) > 1:
@@ -368,20 +373,21 @@ def _await_run(listed: Any, run_key: str) -> dict[str, Any]:
 
 
 def test_post_answers_before_the_pipeline_has_searched(harness: Harness) -> None:
-    """The observable, not an implication of it.
+    """A response must arrive while a source is held behind an unreleased gate.
 
-    A blocking endpoint cannot answer before its first source call: `search`
-    is entered on the request's own path. An empty `search_calls` at the moment
-    the response arrives therefore fails for a blocking implementation and
-    passes only for one that hands the run to something else.
+    A blocking implementation times out while the gate is closed. SQL latency
+    on a shared runner cannot be mistaken for time spent waiting on a provider.
     """
     run_key = harness.key("non-blocking")
-    started = time.monotonic()
-    run = harness.start(run_key)
-    elapsed = time.monotonic() - started
-
-    assert harness.source.search_calls == [], "the request waited for the pipeline"
-    assert elapsed < SOURCE_DELAY
+    release = threading.Event()
+    harness.source.release = release
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        response = executor.submit(harness.start, run_key)
+        try:
+            run = response.result(timeout=15)
+            assert harness.source.batches_served == 0, "the request waited for the source"
+        finally:
+            release.set()
     assert run["run_id"] == run_key
     assert run["status"] == "RUNNING"
     assert run["replayed"] is False
