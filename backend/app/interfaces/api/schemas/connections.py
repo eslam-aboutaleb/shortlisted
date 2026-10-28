@@ -49,6 +49,11 @@ class ConnectionTestResponse(BaseModel):
     success: bool
     latency_ms: float
     message: str
+    test_only: bool = False
+    inspected_fields: int | None = None
+    filled_fields: int | None = None
+    submission_attempts: int | None = None
+    external_requests: int | None = None
     probe_type: str | None = None
     provenance: str | None = None
     scope: str | None = None
