@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from app.domain.common.errors import BlockedError, NeedsUserActionError
-from app.domain.connections.capability import ServiceType
+from app.domain.connections.capability import ConnectionCapability, ServiceType
 from app.domain.ports import JobQuery, JobSource, RawJob, UnitOfWork
 
 
@@ -37,13 +37,30 @@ class EffectiveCapabilityResolver:
             cap = await uow.repositories.tool_connections.get(
                 service, candidate_id=self.candidate_id
             )
-        enabled = cap.enabled if cap is not None else configured
-        reason = (
-            "USER_DISABLED"
-            if cap is not None and not cap.enabled
-            else ("CONFIGURATION_REQUIRED" if not configured else None)
+        return resolve_connection(cap, configured=configured)
+
+
+def resolve_connection(
+    cap: ConnectionCapability | None, *, configured: bool
+) -> EffectiveCapability:
+    """A deployment-authorized adapter inherits permission until explicitly disabled."""
+    enabled = cap.enabled if cap is not None else configured
+    reason = (
+        "USER_DISABLED"
+        if cap is not None and not cap.enabled
+        else ("CONFIGURATION_REQUIRED" if not configured else None)
+    )
+    return EffectiveCapability(True, configured, enabled, enabled and configured, reason)
+
+
+async def require_service(uow: UnitOfWork, owner: str, service: ServiceType) -> None:
+    """Check an already constructed adapter inside its caller's active transaction."""
+    cap = await uow.repositories.tool_connections.get(service, candidate_id=owner)
+    decision = resolve_connection(cap, configured=True)
+    if not decision.authorized:
+        raise BlockedError(
+            f"{service.value} is disabled for your account", rule=decision.reason or "POLICY_BLOCK"
         )
-        return EffectiveCapability(True, configured, enabled, enabled and configured, reason)
 
 
 @dataclass

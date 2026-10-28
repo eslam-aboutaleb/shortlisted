@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import type { SearchSettings } from "@/lib/api";
 
 type Observations = { search_calls: number; listing_calls: number };
@@ -93,5 +95,83 @@ test("Search disable survives reload and blocks real discovery; basic parser hea
     await page.request.post("/api/connections/search/configure", {
       data: { enabled: true },
     });
+  }
+});
+
+test("Browser and parser disable persists and blocks real API actions", async ({
+  page,
+}) => {
+  const seeded = JSON.parse(
+    execFileSync(
+      resolve("../backend/.venv/bin/python"),
+      ["-m", "tests.fixtures.browser_capability_seed"],
+      {
+        cwd: resolve(".."),
+        encoding: "utf8",
+        env: { ...process.env, PYTHONPATH: `${resolve("../backend")}:${resolve("..")}` },
+      },
+    ),
+  ) as { job_id: string };
+  await page.request.post("/api/connections/browser/configure", {
+    data: { enabled: true },
+  });
+  await page.request.post("/api/connections/cv_parser/configure", {
+    data: { enabled: true },
+  });
+  try {
+    await page.goto("/connections");
+    for (const name of ["Browser", "Cv Parser"]) {
+      await page
+        .getByRole("region", { name, exact: true })
+        .getByRole("button", { name: "Disable", exact: true })
+        .click();
+      await expect(page.getByRole("region", { name, exact: true })).toContainText(
+        "Disabled for your account",
+      );
+    }
+    await page.reload();
+    for (const name of ["Browser", "Cv Parser"]) {
+      await expect(
+        page
+          .getByRole("region", { name, exact: true })
+          .getByRole("button", { name: "Enable", exact: true }),
+      ).toBeVisible();
+    }
+    const eventsBefore: unknown = await (
+      await page.request.get("http://127.0.0.1:18931/recorded-events")
+    ).json();
+    const prepared = await page.request.post("/api/applications/prepare", {
+      data: {
+        job_id: seeded.job_id,
+        mode: "FILL_ONLY",
+        idempotency_key: `disabled-browser-${Date.now()}`,
+      },
+    });
+    expect(prepared.status()).toBe(403);
+    expect(((await prepared.json()) as { rule: string }).rule).toBe("USER_DISABLED");
+    expect(
+      await (await page.request.get("http://127.0.0.1:18931/recorded-events")).json(),
+    ).toEqual(eventsBefore);
+    const before: unknown = await (await page.request.get("/api/resumes")).json();
+    const uploaded = await page.request.post("/api/resumes", {
+      multipart: {
+        file: {
+          name: "revoked-fixture.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from(
+            "Fixture Candidate\nPython Engineer\nSynthetic fixture only.",
+          ),
+        },
+      },
+    });
+    expect(uploaded.status()).toBe(403);
+    expect(((await uploaded.json()) as { rule: string }).rule).toBe("USER_DISABLED");
+    expect(await (await page.request.get("/api/resumes")).json()).toEqual(before);
+  } finally {
+    for (const service of ["browser", "cv_parser"]) {
+      await page.request.post(`/api/connections/${service}/configure`, {
+        data: { enabled: true },
+      });
+    }
   }
 });

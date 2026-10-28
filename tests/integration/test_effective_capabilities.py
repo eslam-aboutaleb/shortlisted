@@ -107,3 +107,86 @@ async def test_disable_search_blocks_all_entry_points(settings):
     finally:
         await app.state.discovery_runs.close_all()
         await engine.dispose()
+
+
+async def test_queued_worker_engine_observes_browser_revocation(settings, monkeypatch):
+    from dataclasses import replace
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from tests.unit.application.job.test_discovery import _raw_job
+
+    from app.application.application.execute import ExecutionRequest, StartApplicationUseCase
+    from app.application.job.discovery import normalize_raw_job
+    from app.domain.common.ids import ApplicationId, SessionId
+    from app.domain.connections.capability import ConnectionCapability, ConnectionStatus
+    from app.domain.ports import ApplicationRecord, ApplicationStatus, OperationMode
+    from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
+    from app.interfaces.api.routers import applications
+    from app.workers.runtime import application_workspace, build_runtime
+
+    engine = build_engine(settings)
+    owner = CandidateId(str(uuid4()))
+    identity = ApplicationId(str(uuid4()))
+    job = normalize_raw_job(_raw_job(), id_generator=UuidGenerator())
+    now = datetime.now(UTC)
+
+    def factory():
+        return SqlAlchemyUnitOfWork(engine=engine)
+
+    sessions = SimpleNamespace(open=AsyncMock())
+    monkeypatch.setattr(applications, "_session_factory", lambda *a, **kw: sessions)
+    runtime = replace(
+        build_runtime(
+            settings, sources=(), fx_provider=FakeFXRateProvider(), llm=FakeLLMProvider()
+        ),
+        uow_factory=factory,
+    )
+    try:
+        async with factory() as uow:
+            await uow.repositories.job_store.save_discovered(
+                candidate_id=owner, jobs=(job,), discovered_at=now
+            )
+            await uow.repositories.applications.create(
+                ApplicationRecord(
+                    id=identity,
+                    candidate_id=owner,
+                    job_id=job.id,
+                    status=ApplicationStatus.DISCOVERED,
+                    mode=OperationMode.FILL_ONLY,
+                    idempotency_key=str(uuid4()),
+                    attempt=1,
+                    submission_token=str(uuid4()),
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            await uow.commit()
+        async with application_workspace(runtime)(
+            SimpleNamespace(application_id=identity, candidate_id=owner)
+        ) as workspace:
+            async with factory() as writer:
+                await writer.repositories.tool_connections.upsert(
+                    ConnectionCapability(
+                        ServiceType.BROWSER, "Browser", ConnectionStatus.DISCONNECTED, enabled=False
+                    ),
+                    candidate_id=str(owner),
+                )
+                await writer.commit()
+            with pytest.raises(BlockedError) as denied:
+                await StartApplicationUseCase(workspace.engine).execute(
+                    ExecutionRequest(
+                        application_id=identity,
+                        candidate_id=owner,
+                        job_id=job.id,
+                        session_id=SessionId(str(uuid4())),
+                        job=job,
+                        url=job.job_url,
+                        mode=OperationMode.FILL_ONLY,
+                    )
+                )
+            assert denied.value.rule == "USER_DISABLED"
+            sessions.open.assert_not_called()
+    finally:
+        await engine.dispose()
