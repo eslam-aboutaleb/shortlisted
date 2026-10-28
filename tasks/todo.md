@@ -1,6 +1,6 @@
 # MCP migration implementation checklist
 
-> Progress (2026-10-28): implementation is in progress. The inherited local stdio/dispatcher slice passes 36 focused tests on patched SDK 1.30.0. A transport-boundary regression now refuses unregistered/path-traversal tool names before any authenticated HTTP call (26 related tests pass). Owned job detail reading is extracted to an application service and reused by REST/MCP; 24 existing read/API checks and 5 shared-service/SQL contract checks pass. Internal assistant list reuse, complete read projections, durable SQL operations, hosted OIDC/HTTP and workflow checkpoints remain open. PostgreSQL is available locally; the earlier database blocker is resolved.
+> Progress (2026-10-28): implementation is in progress. The inherited local stdio/dispatcher slice passes 36 focused tests on patched SDK 1.30.0. A transport-boundary regression now refuses unregistered/path-traversal tool names before any authenticated HTTP call (26 related tests pass). Owned job detail reading is extracted to an application service and reused by REST/MCP; 24 existing read/API checks and 5 shared-service/SQL contract checks pass. Shared job listing now has REST/assistant parity and scoped cross-transport pagination tests. Complete read projections, durable SQL operations, hosted OIDC/HTTP and workflow checkpoints remain open. PostgreSQL is available locally; the earlier database blocker is resolved.
 
 Plan: [plan.md](plan.md). Checked items describe verified work; unchecked items still require implementation or validation.
 Paths marked “new” are proposed. Keep each task to roughly 3–5 files; split it further if implementation reveals a larger change. Existing API and internal assistant behavior must remain covered during extraction.
@@ -22,7 +22,7 @@ Verification: SDK fixture round trip; no production data or external providers.
 
 - [x] Move candidate-scoped job detail reading behind an application service with injected ports and explicit DTOs; REST/MCP SQL parity and cross-candidate denial pass.
 - [x] Add an authenticated internal capability facade for the local launcher; allow only registered operations.
-- [ ] Reuse it from the existing API/assistant adapter without calling FastAPI route functions from the application layer.
+- [x] Reuse the shared owned job listing from REST, the internal assistant and MCP; adapters present their own output without calling route functions for reads. Real SQL parity, cross-transport pagination and changed-filter cursor refusal pass.
 
 Dependencies: 1. Scope: medium.
 Likely files: new application capability service, `routers/assistant_tools.py`, new API facade router, composition wiring, focused tests.

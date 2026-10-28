@@ -4,7 +4,9 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from app.application.capabilities.external import ErrorCode, ToolError, truncate_text
-from app.application.job.read import read_owned_job
+from app.application.job.read import read_owned_job, read_owned_jobs
+from app.application.job.salary_comparison import CachedFX
+from app.domain.common.clock import SystemClock
 from app.domain.common.ids import CandidateId, JobId
 from app.domain.ports import JobRecord, UnitOfWork
 
@@ -69,4 +71,29 @@ async def get_external_job(
         },
         "untrusted_fields": ["untrusted_content", "job.title", "job.company"],
         "truncated": clipped,
+    }
+
+
+async def list_external_jobs(
+    *,
+    uow: UnitOfWork,
+    candidate_id: CandidateId,
+    search: str | None = None,
+    cursor: str | None = None,
+    limit: int = 20,
+) -> dict[str, Any]:
+    found = await read_owned_jobs(
+        uow=uow,
+        candidate_id=candidate_id,
+        search=search,
+        cursor=cursor,
+        limit=limit,
+        fx=CachedFX(None),
+        clock=SystemClock(),
+    )
+    return {
+        "jobs": [public_job(record) for record in found.listing.page.items],
+        "next_cursor": found.next_cursor,
+        "has_more": found.listing.page.has_more,
+        "untrusted_fields": ["jobs"],
     }

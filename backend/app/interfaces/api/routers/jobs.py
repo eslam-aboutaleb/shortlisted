@@ -49,17 +49,16 @@ from app.application.job.interest import (
     dismissed_job_ids,
     record_not_interested,
 )
-from app.application.job.listing import list_filtered_jobs
-from app.application.job.read import read_owned_job
+from app.application.job.read import OwnedJobPage, read_owned_job, read_owned_jobs
 from app.application.job.salary_comparison import CachedFX, SalaryComparisonPolicy
 from app.domain.common.clock import SystemClock
 from app.domain.common.errors import NeedsUserActionError, PermanentError
 from app.domain.common.ids import CandidateId, JobId
 from app.domain.common.money import SalaryPeriod
-from app.domain.common.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Cursor, clamp_page_size
-from app.domain.common.text_norm import JobStatus, stable_hash
+from app.domain.common.pagination import DEFAULT_PAGE_SIZE
+from app.domain.common.text_norm import JobStatus
 from app.domain.job.interest import NotInterestedDecision
-from app.domain.job.remote_eligibility import ISO_COUNTRIES, EligibilityPolicy
+from app.domain.job.remote_eligibility import EligibilityPolicy
 from app.domain.job.salary import MoneyRange, NormalizedSalary, SalaryInfo
 from app.domain.matching.fit_score import DimensionScore
 from app.domain.matching.ports import JobMatchRecord
@@ -422,31 +421,6 @@ async def _dismissed(
     return frozenset(str(job_id) for job_id in marked)
 
 
-async def _matches_for(
-    uow: SqlAlchemyUnitOfWork, candidate_id: CandidateId, records: list[JobRecord]
-) -> dict[str, JobMatchRecord]:
-    """The stored analyses of these jobs, by job id.
-
-    One snapshot normally answers a whole page; a job outside it is asked for
-    by id rather than reported as unscored, so a candidate holding more
-    analyses than one snapshot still gets every score.
-    """
-    matches = _repositories(uow).job_matches
-    by_id = {
-        str(match.job_id): match
-        for match in await matches.list_for_candidate(
-            candidate_id=candidate_id, limit=MAX_PAGE_SIZE
-        )
-    }
-    for record in records:
-        if str(record.id) in by_id:
-            continue
-        found = await matches.get(job_id=record.id)
-        if found is not None:
-            by_id[str(record.id)] = found
-    return by_id
-
-
 def _matches_search(record: JobRecord, needle: str) -> bool:
     """Whether a posting matches a free-text query.
 
@@ -531,9 +505,6 @@ async def list_jobs(
     limit: int = DEFAULT_PAGE_SIZE,
 ) -> JobListResponse:
     candidate_id = _candidate(principal)
-    size = clamp_page_size(limit)
-    if eligibility_country and eligibility_country not in ISO_COUNTRIES:
-        raise PermanentError("Choose a valid ISO residence country code.")
     salary = (
         SalaryComparisonPolicy(
             salary_amount,
@@ -548,60 +519,30 @@ async def list_jobs(
     )
     clock = SystemClock()
     fx = CachedFX(cast(FXRateProvider | None, getattr(request.app.state, "fx_provider", None)))
-    async with uow:
-        settings = await _repositories(uow).settings.get(candidate_id)
-        preferences, version = settings if settings else (None, 0)
-        binding = stable_hash(
-            str(
-                (
-                    candidate_id,
-                    status,
-                    source,
-                    search,
-                    remote_type,
-                    salary,
-                    version,
-                    eligibility_country,
-                    eligibility_policy,
-                )
-            )
-        )[:24]
-        position = Cursor.decode(cursor) if cursor else None
-        if position and "@" in position.entity_id:
-            prefix, _, entity = position.entity_id.partition("@")
-            if prefix != binding:
-                raise PermanentError("This cursor belongs to different job filters or settings.")
-            position = Cursor(created_at=position.created_at, entity_id=entity)
-        elif position and (
-            salary or remote_type or search or source or status or eligibility_country
-        ):
-            raise PermanentError("This job cursor is missing its filter scope.")
-        result = await list_filtered_jobs(
-            jobs=_repositories(uow).jobs,
-            interests=_repositories(uow).not_interested,
-            candidate_id=candidate_id,
-            preferences=preferences,
-            status=status,
-            source=source,
-            search=search.strip() if search else "",
-            remote_type=remote_type,
-            position=position,
-            limit=size,
-            salary=salary,
-            eligibility_country=eligibility_country,
-            eligibility_policy=eligibility_policy,
-            fx=fx,
-            clock=clock,
-        )
-        page = result.page
-        matches = await _matches_for(uow, candidate_id, list(page.items))
-        await uow.commit()
-    next_cursor = None
-    if page.next_cursor:
-        token = Cursor.decode(page.next_cursor)
-        next_cursor = Cursor(
-            created_at=token.created_at, entity_id=f"{binding}@{token.entity_id}"
-        ).encode()
+    found = await read_owned_jobs(
+        uow=uow,
+        candidate_id=candidate_id,
+        fx=fx,
+        clock=clock,
+        status=status,
+        source=source,
+        search=search,
+        remote_type=remote_type,
+        salary=salary,
+        eligibility_country=eligibility_country,
+        eligibility_policy=eligibility_policy,
+        cursor=cursor,
+        limit=limit,
+    )
+    return present_job_page(found, salary=salary)
+
+
+def present_job_page(
+    found: OwnedJobPage, *, salary: SalaryComparisonPolicy | None = None
+) -> JobListResponse:
+    """Pure REST/assistant presentation of the shared read result."""
+    result, matches, next_cursor = found.listing, found.matches, found.next_cursor
+    page = result.page
     items = []
     for record in page.items:
         comparison = result.comparisons.get(str(record.id))
@@ -611,9 +552,9 @@ async def list_jobs(
         if comparison:
             fields["salary_comparison"] = {
                 **asdict(comparison),
-                "currency": salary_currency,
-                "period": salary_period.value,
-                "floor": str(salary_amount),
+                "currency": salary.currency if salary else None,
+                "period": salary.period.value if salary else None,
+                "floor": str(salary.amount) if salary else None,
                 "fx_rate": {
                     "source": comparison.fx_rate.source,
                     "rate_timestamp": comparison.fx_rate.rate_timestamp.isoformat(),

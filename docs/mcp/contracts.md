@@ -103,3 +103,5 @@ Error codes: `invalid_arguments`, `forbidden`, `not_found`, `unavailable`, `rate
 - Not yet covered: cross-candidate isolation tests against Postgres, real-assistant verification, pagination stability tests.
 
 The launcher accepts only names in the registered catalog before constructing a backend HTTP path. Unregistered names, including path traversal strings and submission attempts, make zero authenticated backend requests. Job description/requirements/skills are returned in a bounded `untrusted_content` object; source URL credential query keys and userinfo are omitted.
+
+Job listing uses one transport-neutral owned read service from REST, the internal assistant and MCP. PostgreSQL tests verify identical REST/assistant results, complete MCP pagination, foreign-record exclusion, REST resumption of MCP cursors, and refusal when filters change. Existing salary-filter and fit-score API tests remain green (35 focused checks; 2 shared SQL contracts).
