@@ -13,6 +13,7 @@ let protocol;
 transport.setProtocolVersion = (version) => {
     protocol = version;
 };
+const jobId = process.env.MCP_SMOKE_JOB_ID || "job-1";
 const client = new Client({
     name: "independent-typescript-contract",
     version: "1.0.0",
@@ -29,12 +30,20 @@ try {
     const jobs = await client.callTool({ name: "list_jobs", arguments: {} });
     assert.equal(jobs.isError, false);
     assert.equal(jobs.structuredContent.status, "succeeded");
-    assert.equal(jobs.structuredContent.data.jobs[0].id, "job-1");
+    assert.equal(jobs.structuredContent.data.jobs[0].id, jobId);
     const job = await client.callTool({
         name: "get_job",
-        arguments: { job_id: "job-1" },
+        arguments: { job_id: jobId },
     });
-    assert.equal(job.structuredContent.data.job.id, "job-1");
+    assert.equal(job.structuredContent.data.job.id, jobId);
+    if (process.env.MCP_FOREIGN_JOB_ID) {
+        const foreign = await client.callTool({
+            name: "get_job",
+            arguments: { job_id: process.env.MCP_FOREIGN_JOB_ID },
+        });
+        assert.equal(foreign.isError, true);
+        assert.equal(foreign.structuredContent.error.code, "not_found");
+    }
     const malformed = await client.callTool({
         name: "list_jobs",
         arguments: { limit: 1000 },
