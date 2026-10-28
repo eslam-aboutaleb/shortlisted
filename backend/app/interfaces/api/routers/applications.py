@@ -69,6 +69,7 @@ from app.application.application.planner import (
     PlannedField,
     PreviousUserAnswer,
 )
+from app.application.application.read import get_owned_application, read_owned_applications
 from app.application.application.runs import (
     RunEntry,
     RunRegistry,
@@ -103,8 +104,7 @@ from app.domain.common.ids import (
     ResumeId,
     SessionId,
 )
-from app.domain.common.pagination import DEFAULT_PAGE_SIZE, Cursor
-from app.domain.common.text_norm import stable_hash
+from app.domain.common.pagination import DEFAULT_PAGE_SIZE
 from app.domain.job.job import Job
 from app.domain.ports import (
     ApplicationRecord,
@@ -664,8 +664,10 @@ async def _record(
     answers with the same 404 either way: an id belonging to another candidate
     must not be distinguishable from an id that was never issued.
     """
-    return await _repositories(uow).applications.get(
-        ApplicationId(application_id), candidate_id=candidate_id
+    return await get_owned_application(
+        repository=_repositories(uow).applications,
+        candidate_id=candidate_id,
+        application_id=ApplicationId(application_id),
     )
 
 
@@ -1677,40 +1679,19 @@ async def list_applications(
     between two pages cannot shift the window the second page reads.
     """
     candidate_id = _candidate(principal)
-    binding = stable_hash(f"{candidate_id}|{status}|{job_id}|{company}|{sort}")[:24]
-    position = Cursor.decode(cursor) if cursor else None
-    if position:
-        prefix, separator, entity = position.entity_id.partition("@")
-        if not separator or prefix != binding:
-            raise PermanentError("This cursor belongs to different application filters.")
-        position = Cursor(created_at=position.created_at, entity_id=entity)
-    async with uow:
-        if (
-            job_id
-            and await _repositories(uow).jobs.get(JobId(str(job_id)), candidate_id=candidate_id)
-            is None
-        ):
-            return ApplicationListResponse()
-        page = await _repositories(uow).applications.list_by_status(
-            candidate_id=candidate_id,
-            status=status,
-            sort=sort,
-            job_id=JobId(str(job_id)) if job_id else None,
-            company=company,
-            cursor=position,
-            limit=limit,
-        )
-        await uow.commit()
+    page = await read_owned_applications(
+        uow=uow,
+        candidate_id=candidate_id,
+        cursor=cursor,
+        limit=limit,
+        sort=sort,
+        status=status,
+        job_id=JobId(str(job_id)) if job_id else None,
+        company=company,
+    )
     return ApplicationListResponse(
         items=[_summary(record) for record in page.items],
-        next_cursor=(
-            Cursor(
-                created_at=Cursor.decode(page.next_cursor).created_at,
-                entity_id=f"{binding}@{Cursor.decode(page.next_cursor).entity_id}",
-            ).encode()
-            if page.next_cursor
-            else None
-        ),
+        next_cursor=page.next_cursor,
         has_more=page.has_more,
     )
 

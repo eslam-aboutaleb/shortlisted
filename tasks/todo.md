@@ -55,7 +55,7 @@ Verification: real subprocess initialize/list/call, clean stdout, backend unavai
 
 ## 5. Complete bounded read access
 
-- [ ] Add minimal profile/preferences and application inspection tools through shared services. (Facade prototypes exist; extraction and PostgreSQL verification remain.)
+- [ ] Complete minimal profile/preferences reads through shared services. Application list/detail reads now share owned services with REST/internal assistant; PostgreSQL verifies pagination parity, foreign/missing denial and private submission/error exclusion.
 - [ ] Implement validated cursors, list limits, output limits, and absolute review URLs.
 - [ ] Ensure profile output excludes raw CV/contact data by default and each tool requires its own scope.
 
