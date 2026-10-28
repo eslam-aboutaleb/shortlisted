@@ -205,3 +205,28 @@ def test_breaker_recovery_and_unstructured_tool_results():
     assert McpClient._parse_tool_result({"content": []}) == {"content": []}
     with pytest.raises(PermanentError):
         McpClient._parse_tool_result({"isError": True})
+
+
+@pytest.mark.parametrize("location", ["https://tools.example/other", "https://other.example/mcp"])
+async def test_official_sdk_never_follows_provider_redirects(location, monkeypatch):
+    import asyncio
+
+    async def public_dns(*args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", 443))]
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", public_dns)
+    client = McpClient(
+        "https://tools.example/mcp",
+        candidate_id="alice",
+        allowed_hosts=frozenset({"tools.example"}),
+        api_key="fixture-token",
+        read_tools=frozenset({"search"}),
+        max_read_retries=0,
+    )
+    with respx.mock(assert_all_called=False) as transport:
+        source = transport.post(client.endpoint).respond(307, headers={"Location": location})
+        destination = transport.post(location).respond(200, json={})
+        with pytest.raises(TransientError, match="MCP read failed"):
+            await client.call_tool("search", {"query": "Python"}, is_read=True)
+        assert source.call_count == 1
+        assert destination.call_count == 0

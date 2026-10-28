@@ -49,7 +49,7 @@ dependencies = [
     "python-multipart>=0.0.32",
     "pyyaml>=6.0.3",
     "jinja2>=3.1.6",
-    "mcp==1.26.0",
+    "mcp==1.30.0",
 ]
 
 [dependency-groups]
