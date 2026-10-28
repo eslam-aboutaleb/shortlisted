@@ -63,6 +63,7 @@ async def test_search_reports_provider_failure_without_inventing_results(adapter
     )
     app.state.sources = SourceRegistry()
     for source in (failed, empty, disabled):
+        source.requires_credentials = False
         app.state.sources.register_job_source(source)
     result = await tools.execute("search_jobs", {"query": "Python"})
     assert result["matches_found"] == 0 and result["jobs"] == []
