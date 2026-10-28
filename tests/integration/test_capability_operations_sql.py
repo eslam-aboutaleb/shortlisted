@@ -147,3 +147,47 @@ async def test_unregistered_worker_tools_are_never_claimed(operation_store):
     accepted, _ = await OperationService(store).start(principal, "unregistered_fixture", "k", {})
     assert await store.claim_next(tools=("different_fixture",), now=datetime.now(UTC)) is None
     assert (await store.get(principal, accepted.id)).state is OperationState.QUEUED
+
+
+async def test_runner_disconnect_restart_duplicate_delivery_and_saved_checkpoint(operation_store):
+    from app.application.capabilities.delivery import OperationRunner
+
+    store, sessions = operation_store
+    principal, tool = str(uuid4()), f"delivery_{uuid4().hex}"
+    accepted, _ = await OperationService(store).start(principal, tool, "k", {})
+    calls = []
+
+    async def handler(context):
+        calls.append(context.record.id)
+        await context.checkpoint({"run_key": context.record.id, "phase": "saved"})
+        return {"run_key": context.record.id, "jobs": []}
+
+    # No request process or enqueue acknowledgement is required after SQL acceptance.
+    restarted = SqlOperationStore(sessions)
+    runners = [OperationRunner(restarted, {tool: handler}) for _ in range(8)]
+    await asyncio.gather(*(runner.run_once() for runner in runners))
+    assert calls == [accepted.id]
+    completed = await OperationService(restarted).get(principal, accepted.id)
+    assert completed.state is OperationState.SUCCEEDED
+    assert completed.result["run_key"] == accepted.id
+    assert not await runners[0].run_once()
+
+
+async def test_runner_provider_failure_is_uncertain_and_does_not_echo_exception(operation_store):
+    from app.application.capabilities.delivery import OperationRunner
+
+    store, _ = operation_store
+    principal, tool = str(uuid4()), f"delivery_{uuid4().hex}"
+    accepted, _ = await OperationService(store).start(principal, tool, "k", {})
+
+    async def handler(context):
+        await context.checkpoint({"run_key": context.record.id, "phase": "provider_started"})
+        raise RuntimeError("private-provider-token")
+
+    runner = OperationRunner(store, {tool: handler})
+    assert await runner.run_once()
+    result = await OperationService(store).get(principal, accepted.id)
+    assert result.state is OperationState.UNCERTAIN
+    assert "private-provider-token" not in str(result.view())
+    assert result.result["phase"] == "provider_started"
+    assert not await runner.run_once()
