@@ -20,10 +20,10 @@ from app.application.capabilities.external import (
     ExternalDispatcher,
     ToolError,
     ToolHandler,
-    truncate_text,
 )
 from app.application.capabilities.reads import (
     get_external_job,
+    get_external_profile,
     list_external_jobs,
     public_application,
 )
@@ -101,25 +101,12 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
         return {"preferences": result.preferences.to_dict()}
 
     async def get_profile(args: dict[str, Any]) -> dict[str, Any]:
-        limit = int(args.get("limit", 25))
-        async with _uow(request) as uow:
-            assert uow.repositories is not None
-            facts = await uow.repositories.career_facts.list_for_candidate(
-                candidate_id=principal.candidate_id
-            )
-        # Only evidence-backed facts the candidate approved for applications.
-        usable = [f for f in facts if f.allowed_for_application and f.evidence]
-        return {
-            "facts": [
-                {
-                    "id": str(f.id),
-                    "title": truncate_text(f.title, 200)[0],
-                    "description": truncate_text(f.description, 1000)[0],
-                }
-                for f in usable[:limit]
-            ],
-            "has_more": len(usable) > limit,
-        }
+        return await get_external_profile(
+            uow=_uow(request),
+            candidate_id=principal.candidate_id,
+            limit=int(args.get("limit", 25)),
+            cursor=args.get("cursor"),
+        )
 
     async def list_applications(args: dict[str, Any]) -> dict[str, Any]:
         try:
