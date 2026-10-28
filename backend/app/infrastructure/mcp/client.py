@@ -121,10 +121,19 @@ class McpClient:
         await self._validate_destination()
         headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
 
-        # No redirects: a provider cannot redirect credentials to another host.
+        async def reject_redirect(response: httpx.Response) -> None:
+            # The SDK follows same-origin redirects regardless of follow_redirects.
+            # Keep operator endpoint selection authoritative for reads and writes.
+            if response.is_redirect:
+                response.raise_for_status()
+
         async with (
             httpx.AsyncClient(
-                headers=headers, timeout=self.timeout, follow_redirects=False, trust_env=False
+                headers=headers,
+                timeout=self.timeout,
+                follow_redirects=False,
+                trust_env=False,
+                event_hooks={"response": [reject_redirect]},
             ) as http,
             streamable_http_client(self.endpoint, http_client=http) as (read, write, _),
             ClientSession(
