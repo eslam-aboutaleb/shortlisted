@@ -74,6 +74,8 @@ async def test_keys_are_scoped_per_principal_and_tool() -> None:
 async def test_key_can_be_reused_only_after_the_retention_window() -> None:
     service, clock = _service()
     first, _ = await service.start("alice", "t", "k", {"v": 1})
+    await service.transition("alice", first.id, OperationState.RUNNING)
+    await service.transition("alice", first.id, OperationState.SUCCEEDED)
     clock.now = T0 + timedelta(hours=25)
     second, replayed = await service.start("alice", "t", "k", {"v": 2})
     assert not replayed and second.id != first.id
@@ -148,3 +150,40 @@ async def test_stale_writer_loses_the_compare_and_set() -> None:
     wins = [r for r in results if not isinstance(r, Exception)]
     assert len(wins) >= 1
     assert (await service.get("alice", record.id)).state is OperationState.RUNNING
+
+
+@pytest.mark.parametrize(
+    "state", [OperationState.QUEUED, OperationState.RUNNING, OperationState.UNCERTAIN]
+)
+async def test_expired_active_or_uncertain_work_cannot_be_repeated(state):
+    service, clock = _service()
+    first, _ = await service.start("alice", "t", "k", {})
+    if state is not OperationState.QUEUED:
+        await service.transition("alice", first.id, OperationState.RUNNING)
+    if state is OperationState.UNCERTAIN:
+        await service.transition("alice", first.id, state)
+        assert (await service.cancel("alice", first.id))["stopped"] is False
+    clock.now = T0 + timedelta(days=5)
+    again, replayed = await service.start("alice", "t", "k", {})
+    assert replayed and again.id == first.id
+
+
+async def test_cancellation_revision_prevents_stale_worker_from_erasing_request():
+    from dataclasses import replace
+
+    store = InMemoryOperationStore()
+    service = OperationService(store)
+    first, _ = await service.start("alice", "t", "k", {})
+    stale = await service.transition("alice", first.id, OperationState.RUNNING)
+    await service.cancel("alice", first.id)
+    assert not await store.save(
+        replace(stale, state=OperationState.SUCCEEDED, revision=stale.revision + 1),
+        expected_revision=stale.revision,
+    )
+    assert (await service.get("alice", first.id)).cancel_requested is True
+
+
+async def test_uncertain_effect_is_not_a_retryable_failure():
+    from app.application.capabilities.external import failure
+
+    assert failure(ErrorCode.UNCERTAIN_OUTCOME, "Reconcile first.")["error"]["retryable"] is False
