@@ -255,7 +255,11 @@ class OperationService:
                     if record.state is OperationState.UNCERTAIN
                     else "Already finished; nothing undone.",
                 }
-            queued = record.state is OperationState.QUEUED
+            queued = record.state is OperationState.QUEUED or (
+                record.state in {OperationState.READY_FOR_REVIEW, OperationState.NEEDS_USER_ACTION}
+                and record.result is not None
+                and record.result.get("opened_browser") is False
+            )
             flagged = replace(
                 record,
                 state=OperationState.CANCELLED if queued else record.state,
@@ -267,6 +271,8 @@ class OperationService:
                 return {
                     **flagged.view(),
                     "stopped": queued,
-                    "note": "Cancelled before starting." if queued else "Cancellation requested.",
+                    "note": "Stopped; saved results are retained."
+                    if queued
+                    else "Cancellation requested.",
                 }
         raise ToolError(ErrorCode.CONFLICT, "The operation changed concurrently; retry.")

@@ -58,6 +58,13 @@ async def prepare_owned_application(
         )
         if stored is None:
             raise PermanentError("The owned job was not found.")
+        if resume_id is not None:
+            document = await uow.repositories.resumes.get(resume_id, candidate_id=candidate_id)
+            if document is None:
+                raise PermanentError("The owned resume was not found.")
+            documents = [document]
+        else:
+            documents = await uow.repositories.resumes.list_for_candidate(candidate_id=candidate_id)
         job = record_to_job(stored)
         await enforce_saved_exclusions(job, candidate_id=candidate_id, uow=uow)
         if refresh is not None:
@@ -79,11 +86,6 @@ async def prepare_owned_application(
             if previous.job_id != job_id:
                 raise PermanentError("This preparation key belongs to a different job.")
             return PreparedApplication(previous, None)
-        documents = await uow.repositories.resumes.list_for_candidate(candidate_id=candidate_id)
-        if resume_id is not None:
-            documents = [document for document in documents if document.id == resume_id]
-            if not documents:
-                raise PermanentError("The owned resume was not found.")
         now = clock.now()
         record = ApplicationRecord(
             id=application_id,

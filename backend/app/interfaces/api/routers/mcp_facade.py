@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.application.answers.records import restored_review_origin
 from app.application.application.read import get_owned_application, read_owned_applications
 from app.application.capabilities.campaigns import public_campaign
 from app.application.capabilities.external import (
@@ -32,7 +33,7 @@ from app.application.capabilities.reads import (
 from app.application.job.campaign_management import inspect_owned_campaign, list_owned_campaigns
 from app.application.settings.use_cases import get_settings
 from app.domain.common.errors import PermanentError
-from app.domain.common.ids import ApplicationId, JobId
+from app.domain.common.ids import ApplicationId, JobId, ResumeId
 from app.infrastructure.db.engine import get_session_factory
 from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -49,9 +50,14 @@ def get_operation_store() -> SqlOperationStore:
     return SqlOperationStore(get_session_factory())
 
 
-def _operations(request: Request) -> OperationService:
+def _operation_store(request: Request) -> SqlOperationStore:
     factory = request.app.dependency_overrides.get(get_operation_store, get_operation_store)
-    return OperationService(factory())
+    store: SqlOperationStore = factory()
+    return store
+
+
+def _operations(request: Request) -> OperationService:
+    return OperationService(_operation_store(request))
 
 
 def _uow(request: Request) -> SqlAlchemyUnitOfWork:
@@ -195,6 +201,46 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
     async def tailor_resume(args: dict[str, Any]) -> dict[str, Any]:
         return await queue_command("tailor_resume", args)
 
+    async def prepare_application(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("prepare_application", args)
+
+    async def get_application_review(args: dict[str, Any]) -> dict[str, Any]:
+        data = await inspect_application(args)
+        saved = await _operation_store(request).find_for_application(
+            str(principal.candidate_id), str(args["application_id"])
+        )
+        async with _uow(request) as uow:
+            assert uow.repositories is not None
+            rows = await uow.repositories.answers.list_for_application(
+                candidate_id=principal.candidate_id,
+                application_id=ApplicationId(str(args["application_id"])),
+            )
+            resume_id = (saved.result or {}).get("resume_id") if saved is not None else None
+            document = (
+                await uow.repositories.resumes.get(
+                    ResumeId(resume_id), candidate_id=principal.candidate_id
+                )
+                if resume_id
+                else None
+            )
+        return {
+            **data,
+            "requires_human_review": True,
+            "documents": [{"resume_id": str(document.id), "kind": document.kind.value}]
+            if document
+            else [],
+            "answers": [
+                {
+                    "field_id": row.field_id,
+                    "origin": restored_review_origin(row.origin),
+                    "needs_user_input": row.needs_user_input,
+                }
+                for row in rows[:100]
+            ],
+            "form_inspected": False if saved is not None else None,
+            "submission_authorized": False,
+        }
+
     async def get_operation(args: dict[str, Any]) -> dict[str, Any]:
         return (
             await _operations(request).get(str(principal.candidate_id), str(args["operation_id"]))
@@ -227,6 +273,8 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
     return {
         "list_jobs": list_jobs,
         "get_operation": get_operation,
+        "prepare_application": prepare_application,
+        "get_application_review": get_application_review,
         "rate_resume": rate_resume,
         "tailor_resume": tailor_resume,
         "create_campaign": create_campaign,

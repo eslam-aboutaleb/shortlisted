@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NoReturn
 
 from app.application.capabilities.delivery import OperationContext
 from app.application.connections.effective import require_service
@@ -36,3 +36,22 @@ class OperationModel:
     async def is_reachable(self) -> bool:
         await self._guard()
         return await self.provider.is_reachable()
+
+
+class UnavailableModel:
+    def _fail(self, *_args: object) -> NoReturn:
+        from app.application.capabilities.external import ErrorCode, ToolError
+
+        raise ToolError(ErrorCode.UNAVAILABLE, "No model provider is configured.")
+
+    async def complete(self, request: LLMRequest) -> LLMResponse:
+        self._fail(request)
+
+    async def complete_structured(self, request: LLMRequest, schema: dict[str, Any]) -> LLMResponse:
+        self._fail(request, schema)
+
+    async def embed(self, texts: list[str], *, purpose: str = "embeddings") -> list[list[float]]:
+        self._fail(texts, purpose)
+
+    async def is_reachable(self) -> bool:
+        return False

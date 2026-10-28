@@ -76,6 +76,24 @@ class SqlOperationStore:
             ).scalar_one_or_none()
             return _record(row) if row is not None else None
 
+    async def find_for_application(
+        self, principal: str, application_id: str
+    ) -> OperationRecord | None:
+        async with self._sessions() as session:
+            row = (
+                await session.execute(
+                    select(Model)
+                    .where(
+                        Model.principal == principal,
+                        Model.result["application_id"].astext == application_id,
+                        Model.tool == "prepare_application",
+                    )
+                    .order_by(Model.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            return _record(row) if row is not None else None
+
     async def save(self, record: OperationRecord, *, expected_revision: int) -> bool:
         async with self._sessions.begin() as session:
             changed = await session.scalar(
