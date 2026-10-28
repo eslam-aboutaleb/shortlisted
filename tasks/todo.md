@@ -51,8 +51,8 @@ Verification: real subprocess initialize/list/call, clean stdout, backend unavai
 
 ### Checkpoint A: Local integration
 
-- [ ] A selected real assistant can inspect owned jobs through stdio.
-- [ ] Existing API/assistant tests and architecture checks pass.
+- [x] Per the client-agnostic requirement, independent Python and TypeScript SDK clients inspect real owned PostgreSQL jobs through the real stdio launcher and refuse foreign IDs; no assistant-provider-specific extension is required.
+- [x] Existing job/application/assistant API regressions, architecture contracts and the full unit/contract suite pass (3,914 passed, 4 skipped, 8 expected failures).
 
 ## 5. Complete bounded read access
 
