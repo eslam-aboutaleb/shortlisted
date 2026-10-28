@@ -2,7 +2,7 @@
 
 Date: 2026-10-17
 Repository: https://github.com/eslam-aboutaleb/job-hunting-assistant
-Baseline fixes: PR #5, branch `fix/real-agent-execution-and-isolation`, commit `05d2102828322ea8145966b884ca2339ea303dc7`.
+Baseline fixes: PR #5, branch `fix/real-agent-execution-and-isolation`, original commit `05d2102828322ea8145966b884ca2339ea303dc7`, with CI repairs through `881a8f8`.
 Status: implementation plan; unchecked items are not completed features.
 
 ## Instructions for VS Code Codex
@@ -35,9 +35,25 @@ Still limited:
 
 ## Delivery status — 2026-10-18
 
-The roadmap remains incomplete. This checkout reconciles PR #5 (`05d2102`) with the
+The roadmap remains incomplete. This checkout reconciles PR #5 (`05d2102` plus its CI repairs) with the
 workspace/MCP work that was already uncommitted when this session began. No issue
 is closed by the changes below.
+
+PR #5 now carries the baseline repairs independently in `9f9f494`, `b20bc19`, and `881a8f8`:
+metadata-aware migration 0018, bounded retries of actual browser screenshots,
+an adequately sized Xvfb display, isolated test database configuration, and
+SQL worker-race/ownership and assistant execution regression tests. Its coverage
+gate remains 87%. The fresh baseline CI run is
+[39112668063](https://github.com/eslam-aboutaleb/job-hunting-assistant/actions/runs/39112668063).
+Before publishing, PR #5 passed 19 targeted SQL/migration/capture tests, 8 runtime
+tests, strict typing of 326 source files, all pre-commit checks, and all 602
+frontend tests plus types/lint/build. Integrating those repairs here preserves
+the fuller roadmap CI and SQL tests; all 15 combined runtime boundary tests pass.
+The additional 21 adapter/SQL regressions pass on the baseline, covering real
+preparation replay, memory ownership, provider failures and secret redaction,
+actual browser/PDF diagnostics, and disconnect racing a successful probe.
+All 22 combined adapter/SQL cases pass on the roadmap branch as well.
+The PR descriptions track the subsequent full-suite and GitHub CI results.
 
 | GitHub issue | Verified slice in this change | Outstanding work |
 | --- | --- | --- |
