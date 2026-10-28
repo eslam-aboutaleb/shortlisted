@@ -111,3 +111,21 @@ Operation identity is persisted in migration 0026 using PostgreSQL key uniquenes
 Application listing and inspection share application services across transports. MCP projects only bounded public status/title/company/timestamps and an optional configured absolute review URL; it excludes submission tokens, provider error text and confirmation evidence. A PostgreSQL contract verifies owned pagination and REST cursor resumption, foreign/missing denial and secret exclusion. Existing application/assistant checks: 125 pass; malformed review origins are omitted. The web UI already supports `/applications/{id}` review routes.
 
 `get_profile` returns approved, evidenced fact IDs and categories only. Titles, descriptions, contact fields, raw CV and evidence text are not selected by the SQL query. Its 1–50 item pages bind cursors to the candidate and filter approvals/evidence before limiting. A PostgreSQL test covers two pages, withheld/unevidenced/foreign facts, absent profile and cross-candidate cursor refusal.
+
+
+## Verified local clients and protocol baseline
+
+| Client | Runtime observed locally | Transport | Negotiated revisions | Verified flow |
+| --- | --- | --- | --- | --- |
+| Python `mcp==1.30.0` | Python 3.12.12 | stdio | 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25 | initialize, scoped catalog, harmless capability call |
+| TypeScript `@modelcontextprotocol/sdk==1.32.2` | Node 26.11.1 | stdio | 2025-11-25 | catalog, list/detail reads, malformed-input refusal, submission refusal |
+
+The two implementations use the real launcher and authenticated fixture facade. All ten stdio checks pass locally. This verifies MCP contracts independent of an assistant provider; no individual assistant product or hosted OAuth flow is certified yet. CI installs the separately locked TypeScript client before backend tests (Node 22); that runtime still requires the PR's CI result. Setup: `npm ci --prefix tests/mcp_clients --ignore-scripts`, then the existing `make test-mcp` target or the stdio pytest module.
+
+Official SDK examples reviewed at tag `v1.30.0`:
+
+- [Authentication/resource server](https://github.com/modelcontextprotocol/python-sdk/tree/v1.30.0/examples/servers/simple-auth): separate authorization and protected resource servers; validated resource audience, token expiry and scopes. Our hosted implementation must additionally bind candidates and revocable client grants, require resource validation, and avoid echoing provider exceptions.
+- [Stateless Streamable HTTP](https://github.com/modelcontextprotocol/python-sdk/tree/v1.30.0/examples/servers/simple-streamablehttp-stateless): one SDK session manager in the application lifespan, stateless request handling and explicit shutdown. Wildcard example CORS will not be adopted for hosted exposure.
+- [Pagination](https://github.com/modelcontextprotocol/python-sdk/tree/v1.30.0/examples/servers/simple-pagination): catalog pagination differs from application data cursors. The current seven-tool scoped catalog fits one page; job/application/profile cursors bind their owned data query rather than inheriting the example's offsets.
+
+These are design references; no upstream implementation source was copied. The official Python and TypeScript SDK repositories use MIT licenses and both exceed the requested 1,000-star threshold (counts checked on 2026-10-28). The separate client fixture adds no production frontend dependency.
