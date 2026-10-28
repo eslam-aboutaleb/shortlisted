@@ -56,7 +56,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.application.application.execute import ExecutionRequest, FillApplicationUseCase
-from app.application.application.planner import ApplicationPlan
 from app.config.settings import Settings
 from app.domain.common.ids import ApplicationId, CandidateId, JobId, ResumeId, SessionId
 from app.domain.ports import (
@@ -815,62 +814,9 @@ def _worker_runtime(settings: Settings, engine: AsyncEngine) -> WorkerRuntime:
             sources=(),
             fx_provider=UnavailableFXRateProvider(),
             scorer=None,
+            llm=FakeLLMProvider(),
         ),
         uow_factory=lambda: SqlAlchemyUnitOfWork(engine=engine),
-    )
-
-
-class _FormPlanner:
-    """The planner of a page whose only controls are the candidate's to answer.
-
-    This stands in for the router's `_planner`, exactly as the browser
-    doubles stand in for Chromium: what these tests pin is the queue the
-    engine writes, and the planner's own routes are pinned in the planner's
-    suite. The route an `UNKNOWN` control takes here is the one the planner
-    itself takes before it reaches any answer service.
-    """
-
-    async def plan(
-        self,
-        job: Any,
-        form: ApplicationForm,
-        *,
-        resumes: Any = (),
-        mode: Any = None,
-        signals: Any = None,
-        application_id: Any = None,
-        user_answers: Any = None,
-    ) -> ApplicationPlan:
-        return _plan_of(
-            form,
-            job_id=getattr(job, "id", JobId(str(application_id))),
-            mode=mode or OperationMode.FILL_ONLY,
-        )
-
-
-def _plan_of(form: ApplicationForm, *, job_id: JobId, mode: OperationMode) -> ApplicationPlan:
-    """Every field on the page is `NEEDS_USER`: nobody has answered them."""
-    from app.application.application.planner import FieldOrigin, PlannedField
-    from app.domain.application_answer.classification import question_from_field
-
-    return ApplicationPlan(
-        job_id=job_id,
-        mode=mode,
-        fields=tuple(
-            PlannedField(
-                field_id=control.field_id,
-                label=control.label,
-                kind=control.kind,
-                required=control.required,
-                category=question_from_field(control).category,
-                answer="",
-                origin=FieldOrigin.NEEDS_USER,
-                confidence=0.4,
-                options=control.options,
-                step_index=control.page_step,
-            )
-            for control in form.fields
-        ),
     )
 
 
@@ -889,12 +835,9 @@ def test_the_workers_engine_carries_the_queue_and_records_into_it(
     delivery needs a broker, and what is proved is the engine the workspace
     hands its task, which is what the broker would run.
 
-    One substitution is stated rather than hidden: the router's `_planner`
-    is replaced, because `application_workspace` hands `_engine` the
-    `JobRecord` the job repository returns and `_planner` reads a domain
-    `Job` - see the note in this file's footer. With the planner supplied,
-    the shared builder runs to the end and the `unmatched` argument it
-    receives is the store the row lands in.
+    The workspace converts persisted job data into the domain job before the
+    engine is composed. The real planner and queue are both exercised; the
+    injected model is a deterministic fixture and never calls a provider.
     """
     candidate = _candidate()
     label = SPONSORSHIP
@@ -910,11 +853,6 @@ def test_the_workers_engine_carries_the_queue_and_records_into_it(
         application_id = prepared["application_id"]
         assert [entry["question"] for entry in world.entries()] == [label]
 
-        async def _plan(*, uow: Any, request: Any, job: Any, candidate_id: Any) -> Any:
-            return _FormPlanner()
-
-        monkeypatch.setattr(applications, "_planner", _plan)
-
         async def _drive_the_workspace() -> None:
             engine = build_engine(world.settings)
             try:
@@ -926,6 +864,7 @@ def test_the_workers_engine_carries_the_queue_and_records_into_it(
                         candidate_id=candidate,
                     )
                 ) as held:
+                    assert held.job.description == "Build ingestion pipelines in Python and Go."
                     request = ExecutionRequest(
                         application_id=ApplicationId(application_id),
                         candidate_id=candidate,
@@ -1008,26 +947,3 @@ def test_the_row_the_run_wrote_is_an_envelope_not_the_question(
     assert stored.startswith("v1.")
     assert label not in stored
     assert entries[0]["question"] == label
-
-
-# ---------------------------------------------------------------------------
-# One defect this suite found, reported and not fixed
-# ---------------------------------------------------------------------------
-#
-# `application_workspace` (`backend/app/workers/runtime.py:279` fetches, and
-# line 288 passes on, the value the job repository returns, which is a
-# `JobRecord` at the persistence boundary) hands the router's `_engine` that
-# record. `_engine`'s `_planner` reads a domain `Job`
-# (`backend/app/interfaces/api/routers/applications.py:718`,
-# `job_description=job.description`), so the workspace raises
-#
-#     AttributeError: 'JobRecord' object has no attribute 'description'
-#
-# before any engine is built - the `unmatched` argument would be evaluated
-# after the planner. The API path converts first (`_job` at
-# `applications.py:620` calls `record_to_job`); the worker path does not, and
-# nothing in the suite drove a workspace until
-# `test_the_workers_engine_carries_the_queue_and_records_into_it` above. That
-# is why the test supplies `_planner`: it is a pre-existing defect in a file
-# this suite does not own, and the fix belongs to whoever owns
-# `backend/app/workers/runtime.py`.

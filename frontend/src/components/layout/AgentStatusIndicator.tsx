@@ -29,10 +29,20 @@ export function AgentStatusIndicator() {
 
   const agentState: AgentState =
     state === "reconnecting"
-      ? "paused"
+      ? "idle"
       : lastEvent?.name === "application.needs_input"
         ? "needs-attention"
-        : lastEvent
+        : lastEvent?.name === "discovery.run_started" ||
+            (lastEvent?.name === "application.status_changed" &&
+              typeof lastEvent.payload.current === "string" &&
+              [
+                "PLANNING",
+                "GATHERING_CONTEXT",
+                "GENERATING_ANSWERS",
+                "VALIDATING",
+                "PREPARING",
+                "SUBMITTING",
+              ].includes(lastEvent.payload.current))
           ? "running"
           : "idle";
 

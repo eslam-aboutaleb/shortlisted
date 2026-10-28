@@ -24,6 +24,9 @@ node_modules/
 frontend/dist/
 frontend/.vite/
 frontend/playwright-report/
+frontend/playwright-report-production/
+frontend/test-results-production/
+frontend/test-results-acceptance/
 frontend/test-results/
 frontend/coverage/
 

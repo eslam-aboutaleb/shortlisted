@@ -17,10 +17,13 @@ visible immediately, no transaction semantics to fake.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.application.interrupts import ExecutionCheckpoint
@@ -29,6 +32,7 @@ from app.domain.common.ids import ApplicationId, SessionId
 from app.infrastructure.db.models import (
     Application as ApplicationModel,
 )
+from app.infrastructure.db.models import ATSStepJournalRow
 from app.infrastructure.db.models import (
     BrowserSession as BrowserSessionModel,
 )
@@ -43,6 +47,21 @@ class SqlSessionCheckpointStore:
     async def save(self, checkpoint: ExecutionCheckpoint) -> None:
         """Record a position, replacing the previous one."""
         payload = checkpoint.to_payload()
+        candidate = await self._candidate_of(checkpoint.application_id)
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+        await self._session.execute(
+            insert(ATSStepJournalRow)
+            .values(
+                id=digest,
+                candidate_id=candidate,
+                application_id=uuid.UUID(str(checkpoint.application_id)),
+                session_id=str(checkpoint.session_id),
+                step_index=checkpoint.step_index,
+                phase=checkpoint.phase.value,
+                payload=payload,
+            )
+            .on_conflict_do_nothing(index_elements=["id"])
+        )
         row = await self._row(checkpoint.application_id)
         if row is None:
             self._session.add(

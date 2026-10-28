@@ -23,7 +23,7 @@ from tests.evals.support import (
     synthetic_knowledge,
 )
 
-pytestmark = pytest.mark.eval
+pytestmark = [pytest.mark.eval, pytest.mark.eval_offline]
 
 BEHAVIOUR = "unsupported_claim_detection"
 dataset = load_dataset(BEHAVIOUR)

@@ -39,15 +39,8 @@ class InMemoryJobStore:
         """
         stored: list[JobRecord] = []
         for job in jobs:
-            stored.append(
-                await self._jobs.upsert(
-                    job_to_record(
-                        job,
-                        candidate_id=candidate_id,
-                        discovered_at=discovered_at,
-                    )
-                )
-            )
+            incoming = job_to_record(job, candidate_id=candidate_id, discovered_at=discovered_at)
+            stored.append(await self._jobs.upsert(incoming, preserve_status=True))
         return stored
 
 

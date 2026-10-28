@@ -32,9 +32,8 @@ export const AUTO_APPLY_MODE_DESCRIPTIONS: Record<AutoApplyMode, string> = {
   REVIEW_EACH:
     "Prepare packets, then pause and require approval per job before submitting.",
   BATCH_CONFIRMED:
-    "Prepare all jobs in a batch, requiring one explicit approval for the entire set.",
-  AUTO_APPLY_ELIGIBLE:
-    "Submit eligible applications unattended when all deterministic safety gates pass.",
+    "Unavailable: batch submission is not implemented. Review each application.",
+  AUTO_APPLY_ELIGIBLE: "Unavailable: unattended employer submission is not implemented.",
 };
 
 export const BATCH_STATUS_LABELS: Record<string, string> = {

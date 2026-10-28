@@ -18,7 +18,7 @@ import pytest
 from app.domain.common.text_norm import DEFAULT_NORMALIZER, Seniority
 from tests.evals.support import MIN_EXAMPLES, EvalExample, load_dataset
 
-pytestmark = pytest.mark.eval
+pytestmark = [pytest.mark.eval, pytest.mark.eval_offline]
 
 BEHAVIOUR = "seniority_interpretation"
 dataset = load_dataset(BEHAVIOUR)

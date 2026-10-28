@@ -709,6 +709,23 @@ export function reviewHandlers(options: {
       }
       return HttpResponse.json(answersBody());
     }),
+    http.get("/api/applications/:id/submission-preview", ({ params }) =>
+      HttpResponse.json({
+        preview_token: "fixture-preview-v1",
+        snapshot: {
+          application_id: String(params.id),
+          employer: "Example Labs",
+          recipient: "https://boards.example.test/apply",
+          posting_url: "https://boards.example.test/job",
+          resume_id: "resume-1",
+          resume_hash: "fixture-hash",
+          resume_label: "Original CV",
+          attachments: ["resume-1"],
+          fields: detail.plan.fields,
+          observed_fields: [],
+        },
+      }),
+    ),
     http.post("/api/applications/:id/approve", async ({ params, request }) => {
       const body = await request.json();
       recorded.push({
@@ -725,6 +742,7 @@ export function reviewHandlers(options: {
       }
       return HttpResponse.json({
         application_id: String(params.id),
+        authorization_id: "fixture-authorization",
         approved: (body as { approved: boolean }).approved,
         eeo_legal: (body as { eeo_legal: string }).eeo_legal,
       });

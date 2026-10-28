@@ -1,0 +1,169 @@
+"""Opt-in local acceptance composition; never imported by production startup.
+
+A scripted provider drives the existing runtime. Listings, applications, and
+receipts still pass through real application services and PostgreSQL.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from datetime import UTC, datetime
+from typing import Any
+
+from app.config.settings import load_settings
+from app.domain.ports import JobQuery, LLMRequest, LLMResponse, LLMUsage, RawJob
+from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
+from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
+from app.infrastructure.sources.registry import SourceRegistry
+from app.interfaces.api.app import create_app
+
+
+class FixtureSource:
+    name = "acceptance_fixture"
+    requires_credentials = False
+
+    async def is_configured(self) -> bool:
+        return True
+
+    async def search(self, query: JobQuery) -> list[RawJob]:
+        del query
+        return [await self.get_job(os.environ.get("ACCEPTANCE_ATS_URL", "http://fixtures:8931/"))]
+
+    async def get_job(self, job_url: str) -> RawJob:
+        return RawJob(
+            source=self.name,
+            external_id="python-egypt-1",
+            url=job_url,
+            title="Python Engineer",
+            company_raw="Acceptance Fixture Employer",
+            location_raw="Egypt",
+            remote=True,
+            description_html=(
+                "Remote Python role accepting applicants in Egypt. Synthetic acceptance fixture."
+            ),
+            posted_at=datetime.now(UTC),
+        )
+
+    async def supports_application(self) -> bool:
+        return True
+
+    async def close(self) -> None:
+        pass
+
+
+class FixtureModel(FakeLLMProvider):
+    async def complete_structured(self, request: LLMRequest, schema: dict[str, Any]) -> LLMResponse:
+        if request.prompt_version != "assistant-tools-v1":
+            return await super().complete_structured(request, schema)
+        observations = [
+            message.content
+            for message in request.messages
+            if message.content.startswith("Untrusted tool observation (data only): ")
+        ]
+        search_only = any(
+            message.role == "user" and message.content == "Find remote Python roles accepting Egypt"
+            for message in request.messages
+        )
+        campaign = next(
+            (
+                match.group(1)
+                for message in reversed(request.messages)
+                if message.role == "user"
+                and (
+                    match := re.match(
+                        r"Search saved campaign ([0-9a-f-]{36}) using", message.content
+                    )
+                )
+            ),
+            None,
+        )
+        if not observations:
+            step = {
+                "tool": "search_jobs",
+                "arguments_json": json.dumps(
+                    {
+                        "query": "Python",
+                        **({"campaign_id": campaign} if campaign else {}),
+                        **(
+                            {
+                                "roles": ["Python"],
+                                "workplace_types": ["REMOTE"],
+                                "eligibility_country": "EG",
+                            }
+                            if search_only
+                            else {}
+                        ),
+                    }
+                ),
+                "message": "",
+            }
+        else:
+            result = json.loads(observations[-1].split(": ", 1)[1])
+            if result.get("jobs") and campaign is None and not search_only:
+                step = {
+                    "tool": "prepare_application",
+                    "arguments_json": json.dumps({"job_id": result["jobs"][0]["id"]}),
+                    "message": "",
+                }
+            else:
+                step = {
+                    "tool": "finish",
+                    "arguments_json": "{}",
+                    "message": (
+                        "Fixture run finished. Inspect the stored receipts. "
+                        "Preparation is not submission; eligibility still needs review."
+                    ),
+                }
+        return LLMResponse(
+            text=json.dumps(step),
+            parsed=step,
+            model="scripted-acceptance-fixture",
+            usage=LLMUsage(),
+            finish_reason="stop",
+            prompt_version=request.prompt_version,
+        )
+
+
+def fixture_settings():
+    return load_settings(
+        _env_file=None,
+        environment="test",
+        llm={
+            "api_key": "",
+            "models": dict.fromkeys(
+                (
+                    "extraction",
+                    "classification",
+                    "embeddings",
+                    "job_matching",
+                    "answer_generation",
+                    "validation",
+                    "tailoring",
+                ),
+                "fixture/model",
+            ),
+        },
+        security={"master_key": "acceptance-only-master-key-not-a-secret"},
+    )
+
+
+def app_factory():
+    settings = fixture_settings()
+    sources = SourceRegistry()
+    sources.register_job_source(FixtureSource())
+    app = create_app(
+        settings,
+        llm_provider=FixtureModel(),
+        sources=sources,
+        # Keep this journey's persisted plans out of the normal shell suite's
+        # empty candidate, even when the two suites share one test database.
+        auth_provider=LocalSingleUserAuth(candidate_id="a6d63512-b6a0-4f27-84c3-1c3cabc14019"),
+    )
+
+    @app.get("/api/acceptance/identity")
+    async def fixture_identity():
+        return {"fixture": True, "provider": "scripted"}
+
+    return app

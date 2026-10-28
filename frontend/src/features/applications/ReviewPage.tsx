@@ -49,10 +49,12 @@ import type {
   FitDimension,
   ResumeSummary,
   StartResponse,
+  SubmissionPreview,
   TransitionEvent,
 } from "@/lib/api";
 
 import { AnswerEditor } from "./AnswerEditor";
+import { SubmissionPreviewDialog } from "./SubmissionPreviewDialog";
 import { AnswerRow } from "./AnswerRow";
 import { ReadinessPanel } from "./ReadinessPanel";
 import { RunEvidence } from "./BrowserView";
@@ -164,6 +166,8 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
   const [resumeId, setResumeId] = useState<string | null>(null);
   const [eeoLegal, setEeoLegal] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [preview, setPreview] = useState<SubmissionPreview | null>(null);
+  const [previewPending, setPreviewPending] = useState(false);
   const [viewError, setViewError] = useState<string | null>(null);
   // What the last "Save draft" produced. The button used to fire the
   // write and say nothing either way, so a candidate could not tell a
@@ -295,14 +299,30 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
     }
   };
 
+  const loadSubmissionPreview = async () => {
+    if (!maySubmit || !selectedResume || !eeoLegal || !modeAllowsSubmit) return;
+    setOutcome(null);
+    setPreviewPending(true);
+    try {
+      setPreview(await api.getSubmissionPreview(applicationId, selectedResume));
+    } catch (error) {
+      setOutcome({ kind: "refused", error });
+    } finally {
+      setPreviewPending(false);
+    }
+  };
+
   const onSubmit = async () => {
     if (!maySubmit || !selectedResume || !eeoLegal || !modeAllowsSubmit) return;
+    if (!preview) return;
     setOutcome(null);
     try {
       const response = await submit.mutateAsync({
         approval: { approved: true, eeo_legal: eeoLegal, notes: "" },
         resumeId: selectedResume,
+        previewToken: preview.preview_token,
       });
+      setPreview(null);
       // `submitted` is the backend's own word for "the vendor
       // took it"; anything else came back without a confirmation
       // and is the candidate's to resolve.
@@ -313,6 +333,7 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
       );
     } catch (error) {
       setOutcome({ kind: "refused", error });
+      setPreview(null);
     }
   };
 
@@ -638,14 +659,22 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
               ) : null}
               <button
                 type="button"
-                onClick={() => void onSubmit()}
-                disabled={!maySubmit || !selectedResume || submit.isPending}
+                onClick={() => void loadSubmissionPreview()}
+                disabled={
+                  !maySubmit || !selectedResume || submit.isPending || previewPending
+                }
                 className="rounded-md border border-status-action bg-status-action px-3 py-2 text-sm font-semibold text-primary disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {submit.isPending ? "Submitting" : "Submit application"}
+                {previewPending ? "Loading preview…" : "Submit application"}
               </button>
             </div>
           </StickyActionBar>
+          <SubmissionPreviewDialog
+            preview={preview}
+            pending={submit.isPending}
+            onClose={() => setPreview(null)}
+            onConfirm={() => void onSubmit()}
+          />
 
           {hiddenReasons(affordances, detail.data?.status ?? "", detail.data?.mode ?? "")
             .length > 0 ? (

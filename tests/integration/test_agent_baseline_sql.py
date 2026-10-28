@@ -313,6 +313,7 @@ async def test_sql_connections_threads_and_receipts_are_owned_through_http(engin
         assert response.status_code == 200
         receipt = response.json()[0]["tool_calls"][0]
         assert receipt["call_id"] == "preserved-receipt"
+        assert receipt["status"] == "BLOCKED"
         assert receipt["output_result"] == {"status": "blocked"}
         app.dependency_overrides[get_principal] = lambda: Principal(
             candidate_id=CandidateId("bob"), is_local=True
@@ -368,6 +369,67 @@ def test_legacy_connections_upgrade_and_guarded_downgrade(settings):
     finally:
         with psycopg.connect(admin, autocommit=True) as connection:
             connection.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+
+
+async def test_tool_receipt_is_saved_before_the_next_model_call_and_survives_provider_failure(
+    engine,
+):
+    from types import SimpleNamespace
+
+    from tests.fixtures.acceptance_app import FixtureSource
+
+    from app.infrastructure.events.bus import InProcessEventBus
+    from app.infrastructure.sources.registry import SourceRegistry
+
+    owner = CandidateId(f"receipts-{uuid.uuid4()}")
+
+    def factory():
+        return SqlAlchemyUnitOfWork(engine=engine)
+
+    inspected = []
+
+    class Model:
+        async def complete_structured(self, request, schema):
+            if not inspected:
+                inspected.append("searched")
+                return SimpleNamespace(
+                    parsed={"tool": "search_jobs", "arguments_json": '{"query":"Python"}'}
+                )
+            async with factory() as uow:
+                threads = await uow.repositories.assistant_threads.list_threads(str(owner))
+                messages = await uow.repositories.assistant_threads.list_messages(
+                    uuid.UUID(threads[0].id)
+                )
+                assert messages[-1].tool_calls[0].result_receipt["matches_found"] == 1
+                inspected.append(messages[-1].tool_calls[0].id)
+            raise RuntimeError("provider token must not enter the receipt")
+
+    sources = SourceRegistry()
+    sources.register_job_source(FixtureSource())
+    app = FastAPI()
+    app.state.sources = sources
+    app.state.event_bus = InProcessEventBus()
+    app.state.llm = Model()
+    app.include_router(assistant.router, prefix="/api")
+    app.dependency_overrides[assistant.get_uow] = factory
+    app.dependency_overrides[get_principal] = lambda: Principal(candidate_id=owner, is_local=True)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        thread = (await client.post("/api/assistant/threads", json={})).json()
+        reply = await client.post(
+            f"/api/assistant/threads/{thread['id']}/messages", json={"content": "Find Python roles"}
+        )
+        assert reply.status_code == 201, reply.text
+        receipt = reply.json()["tool_calls"][0]
+        assert receipt["call_id"] == inspected[1]
+        assert receipt["output_result"]["jobs"][0]["id"]
+        assert "provider token" not in reply.text
+        history = (await client.get(f"/api/assistant/threads/{thread['id']}/messages")).json()
+        assert history[-1]["tool_calls"][0]["call_id"] == receipt["call_id"]
+        job_id = receipt["output_result"]["jobs"][0]["id"]
+        async with factory() as uow:
+            assert await uow.repositories.jobs.get(JobId(job_id), candidate_id=owner) is not None
 
 
 async def test_production_batch_adapter_invokes_real_planner_and_replays_preparation(

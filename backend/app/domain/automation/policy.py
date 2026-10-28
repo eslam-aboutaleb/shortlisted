@@ -103,13 +103,8 @@ class AutomationPolicy:
 
     @property
     def allows_auto_submit(self) -> bool:
-        """Whether unattended auto-submit is authorized."""
-        return (
-            self.is_active
-            and self.mode == AutoApplyMode.AUTO_APPLY_ELIGIBLE
-            and self.is_recurring_submit
-            and self.confirmed_at is not None
-        )
+        """No deployment executor supports unattended employer submission yet."""
+        return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,8 +141,5 @@ class PolicyRecord:
 
     @property
     def allows_auto_submit(self) -> bool:
-        return (
-            self.is_active
-            and self.mode == AutoApplyMode.AUTO_APPLY_ELIGIBLE
-            and self.is_recurring_submit
-        )
+        """No deployment executor supports unattended employer submission yet."""
+        return False

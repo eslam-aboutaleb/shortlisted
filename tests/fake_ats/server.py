@@ -816,6 +816,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
+        if path.startswith("/matrix/"):
+            from tests.fake_ats.matrix import SCENARIOS, page
+
+            parts = path.split("/")
+            if len(parts) == 4 and parts[2] in PLATFORMS and parts[3] in SCENARIOS:
+                self._send(200, "text/html; charset=utf-8", page(parts[2], parts[3]))
+                return
         if path == "/account-required" and self._accounts_exist():
             self._send(200, *_PAGES["/step/2"])
             return
@@ -863,6 +870,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = self.path.split("?", 1)[0]
+        vendor = path.strip("/").split("/")
+        if len(vendor) == 2 and vendor[0] in PLATFORMS and vendor[1] == "submit":
+            self._record_submission()
+            self._send(200, *_PAGES[f"/{vendor[0]}/submitted"])
+            return
         if path == "/step/2":
             self._form()
             self._send(200, *_PAGES["/step/2"])
@@ -982,7 +994,9 @@ def port_of(base_url: str) -> int:
 
 
 @contextlib.contextmanager
-def serve_fake_ats(port: int = 0, *, verbose: bool = False) -> Iterator[str]:
+def serve_fake_ats(
+    port: int = 0, *, verbose: bool = False, host: str = "127.0.0.1"
+) -> Iterator[str]:
     """Run the fake ATS on a background thread for the duration of the block.
 
     `port=0` asks the OS for a free loopback port and the yielded URL carries
@@ -996,7 +1010,7 @@ def serve_fake_ats(port: int = 0, *, verbose: bool = False) -> Iterator[str]:
     """
     import threading
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+    server = ThreadingHTTPServer((host, port), _Handler)
     server.verbose = verbose  # type: ignore[attr-defined]
     server.accounts_created = False  # type: ignore[attr-defined]
     #: Every form a submit endpoint was actually sent, in order. The
@@ -1031,8 +1045,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Local fake ATS server")
     parser.add_argument("--port", type=int, default=8931)
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--host", default="127.0.0.1")
     args = parser.parse_args()
-    with serve_fake_ats(args.port, verbose=args.verbose):
+    with serve_fake_ats(args.port, verbose=args.verbose, host=args.host):
         print(f"fake ATS on http://127.0.0.1:{args.port}", flush=True)
         try:
             import time

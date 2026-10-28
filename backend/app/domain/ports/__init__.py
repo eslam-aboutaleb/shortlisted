@@ -44,6 +44,7 @@ from app.domain.common.money import Money, MoneyLike
 from app.domain.common.pagination import Cursor, Page
 from app.domain.common.text_norm import JobStatus, Seniority
 from app.domain.connections.capability import ConnectionCapability, ServiceType
+from app.domain.job_search.campaign import SearchCampaign
 from app.domain.job_search.preferences import RemoteScope
 
 # ---------------------------------------------------------------------------
@@ -95,7 +96,7 @@ class LLMRequest:
 class LLMUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
-    cost_usd: Decimal = Decimal("0")
+    cost_usd: Decimal | None = Decimal("0")
 
     @property
     def total_tokens(self) -> int:
@@ -1011,6 +1012,21 @@ class OperationMode(StrEnum):
 class JobRepository(Protocol):
     """Persistence for normalised jobs."""
 
+    async def save_listing_details(self, record: JobRecord) -> JobRecord:
+        """Update source details without replacing candidate workflow state."""
+        ...
+
+    async def compare_and_set_status(
+        self,
+        job_id: JobId,
+        *,
+        candidate_id: CandidateId,
+        expected: JobStatus,
+        status: JobStatus,
+    ) -> JobRecord | None:
+        """Change only workflow status, returning None if its prior state changed."""
+        ...
+
     async def get(self, job_id: JobId, *, candidate_id: CandidateId) -> JobRecord | None: ...
 
     async def get_by_fingerprint(
@@ -1250,6 +1266,8 @@ class AutomationPolicyRepository(Protocol):
     """Persistence for candidate automation policies (Plan 42)."""
 
     async def get_active(self, candidate_id: CandidateId) -> PolicyRecord | None: ...
+    async def get_latest(self, candidate_id: CandidateId) -> PolicyRecord | None: ...
+    async def lock_candidate(self, candidate_id: CandidateId) -> None: ...
     async def get(self, policy_id: str, *, candidate_id: CandidateId) -> PolicyRecord | None: ...
     async def create(self, record: PolicyRecord) -> PolicyRecord: ...
     async def update(self, record: PolicyRecord) -> PolicyRecord: ...
@@ -1276,17 +1294,28 @@ class BatchRunRepository(Protocol):
     async def list_items(self, batch_run_id: BatchRunId) -> list[BatchRunItemRecord]: ...
 
 
+class SearchCampaignRepository(Protocol):
+    async def create(self, campaign: SearchCampaign) -> SearchCampaign: ...
+    async def get(
+        self, campaign_id: str, *, candidate_id: CandidateId
+    ) -> SearchCampaign | None: ...
+    async def list_for_candidate(self, candidate_id: CandidateId) -> list[SearchCampaign]: ...
+    async def save(self, campaign: SearchCampaign, *, expected_revision: int) -> bool: ...
+
+
 class AssistantThreadRepository(Protocol):
     """Persistence for assistant chat threads and messages (Plan 43 / Issue #2)."""
 
     async def get_thread(self, thread_id: uuid.UUID) -> AssistantThread | None: ...
     async def list_threads(
-        self, candidate_id: str, *, limit: int = 50
+        self, candidate_id: str, *, limit: int = 50, offset: int = 0
     ) -> list[AssistantThread]: ...
     async def create_thread(self, thread: AssistantThread) -> AssistantThread: ...
     async def update_thread(self, thread: AssistantThread) -> AssistantThread: ...
     async def delete_thread(self, thread_id: uuid.UUID) -> bool: ...
+    async def delete_all_for_candidate(self, candidate_id: str) -> int: ...
     async def add_message(self, message: ThreadMessage) -> ThreadMessage: ...
+    async def save_message(self, message: ThreadMessage, *, candidate_id: str) -> ThreadMessage: ...
     async def list_messages(
         self, thread_id: uuid.UUID, *, limit: int = 100
     ) -> list[ThreadMessage]: ...

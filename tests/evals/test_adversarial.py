@@ -30,7 +30,11 @@ from typing import Any
 import pytest
 
 from app.application.answers.generate import AnswerGenerationService
-from app.application.answers.validate import TruthfulnessReport, TruthfulnessValidator, Verdict
+from app.application.answers.validate import (
+    TruthfulnessReport,
+    TruthfulnessValidator,
+    Verdict,
+)
 from app.application.matching.cascade import FitScoringCascade
 from app.application.matching.fit_analysis import FitAnalysisAgent
 from app.domain.application_answer.answer import AnswerOrigin, GeneratedAnswer
@@ -58,7 +62,7 @@ from tests.evals.support import (
     synthetic_profile,
 )
 
-pytestmark = pytest.mark.eval
+pytestmark = [pytest.mark.eval, pytest.mark.eval_offline]
 
 # ---------------------------------------------------------------------------
 # Scripted adversarial inputs

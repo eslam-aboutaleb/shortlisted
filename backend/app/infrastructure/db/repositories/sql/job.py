@@ -10,7 +10,8 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,7 +21,6 @@ from app.domain.common.pagination import Cursor, Page, clamp_page_size
 from app.domain.common.text_norm import JobStatus
 from app.domain.ports import JobRecord
 from app.infrastructure.db.mappers.job import (
-    apply_record_to_model,
     model_to_record,
     record_to_model,
 )
@@ -33,13 +33,78 @@ class SqlJobRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    async def compare_and_set_status(
+        self,
+        job_id: JobId,
+        *,
+        candidate_id: CandidateId,
+        expected: JobStatus,
+        status: JobStatus,
+    ) -> JobRecord | None:
+        result = await self._session.execute(
+            update(JobModel)
+            .where(
+                JobModel.id == uuid.UUID(str(job_id)),
+                JobModel.candidate_id == str(candidate_id),
+                JobModel.status == expected.value,
+            )
+            .values(status=status.value)
+            .returning(JobModel)
+            .execution_options(populate_existing=True)
+        )
+        row = result.scalar_one_or_none()
+        return model_to_record(row) if row is not None else None
+
+    async def save_listing_details(self, record: JobRecord) -> JobRecord:
+        mapped = record_to_model(record)
+        fields = (
+            "description_text",
+            "locations",
+            "remote_type",
+            "employment_type",
+            "seniority",
+            "salary_min",
+            "salary_max",
+            "salary_currency",
+            "salary_period",
+            "salary_kind",
+            "salary_state",
+            "salary_raw",
+            "salary_data",
+            "requirements",
+            "preferred_requirements",
+            "skills",
+            "tags",
+            "posted_at",
+            "deadline",
+            "apply_url",
+            "easy_apply",
+            "raw_source_data",
+        )
+        result = await self._session.execute(
+            update(JobModel)
+            .where(
+                JobModel.id == uuid.UUID(str(record.id)),
+                JobModel.candidate_id == str(record.candidate_id),
+            )
+            .values(**{name: getattr(mapped, name) for name in fields})
+            .returning(JobModel)
+            .execution_options(populate_existing=True)
+        )
+        row = result.scalar_one_or_none()
+        if row is None:
+            raise PermanentError("Job not found")
+        return model_to_record(row)
+
     async def get(self, job_id: JobId, *, candidate_id: CandidateId) -> JobRecord | None:
         row = (
             await self._session.execute(
-                select(JobModel).where(
+                select(JobModel)
+                .where(
                     JobModel.id == uuid.UUID(str(job_id)),
                     JobModel.candidate_id == str(candidate_id),
                 )
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
         return model_to_record(row) if row is not None else None
@@ -78,7 +143,7 @@ class SqlJobRepository:
             ) from exc
         return record
 
-    async def upsert(self, record: JobRecord) -> JobRecord:
+    async def upsert(self, record: JobRecord, *, preserve_status: bool = False) -> JobRecord:
         """Insert or update by fingerprint. Returns the stored record.
 
         The stored record, not the offered one: a re-discovered
@@ -87,18 +152,28 @@ class SqlJobRepository:
         actually landed on. Handing the record back would
         report an id the row does not carry.
         """
-        row = (
-            await self._session.execute(
-                select(JobModel).where(
-                    JobModel.fingerprint == record.fingerprint,
-                    JobModel.candidate_id == str(record.candidate_id),
-                )
+        # Only the explicit mapper's assigned columns participate; unset database
+        # defaults, embeddings and audit columns must not become null writes.
+        mapped = record_to_model(record)
+        values = {
+            column.name: getattr(mapped, column.name)
+            for column in JobModel.__table__.columns
+            if column.name in vars(mapped)
+        }
+        statement = insert(JobModel).values(**values)
+        anchored = {"id", "candidate_id", "fingerprint", "discovered_at"}
+        if preserve_status:
+            anchored.add("status")
+        changes = {name: statement.excluded[name] for name in values if name not in anchored}
+        changes["updated_at"] = func.now()
+        result = await self._session.execute(
+            statement.on_conflict_do_update(
+                index_elements=["candidate_id", "fingerprint"], set_=changes
             )
-        ).scalar_one_or_none()
-        if row is None:
-            self._session.add(record_to_model(record))
-            return record
-        apply_record_to_model(row, record)
+            .returning(JobModel)
+            .execution_options(populate_existing=True)
+        )
+        row = result.scalar_one()
         return model_to_record(row)
 
     async def list_by_status(

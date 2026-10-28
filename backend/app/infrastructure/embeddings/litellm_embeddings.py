@@ -20,10 +20,12 @@ from typing import Any, Final
 
 from app.config.settings import Settings
 from app.domain.common.errors import (
+    BlockedError,
     PermanentError,
     TransientError,
     UnknownError,
 )
+from app.infrastructure.llm.gateway import LiteLLMGateway
 
 #: The model used when settings do not name one.
 DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
@@ -46,10 +48,11 @@ EMBED_MAX_INPUTS: Final[int] = 512
 class LiteLLMEmbeddingProvider:
     """`EmbeddingProvider` backed by LiteLLM."""
 
-    def __init__(self, settings: Settings, *, dimensions: int = 1536) -> None:
+    def __init__(self, settings: Settings, *, dimensions: int = 1536, gateway: Any = None) -> None:
         self._settings = settings
         self._dimensions = dimensions
         self._cache: OrderedDict[str, list[float]] = OrderedDict()
+        self._gateway = gateway or LiteLLMGateway(settings)
 
     @property
     def model(self) -> str:
@@ -120,8 +123,6 @@ class LiteLLMEmbeddingProvider:
             self._cache.popitem(last=False)
 
     async def _embed(self, texts: list[str]) -> list[list[float]]:
-        import litellm
-
         model = self.model
         try:
             # Same credential rule as the gateway's completion path: the
@@ -130,17 +131,19 @@ class LiteLLMEmbeddingProvider:
             # environment happens to carry a key the app was never given.
             # `or None` keeps LiteLLM's own env fallback for a deployment that
             # deliberately configures the provider that way.
-            response = await litellm.aembedding(
-                model=model,
-                input=texts,
-                timeout=self._settings.llm.request_timeout_seconds,
-                api_key=self._settings.llm.api_key or None,
-            )
-        except (TransientError, PermanentError):
+            vectors = await self._gateway.embed(texts, purpose="embeddings")
+        except (TransientError, PermanentError, BlockedError):
             raise
         except Exception as exc:
             raise _classify(exc) from exc
-        return _vectors_of(response, len(texts), model)
+        from types import SimpleNamespace
+
+        return _vectors_of(
+            SimpleNamespace(data=[{"embedding": vector} for vector in vectors]), len(texts), model
+        )
+
+    async def aclose(self) -> None:
+        await self._gateway.aclose()
 
 
 def _content_hash(text: str) -> str:

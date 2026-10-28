@@ -152,6 +152,7 @@ class ExecutionCheckpoint:
     ats_name: str
     occurred_at: datetime
     filled_field_ids: tuple[str, ...] = ()
+    field_journal: tuple[dict[str, Any], ...] = ()
 
     def with_field(self, field_id: str) -> ExecutionCheckpoint:
         """The same position with one more field recorded as filled."""
@@ -198,6 +199,7 @@ class ExecutionCheckpoint:
             "ats_name": self.ats_name,
             "occurred_at": self.occurred_at.isoformat(),
             "filled_field_ids": list(self.filled_field_ids),
+            **({"field_journal": list(self.field_journal)} if self.field_journal else {}),
         }
 
     @classmethod
@@ -218,6 +220,7 @@ class ExecutionCheckpoint:
                 ats_name=str(payload["ats_name"]),
                 occurred_at=datetime.fromisoformat(str(payload["occurred_at"])),
                 filled_field_ids=tuple(str(item) for item in payload.get("filled_field_ids", ())),
+                field_journal=tuple(dict(item) for item in payload.get("field_journal", ())),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise PermanentError(

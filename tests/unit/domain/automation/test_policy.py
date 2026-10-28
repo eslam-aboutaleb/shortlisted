@@ -33,7 +33,7 @@ def test_recurring_submit_forbidden_without_auto_apply_mode() -> None:
         )
 
 
-def test_allows_auto_submit_when_properly_configured() -> None:
+def test_approval_alone_cannot_enable_missing_unattended_executor() -> None:
     now = datetime.now(UTC)
     policy = AutomationPolicy(
         candidate_id=CandidateId("test-candidate"),
@@ -42,7 +42,7 @@ def test_allows_auto_submit_when_properly_configured() -> None:
         confirmed_at=now,
     )
     assert policy.is_active is True
-    assert policy.allows_auto_submit is True
+    assert policy.allows_auto_submit is False
 
 
 def test_revoked_policy_is_inactive_and_disallows_auto_submit() -> None:

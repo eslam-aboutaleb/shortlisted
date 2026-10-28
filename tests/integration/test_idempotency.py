@@ -50,7 +50,7 @@ pytestmark = [pytest.mark.integration]
 #: key was chosen.
 SUBMIT_KEY = "submit-key-1"
 PREPARE_KEY = "prepare-key-1"
-RUN_KEY = "run-key-1"
+RUN_KEY = uuid.uuid4().hex + "run-key-1"
 
 
 # ---------------------------------------------------------------------------

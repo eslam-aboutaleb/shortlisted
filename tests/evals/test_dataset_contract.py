@@ -39,7 +39,7 @@ from .support import (
     load_dataset,
 )
 
-pytestmark = pytest.mark.eval
+pytestmark = [pytest.mark.eval, pytest.mark.eval_offline]
 
 #: An email address anywhere in the datasets. The domain group is
 #: checked against `RESERVED_EMAIL_DOMAINS`.

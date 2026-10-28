@@ -69,7 +69,7 @@ blocks on required fields only.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from types import TracebackType
@@ -94,6 +94,7 @@ from app.domain.application_answer.classification import QuestionCategory
 from app.domain.common.clock import Clock
 from app.domain.common.errors import NeedsUserActionError, PermanentError
 from app.domain.common.ids import ApplicationId, CandidateId, JobId, ResumeId
+from app.domain.common.text_norm import stable_hash
 from app.domain.job.job import Job
 from app.domain.ports import (
     ApplicationRecord,
@@ -120,11 +121,7 @@ _EEO_DISPOSITIONS: Final[frozenset[str]] = frozenset({APPROVED, SKIPPED})
 _PROTECTED_CATEGORIES: Final[frozenset[QuestionCategory]] = frozenset(
     {QuestionCategory.SALARY, QuestionCategory.EEO, QuestionCategory.LEGAL}
 )
-_YOLO_REQUIRES_REVIEW_CATEGORIES: Final[frozenset[QuestionCategory]] = (
-    _PROTECTED_CATEGORIES
-    | frozenset({QuestionCategory.WORK_AUTHORIZATION, QuestionCategory.SPONSORSHIP})
-)
-_APPROVAL_SOURCES: Final[frozenset[str]] = frozenset({"review", "assistant_yolo"})
+_APPROVAL_SOURCES: Final[frozenset[str]] = frozenset({"review"})
 
 
 class ApprovalDecision:
@@ -133,7 +130,7 @@ class ApprovalDecision:
     `approved` is the decision itself. `eeo_legal` records what the
     candidate did with the EEO/LEGAL block - approved it, or skipped it
     because the form asked nothing. The decision can come from the review
-    screen or from explicit one-posting Assistant YOLO consent; `source`
+    screen after reviewing the exact final values; `source`
     and `notes` record which path was used.
     """
 
@@ -261,6 +258,7 @@ class SubmissionRequest:
     resume_id: ResumeId | None = None
     trace_id: str | None = None
     submit_guard: SubmitGuard | None = None
+    authorize: Callable[[SubmissionRequest], Awaitable[None]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,6 +314,7 @@ class SubmitApplicationUseCase:
         state_machine: ApplicationStateMachine,
         events: EventBus,
         clock: Clock,
+        check_policy: Callable[[SubmissionRequest], Awaitable[None]],
         stop: StopPolicy | None = None,
     ) -> None:
         self._repository = repository
@@ -323,12 +322,19 @@ class SubmitApplicationUseCase:
         self._events = events
         self._clock = clock
         self._stop = stop
+        self._check_policy = check_policy
 
     async def execute(self, request: SubmissionRequest) -> SubmissionOutcome:
         """Submit the application the request names, or refuse it."""
         assert_mode_allows_submission(request.mode)
         record = await self._repository.get_by_id(request.application_id)
-        if record is None:
+        if (
+            record is None
+            or record.candidate_id != request.candidate_id
+            or record.job_id != request.job_id
+            or record.mode != request.mode
+            or request.job.id != request.job_id
+        ):
             raise PermanentError(
                 "the application does not exist",
                 details={"application_id": str(request.application_id)},
@@ -381,7 +387,13 @@ class SubmitApplicationUseCase:
         says the application was sent.
         """
         record = await self._repository.get_by_id(request.application_id)
-        if record is None:
+        if (
+            record is None
+            or record.candidate_id != request.candidate_id
+            or record.job_id != request.job_id
+            or record.mode != request.mode
+            or request.job.id != request.job_id
+        ):
             raise PermanentError(
                 "the application does not exist",
                 details={"application_id": str(request.application_id)},
@@ -396,22 +408,18 @@ class SubmitApplicationUseCase:
                 duplicate=True,
             )
         try:
+            planned_hash = request.outcome.plan.listing_content_hash
+            if planned_hash is not None and planned_hash != stable_hash(request.job.description):
+                raise NeedsUserActionError(
+                    "The listing changed since planning; review a fresh application plan"
+                )
+            await self._check_policy(request)
             approval = self._approval(request)
             unanswerable = self._unanswerable(request)
             if unanswerable:
                 raise NeedsUserActionError(
                     f"the application is not ready to submit: {_named(unanswerable)}",
-                    prompt=(
-                        (
-                            "Review the salary, demographic, legal, work authorization, "
-                            "or sponsorship questions, then submit explicitly."
-                        )
-                        if any(
-                            failure.code == "assistant_yolo_requires_review"
-                            for failure in unanswerable
-                        )
-                        else "Answer the fields the submission is waiting on, then submit again."
-                    ),
+                    prompt="Answer the fields the submission is waiting on, then submit again.",
                     details={
                         "application_id": str(request.application_id),
                         "failures": [asdict(failure) for failure in unanswerable],
@@ -444,6 +452,8 @@ class SubmitApplicationUseCase:
             status = await self._transition(request, status, ApplicationEvent.USER_APPROVED, events)
         try:
             return await self._submit(request, record, status, approval, events)
+        except NeedsUserActionError:
+            raise
         except Exception as error:
             await self._record_failure(request, error, status, events)
             raise PermanentError(
@@ -488,25 +498,6 @@ class SubmitApplicationUseCase:
                 )
             )
         for planned in plan.fields:
-            if (
-                request.approval is not None
-                and request.approval.source == "assistant_yolo"
-                and (
-                    planned.category in _YOLO_REQUIRES_REVIEW_CATEGORIES
-                    or _mentions_salary(planned)
-                )
-            ):
-                failures.append(
-                    ChecklistFailure(
-                        code="assistant_yolo_requires_review",
-                        detail=(
-                            f"{planned.label} needs a personal decision; "
-                            "YOLO mode cannot submit this application"
-                        ),
-                        field_id=planned.field_id,
-                    )
-                )
-                continue
             if (
                 not planned.is_answered
                 or planned.origin is FieldOrigin.USER_PROVIDED
@@ -685,27 +676,26 @@ class SubmitApplicationUseCase:
                 details={"application_id": str(request.application_id)},
             )
         page = run.driver.page
-        if not await run.adapter.submit(page):
+        await self._check_policy(request)
+        if request.authorize is None:
+            raise NeedsUserActionError("A final-preview submission authorization is required.")
+        await request.authorize(request)
+        try:
+            clicked = await run.adapter.submit(page)
+        except Exception:
+            return await self._uncertain(request, status, events)
+        if not clicked:
             raise PermanentError(
                 "the review page offered no submit control",
                 details={"application_id": str(request.application_id)},
             )
-        if not await run.adapter.detect_submission(page):
-            uncertain = await self._transition(
-                request,
-                status,
-                ApplicationEvent.SUBMISSION_UNVERIFIED,
-                events,
-            )
-            return SubmissionOutcome(
-                application_id=request.application_id,
-                candidate_id=request.candidate_id,
-                job_id=request.job_id,
-                status=uncertain,
-                submitted=False,
-                events=tuple(events),
-            )
-        confirmation = await self._confirmation(run)
+        try:
+            confirmed = await run.adapter.detect_submission(page)
+            confirmation = await self._confirmation(run) if confirmed else None
+        except Exception:
+            return await self._uncertain(request, status, events)
+        if confirmation is None or not confirmation.text.strip() or not confirmation.url:
+            return await self._uncertain(request, status, events)
         won = await self._repository.compare_and_set_submitted(
             request.application_id,
             expected_status=ApplicationStatus.SUBMITTING,
@@ -739,6 +729,21 @@ class SubmitApplicationUseCase:
             status=ApplicationStatus.SUBMITTED,
             submitted=True,
             confirmation=confirmation,
+            events=tuple(events),
+        )
+
+    async def _uncertain(
+        self, request: SubmissionRequest, status: ApplicationStatus, events: list[DomainEvent]
+    ) -> SubmissionOutcome:
+        uncertain = await self._transition(
+            request, status, ApplicationEvent.SUBMISSION_UNVERIFIED, events
+        )
+        return SubmissionOutcome(
+            application_id=request.application_id,
+            candidate_id=request.candidate_id,
+            job_id=request.job_id,
+            status=uncertain,
+            submitted=False,
             events=tuple(events),
         )
 

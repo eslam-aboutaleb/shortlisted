@@ -45,6 +45,23 @@ def test_list_connections_seeds_defaults(client: TestClient) -> None:
     assert "models" in types
     assert "email" in types
     assert "voice" in types
+    assert "brave_search" in types
+    assert "webmcp" in types
+    assert "github" in types
+
+
+def test_test_brave_search_and_github_connections(client: TestClient) -> None:
+    # Test brave search preflight
+    resp_brave = client.post("/api/connections/brave_search/test")
+    assert resp_brave.status_code == 200
+    assert resp_brave.json()["success"] is False
+    assert resp_brave.json()["service_type"] == "brave_search"
+
+    # Test github preflight
+    resp_gh = client.post("/api/connections/github/test")
+    assert resp_gh.status_code == 200
+    assert resp_gh.json()["success"] is False
+    assert resp_gh.json()["service_type"] == "github"
 
 
 def test_configure_and_test_connection(client: TestClient) -> None:

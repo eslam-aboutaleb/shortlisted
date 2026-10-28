@@ -1,0 +1,4 @@
+/* The fixture marker is verified separately, outside product comparisons. */
+[data-testid="test-fixture-marker"] {
+  visibility: hidden !important;
+}
