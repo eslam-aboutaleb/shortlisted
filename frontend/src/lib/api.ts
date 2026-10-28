@@ -2017,6 +2017,13 @@ export interface AssistantThread {
 }
 
 export interface ConnectionCapability {
+  supported?: boolean;
+  configured?: boolean;
+  healthy?: boolean | null;
+  authorized?: boolean;
+  operational?: boolean;
+  reason?: string | null;
+  providers?: string[];
   service_type:
     | "search"
     | "browser"

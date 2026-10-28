@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from fastapi import Request
 
+from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
 from app.application.job.eligibility import listing_remote_evidence
 from app.application.job.evidence import RefreshedListing, refresh_listing
 from app.domain.common.clock import UuidGenerator
@@ -46,6 +47,12 @@ async def refresh_owned_listings(
     connection = await uow.repositories.tool_connections.get(ServiceType.SEARCH, candidate_id=owner)
     if connection is not None and not connection.enabled:
         sources = ()
+    from app.interfaces.api.routers.jobs import get_uow
+
+    factory = getattr(request.state, "capability_uow_factory", None) or (
+        request.app.dependency_overrides.get(get_uow, get_uow)
+    )
+    sources = guard_sources(sources, EffectiveCapabilityResolver(factory, owner))
     adapters = {source.name: source for source in sources}
     slots = asyncio.Semaphore(3)
 

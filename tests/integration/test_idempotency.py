@@ -211,6 +211,13 @@ def test_a_repeated_search_is_answered_by_the_domain_and_writes_no_key(
     settings: Settings, client: TestClient
 ) -> None:
     """The middleware must not add a second record for a guarantee it does not own."""
+    from tests.unit.application.job.test_discovery import FakeSource
+
+    from app.infrastructure.sources.registry import SourceRegistry
+
+    registry = SourceRegistry()
+    registry.register_job_source(FakeSource([]))
+    client.app.state.sources = registry
     body = {"idempotency_key": RUN_KEY}
     first = client.post("/api/search", json=body)
     second = client.post("/api/search", json=body)

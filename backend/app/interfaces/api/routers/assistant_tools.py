@@ -10,6 +10,7 @@ from uuid import uuid4
 from fastapi import HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 
+from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
 from app.application.job.discovery import DiscoverJobsUseCase
 from app.application.job.search_intent import SEARCH_FIELDS, requested_criteria, search_preferences
 from app.application.settings.use_cases import get_settings
@@ -27,6 +28,7 @@ from app.interfaces.api.search_results import inspect_search_results
 class AssistantTools:
     def __init__(self, request: Request, principal: Any, uow_factory: Any) -> None:
         self.request, self.principal, self.uow_factory = request, principal, uow_factory
+        request.state.capability_uow_factory = uow_factory
 
     async def execute(self, name: str, args: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
         candidate_id = self.principal.candidate_id
@@ -196,7 +198,9 @@ class AssistantTools:
             run_key = f"assistant:{candidate_id}:{uuid4()}"
             sources = sources[:5]
             summary = await DiscoverJobsUseCase(
-                sources=sources,
+                sources=guard_sources(
+                    sources, EffectiveCapabilityResolver(self.uow_factory, str(candidate_id))
+                ),
                 fx_provider=get_fx_provider(self.request),
                 event_bus=get_event_bus(self.request),
                 search_run_store=uow.repositories.search_runs,

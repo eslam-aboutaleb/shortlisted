@@ -65,3 +65,56 @@ describe("Tools & Connections Center", () => {
     ).toBeInTheDocument();
   });
 });
+
+it("shows setup blockers and basic health without granting workflow capability", async () => {
+  const { http, HttpResponse } = await import("msw");
+  server.use(...connectionsHandlers());
+  server.use(
+    http.get("*/api/connections", () =>
+      HttpResponse.json([
+        {
+          service_type: "search",
+          name: "Search setup",
+          status: "not_configured",
+          enabled: true,
+          supported: true,
+          configured: false,
+          scopes: [],
+          metadata: {},
+          reason: "CONFIGURATION_REQUIRED",
+        },
+        {
+          service_type: "browser",
+          name: "Basic browser",
+          status: "available",
+          enabled: true,
+          supported: true,
+          configured: true,
+          healthy: true,
+          operational: false,
+          scopes: [],
+          metadata: {},
+        },
+        {
+          service_type: "voice",
+          name: "Unavailable voice",
+          status: "not_configured",
+          enabled: false,
+          supported: false,
+          configured: false,
+          scopes: [],
+          metadata: {},
+          reason: "NO_ADAPTER",
+        },
+      ]),
+    ),
+  );
+  await renderConnections();
+  expect(screen.getByText("Setup required")).toBeVisible();
+  expect(screen.getByText("Workflow unverified")).toBeVisible();
+  expect(screen.getByText("Setup unavailable")).toBeVisible();
+  expect(screen.queryByText("Connected")).not.toBeInTheDocument();
+  expect(screen.queryByText("Default scopes")).not.toBeInTheDocument();
+  const voice = screen.getByRole("region", { name: "Unavailable voice" });
+  expect(voice).toHaveTextContent("No executable adapter");
+});
