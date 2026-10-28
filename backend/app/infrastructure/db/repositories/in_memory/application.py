@@ -31,6 +31,14 @@ class InMemoryApplicationRepository(MemoryRepository):
 
     table = "applications"
 
+    async def has_confirmed_submission(self, *, candidate_id: CandidateId, job_id: JobId) -> bool:
+        rows = await self._all(candidate_id=str(candidate_id), job_id=str(job_id))
+        return any(
+            row.get("status") == "SUBMITTED"
+            and confirmation_time(row.get("confirmation_evidence")) is not None
+            for row in rows
+        )
+
     async def get(
         self, application_id: ApplicationId, *, candidate_id: CandidateId
     ) -> ApplicationRecord | None:
