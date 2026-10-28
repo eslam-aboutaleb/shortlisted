@@ -12,7 +12,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, Protocol
@@ -81,6 +81,8 @@ class OperationRecord:
     cancel_requested: bool = False
     result: dict[str, Any] | None = None
     revision: int = 0
+    arguments: dict[str, Any] = field(default_factory=dict, repr=False)
+    lease_expires_at: datetime | None = None
 
     def view(self) -> dict[str, Any]:
         """Bounded, client-safe projection. Never includes the principal or input."""
@@ -180,7 +182,13 @@ class OperationService:
                 ErrorCode.INVALID_ARGUMENTS, "An idempotency key (1-128 chars) is required."
             )
         now = self._now()
-        digest = input_hash(tool, arguments)
+        try:
+            frozen_input = json.loads(json.dumps(arguments, allow_nan=False))
+        except (ValueError, TypeError) as exc:
+            raise ToolError(
+                ErrorCode.INVALID_ARGUMENTS, "Arguments must be finite JSON values."
+            ) from exc
+        digest = input_hash(tool, frozen_input)
         candidate = OperationRecord(
             id=f"op_{uuid.uuid4().hex}",
             principal=principal,
@@ -191,6 +199,7 @@ class OperationService:
             created_at=now,
             updated_at=now,
             expires_at=now + self._retention,
+            arguments=frozen_input,
         )
         record, created = await self._store.reserve(candidate, now)
         if not created and record.input_hash != digest:

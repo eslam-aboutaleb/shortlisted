@@ -1230,6 +1230,8 @@ class CapabilityOperation(Base):
             name="valid_state",
         ),
         Index("ix_capability_operations_principal_created_at", "principal", "created_at"),
+        Index("ix_capability_operations_state_created_id", "state", "created_at", "id"),
+        Index("ix_capability_operations_state_lease", "state", "lease_expires_at"),
     )
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     principal: Mapped[str] = mapped_column(Text, nullable=False)
@@ -1243,6 +1245,8 @@ class CapabilityOperation(Base):
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False)
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    arguments: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class CapabilityOperationKey(Base):
