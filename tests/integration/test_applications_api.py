@@ -2074,3 +2074,58 @@ def test_live_value_edit_invalidates_the_preview_and_issued_grant(harness):
     )
     assert refused.status_code == 409
     assert harness.adapter.submit_calls == 0
+
+
+def _disconnect_browser(harness: Harness) -> None:
+    from app.interfaces.api.routers import connections
+
+    harness.app.dependency_overrides[connections.get_uow] = harness.app.dependency_overrides[
+        applications.get_uow
+    ]
+    response = harness.client.post("/api/connections/browser/disconnect")
+    assert response.status_code == 200, response.text
+
+
+def test_browser_revocation_blocks_new_launch(harness: Harness) -> None:
+    _disconnect_browser(harness)
+    response = harness.client.post(
+        "/api/applications/prepare",
+        json={
+            "job_id": str(harness.job.id),
+            "url": APPLY_URL,
+            "mode": OperationMode.FILL_ONLY.value,
+            "idempotency_key": "browser-disabled",
+        },
+    )
+    assert response.status_code == 403, response.text
+    assert response.json()["rule"] == "USER_DISABLED"
+    assert harness.opened == []
+    assert harness.adapter.filled == []
+
+
+def test_browser_revocation_after_approval_blocks_submit_click(harness: Harness) -> None:
+    prepared = _approved_but_not_carried(harness, "revoked-after-approval")
+    _disconnect_browser(harness)
+    response = harness.submit(
+        prepared["application_id"],
+        key="revoked-click",
+        body={
+            "approval": {"approved": True, "eeo_legal": "skipped"},
+            "authorization_id": prepared["authorization_id"],
+        },
+    )
+    assert response.status_code == 403, response.text
+    assert response.json()["rule"] == "USER_DISABLED"
+    assert harness.adapter.submit_calls == 0
+    row = harness.client.get(f"/api/applications/{prepared['application_id']}").json()
+    assert row["status"] != "SUBMITTED"
+
+
+def test_completed_submission_remains_auditable_after_browser_revocation(harness: Harness) -> None:
+    application_id = _submitted(harness, "completed-before-revocation")
+    _disconnect_browser(harness)
+    replayed = harness.submit(application_id, key="completed-after-revocation")
+    assert replayed.status_code == 200, replayed.text
+    assert replayed.json()["duplicate"] is True
+    assert replayed.json()["submitted"] is True
+    assert harness.adapter.submit_calls == 1

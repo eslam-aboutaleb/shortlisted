@@ -38,7 +38,8 @@ than by convention:
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from typing import Any, Final, Protocol, runtime_checkable
 from urllib.parse import urlparse
@@ -472,6 +473,7 @@ class _ExecutionEngine:
         signer: TokenSigner,
         credentials: CredentialStore | None = None,
         unmatched: UnmatchedQuestionStore | None = None,
+        authorize_browser: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._planner = planner
         self._sessions = sessions
@@ -488,6 +490,11 @@ class _ExecutionEngine:
         #: the same way - only the queueing is off, which is how a
         #: deployment that has not migrated yet behaves.
         self._unmatched = unmatched
+        self._authorize_browser = authorize_browser
+
+    async def _require_browser(self) -> None:
+        if self._authorize_browser is not None:
+            await self._authorize_browser()
 
     # -- start -------------------------------------------------------------
 
@@ -499,6 +506,7 @@ class _ExecutionEngine:
                 details={"mode": request.mode.value, "job_id": str(request.job_id)},
             )
         if request.mode in BROWSER_MODES:
+            await self._require_browser()
             host = (urlparse(request.url).hostname or "").lower().rstrip(".")
             if host in {"linkedin.com", "linkedin.cn"} or host.endswith(
                 (".linkedin.com", ".linkedin.cn")
@@ -538,33 +546,44 @@ class _ExecutionEngine:
     async def _started(self, state: _RunState, request: ExecutionRequest) -> StartOutcome:
         """The browsing path: open the application and reach its first step."""
         assert_mode_may_browse(request.mode)
+        await self._require_browser()
         session = await self._sessions.open()
-        driver = _driver_of(session)
-        adapter = self._adapter_for(request.url)
-        walk = _Walk(state=state, request=request, session=session, driver=driver, adapter=adapter)
-        checkpoint = await self._position(walk, None, None)
-        form = await adapter.extract_form(driver.page, step_index=checkpoint.step_index)
-        pause = await self._interrupt(walk, form, checkpoint)
-        plan = await self._plan_or_empty(request, form, pause)
-        state.plans.append(plan)
-        return StartOutcome(
-            application_id=request.application_id,
-            status=state.status,
-            mode=request.mode,
-            plan=plan,
-            opened_browser=True,
-            events=tuple(state.events),
-            run=StartedRun(
-                session=session,
-                driver=driver,
-                adapter=adapter,
-                checkpoint=checkpoint,
-                form=form,
+        try:
+            driver = _driver_of(session)
+            adapter = self._adapter_for(request.url)
+            walk = _Walk(
+                state=state, request=request, session=session, driver=driver, adapter=adapter
+            )
+            checkpoint = await self._position(walk, None, None)
+            await self._require_browser()
+            form = await adapter.extract_form(driver.page, step_index=checkpoint.step_index)
+            pause = await self._interrupt(walk, form, checkpoint)
+            plan = await self._plan_or_empty(request, form, pause)
+            state.plans.append(plan)
+            return StartOutcome(
+                application_id=request.application_id,
+                status=state.status,
+                mode=request.mode,
                 plan=plan,
+                opened_browser=True,
+                events=tuple(state.events),
+                run=StartedRun(
+                    session=session,
+                    driver=driver,
+                    adapter=adapter,
+                    checkpoint=checkpoint,
+                    form=form,
+                    plan=plan,
+                    pause=pause,
+                ),
                 pause=pause,
-            ),
-            pause=pause,
-        )
+            )
+        except BaseException:
+            # A refusal can arrive after launch and before registry ownership.
+            # Release that new session even when navigation/planning never began.
+            with suppress(Exception):
+                await session.close()
+            raise
 
     # -- fill --------------------------------------------------------------
 
@@ -584,6 +603,7 @@ class _ExecutionEngine:
         pause's own token.
         """
         assert_mode_may_browse(request.mode)
+        await self._require_browser()
         state = _RunState.from_request(request)
         await self._advance_planning(state)
         resuming = pause if pause is not None else _implicit_pause(request, run)
@@ -638,6 +658,7 @@ class _ExecutionEngine:
         Returns the position the next step starts from, plus an outcome when
         this step is where the run ended.
         """
+        await self._require_browser()
         form = await walk.adapter.extract_form(walk.driver.page, step_index=checkpoint.step_index)
         pause = await self._interrupt(walk, form, checkpoint)
         if pause is not None:
@@ -743,6 +764,7 @@ class _ExecutionEngine:
                 continue
             if planned.field_id not in by_id or planned.field_id in walk.state.fields_filled:
                 continue
+            await self._require_browser()
             await walk.session.fill_field(planned.field_id, answered[planned.field_id])
             walk.state.fields_filled.append(planned.field_id)
 
@@ -767,6 +789,7 @@ class _ExecutionEngine:
                 f"the plan names field {planned.field_id!r}, which this page does not have",
                 details={"field_id": planned.field_id},
             )
+        await self._require_browser()
         if planned.is_attachment:
             await self._attach(walk, planned)
         elif control.kind is FieldKind.UNKNOWN:
@@ -806,6 +829,8 @@ class _ExecutionEngine:
         read as a submission.
         """
         walk.state.steps_filled.append(checkpoint.step_index)
+        if not _is_review_page(form):
+            await self._require_browser()
         if _is_review_page(form) or not await walk.adapter.navigate_next(walk.driver.page):
             await self._capture(walk, checkpoint, label="review")
             return await self._save(
@@ -878,8 +903,10 @@ class _ExecutionEngine:
         carried = _carried_checkpoint(run, pause)
         if carried is not None:
             if walk.url != carried.url:
+                await self._require_browser()
                 await walk.session.navigate(carried.url)
             return carried
+        await self._require_browser()
         await walk.session.navigate(walk.request.url)
         return await self._save(self._checkpoint(walk, step_index=0, phase=ExecutionPhase.OPENED))
 
@@ -967,6 +994,7 @@ class _ExecutionEngine:
                 prompt=pause.prompt,
                 details={"field_id": challenge.field_id, "step_index": pause.step_index},
             )
+        await self._require_browser()
         form = await walk.adapter.extract_form(walk.driver.page, step_index=checkpoint.step_index)
         if not _has_field(form, challenge.field_id):
             raise NeedsUserActionError(
@@ -974,7 +1002,9 @@ class _ExecutionEngine:
                 prompt="Return to the verification page, then resume.",
                 details={"field_id": challenge.field_id, "url": walk.url},
             )
+        await self._require_browser()
         await walk.session.fill_field(challenge.field_id, code)
+        await self._require_browser()
         if not await walk.adapter.navigate_next(walk.driver.page):
             raise NeedsUserActionError(
                 "the verification page offers no control that submits the code",
@@ -1008,6 +1038,7 @@ class _ExecutionEngine:
         """
         if self._credentials is None or supplied.credential_ref is None:
             return
+        await self._require_browser()
         form = await walk.adapter.extract_form(walk.driver.page, step_index=checkpoint.step_index)
         fill = await fill_stored_credential(
             walk.session,
@@ -1049,6 +1080,8 @@ class _ExecutionEngine:
         validator refused: such a field arrives here as `NEEDS_USER` and is
         either paused on or left empty.
         """
+        if request.mode in BROWSER_MODES:
+            await self._require_browser()
         return await self._planner.plan(
             request.job,
             form,
@@ -1276,6 +1309,7 @@ def build_execution_engine(
     signer: TokenSigner,
     credentials: CredentialStore | None = None,
     unmatched: UnmatchedQuestionStore | None = None,
+    authorize_browser: Callable[[], Awaitable[None]] | None = None,
 ) -> _ExecutionEngine:
     """Wire the engine both use cases share.
 
@@ -1301,6 +1335,7 @@ def build_execution_engine(
         signer=signer,
         credentials=credentials,
         unmatched=unmatched,
+        authorize_browser=authorize_browser,
     )
 
 
