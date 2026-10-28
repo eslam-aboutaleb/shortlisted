@@ -129,6 +129,8 @@ def test_each_scope_exposes_only_its_own_tools() -> None:
             "operations:read",
             "operations:cancel",
             "discovery:write",
+            "campaigns:read",
+            "campaigns:write",
         ]
     ) == {t.name for t in CATALOG} - {"get_capabilities"}
 

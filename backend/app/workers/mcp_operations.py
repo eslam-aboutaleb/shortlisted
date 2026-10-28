@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.application.capabilities.campaigns import CampaignCommands
 from app.application.capabilities.delivery import OperationRunner
 from app.application.capabilities.discovery import DiscoveryCommands
 from app.application.capabilities.external import TOOLS_BY_NAME, ErrorCode, ToolError
@@ -32,7 +33,10 @@ async def require_authority(record: OperationRecord, settings: Settings) -> None
         not config.enabled
         or tool is None
         or tool.required_scope not in config.scopes
-        or (record.tool in {"search_jobs", "verify_job"} and not config.discovery_enabled)
+        or (
+            record.tool in {"search_jobs", "verify_job", "create_campaign"}
+            and not config.discovery_enabled
+        )
     ):
         raise ToolError(
             ErrorCode.POLICY_BLOCKED, "This operation is disabled or its authority was revoked."
@@ -65,9 +69,13 @@ async def execute(
         async def authorize(record: OperationRecord) -> None:
             await require_authority(record, config)
 
-        runner = OperationRunner(
-            store, commands.handlers(), authorize=authorize, principal=principal
-        )
+        handlers = {
+            **commands.handlers(),
+            **CampaignCommands(
+                uow_factory, tuple(source.name for source in registry.job_sources())
+            ).handlers(),
+        }
+        runner = OperationRunner(store, handlers, authorize=authorize, principal=principal)
         processed = 0
         while processed < 5 and await runner.run_once():
             processed += 1
