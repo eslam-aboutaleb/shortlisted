@@ -14,9 +14,10 @@ from app.domain.common.text_norm import stable_hash
 from app.infrastructure.db.models import Job
 from tests.fixtures.salary_job_seed import CANDIDATE
 
-CASES = json.loads(
+_DATASET = json.loads(
     (Path(__file__).parents[1] / "evals/datasets/remote_eligibility.json").read_text()
 )
+CASES = [{"id": case["id"], **case["input"]} for case in _DATASET["examples"]]
 
 
 def values_for(case, *, candidate_id=CANDIDATE, now=None):
