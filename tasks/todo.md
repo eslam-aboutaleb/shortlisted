@@ -8,8 +8,8 @@ Paths marked “new” are proposed. Keep each task to roughly 3–5 files; spli
 ## 1. Verify the protocol baseline
 
 - [x] Decide `mcp==1.30.0` vs `v2.x` (decided: stay on patched 1.30.0; see docs/mcp/contracts.md) (latest `v2.3.0`): compare server/auth APIs, supported protocol revisions, and migration notes; record the decision.
-- [ ] Study `examples/servers/simple-auth`, `simple-streamablehttp-stateless`, and `simple-pagination` in the official SDK; review the open-source references in plan.md.
-- [ ] Record installed SDK capabilities, negotiated revisions, and the first two target client versions.
+- [x] Study official v1.30.0 authentication, stateless HTTP and pagination examples; record applicable decisions and example limitations in docs/mcp/contracts.md.
+- [x] Record Python MCP 1.30.0 and independent TypeScript SDK 1.32.2 clients. Real stdio tests negotiate four supported Python revisions and TypeScript 2025-11-25; hosted/assistant-product compatibility remains unverified.
 - [x] Define tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) in the catalog conventions.
 - [x] Define public catalog conventions, output envelope, errors, scopes, and the local launch contract.
 - [x] Verify an SDK-only fixture (verified through the real launcher in tests/integration/test_mcp_stdio.py) initializes and lists/calls one harmless tool over stdio; record any dependency upgrade needed.

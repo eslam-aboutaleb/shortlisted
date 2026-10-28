@@ -70,6 +70,10 @@ jobs:
         working-directory: frontend
         run: pnpm install --frozen-lockfile
 
+      - name: Install independent MCP client
+        working-directory: .
+        run: npm ci --prefix tests/mcp_clients --ignore-scripts --no-fund
+
       # The toolchain gate runs in CI exactly as it does on a clean shell.
       - name: Verify toolchain
         run: bash ../scripts/bootstrap.sh --check

@@ -7,10 +7,13 @@ and is driven by the official SDK client. No database, provider or LLM is used.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -176,3 +179,41 @@ async def test_backend_unreachable_is_unavailable_and_retryable() -> None:
         result = await session.call_tool("list_jobs", {})
         error = result.structuredContent["error"]  # type: ignore[index]
         assert (error["code"], error["retryable"]) == ("unavailable", True)
+
+
+@pytest.mark.parametrize("protocol", ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"])
+async def test_supported_protocol_revisions_negotiate_over_real_stdio(
+    backend_url, monkeypatch, protocol
+):
+    monkeypatch.setattr("mcp.client.session.types.LATEST_PROTOCOL_VERSION", protocol)
+    async with _connect(_params(backend_url)) as session:
+        initialized = await session.initialize()
+        assert initialized.protocolVersion == protocol
+        result = await session.call_tool("get_capabilities", {})
+        assert result.isError is False
+        assert json.loads(result.content[0].text)["status"] == "succeeded"
+
+
+async def test_independent_typescript_sdk_stdio_client(backend_url):
+    clients = BACKEND.parent / "tests" / "mcp_clients"
+    node = shutil.which("node")
+    if node is None or not (clients / "node_modules" / "@modelcontextprotocol" / "sdk").exists():
+        pytest.skip("Install the pinned independent client: npm ci --prefix tests/mcp_clients")
+    params = _params(backend_url)
+    result = await asyncio.to_thread(
+        subprocess.run,
+        [node, str(clients / "stdio.mjs"), sys.executable, str(BACKEND)],
+        env=params.env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    observed = json.loads(result.stdout)
+    assert observed == {
+        "client": "@modelcontextprotocol/sdk",
+        "version": "1.32.2",
+        "protocol": "2025-11-25",
+        "passed": True,
+    }
