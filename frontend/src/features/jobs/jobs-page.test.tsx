@@ -342,6 +342,7 @@ describe("jobs list — filters", () => {
   it("keeps a posting that stated no salary when a salary floor is applied", async () => {
     server.use(
       ...jobHandlers({
+        salaryRejectedIds: ["paid"],
         pages: [
           jobList([
             jobSummary({ id: "paid", title: "Paid Backend Engineer" }),
@@ -353,7 +354,7 @@ describe("jobs list — filters", () => {
     const user = userEvent.setup();
     await renderJobs();
 
-    await user.type(screen.getByLabelText(/minimum salary/i), "200000");
+    await user.type(screen.getByLabelText(/minimum pay/i), "200000");
 
     // A posting that never said what it pays is not a posting that
     // pays nothing, so the floor cannot filter it out.
@@ -369,11 +370,11 @@ describe("jobs list — filters", () => {
     await renderJobs();
 
     expect(
-      await screen.findByText(/postings with no stated salary are kept/i),
+      await screen.findByText(/undisclosed pay and unverified FX remain unknown/i),
     ).toBeInTheDocument();
   });
 
-  it("filters by remote type over the page it already holds", async () => {
+  it("requests remote filtering across all saved jobs", async () => {
     server.use(
       ...jobHandlers({
         pages: [
@@ -407,13 +408,14 @@ describe("jobs list — filters", () => {
     // The list itself is empty, so the filter cannot have hidden
     // anything; the page says so instead of implying it did.
     expect(
-      screen.getByRole("heading", { name: /no jobs discovered/i }),
+      screen.getByRole("heading", { name: /no matching jobs/i }),
     ).toBeInTheDocument();
   });
 
   it("offers the clear action the note asks for, and clears a local filter", async () => {
     server.use(
       ...jobHandlers({
+        salaryRejectedIds: ["paid"],
         pages: [
           jobList([
             jobSummary({ id: "paid", title: "Paid Backend Engineer" }),
@@ -425,7 +427,7 @@ describe("jobs list — filters", () => {
     const user = userEvent.setup();
     await renderJobs();
 
-    await user.type(screen.getByLabelText(/minimum salary/i), "200000");
+    await user.type(screen.getByLabelText(/minimum pay/i), "200000");
 
     expect(
       await screen.findByRole("heading", { name: "Platform Engineer" }),
@@ -433,7 +435,7 @@ describe("jobs list — filters", () => {
     expect(screen.queryByRole("heading", { name: "Paid Backend Engineer" })).toBeNull();
     // The note tells the candidate to clear the filters; the action it
     // asks for is now on screen rather than merely named.
-    expect(screen.getByText(/clear the filters to see everything/i)).toBeInTheDocument();
+    expect(screen.getByText(/filters cover all saved jobs/i)).toBeInTheDocument();
     const clear = screen.getByRole("button", { name: "Clear filters" });
 
     await user.click(clear);
@@ -444,8 +446,8 @@ describe("jobs list — filters", () => {
     // With nothing applied there is nothing to clear, so the control
     // is gone and the note is gone with it.
     expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
-    expect(screen.queryByText(/clear the filters to see everything/i)).toBeNull();
-    expect(screen.getByLabelText<HTMLInputElement>(/minimum salary/i).value).toBe("");
+    expect(screen.getByText(/filters cover all saved jobs/i)).toBeInTheDocument();
+    expect(screen.getByLabelText<HTMLInputElement>(/minimum pay/i).value).toBe("");
   });
 
   it("offers the clear action for a filter the API itself narrowed the list with", async () => {
@@ -467,7 +469,7 @@ describe("jobs list — filters", () => {
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
     // The note explains *local* narrowing and stays out of this
     // conversation: the API did this one itself.
-    expect(screen.queryByText(/clear the filters to see everything/i)).toBeNull();
+    expect(screen.getByText(/filters cover all saved jobs/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
 
@@ -488,7 +490,7 @@ describe("jobs list — filters", () => {
     ).toBeInTheDocument();
     // Absence at the boundary is what keeps a clean filter bar clean.
     expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
-    expect(screen.queryByText(/clear the filters to see everything/i)).toBeNull();
+    expect(screen.getByText(/filters cover all saved jobs/i)).toBeInTheDocument();
   });
 
   it("keeps a cleared search cleared once the debounce window has passed", async () => {
@@ -524,7 +526,7 @@ describe("jobs list — filters", () => {
     // from the first keystroke. The typed search term itself has not
     // reached `filters.search` yet — it is still behind the 250 ms
     // debounce, which is the state the trap lives in.
-    await user.type(screen.getByLabelText(/minimum salary/i), "100000");
+    await user.type(screen.getByLabelText(/minimum pay/i), "100000");
     await user.type(screen.getByLabelText(/search titles and companies/i), "backend");
 
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
@@ -542,7 +544,7 @@ describe("jobs list — filters", () => {
     expect(
       screen.getByLabelText<HTMLInputElement>(/search titles and companies/i).value,
     ).toBe("");
-    expect(screen.getByLabelText<HTMLInputElement>(/minimum salary/i).value).toBe("");
+    expect(screen.getByLabelText<HTMLInputElement>(/minimum pay/i).value).toBe("");
     expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
   });
 
@@ -567,7 +569,7 @@ describe("jobs list — filters", () => {
     // has no jobs at all.
     expect(screen.queryByRole("heading", { name: /no jobs discovered/i })).toBeNull();
     expect(
-      screen.getByText(/no posting on this page matches these filters/i),
+      screen.getByText(/no saved posting matches these filters/i),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/configure your search on the settings page/i),

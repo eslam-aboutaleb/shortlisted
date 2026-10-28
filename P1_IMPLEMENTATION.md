@@ -1,0 +1,129 @@
+# P1 application list and pagination
+
+Issues #30 (priority 09) and #31 (priority 10) continue directly after the P0
+batch in commit `289418a`.
+
+## Behavior and evidence
+
+| Requirement                 | Implementation                                                                                                                                               | Tests                                                                                            |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| Identify role/employer      | Single SQL outer join scoped by both application and job candidate; missing/foreign posting gives explicit unavailable title                                 | `test_application_summary_projection.py`, real API application-list browser test                 |
+| Truthful submitted dates    | Use aware `captured_at` from stored confirmation with text and URL; never creation or a bare SUBMITTED status; unproven legacy submission displays uncertain | Projection test with deliberately incorrect legacy `submitted_at`; frontend application tests    |
+| Receipt access              | Candidate-owned read-only confirmation API and one-click dialog; missing evidence is actionable, foreign record 404                                          | Projection and real API browser tests                                                            |
+| Activity and primary action | Domain action mapping, attention-first server sorting; activity/submitted sorting; UTC API and candidate-local display; mode/attempt/creation under Details  | Full cursor walks for each sort, frontend application tests                                      |
+| Full-dataset filters        | Server status/job/company filtering before cursor pagination; URL preserves filter/sort; query keys include parameters                                       | 95-row SQL regression and real API browser global-filter test                                    |
+| Cursor scope                | Opaque composite position bound to candidate, status, job, company and sort; reject changed-query cursors; candidate scope remains in SQL                    | 95-row filter switching, new-row race and tenant isolation checks                                |
+| Honest counts               | `count_available=false`, no dropdown counts calculated from a loaded page                                                                                    | API and frontend regression checks                                                               |
+| Direct job association      | `GET /applications?job_id=...&limit=1&sort=activity`; validates owned job and chooses latest activity; no global-page scan                                   | Direct-lookup unit, SQL and real API browser checks; opening the job creates no application      |
+| Jobs filter scope           | Remote/salary controls explicitly say “Filtering loaded results only” until #32 moves them to server semantics                                               | Jobs page unit tests                                                                             |
+| Summary consistency         | Dashboard and analytics count verified submissions; timeline uses actual confirmation time                                                                   | Dashboard/analytics integration and rate unit tests                                              |
+| Mobile/accessibility        | Stacked readable table rows at 375px, contextual action, keyboard sorting, axe scan and screenshots at 375/834/1440                                          | `e2e-acceptance/application-list-semantics.spec.ts`; committed application/job-details baselines |
+
+Run the commands in [P0 evidence](P0_IMPLEMENTATION.md), plus the real API tests:
+
+```sh
+pnpm --dir frontend exec playwright test --config=playwright.acceptance.config.ts
+```
+
+The new acceptance fixture seeds synthetic SQL records only. It makes no employer
+submission calls. Its 95-record population is scoped to `PaginationFixture` so it
+cannot change assertions about the separate receipt fixture. The regular shell readiness probes and their recorded cost are documented in
+the [P0 test-isolation correction](P0_IMPLEMENTATION.md#test-isolation-correction).
+
+## Final local validation
+
+- Backend unit, contract, CI and PostgreSQL/Redis integration: **4,382 passed**,
+  23 skipped, 8 expected failures. A 95-record tenant/race regression also passed
+  independently after adding the foreign-candidate record.
+- Frontend: **631 unit tests passed**, typecheck and ESLint passed.
+- Browser matrix: **144 passed**, 3 existing deprecated skips; all critical
+  journeys run. The isolated real-shell rerun passed 25 tests after disabling
+  inherited provider keys.
+- Production startup and build: **4 passed**. Real API/SQL acceptance: **5 passed**.
+- Backend Ruff check/format and mypy passed. Migration 0024 applied successfully.
+- Six changed job-details/application baselines were intentionally updated locally;
+  the subsequent full browser run compared all committed-baseline candidates.
+
+## Deployment
+
+Apply migration `0024_application_list_indexes` before rolling out the API. It
+adds candidate/activity and candidate/job/activity indexes without rewriting
+candidate data. This projection intentionally leaves historical records intact;
+missing receipt evidence is displayed as uncertain, rather than backfilled from
+creation timestamps. Keep the P0 deployment safeguards in place.
+
+## Remaining P1 scope
+
+This batch implements #30 and #31. Salary normalization and full server-backed job
+filtering (#32) are the next P1 issue; the current remote/salary controls explicitly
+name their loaded-result scope. Later P1 issues are not represented as complete.
+
+## Continuation: #32 — global salary and remote filters
+
+Supersedes the loaded-result limitation above. Salary/remote predicates now run
+across the entire owned job stream before pagination. Candidate dismissals and
+saved employer exclusions precede comparisons. Cursors bind candidate, filters
+and saved-settings revision; the response explicitly declines to invent totals.
+
+| Requirement                                          | Implementation                                                                               | Evidence                                                                                                                                           |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Explicit amount/currency/cadence and unknown policy  | `application/job/salary_comparison.py`, jobs list API                                        | Fourteen deterministic comparison cases including S1–S10 and invalid FX                                                                            |
+| Original evidence and exact Decimal threshold        | Existing `domain/job/salary_policy.py`; original salary and recorded work schedule preserved | A failing boundary regression demonstrated rounded FX falsely passing; exact multiplication now passes all 42 domain/comparison checks             |
+| Filters before pagination and tenant isolation       | `application/job/listing.py`, SQL/memory `list_for_candidate`                                | Real SQL 65-row test finds later-page matches, omits onsite/foreign-candidate records and rejects changed-filter cursors                           |
+| URL/defaults/validation and server query state       | `JobsPage`, `JobFilters`, `queries`, `types`                                                 | 27 jobs UI tests; numeric URL strings round-trip without embedded quotes; full frontend suite 631 passed                                           |
+| Unknown/possible/confirmed labels and FX attribution | Jobs API comparison metadata and `JobCard`                                                   | Real API/SQL salary browser acceptance checks currency, cadence, unknown FX, negative input, navigation, unknown exclusion and axe at 375/834/1440 |
+
+Validation: 43 focused backend tests passed, all six real API/SQL acceptance tests
+passed, production build/bundle budget passed, backend Ruff and frontend ESLint
+passed. The broader browser run passed 140 tests with three existing deprecated
+skips; its four failures were the three intentionally changed jobs baselines and
+a keyboard test counting controls inside a closed disclosure. The visibility
+predicate was corrected to the browser's `checkVisibility()`; the four affected
+checks were rerun successfully, with only the three jobs baselines updated.
+No external employer submission or live paid model call was used for this slice.
+
+#12 is the next issue; its country parser work is tracked separately and is not
+claimed complete by these salary changes.
+
+## Continuation: #12 — residence eligibility and observed source coverage
+
+Residence eligibility now uses a typed `RemoteEligibilityEvidence` result:
+ELIGIBLE, INELIGIBLE, UNKNOWN or CONFLICT. It records candidate country, explicit
+country sets, scope, separate authorization text, exact excerpts, URL, source,
+observation time, posting hash and geographic vocabulary version. The existing
+geographic display remains a compatibility projection of this result.
+
+| Requirement                                  | Implementation                                                                      | Evidence                                                                                                                                                   |
+| -------------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Explicit scope and conflicting restrictions  | `domain/job/remote_eligibility.py`, compatibility `evidence.py`                     | E01–E10 dataset; Germany/US/Japan, Unicode punctuation, explicit exceptions, negated hiring, instruction/question and citizenship cases                    |
+| Candidate-specific evidence and invalidation | `application/job/eligibility.py`, owned refresh/SQL stores                          | SQL policy/paging test changes country, posting text and evidence age; stale or changed evidence becomes UNKNOWN                                           |
+| Policy before expensive scoring              | Existing discovery pipeline; saved country/policy in SearchPreferences              | Fake source/scorer tests prove excluded/strict-unknown listings never reach scoring; rejected geography remains persisted for inspection                   |
+| Fail-closed execution under saved policy     | Existing preparation/submission policy reads current preferences and fresh evidence | SQL guard blocks unknown residence; fit score is not an input. Unsupported autonomous submission remains disabled by the P0 gate                           |
+| Observed source health                       | SearchRun source-health JSON, `/jobs/source-health`, search receipt coverage        | SQL 429 test preserves previous successful fetch timestamp and all saved results; checked/failed/duplicate/verified-scope counts persist                   |
+| Browser evidence and country controls        | Global jobs filters, source/excerpt details and workspace evidence panel            | Seven real API/SQL acceptance tests passed; residence test switches Egypt/Germany, strict/review, reload, source links and axe/screenshots at 375/834/1440 |
+| Shared salary semantics                      | #32 implementation above                                                            | Original currency/cadence and unknown FX retained                                                                                                          |
+
+Backend validation: **4,434 passed, 23 skipped, 8 expected failures** across unit,
+contract, CI and PostgreSQL/Redis integration tests. Frontend: **631 unit tests
+passed**, typecheck, ESLint and production build passed. All seven real API/SQL
+acceptance checks passed. The full mocked browser comparison is also run against
+committed baselines; no CI snapshot-update behavior was changed.
+
+Apply migration `0025_source_observations` before deployment. It adds a JSONB
+observation column to search runs; no existing candidate data is rewritten.
+
+Geographic vocabulary is versioned `residence-groups-2026-10-27-v1`.
+[EU membership](https://european-union.europa.eu/principles-countries-history/eu-countries_en)
+and [UN M49 Europe/Africa](https://unstats.un.org/unsd/methodology/m49/overview)
+were checked against primary sources. Middle East is an explicit product grouping
+including Egypt, as required by E03; it is not a universal employer payroll
+footprint. English scope aliases and explicit ISO codes are deterministic;
+unrecognized names, ambiguous/unsupported language and missing employer evidence
+remain unknown. Live verification expires after 24 hours. Inspecting a fresh
+result can reuse the source check; an explicit refresh or submission refresh
+still asks the source again.
+
+The E01-E10 residence corpus is registered with the strict offline evaluation
+contract and uses its standard acceptable/forbidden outcome schema. All ten
+classifications and negative classification checks run in the offline quality
+gate; the dataset is neither ignored nor exempted from validation.

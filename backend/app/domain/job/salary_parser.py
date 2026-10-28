@@ -46,7 +46,7 @@ PREFIXED_SYMBOLS: Final[tuple[tuple[str, str], ...]] = (
 
 _CODE_ALIASES: Final[dict[str, str]] = {"RMB": "CNY"}
 
-_ISO_CURRENCIES: Final[frozenset[str]] = frozenset(
+SUPPORTED_CURRENCIES: Final[frozenset[str]] = frozenset(
     {
         "AED",
         "AUD",
@@ -96,7 +96,7 @@ _ISO_CURRENCIES: Final[frozenset[str]] = frozenset(
     }
 )
 
-_ALL_CURRENCIES: Final[frozenset[str]] = _ISO_CURRENCIES | frozenset(_CODE_ALIASES)
+_ALL_CURRENCIES: Final[frozenset[str]] = SUPPORTED_CURRENCIES | frozenset(_CODE_ALIASES)
 
 _NUMBER_RE: Final[re.Pattern[str]] = re.compile(r"\d+(?:[.,]\d+)*")
 

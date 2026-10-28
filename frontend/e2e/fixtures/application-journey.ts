@@ -142,7 +142,12 @@ export async function applicationJourney(
         selected,
         low,
         job({ id: "excluded", title: "Excluded role", company: "ExcludedCo" }),
-      ].filter((item) => !state.excluded.includes(item.company));
+      ]
+        .filter((item) => !state.excluded.includes(item.company))
+        // Scripted salary response; financial policy is exercised against SQL in acceptance tests.
+        .filter(
+          (item) => !url.searchParams.has("salary_amount") || item.id !== "low-pay",
+        );
       return json({ items: jobs, has_more: false, next_cursor: null });
     }
     if (path === "/api/jobs/job-1") return json(selected);

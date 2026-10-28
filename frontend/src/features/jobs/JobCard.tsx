@@ -135,6 +135,35 @@ export function JobCard({
             Salary
           </dt>
           <dd className="font-medium">{salaryLabel(job.salary)}</dd>
+          {job.salary_comparison ? (
+            <dd className="text-xs text-secondary">
+              <p>
+                {
+                  {
+                    PASSES_CONFIRMED: "Meets stated minimum",
+                    POSSIBLY_MATCHES: "Possibly matches minimum",
+                    BELOW_MINIMUM: "Below minimum",
+                    UNKNOWN: "Salary comparison unknown",
+                  }[job.salary_comparison.classification]
+                }
+              </p>
+              {job.salary_comparison.classification === "UNKNOWN" ? (
+                <p>
+                  {job.salary_comparison.reason.startsWith("fx_")
+                    ? "FX not verified"
+                    : "Salary undisclosed or not comparable"}
+                </p>
+              ) : null}
+              {job.salary_comparison.fx_rate ? (
+                <p>
+                  FX: {job.salary_comparison.fx_rate.source} ·{" "}
+                  {new Date(
+                    job.salary_comparison.fx_rate.rate_timestamp,
+                  ).toLocaleDateString()}
+                </p>
+              ) : null}
+            </dd>
+          ) : null}
         </div>
         <div className="flex flex-col gap-0.5">
           <dt className="text-xs font-medium uppercase tracking-wide text-muted-safe">
@@ -144,6 +173,35 @@ export function JobCard({
         </div>
       </dl>
 
+      {job.remote_eligibility ? (
+        <details className="mt-3 text-sm">
+          <summary className="cursor-pointer font-medium">
+            Residence:{" "}
+            {job.remote_eligibility.status === "ELIGIBLE"
+              ? "Verified eligible"
+              : job.remote_eligibility.status === "CONFLICT"
+                ? "Conflicting evidence"
+                : "Requires verification"}{" "}
+            · {job.remote_eligibility.candidate_country_iso2}
+          </summary>
+          <p>
+            {job.remote_eligibility.source_name} ·{" "}
+            {new Date(job.remote_eligibility.observed_at).toLocaleString()}
+          </p>
+          <a href={job.remote_eligibility.posting_url} target="_blank" rel="noreferrer">
+            Employer posting evidence
+          </a>
+          {job.remote_eligibility.supporting_excerpts.map((text) => (
+            <blockquote key={text} className="mt-1 border-l-2 border-border pl-2">
+              {text}
+            </blockquote>
+          ))}
+          <p>Work authorization requires separate verification.</p>
+          {job.remote_eligibility.work_authorization_text ? (
+            <p>{job.remote_eligibility.work_authorization_text}</p>
+          ) : null}
+        </details>
+      ) : null}
       {job.easy_apply !== null ? (
         <p className="mt-2 text-xs text-secondary">
           {linkedInApplication

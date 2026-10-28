@@ -81,6 +81,7 @@ from app.application.application.submit import (
 )
 from app.application.system.stop_policy import StopPolicy
 from app.config.settings import get_settings
+from app.domain.application.listing import display_stage, next_action
 from app.domain.application.state_machine import (
     TRANSITIONS,
     ApplicationEvent,
@@ -103,6 +104,7 @@ from app.domain.common.ids import (
     SessionId,
 )
 from app.domain.common.pagination import DEFAULT_PAGE_SIZE, Cursor
+from app.domain.common.text_norm import stable_hash
 from app.domain.job.job import Job
 from app.domain.ports import (
     ApplicationRecord,
@@ -544,11 +546,22 @@ class ApplicationSummary(BaseModel):
     created_at: datetime
     updated_at: datetime
     blocked_reason: str | None = None
+    job_title: str | None = None
+    company: str | None = None
+    canonical_posting_id: str | None = None
+    stage: str
+    submitted_at: datetime | None = None
+    last_activity_at: datetime
+    last_activity_kind: str
+    next_action: str
+    confirmation_ref: str | None = None
 
 
 class ApplicationListResponse(BaseModel):
     """One page of the candidate's applications, newest first."""
 
+    count_available: bool = False
+    total_matching: int | None = None
     items: list[ApplicationSummary] = Field(default_factory=list)
     next_cursor: str | None = None
     has_more: bool = False
@@ -1645,6 +1658,10 @@ async def list_applications(
     uow: SqlAlchemyUnitOfWork = Depends_uow,
     cursor: str | None = None,
     limit: int = DEFAULT_PAGE_SIZE,
+    sort: Literal["attention", "activity", "submitted"] = "attention",
+    status: ApplicationStatus | None = None,
+    job_id: uuid.UUID | None = None,
+    company: str | None = None,
 ) -> ApplicationListResponse:
     """One page of the candidate's applications, newest first.
 
@@ -1653,17 +1670,40 @@ async def list_applications(
     between two pages cannot shift the window the second page reads.
     """
     candidate_id = _candidate(principal)
+    binding = stable_hash(f"{candidate_id}|{status}|{job_id}|{company}|{sort}")[:24]
+    position = Cursor.decode(cursor) if cursor else None
+    if position:
+        prefix, separator, entity = position.entity_id.partition("@")
+        if not separator or prefix != binding:
+            raise PermanentError("This cursor belongs to different application filters.")
+        position = Cursor(created_at=position.created_at, entity_id=entity)
     async with uow:
+        if (
+            job_id
+            and await _repositories(uow).jobs.get(JobId(str(job_id)), candidate_id=candidate_id)
+            is None
+        ):
+            return ApplicationListResponse()
         page = await _repositories(uow).applications.list_by_status(
             candidate_id=candidate_id,
-            status=None,
-            cursor=Cursor.decode(cursor) if cursor else None,
+            status=status,
+            sort=sort,
+            job_id=JobId(str(job_id)) if job_id else None,
+            company=company,
+            cursor=position,
             limit=limit,
         )
         await uow.commit()
     return ApplicationListResponse(
         items=[_summary(record) for record in page.items],
-        next_cursor=page.next_cursor,
+        next_cursor=(
+            Cursor(
+                created_at=Cursor.decode(page.next_cursor).created_at,
+                entity_id=f"{binding}@{Cursor.decode(page.next_cursor).entity_id}",
+            ).encode()
+            if page.next_cursor
+            else None
+        ),
         has_more=page.has_more,
     )
 
@@ -1679,6 +1719,21 @@ def _summary(record: ApplicationRecord) -> ApplicationSummary:
         created_at=record.created_at,
         updated_at=record.updated_at,
         blocked_reason=record.blocked_reason,
+        job_title=record.job_title,
+        company=record.company,
+        canonical_posting_id=str(record.job_id) if record.job_title else None,
+        stage=display_stage(record.status.value, record.submitted_at),
+        submitted_at=record.submitted_at,
+        last_activity_at=max(
+            record.updated_at,
+            record.status_changed_at or record.updated_at,
+            record.submitted_at or record.updated_at,
+        ),
+        last_activity_kind="Status changed" if record.status_changed_at else "Application updated",
+        next_action=next_action(
+            display_stage(record.status.value, record.submitted_at), record.mode.value
+        ),
+        confirmation_ref=record.confirmation_ref if record.submitted_at else None,
     )
 
 
@@ -1739,6 +1794,28 @@ async def next_application_tool(
         reason=decision.reason,
         available_tools=[_tool_payload(capability) for capability in capabilities()],
     )
+
+
+@router.get("/{application_id}/confirmation", response_model=ConfirmationPayload)
+async def get_confirmation(
+    application_id: str,
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+) -> ConfirmationPayload | JSONResponse:
+    async with uow:
+        record = await _record(uow, _candidate(principal), application_id)
+        if record is None:
+            return _no_application(request, application_id)
+        if record.submitted_at is None or record.confirmation_evidence is None:
+            raise NeedsUserActionError("No verified submission confirmation is stored.")
+        evidence = record.confirmation_evidence
+        return ConfirmationPayload(
+            url=str(evidence["url"]),
+            text=str(evidence["text"]),
+            captured_at=record.submitted_at,
+            screenshot=str(evidence.get("screenshot") or ""),
+        )
 
 
 @router.get(

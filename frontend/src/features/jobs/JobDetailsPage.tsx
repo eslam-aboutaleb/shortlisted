@@ -390,18 +390,17 @@ function Row({ term, children }: { term: string; children: React.ReactNode }) {
 /**
  * The application for this posting, if there is one.
  *
- * Read from the applications list rather than invented: the posting's
- * own payload says nothing about whether an application exists, so
- * asking is the only honest way to answer.
+ * Candidate-scoped job lookup, independent of loaded global pages. The newest
+ * activity wins when a job has several recorded attempts.
  */
 function useApplicationFor(jobId: string | null) {
   const list = useQuery({
-    queryKey: ["applications"],
-    queryFn: () => api.listApplications(),
+    queryKey: ["applications", "job", jobId],
+    queryFn: () => api.listApplications({ job_id: jobId!, limit: "1", sort: "activity" }),
     enabled: jobId !== null,
     staleTime: 30_000,
   });
-  const summary = list.data?.items.find((item) => item.job_id === jobId) ?? null;
+  const summary = list.data?.items[0] ?? null;
   const detail = useQuery({
     queryKey: ["application", summary?.id ?? ""],
     queryFn: () => api.getApplication(summary?.id as string),
@@ -466,7 +465,7 @@ function ApplicationStatusSection({
               to={`/applications/${application.id}/review` as never}
               className="text-sm font-medium text-status-info underline-offset-4 hover:underline"
             >
-              {`Review ${application.id}`}
+              Resume review
             </Link>
           </p>
           {application.blockedReason ? (

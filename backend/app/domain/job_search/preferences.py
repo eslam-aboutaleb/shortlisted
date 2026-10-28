@@ -32,6 +32,7 @@ from typing import Any, Final
 from app.domain.common.errors import PermanentError
 from app.domain.common.money import SalaryPeriod, validate_currency
 from app.domain.common.text_norm import Seniority
+from app.domain.job.remote_eligibility import ISO_COUNTRIES, EligibilityPolicy
 from app.domain.job.workplace import RemoteType
 
 #: Default per-cycle discovery budget.
@@ -421,6 +422,8 @@ class SearchPreferences:
     #: `IGNORE` is the default, so a configuration that never heard of
     #: the option keeps exactly the behaviour it always had.
     sponsorship_policy: SponsorshipPolicy = SponsorshipPolicy.IGNORE
+    eligibility_country: str | None = None
+    eligibility_policy: EligibilityPolicy = EligibilityPolicy.ALLOW_UNKNOWN_FOR_REVIEW
     limits: SearchLimits = SearchLimits()
 
     def __post_init__(self) -> None:
@@ -498,6 +501,13 @@ class SearchPreferences:
         object.__setattr__(self, "limits", SearchLimits.from_dict(self.limits))
 
     def _validate_scalars(self) -> None:
+        if self.eligibility_country is not None and self.eligibility_country not in ISO_COUNTRIES:
+            raise PermanentError("eligibility_country must be a valid ISO alpha-2 country")
+        object.__setattr__(
+            self,
+            "eligibility_policy",
+            _coerce_member(self.eligibility_policy, EligibilityPolicy, "eligibility policy"),
+        )
         _validated_int(self.min_experience_years, "min_experience_years", minimum=0)
         _validated_int(self.max_age_days, "max_age_days", minimum=1)
         _validated_bool(self.require_disclosed_salary, "require_disclosed_salary")
@@ -575,6 +585,8 @@ class SearchPreferences:
             "languages": list(self.languages),
             "industries": list(self.industries),
             "sponsorship_policy": self.sponsorship_policy.value,
+            "eligibility_country": self.eligibility_country,
+            "eligibility_policy": self.eligibility_policy.value,
             "limits": self.limits.to_dict(),
         }
 
@@ -631,6 +643,10 @@ class SearchPreferences:
                 data.get("sponsorship_policy", SponsorshipPolicy.IGNORE.value),
                 SponsorshipPolicy,
                 "sponsorship policy",
+            ),
+            eligibility_country=data.get("eligibility_country"),
+            eligibility_policy=data.get(
+                "eligibility_policy", EligibilityPolicy.ALLOW_UNKNOWN_FOR_REVIEW
             ),
             limits=SearchLimits.from_dict(data.get("limits", {})),
         )

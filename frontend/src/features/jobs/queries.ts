@@ -22,7 +22,7 @@ import {
 import { api, type JobListResponse, type JobSummary } from "@/lib/api";
 
 import type { JobFilters } from "./types";
-import { jobQueryParams } from "./types";
+import { jobQueryParams, validSalaryFilter, validResidenceFilter } from "./types";
 
 const RESOURCE_STALE_MS = 30_000;
 
@@ -68,7 +68,7 @@ export function jobPageState(pages: readonly JobListResponse[]): {
 } {
   const last = pages.at(-1);
   const nextCursor = last?.next_cursor ?? null;
-  const hasMore = pages.some((page) => page.has_more);
+  const hasMore = last?.has_more ?? false;
   return {
     items: pages.flatMap((page) => page.items),
     hasMore,
@@ -91,10 +91,20 @@ export function jobPageState(pages: readonly JobListResponse[]): {
  * the whole page into a first-load spinner — and, worse, unmounts the
  * filter the candidate is still typing into.
  */
-export function useJobPages(filters: JobFilters, pageSize: number) {
+export function useJobPages(
+  filters: JobFilters,
+  pageSize: number,
+  enabled = true,
+  settingsVersion = "",
+) {
   const query = useInfiniteQuery({
-    queryKey: jobKeys.list({ ...jobQueryParams(filters), limit: String(pageSize) }),
-    queryFn: ({ pageParam }) => api.listJobs(jobListRequest(filters, pageParam)),
+    queryKey: [
+      ...jobKeys.list({ ...jobQueryParams(filters), limit: String(pageSize) }),
+      settingsVersion,
+    ],
+    queryFn: ({ pageParam }) =>
+      api.listJobs({ ...jobListRequest(filters, pageParam), limit: String(pageSize) }),
+    enabled: enabled && validSalaryFilter(filters) && validResidenceFilter(filters),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.next_cursor,
     placeholderData: keepPreviousData,

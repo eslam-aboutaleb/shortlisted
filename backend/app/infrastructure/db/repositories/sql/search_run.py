@@ -129,6 +129,7 @@ def _to_model(run: Mapping[str, Any]) -> SearchRunModel:
         # cross-currency floor could not be evaluated.
         jobs_shortlisted=int(run.get("jobs_shortlisted", 0)),
         salary_unverified=int(run.get("salary_unverified", 0)),
+        source_health=dict(run.get("source_health") or {}),
         jobs_fetched_raw=int(run.get("jobs_fetched_raw", 0)),
         jobs_unique_live=int(run.get("jobs_unique_live", 0)),
         discover_deficit=int(run.get("discover_deficit", 0)),
@@ -150,6 +151,7 @@ def _to_mapping(row: SearchRunModel) -> dict[str, Any]:
         "error": row.error,
         "jobs_shortlisted": row.jobs_shortlisted,
         "salary_unverified": row.salary_unverified,
+        "source_health": row.source_health,
         "jobs_fetched_raw": row.jobs_fetched_raw,
         "jobs_unique_live": row.jobs_unique_live,
         "discover_deficit": row.discover_deficit,

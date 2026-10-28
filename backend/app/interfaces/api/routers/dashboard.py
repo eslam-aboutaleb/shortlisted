@@ -237,7 +237,10 @@ async def _count_applications(
                 cursor=cursor,
                 limit=COUNT_PAGE_SIZE,
             )
-            total += len(page.items)
+            total += sum(
+                item.status is not ApplicationStatus.SUBMITTED or item.submitted_at is not None
+                for item in page.items
+            )
             if not page.has_more or page.next_cursor is None:
                 break
             cursor = Cursor.decode(page.next_cursor)

@@ -375,11 +375,13 @@ export function applicationPageState(pages: readonly ApplicationListResponse[]):
  * every existing invalidation — a submit, a retry, a prepared
  * application — reaches this list too.
  */
-export function useApplicationPages() {
+export function useApplicationPages(params: Record<string, string> = {}) {
   const query = useInfiniteQuery({
-    queryKey: applicationKeys.pages,
+    queryKey: [...applicationKeys.pages, params],
     queryFn: ({ pageParam }) =>
-      api.listApplications(pageParam === null ? undefined : { cursor: pageParam }),
+      api.listApplications(
+        pageParam === null ? params : { ...params, cursor: pageParam },
+      ),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.next_cursor,
     placeholderData: keepPreviousData,
