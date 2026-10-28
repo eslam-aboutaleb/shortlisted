@@ -67,6 +67,7 @@ from app.interfaces.api.routers import (
     health,
     history,
     jobs,
+    mcp_facade,
     profile,
     resume_coach,
     resumes,
@@ -270,6 +271,7 @@ def _include_routers(app: FastAPI) -> None:
     app.include_router(settings_router.router, prefix=API_PREFIX)
     app.include_router(applications.router, prefix=API_PREFIX)
     app.include_router(jobs.router, prefix=API_PREFIX)
+    app.include_router(mcp_facade.router, prefix=API_PREFIX)
     app.include_router(discovery.router, prefix=API_PREFIX)
     app.include_router(dashboard.router, prefix=API_PREFIX)
     app.include_router(analytics.router, prefix=API_PREFIX)
