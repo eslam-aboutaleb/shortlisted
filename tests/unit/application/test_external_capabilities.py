@@ -129,3 +129,18 @@ async def test_application_tools_require_their_scope_on_every_call() -> None:
     dispatcher = _dispatcher(["jobs:read"])
     for name, args in (("inspect_application", {"application_id": "a"}), ("get_profile", {})):
         assert (await dispatcher.call(name, args))["error"]["code"] == ErrorCode.NOT_FOUND
+
+
+async def test_result_limit_counts_utf8_bytes_and_never_returns_partial_data():
+    from app.application.capabilities.external import MAX_RESULT_BYTES
+
+    async def oversized(_):
+        return {"private": "界" * (MAX_RESULT_BYTES // 2)}
+
+    dispatcher = ExternalDispatcher(
+        granted_scopes=lambda: ["jobs:read"], handlers={"list_jobs": oversized}
+    )
+    result = await dispatcher.call("list_jobs", {})
+    assert result["status"] == "failed" and result["data"] is None
+    assert result["error"]["code"] == "policy_blocked"
+    assert "界" not in str(result)

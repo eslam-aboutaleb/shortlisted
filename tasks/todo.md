@@ -1,6 +1,7 @@
 # MCP migration implementation checklist
 
-> Progress (2026-10-28): implementation is in progress. The inherited local stdio/dispatcher slice passes 36 focused tests on patched SDK 1.30.0. A transport-boundary regression now refuses unregistered/path-traversal tool names before any authenticated HTTP call (26 related tests pass). Owned job detail reading is extracted to an application service and reused by REST/MCP; 24 existing read/API checks and 5 shared-service/SQL contract checks pass. Shared job listing now has REST/assistant parity and scoped cross-transport pagination tests. Profile references are now SQL-paginated without selecting free text/contact data. Operation dispatch/outbox and hosted OIDC/HTTP and workflow checkpoints remain open. PostgreSQL is available locally; the earlier database blocker is resolved.
+> Progress (2026-10-28): local stdio reads, shared owned job/application services, SQL-paginated private profile references, bounded results, PostgreSQL operation identities and two independent SDK clients are implemented. Full unit/contract suite: 3,913 passed, 4 skipped, 8 expected failures; focused SQL and protocol checks are recorded in docs/mcp/contracts.md. Durable dispatch/outbox, mutation workflows, hosted OIDC/HTTP and later checkpoints remain open.
+
 
 Plan: [plan.md](plan.md). Checked items describe verified work; unchecked items still require implementation or validation.
 Paths marked “new” are proposed. Keep each task to roughly 3–5 files; split it further if implementation reveals a larger change. Existing API and internal assistant behavior must remain covered during extraction.
@@ -55,9 +56,9 @@ Verification: real subprocess initialize/list/call, clean stdout, backend unavai
 
 ## 5. Complete bounded read access
 
-- [ ] Complete minimal profile/preferences reads through shared services. Application list/detail reads now share owned services with REST/internal assistant; PostgreSQL verifies pagination parity, foreign/missing denial and private submission/error exclusion.
-- [ ] Implement validated cursors, list limits, output limits, and absolute review URLs.
-- [ ] Ensure profile output excludes raw CV/contact data by default and each tool requires its own scope.
+- [x] Provide bounded profile/preferences and application reads through shared services. PostgreSQL verifies owned pages, foreign/missing denial and exclusion of raw CV/contact/submission/error data.
+- [x] Implement scoped cursors, 1–50 list limits, 128 KiB result cap and configured absolute review URLs.
+- [x] Profile returns only approved fact IDs/categories; SQL does not select free text. Tools require their corresponding profile/jobs/applications read scopes.
 
 Dependencies: 4. Scope: medium; split profile and application slices if needed.
 Likely files: shared read services, tool catalog, MCP result adapter, read contract tests, API facade wiring.

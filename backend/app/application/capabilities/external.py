@@ -8,6 +8,7 @@ describe behaviour to clients; they never authorize anything.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
@@ -19,6 +20,7 @@ from jsonschema import Draft202012Validator
 SCHEMA_VERSION = "1.0"
 #: Upper bound on any untrusted free text returned to an agent.
 MAX_TEXT_CHARS = 8000
+MAX_RESULT_BYTES = 128 * 1024
 
 ID_SCHEMA: dict[str, Any] = {"type": "string", "minLength": 1, "maxLength": 64}
 
@@ -271,7 +273,16 @@ class ExternalDispatcher:
     async def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         correlation_id = uuid.uuid4().hex
         try:
-            return success(await self._run(name, arguments))
+            result = await self._run(name, arguments)
+            if (
+                len(json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+                > MAX_RESULT_BYTES
+            ):
+                raise ToolError(
+                    ErrorCode.POLICY_BLOCKED,
+                    "The result exceeds the size limit; use a narrower request.",
+                )
+            return success(result)
         except ToolError as exc:
             return failure(exc.code, exc.message, correlation_id=correlation_id)
         except Exception:
