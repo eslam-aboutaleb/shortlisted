@@ -1,7 +1,7 @@
 """PostgreSQL identity reservation; each public method owns one short transaction."""
 
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -26,6 +26,8 @@ def _record(row: Model) -> OperationRecord:
         cancel_requested=row.cancel_requested,
         result=row.result,
         revision=row.revision,
+        arguments=row.arguments,
+        lease_expires_at=row.lease_expires_at,
     )
 
 
@@ -93,3 +95,51 @@ class SqlOperationStore:
                 .returning(Model.id)
             )
             return changed is not None
+
+    async def claim_next(
+        self, *, tools: tuple[str, ...], now: datetime, lease_seconds: int = 120
+    ) -> OperationRecord | None:
+        """Claim registered handlers once; running work cannot be reclaimed by redelivery."""
+        if not tools or lease_seconds < 1:
+            return None
+        async with self._sessions.begin() as session:
+            row = (
+                await session.execute(
+                    select(Model)
+                    .where(Model.state == OperationState.QUEUED.value, Model.tool.in_(tools))
+                    .order_by(Model.created_at, Model.id)
+                    .limit(1)
+                    .with_for_update(skip_locked=True)
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                return None
+            row.state = OperationState.RUNNING.value
+            row.updated_at = now
+            row.revision += 1
+            row.lease_expires_at = now + timedelta(seconds=lease_seconds)
+            return _record(row)
+
+    async def recover_expired(self, *, now: datetime) -> int:
+        """Unknown worker outcomes require reconciliation, never automatic effect replay."""
+        async with self._sessions.begin() as session:
+            identities = (
+                (
+                    await session.execute(
+                        update(Model)
+                        .where(
+                            Model.state == OperationState.RUNNING.value,
+                            Model.lease_expires_at <= now,
+                        )
+                        .values(
+                            state=OperationState.UNCERTAIN.value,
+                            updated_at=now,
+                            revision=Model.revision + 1,
+                        )
+                        .returning(Model.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            return len(identities)

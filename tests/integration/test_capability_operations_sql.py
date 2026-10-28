@@ -93,3 +93,57 @@ async def test_worker_cannot_overwrite_a_concurrent_cancellation(operation_store
         expected_revision=stale.revision,
     )
     assert (await service.get(principal, first.id)).cancel_requested is True
+
+
+async def test_queued_commands_survive_restart_and_concurrent_delivery_claims_once(operation_store):
+    store, sessions = operation_store
+    principal = str(uuid4())
+    service = OperationService(store)
+    tool = f"fixture_search_{uuid4().hex}"
+    command = {"query": "Python", "criteria": {"remote": True}}
+    accepted, _ = await service.start(principal, tool, "durable", command)
+    command["criteria"]["remote"] = False
+    restarted = SqlOperationStore(sessions)
+    claims = await asyncio.gather(
+        *(
+            restarted.claim_next(tools=(tool,), now=datetime.now(UTC), lease_seconds=30)
+            for _ in range(15)
+        )
+    )
+    claimed = [record for record in claims if record is not None]
+    assert len(claimed) == 1 and claimed[0].id == accepted.id
+    assert claimed[0].arguments == {"query": "Python", "criteria": {"remote": True}}
+    assert "arguments" not in claimed[0].view()
+    assert claimed[0].state is OperationState.RUNNING
+
+
+async def test_expired_worker_claim_requires_reconciliation_and_never_replays_effect(
+    operation_store,
+):
+    store, _ = operation_store
+    principal = str(uuid4())
+    tool = f"fixture_effect_{uuid4().hex}"
+    service = OperationService(store)
+    accepted, _ = await service.start(principal, tool, "k", {"job_id": "owned"})
+    now = datetime.now(UTC)
+    claimed = await store.claim_next(tools=(tool,), now=now, lease_seconds=1)
+    assert claimed is not None and claimed.id == accepted.id
+    assert await store.recover_expired(now=now + timedelta(seconds=2)) >= 1
+    assert await store.claim_next(tools=(tool,), now=now + timedelta(seconds=3)) is None
+    recovered = await service.get(principal, accepted.id)
+    assert recovered.state is OperationState.UNCERTAIN
+    assert (await service.cancel(principal, accepted.id))["stopped"] is False
+    assert not await store.save(
+        replace(claimed, state=OperationState.SUCCEEDED),
+        expected_revision=claimed.revision,
+    )
+    replay, replayed = await service.start(principal, tool, "k", {"job_id": "owned"})
+    assert replayed and replay.id == accepted.id
+
+
+async def test_unregistered_worker_tools_are_never_claimed(operation_store):
+    store, _ = operation_store
+    principal = str(uuid4())
+    accepted, _ = await OperationService(store).start(principal, "unregistered_fixture", "k", {})
+    assert await store.claim_next(tools=("different_fixture",), now=datetime.now(UTC)) is None
+    assert (await store.get(principal, accepted.id)).state is OperationState.QUEUED
