@@ -1,14 +1,14 @@
 """Bounded external projections of shared, owned application reads."""
 
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from app.application.capabilities.external import ErrorCode, ToolError, truncate_text
 from app.application.job.read import read_owned_job, read_owned_jobs
 from app.application.job.salary_comparison import CachedFX
 from app.domain.common.clock import SystemClock
 from app.domain.common.ids import CandidateId, JobId
-from app.domain.ports import JobRecord, UnitOfWork
+from app.domain.ports import ApplicationRecord, JobRecord, UnitOfWork
 
 _SECRET_QUERY_KEYS = frozenset({"token", "access_token", "api_key", "key", "password", "secret"})
 
@@ -96,4 +96,45 @@ async def list_external_jobs(
         "next_cursor": found.next_cursor,
         "has_more": found.listing.page.has_more,
         "untrusted_fields": ["jobs"],
+    }
+
+
+def application_review_url(base_url: str, application_id: str) -> str | None:
+    try:
+        base = urlsplit(base_url)
+        if (
+            base.scheme not in {"http", "https"}
+            or not base.hostname
+            or base.username
+            or base.password
+            or base.query
+            or base.fragment
+            or len(base_url) > 1800
+        ):
+            return None
+        return urlunsplit(
+            (
+                base.scheme,
+                base.netloc,
+                base.path.rstrip("/") + "/applications/" + quote(application_id, safe=""),
+                "",
+                "",
+            )
+        )
+    except ValueError:
+        return None
+
+
+def public_application(record: ApplicationRecord, *, ui_base_url: str) -> dict[str, Any]:
+    return {
+        "id": str(record.id),
+        "job_id": str(record.job_id),
+        "status": record.status.value,
+        "job_title": truncate_text(record.job_title, 300)[0],
+        "company": truncate_text(record.company, 200)[0],
+        "created_at": record.created_at.isoformat(),
+        "updated_at": record.updated_at.isoformat(),
+        "submitted_at": record.submitted_at.isoformat() if record.submitted_at else None,
+        "review_url": application_review_url(ui_base_url, str(record.id)),
+        "untrusted_fields": ["job_title", "company"],
     }
