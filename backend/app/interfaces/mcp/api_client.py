@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from app.application.capabilities.external import ErrorCode, failure
+from app.application.capabilities.external import TOOLS_BY_NAME, ErrorCode, failure
 
 URL_ENV = "JOB_AGENT_MCP_BACKEND_URL"
 TOKEN_ENV = "JOB_AGENT_MCP_API_TOKEN"  # noqa: S105 - env var name, not a secret
@@ -52,6 +52,8 @@ class BackendClient:
         return list(response.json().get("tools", []))
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if name not in TOOLS_BY_NAME:
+            return failure(ErrorCode.NOT_FOUND, "Unknown tool.")
         try:
             response = await self._http.post(f"/tools/{name}", json={"arguments": arguments})
         except httpx.HTTPError:
