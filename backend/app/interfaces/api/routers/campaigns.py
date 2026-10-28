@@ -8,8 +8,12 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.application.job.campaigns import new_campaign
-from app.application.settings.use_cases import get_settings
+from app.application.capabilities.external import ToolError
+from app.application.job.campaign_management import (
+    create_owned_campaign,
+    inspect_owned_campaign,
+    list_owned_campaigns,
+)
 from app.domain.common.ids import CandidateId
 from app.domain.job.workplace import RemoteType
 from app.domain.job_search.campaign import CampaignStatus, SearchCampaign
@@ -64,38 +68,18 @@ async def create_campaign(
     principal: Any = Depends_principal,
     uow: SqlAlchemyUnitOfWork = Depends_uow,
 ) -> dict[str, Any]:
-    owner = CandidateId(str(principal.candidate_id))
-    available = tuple(source.name for source in get_sources(request))
-    sources = tuple(
-        dict.fromkeys(body.source_names if body.source_names is not None else available)
-    )
-    if not sources or set(sources) - set(available):
-        raise HTTPException(422, "Select at least one available search source")
-    async with uow:
-        assert uow.repositories is not None
-        settings = await get_settings(uow=uow, candidate_id=owner)
-        policy = await uow.repositories.automation_policies.get_active(owner)
-        campaign = new_campaign(
+    try:
+        campaign = await create_owned_campaign(
+            uow=uow,
+            candidate_id=CandidateId(str(principal.candidate_id)),
             campaign_id=str(uuid4()),
-            candidate_id=owner,
-            name=body.name or body.query,
             query=body.query,
-            preferences=settings.preferences,
-            source_names=sources,
-            policy=policy,
-            now=datetime.now(UTC),
-            roles=tuple(body.roles) if body.roles is not None else None,
-            locations=tuple(body.locations) if body.locations is not None else None,
-            remote_scope=body.remote_scope,
-            eligibility_country=body.eligibility_country,
-            workplace_types=tuple(body.workplace_types)
-            if body.workplace_types is not None
-            else None,
-            technologies=tuple(body.technologies) if body.technologies is not None else None,
+            available_sources=tuple(source.name for source in get_sources(request)),
+            criteria=body.model_dump(mode="json", exclude_none=True),
         )
-        await uow.repositories.search_campaigns.create(campaign)
-        await uow.commit()
-        return response(campaign)
+    except ToolError as exc:
+        raise HTTPException(422, exc.message) from exc
+    return response(campaign)
 
 
 @router.get("")
@@ -103,14 +87,13 @@ async def list_campaigns(
     principal: Any = Depends_principal,
     uow: SqlAlchemyUnitOfWork = Depends_uow,
 ) -> list[dict[str, Any]]:
-    async with uow:
-        assert uow.repositories is not None
-        return [
-            response(item)
-            for item in await uow.repositories.search_campaigns.list_for_candidate(
-                CandidateId(str(principal.candidate_id))
-            )
-        ]
+    return [
+        response(item)
+        for item in await list_owned_campaigns(
+            uow=uow,
+            candidate_id=CandidateId(str(principal.candidate_id)),
+        )
+    ]
 
 
 @router.get("/{campaign_id}")
@@ -119,14 +102,16 @@ async def inspect_campaign(
     principal: Any = Depends_principal,
     uow: SqlAlchemyUnitOfWork = Depends_uow,
 ) -> dict[str, Any]:
-    async with uow:
-        assert uow.repositories is not None
-        item = await uow.repositories.search_campaigns.get(
-            campaign_id, candidate_id=CandidateId(str(principal.candidate_id))
+    try:
+        return response(
+            await inspect_owned_campaign(
+                uow=uow,
+                candidate_id=CandidateId(str(principal.candidate_id)),
+                campaign_id=campaign_id,
+            )
         )
-        if item is None:
-            raise HTTPException(404, "Campaign not found")
-        return response(item)
+    except ToolError as exc:
+        raise HTTPException(404, exc.message) from exc
 
 
 @router.patch("/{campaign_id}")

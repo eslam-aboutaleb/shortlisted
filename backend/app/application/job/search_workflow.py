@@ -19,6 +19,17 @@ from app.domain.job_search.campaign import CampaignStatus
 from app.domain.ports import EventBus, FXRateProvider, JobSource, UnitOfWork
 
 
+def select_sources(
+    sources: tuple[JobSource, ...], requested: list[str] | None
+) -> tuple[JobSource, ...]:
+    if requested is None:
+        return sources
+    selected = set(requested)
+    if not selected or selected - {source.name for source in sources}:
+        raise ToolError(ErrorCode.INVALID_ARGUMENTS, "Select configured search sources.")
+    return tuple(source for source in sources if source.name in selected)
+
+
 async def search_owned_jobs(
     *,
     candidate_id: CandidateId,
@@ -45,6 +56,7 @@ async def search_owned_jobs(
     query = str(args.get("query", "")).strip()[:300]
     if not query:
         raise ValueError("A search query is required")
+    sources = select_sources(sources, args.get("source_names"))
     if not sources:
         return {
             "status": "unavailable",

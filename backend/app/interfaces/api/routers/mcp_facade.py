@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.application.application.read import get_owned_application, read_owned_applications
+from app.application.capabilities.campaigns import public_campaign
 from app.application.capabilities.external import (
     ErrorCode,
     ExternalDispatcher,
@@ -28,6 +29,7 @@ from app.application.capabilities.reads import (
     list_external_jobs,
     public_application,
 )
+from app.application.job.campaign_management import inspect_owned_campaign, list_owned_campaigns
 from app.application.settings.use_cases import get_settings
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import ApplicationId, JobId
@@ -73,11 +75,8 @@ def _scopes(request: Request) -> list[str]:
         scope
         for scope in config.scopes
         if (config.read_enabled or not scope.endswith(":read"))
-        and (config.discovery_enabled or scope != "discovery:write")
-        and (
-            config.preparation_enabled
-            or scope not in {"resumes:write", "applications:prepare", "campaigns:write"}
-        )
+        and (config.discovery_enabled or scope not in {"discovery:write", "campaigns:write"})
+        and (config.preparation_enabled or scope not in {"resumes:write", "applications:prepare"})
         and (config.browser_enabled or scope != "browser:write")
     ]
 
@@ -167,6 +166,29 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
             record, ui_base_url=request.app.state.settings.mcp_server.ui_base_url
         )
 
+    async def list_campaigns(_: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "campaigns": [
+                public_campaign(record)
+                for record in await list_owned_campaigns(
+                    uow=_uow(request),
+                    candidate_id=principal.candidate_id,
+                )
+            ]
+        }
+
+    async def inspect_campaign(args: dict[str, Any]) -> dict[str, Any]:
+        return public_campaign(
+            await inspect_owned_campaign(
+                uow=_uow(request),
+                candidate_id=principal.candidate_id,
+                campaign_id=str(args["campaign_id"]),
+            )
+        )
+
+    async def create_campaign(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("create_campaign", args)
+
     async def get_operation(args: dict[str, Any]) -> dict[str, Any]:
         return (
             await _operations(request).get(str(principal.candidate_id), str(args["operation_id"]))
@@ -178,7 +200,7 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
         )
 
     async def queue_command(name: str, args: dict[str, Any]) -> dict[str, Any]:
-        if name == "search_jobs" and not str(args.get("query", "")).strip():
+        if name in {"search_jobs", "create_campaign"} and not str(args.get("query", "")).strip():
             raise ToolError(ErrorCode.INVALID_ARGUMENTS, "A search query is required.")
         arguments = {key: value for key, value in args.items() if key != "idempotency_key"}
         arguments["_mcp_authority"] = {"kind": "local"}
@@ -199,6 +221,9 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
     return {
         "list_jobs": list_jobs,
         "get_operation": get_operation,
+        "create_campaign": create_campaign,
+        "list_campaigns": list_campaigns,
+        "inspect_campaign": inspect_campaign,
         "cancel_operation": cancel_operation,
         "search_jobs": search_jobs,
         "verify_job": verify_job,

@@ -4,12 +4,18 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from typing import Any
+from uuid import uuid4
 
 from fastapi import HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 
 from app.application.application.read import get_owned_application
 from app.application.capabilities.external import ErrorCode, ToolError
+from app.application.job.campaign_management import (
+    create_owned_campaign,
+    inspect_owned_campaign,
+    list_owned_campaigns,
+)
 from app.application.job.read import read_owned_jobs
 from app.application.job.salary_comparison import CachedFX
 from app.application.job.search_workflow import search_owned_jobs
@@ -29,26 +35,8 @@ class AssistantTools:
 
     async def execute(self, name: str, args: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
         candidate_id = self.principal.candidate_id
-        if name == "create_campaign":
-            return await campaigns.create_campaign(
-                campaigns.CampaignCreate.model_validate(args),
-                self.request,
-                principal=self.principal,
-                uow=self.uow_factory(),
-            )
-        if name == "inspect_campaign":
-            return await campaigns.inspect_campaign(
-                str(args["campaign_id"]),
-                principal=self.principal,
-                uow=self.uow_factory(),
-            )
-        if name == "list_campaigns":
-            return {
-                "campaigns": await campaigns.list_campaigns(
-                    principal=self.principal,
-                    uow=self.uow_factory(),
-                )
-            }
+        if name in {"create_campaign", "list_campaigns", "inspect_campaign"}:
+            return await self._campaign(name, args)
         if name == "search_jobs":
             return await self._search(args)
         if name == "verify_job":
@@ -120,6 +108,42 @@ class AssistantTools:
                     "job_id": str(record.job_id),
                 }
         raise ValueError("Unsupported tool")
+
+    async def _campaign(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        owner = self.principal.candidate_id
+        try:
+            if name == "create_campaign":
+                body = campaigns.CampaignCreate.model_validate(args)
+                record = await create_owned_campaign(
+                    uow=self.uow_factory(),
+                    candidate_id=owner,
+                    campaign_id=str(uuid4()),
+                    query=body.query,
+                    criteria=body.model_dump(mode="json", exclude_none=True),
+                    available_sources=tuple(source.name for source in get_sources(self.request)),
+                )
+                return campaigns.response(record)
+            if name == "list_campaigns":
+                return {
+                    "campaigns": [
+                        campaigns.response(record)
+                        for record in await list_owned_campaigns(
+                            uow=self.uow_factory(),
+                            candidate_id=owner,
+                        )
+                    ]
+                }
+            return campaigns.response(
+                await inspect_owned_campaign(
+                    uow=self.uow_factory(),
+                    candidate_id=owner,
+                    campaign_id=str(args["campaign_id"]),
+                )
+            )
+        except ToolError as exc:
+            raise HTTPException(
+                404 if exc.code is ErrorCode.NOT_FOUND else 422, exc.message
+            ) from exc
 
     async def _search(self, args: dict[str, Any]) -> dict[str, Any]:
         try:
