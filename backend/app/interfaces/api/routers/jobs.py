@@ -50,6 +50,7 @@ from app.application.job.interest import (
     record_not_interested,
 )
 from app.application.job.listing import list_filtered_jobs
+from app.application.job.read import read_owned_job
 from app.application.job.salary_comparison import CachedFX, SalaryComparisonPolicy
 from app.domain.common.clock import SystemClock
 from app.domain.common.errors import NeedsUserActionError, PermanentError
@@ -670,13 +671,10 @@ async def get_job(
     somebody else is refused before its analysis is even looked up.
     """
     candidate_id = _candidate(principal)
-    async with uow:
-        record = await _record(uow, candidate_id, job_id)
-        if record is None:
-            return _no_job(request, job_id)
-        match = await _repositories(uow).job_matches.get(job_id=record.id)
-        decision = await _decision(uow, candidate_id, record.id)
-        await uow.commit()
+    found = await read_owned_job(uow=uow, candidate_id=candidate_id, job_id=JobId(job_id))
+    if found is None:
+        return _no_job(request, job_id)
+    record, match, decision = found.record, found.match, found.decision
     return JobDetail(
         **_job_fields(record, match, decision),
         description_text=record.description_text,

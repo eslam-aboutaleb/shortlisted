@@ -8,26 +8,40 @@ reduced to stable error codes. Disabled by default; a disabled facade answers
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.application.capabilities.external import (
-    MAX_TEXT_CHARS,
     ErrorCode,
     ExternalDispatcher,
     ToolError,
     ToolHandler,
     truncate_text,
 )
+from app.application.capabilities.reads import get_external_job
 from app.application.settings.use_cases import get_settings
 from app.domain.common.errors import PermanentError
+from app.domain.common.ids import JobId
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.routers import applications, jobs
 from app.interfaces.api.routers.deps import Depends_principal
 
 router = APIRouter(prefix="/mcp/v1", tags=["mcp"])
+
+
+def get_uow() -> SqlAlchemyUnitOfWork:
+    return SqlAlchemyUnitOfWork()
+
+
+def _uow(request: Request) -> SqlAlchemyUnitOfWork:
+    factory: Callable[[], SqlAlchemyUnitOfWork] = request.app.dependency_overrides.get(
+        get_uow, get_uow
+    )
+    return factory()
+
 
 _APPLICATION_FIELDS = (
     "id", "job_id", "status", "stage", "job_title", "company", "blocked_reason",
@@ -71,7 +85,7 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
             result = await jobs.list_jobs(
                 request=request,
                 principal=principal,
-                uow=SqlAlchemyUnitOfWork(),
+                uow=_uow(request),
                 search=str(args.get("search") or "") or None,
                 cursor=args.get("cursor"),
                 limit=int(args.get("limit", 20)),
@@ -88,34 +102,20 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
         }
 
     async def get_job(args: dict[str, Any]) -> dict[str, Any]:
-        result = await jobs.get_job(
-            str(args["job_id"]), request=request, principal=principal, uow=SqlAlchemyUnitOfWork()
+        return await get_external_job(
+            uow=_uow(request),
+            candidate_id=principal.candidate_id,
+            job_id=JobId(str(args["job_id"])),
         )
-        if not hasattr(result, "model_dump"):  # the route's 404 response
-            raise ToolError(ErrorCode.NOT_FOUND, "No such job.")
-        detail = result.model_dump(mode="json")
-        description, clipped = truncate_text(detail.get("description_text"))
-        job = {key: detail.get(key) for key in _LIST_FIELDS}
-        job.update(
-            description_text=description,
-            requirements=[truncate_text(r, 500)[0] for r in detail.get("requirements", [])[:50]],
-            skills=[truncate_text(s, 100)[0] for s in detail.get("skills", [])[:50]],
-        )
-        return {
-            "job": job,
-            "untrusted_fields": ["description_text", "requirements", "skills", "title", "company"],
-            "truncated": clipped,
-            "max_text_chars": MAX_TEXT_CHARS,
-        }
 
     async def get_search_preferences(_: dict[str, Any]) -> dict[str, Any]:
-        async with SqlAlchemyUnitOfWork() as uow:
+        async with _uow(request) as uow:
             result = await get_settings(uow=uow, candidate_id=principal.candidate_id)
         return {"preferences": result.preferences.to_dict()}
 
     async def get_profile(args: dict[str, Any]) -> dict[str, Any]:
         limit = int(args.get("limit", 25))
-        async with SqlAlchemyUnitOfWork() as uow:
+        async with _uow(request) as uow:
             assert uow.repositories is not None
             facts = await uow.repositories.career_facts.list_for_candidate(
                 candidate_id=principal.candidate_id
@@ -138,7 +138,7 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
         try:
             result = await applications.list_applications(
                 principal=principal,
-                uow=SqlAlchemyUnitOfWork(),
+                uow=_uow(request),
                 cursor=args.get("cursor"),
                 limit=int(args.get("limit", 20)),
             )
@@ -154,7 +154,7 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
         }
 
     async def inspect_application(args: dict[str, Any]) -> dict[str, Any]:
-        async with SqlAlchemyUnitOfWork() as uow:
+        async with _uow(request) as uow:
             record = await applications._record(
                 uow, principal.candidate_id, str(args["application_id"])
             )
