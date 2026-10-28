@@ -12,6 +12,8 @@ from fastapi.encoders import jsonable_encoder
 
 from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
 from app.application.job.discovery import DiscoverJobsUseCase
+from app.application.job.read import read_owned_jobs
+from app.application.job.salary_comparison import CachedFX
 from app.application.job.search_intent import SEARCH_FIELDS, requested_criteria, search_preferences
 from app.application.settings.use_cases import get_settings
 from app.domain.common.clock import SystemClock, UuidGenerator
@@ -66,14 +68,15 @@ class AssistantTools:
                 raise HTTPException(404, "Job not found")
             return verification
         if name == "list_jobs":
-            result = await jobs.list_jobs(
-                request=self.request,
-                principal=self.principal,
+            found = await read_owned_jobs(
+                candidate_id=candidate_id,
                 uow=self.uow_factory(),
                 search=str(args.get("search", "")),
                 limit=20,
+                fx=CachedFX(get_fx_provider(self.request)),
+                clock=SystemClock(),
             )
-            return result.model_dump(mode="json")
+            return jobs.present_job_page(found).model_dump(mode="json")
         if name == "prepare_application":
             prepared = await applications.prepare_application(
                 applications.PrepareRequest(
