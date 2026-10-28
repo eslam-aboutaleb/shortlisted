@@ -11,8 +11,10 @@ from typing import Any
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
+from app.application.connections.effective import resolve_connection
 from app.config.settings import LLMBudgetSettings
 from app.domain.common.errors import BlockedError
+from app.domain.connections.capability import ServiceType
 from app.domain.llm_budget import (
     BudgetExceeded,
     BudgetScope,
@@ -21,6 +23,7 @@ from app.domain.llm_budget import (
     PriceUnknown,
 )
 from app.infrastructure.db.models import LLMBudgetEntry as Entry
+from app.infrastructure.db.repositories.sql.tool_connection import SqlToolConnectionRepository
 
 
 class SqlBudgetLedger:
@@ -49,6 +52,14 @@ class SqlBudgetLedger:
                     "This model attempt was already reserved. Reconcile it before retrying.",
                     rule="LLM_ATTEMPT_REPLAY",
                 )
+            connection = await SqlToolConnectionRepository(session).get(
+                ServiceType.MODELS, candidate_id=scope.candidate_id
+            )
+            decision = resolve_connection(connection, configured=True)
+            if not decision.authorized:
+                denied = BlockedError(
+                    "Models are disabled for your account", rule=decision.reason or "POLICY_BLOCK"
+                )
             unresolved = await session.scalar(
                 select(Entry.id)
                 .where(
@@ -61,7 +72,7 @@ class SqlBudgetLedger:
                 )
                 .limit(1)
             )
-            if unresolved:
+            if unresolved and denied is None:
                 denied = BlockedError(
                     "A prior provider attempt has unknown usage. "
                     "Reconcile it before retrying this run.",

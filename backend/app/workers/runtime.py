@@ -284,6 +284,7 @@ def application_workspace(
         from app.interfaces.api.routers import applications as api_applications
 
         shim = await request_shim(runtime)
+        shim.state.capability_uow_factory = runtime.uow_factory
         async with runtime.uow_factory() as uow:
             repositories = _repositories(uow)
             record = await repositories.applications.get_by_id(request.application_id)

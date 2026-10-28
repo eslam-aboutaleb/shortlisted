@@ -173,7 +173,7 @@ campaign/discovery failure actions await the durable-run followthrough in #23;
 SSE does not synthesize those missing persisted subjects. #29 remains open for
 that remaining scope.
 
-#22 (effective provider capabilities) follows this slice. No issue is closed or
+The following sections track #22 (effective provider capabilities). No issue is closed or
 published merely because a local implementation exists.
 
 ## #22: enforce Search revocation and distinguish diagnostic readiness
@@ -214,13 +214,13 @@ schema created from current models. The idempotency search fixture explicitly
 installs its local source instead of relying on an empty deployment to start.
 
 This is the Search enforcement slice of #22 and the empty-deployment blocker from
-#26. #22 remains open for shared Browser/Email/model/CV execution enforcement,
-functional workflow probes, and the provider factory/catalog work. Existing P0
+#26. #22 remains open; the next section adds Browser/model/CV execution enforcement.
+Functional workflow probes and provider factory/catalog work remain pending. Existing P0
 submission gates remain authoritative; passing these diagnostics grants no
 submission authorization. #26 still needs provider-level configuration and
 onboarding.
 
-Validation for this slice: the complete backend unit/contract/CI/integration run
+Search-only checkpoint validation (`1944069`): the complete backend unit/contract/CI/integration run
 passed **4,475 tests** (four skips, eight expected failures), including real SQL,
 container migration and Redis worker recovery. Frontend **635 tests** passed;
 ESLint, TypeScript, production build/bundle budget, Ruff formatting/lint, mypy
@@ -236,3 +236,59 @@ also passed after releasing temporary browser files and clearing the generated
 mypy cache. Screenshots were inspected. Both reruns used normal assertion mode;
 no visual baseline was regenerated. `E2E_UI_PORT` and `E2E_MOCK_UI_PORT` now permit
 isolated UI ports when another local stack occupies the defaults.
+
+## #22: Browser, model and CV parser revocation
+
+Browser execution now rechecks the candidate's persisted connection and live
+stop policy before launching, planning a browser step, navigating, filling a
+field, uploading a resume, and continuing an OTP step. API and queued worker
+engines receive the same authorization callback and fresh transaction factory.
+A revocation after the first field prevents the next mutation. A revocation
+after launch closes the newly opened, not-yet-registered session. Cleanup remains
+available when execution has been revoked.
+
+Submission rechecks Browser permission in the saved-policy gate and again after
+the final-preview grant is claimed, immediately before returning to the submit
+click. A previously completed submission still replays its durable receipt;
+revocation does not erase or re-submit it.
+
+The model spending ledger now applies the same candidate connection decision
+before admitting a completion, schema fallback, or embedding reservation. It
+commits a `DENIED` entry with `USER_DISABLED`, dispatches no provider request,
+and preserves prior completed charges. Another candidate's model access is
+unchanged. This is additional admission control; existing price validation,
+spending caps, unknown-charge holds, and idempotency remain in force.
+
+CV upload and replacement check parser permission immediately before parsing.
+Denied operations never parse the document or write its replacement bytes. The
+check lives in the shared application use cases used by the API rather than in
+a UI-only toggle. Reading an existing owned document remains available.
+
+| Requirement | Verification |
+| --- | --- |
+| Disabled Browser opens nothing | `tests/unit/application/application/test_browser_capability.py::test_disabled_browser_blocks_launch_before_navigation` and `tests/integration/test_applications_api.py::test_browser_revocation_blocks_new_launch` |
+| Mid-run revocation prevents the next field mutation | `test_browser_capability.py::test_revocation_between_fields_blocks_the_next_mutation` |
+| Session cleanup after launch/revocation | `test_browser_capability.py::test_revocation_after_launch_closes_unregistered_session` |
+| Already composed worker uses fresh permission | `tests/integration/test_effective_capabilities.py::test_queued_worker_engine_observes_browser_revocation` |
+| Approval cannot bypass revocation | `tests/integration/test_applications_api.py::test_browser_revocation_after_approval_blocks_submit_click` |
+| Existing confirmed outcome survives revocation | `tests/integration/test_applications_api.py::test_completed_submission_remains_auditable_after_browser_revocation` |
+| Completion/embedding denial is durable and candidate-scoped | `tests/integration/test_llm_budget_ledger.py::test_model_revocation_blocks_completion_and_embedding_and_records_denial` |
+| Upload and replacement do not parse/store after disable | `tests/unit/application/candidate/test_parser_capability.py::test_disabled_parser_denies_before_parse_or_storage` (both commands) |
+| UI toggle and reload block real actions | `frontend/e2e-acceptance/connections-effective.spec.ts`, Browser/parser journey, real API/SQL and unchanged local fake-ATS events/resume rows |
+
+No migration or dependency is required. Existing connection preferences and
+budget denial records provide the persisted state. Rollback is this code commit;
+no credentials or live employer data were added. Unsupported Email/Voice services
+remain unavailable. Functional diagnostics, provider factories/catalog and
+provider-level source controls remain open in #22/#26; basic diagnostics still do
+not attest to a live employer workflow.
+
+Validation for Browser/model/parser enforcement: **4,466 backend tests passed**,
+with 23 skips and eight expected failures in the complete unit/contract/CI/
+integration run. The focused service API/ledger run passed 150 tests, queued
+worker/revocation checks passed five, and **40 real Chromium/fake-ATS tests**
+passed. The complete API/SQL acceptance suite passed **ten tests**. Frontend
+ESLint/TypeScript, Ruff lint/formatting (720 files), mypy (375 source files), and
+all three import contracts passed. Logs: `/tmp/rest-service-revocation-*` and
+`/tmp/rest-browser-revocation-*`. Model transports were injected fakes; no live
+applications or paid model calls were made by these checks.
