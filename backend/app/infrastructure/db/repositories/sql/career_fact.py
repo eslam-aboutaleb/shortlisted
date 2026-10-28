@@ -60,6 +60,20 @@ class SqlCareerFactRepository:
         rows = (await self._session.execute(stmt)).scalars().all()
         return [fact_to_domain(row) for row in rows]
 
+    async def list_approved_references(
+        self, *, candidate_id: CandidateId, after: FactId | None, limit: int
+    ) -> list[tuple[FactId, FactCategory]]:
+        query = select(CareerFactModel.id, CareerFactModel.category).where(
+            CareerFactModel.candidate_id == str(candidate_id),
+            CareerFactModel.allowed_for_application.is_(True),
+            CareerFactModel.evidence.is_not(None),
+            CareerFactModel.evidence != [],
+        )
+        if after is not None:
+            query = query.where(CareerFactModel.id > _uuid(after))
+        rows = (await self._session.execute(query.order_by(CareerFactModel.id).limit(limit))).all()
+        return [(FactId(str(identity)), FactCategory(category)) for identity, category in rows]
+
     async def delete_for_resume(self, *, candidate_id: CandidateId, resume_id: ResumeId) -> int:
         """Replace-on-reupload: facts derived from the old parse are dropped.
 
