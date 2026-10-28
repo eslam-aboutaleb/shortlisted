@@ -176,6 +176,21 @@ def app_factory():
         auth_provider=LocalSingleUserAuth(candidate_id="a6d63512-b6a0-4f27-84c3-1c3cabc14019"),
     )
 
+    from app.infrastructure.browser.functional_probe import NativeBrowserFunctionalProbe
+    from app.interfaces.api.routers.connections import get_functional_browser_probe
+
+    app.state.broken_browser_probe = False
+    app.dependency_overrides[get_functional_browser_probe] = lambda: (
+        NativeBrowserFunctionalProbe(settings.browser, fixture_html="<h1>Broken fixture</h1>")
+        if app.state.broken_browser_probe
+        else NativeBrowserFunctionalProbe(settings.browser)
+    )
+
+    @app.post("/api/acceptance/browser-probe/failure/{broken}")
+    async def fixture_browser_probe_failure(broken: bool):
+        app.state.broken_browser_probe = broken
+        return {"fixture": True, "broken": broken}
+
     @app.get("/api/acceptance/identity")
     async def fixture_identity():
         return {"fixture": True, "provider": "scripted"}

@@ -1222,6 +1222,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  testBrowserFixture: () =>
+    request<ConnectionTestResult>("/connections/browser/functional-test", {
+      method: "POST",
+    }),
   testSelectedCv: (resumeId: string, expectedFields: string[]) =>
     request<ConnectionTestResult>("/connections/cv_parser/functional-test", {
       method: "POST",
@@ -2068,6 +2072,11 @@ export interface CompatibilityMatrixEntry {
 }
 
 export interface ConnectionTestResult {
+  test_only?: boolean;
+  inspected_fields?: number | null;
+  filled_fields?: number | null;
+  submission_attempts?: number | null;
+  external_requests?: number | null;
   probe_type?: string | null;
   provenance?: string | null;
   scope?: string | null;

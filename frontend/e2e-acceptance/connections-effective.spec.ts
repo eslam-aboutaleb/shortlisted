@@ -256,3 +256,76 @@ test("selected CV functional test reparses owned encrypted bytes, records proven
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   }
 });
+
+test("browser basic health and fixture form proof never grant live ATS scopes; failed form proof is degraded", async ({
+  page,
+}, info) => {
+  await page.request.post("/api/connections/browser/configure", {
+    data: { enabled: true },
+  });
+  await page.request.post("/api/acceptance/browser-probe/failure/false");
+  try {
+    await page.goto("/connections");
+    const browser = page.getByRole("region", { name: "Browser", exact: true });
+    await browser.getByRole("button", { name: "Test Diagnostic", exact: true }).click();
+    await expect(browser).toContainText("An isolated browser launched");
+    await expect(browser).toContainText("Workflow unverified");
+    await expect(browser).toContainText("No verified scopes");
+    const good = page.waitForResponse((r) =>
+      r.url().endsWith("/connections/browser/functional-test"),
+    );
+    await browser.getByRole("button", { name: "Test fixture form", exact: true }).click();
+    const proof = (await (await good).json()) as {
+      success: boolean;
+      filled_fields: number;
+      submission_attempts: number;
+      external_requests: number;
+    };
+    expect(proof.success).toBe(true);
+    expect(proof.filled_fields).toBe(2);
+    expect(proof.submission_attempts).toBe(0);
+    expect(proof.external_requests).toBe(0);
+    await expect(browser).toContainText("Test provider");
+    await expect(browser).toContainText("Fixture only · No employer permissions granted");
+    await expect(browser).toContainText("Submission attempts: 0");
+    await expect(browser).toContainText("No verified scopes");
+    await info.attach("browser-fixture-confirmed", {
+      body: await page.screenshot({
+        path: info.outputPath("browser-fixture-confirmed.png"),
+        fullPage: true,
+      }),
+      contentType: "image/png",
+    });
+    await page.request.post("/api/acceptance/browser-probe/failure/true");
+    await browser.getByRole("button", { name: "Test fixture form", exact: true }).click();
+    await expect(browser).toContainText("Local fixture form inspection/fill test failed");
+    await expect(browser).toContainText("Degraded");
+    await page.reload();
+    await expect(browser).toContainText("Degraded");
+    await expect(browser).toContainText("No verified scopes");
+    const cap = (
+      (await (await page.request.get("/api/connections")).json()) as {
+        service_type: string;
+        scopes: string[];
+        operational: boolean;
+        metadata: { test_only: boolean };
+      }[]
+    ).find((c) => c.service_type === "browser")!;
+    expect(cap.operational).toBe(false);
+    expect(cap.scopes).toEqual([]);
+    expect(cap.metadata.test_only).toBe(true);
+    for (const width of [375, 834, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await info.attach(`browser-fixture-${width}`, {
+        body: await page.screenshot({
+          path: info.outputPath(`browser-fixture-${width}.png`),
+          fullPage: true,
+        }),
+        contentType: "image/png",
+      });
+      expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    }
+  } finally {
+    await page.request.post("/api/acceptance/browser-probe/failure/false");
+  }
+});

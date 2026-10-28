@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from app.application.connections.diagnostics import BrowserProbeResult, FunctionalBrowserProbe
 from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
 from app.domain.connections.capability import ConnectionCapability, ConnectionStatus, ServiceType
 from app.domain.ports import DocumentParser, JobQuery, Storage
@@ -132,7 +133,15 @@ async def _effective_response(
             "metadata": {
                 k: v
                 for k, v in cap.metadata.items()
-                if k in {"probe_type", "probe_scope", "observed_at", "provenance", "provider"}
+                if k
+                in {
+                    "probe_type",
+                    "probe_scope",
+                    "observed_at",
+                    "provenance",
+                    "provider",
+                    "test_only",
+                }
             },
             "scopes": ["search"] if operational else [],
         }
@@ -368,7 +377,6 @@ async def functional_parser_test(
     parser: DocumentParser = Depends_parser,
 ) -> ConnectionTestResponse:
     from app.application.connections.diagnostics import check_selected_cv
-    from app.application.connections.effective import require_service
     from app.application.resume.conflict import ResumeNotFoundError
     from app.domain.common.errors import BlockedError
     from app.domain.common.ids import ResumeId
@@ -394,29 +402,55 @@ async def functional_parser_test(
             raise
         except Exception:
             success = False
+    return await _record_functional_probe(
+        uow=uow,
+        owner=owner,
+        service=ServiceType.CV_PARSER,
+        success=success,
+        message=(
+            "Selected CV was parsed and all supplied fields were corroborated."
+            if success
+            else "Selected CV could not corroborate all supplied fields. Check the file and retry."
+        ),
+        provider=type(parser).__name__,
+        scope="selected_cv_parse",
+        provenance="candidate_selected_document",
+        started=start,
+    )
+
+
+async def _record_functional_probe(
+    *,
+    uow: SqlAlchemyUnitOfWork,
+    owner: str,
+    service: ServiceType,
+    success: bool,
+    message: str,
+    provider: str,
+    scope: str,
+    provenance: str,
+    started: float,
+    test_only: bool = False,
+    counts: BrowserProbeResult | None = None,
+) -> ConnectionTestResponse:
+    from app.application.connections.effective import require_service
+
     observed_at = datetime.now(UTC)
     status = ConnectionStatus.AVAILABLE if success else ConnectionStatus.DEGRADED
-    message = (
-        "Selected CV was parsed and all supplied fields were corroborated."
-        if success
-        else "Selected CV could not corroborate all supplied fields. Check the file and retry."
-    )
-    provider = type(parser).__name__
     metadata = {
         "probe_type": "functional",
-        "probe_scope": "selected_cv_parse",
+        "probe_scope": scope,
         "observed_at": observed_at.isoformat(),
         "provider": provider,
-        "provenance": "candidate_selected_document",
+        "provenance": provenance,
+        "test_only": test_only,
     }
     async with uow:
         assert uow.repositories is not None
-        await require_service(uow, owner, ServiceType.CV_PARSER)
-        stored = await uow.repositories.tool_connections.get(
-            ServiceType.CV_PARSER, candidate_id=owner
-        )
+        await require_service(uow, owner, service)
+        stored = await uow.repositories.tool_connections.get(service, candidate_id=owner)
         cap = replace(
-            stored or _default(ServiceType.CV_PARSER),
+            stored or _default(service),
             enabled=True,
             status=status,
             last_tested_at=observed_at,
@@ -426,14 +460,79 @@ async def functional_parser_test(
         await uow.repositories.tool_connections.upsert(cap, candidate_id=owner)
         await uow.commit()
     return ConnectionTestResponse(
-        service_type=ServiceType.CV_PARSER,
+        service_type=service,
         status=status,
         success=success,
-        latency_ms=round((time.perf_counter() - start) * 1000, 2),
+        latency_ms=round((time.perf_counter() - started) * 1000, 2),
         message=message,
         probe_type="functional",
-        provenance="candidate_selected_document",
-        scope="selected_cv_parse",
+        provenance=provenance,
+        scope=scope,
         provider=provider,
         observed_at=observed_at,
+        test_only=test_only,
+        inspected_fields=counts.inspected_fields if counts else None,
+        filled_fields=counts.filled_fields if counts else None,
+        submission_attempts=counts.submission_attempts if counts else None,
+        external_requests=counts.external_requests if counts else None,
+    )
+
+
+def get_functional_browser_probe(request: Request) -> FunctionalBrowserProbe:
+    from app.infrastructure.browser.functional_probe import NativeBrowserFunctionalProbe
+
+    return NativeBrowserFunctionalProbe(request.app.state.settings.browser)
+
+
+Depends_browser_probe = Depends(get_functional_browser_probe)
+
+
+@router.post("/browser/functional-test", response_model=ConnectionTestResponse)
+async def functional_browser_test(
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+    probe: FunctionalBrowserProbe = Depends_browser_probe,
+) -> ConnectionTestResponse:
+    from app.domain.common.errors import BlockedError
+    from app.interfaces.api.capabilities import connection_authorizer
+
+    authorize = connection_authorizer(request, principal.candidate_id, ServiceType.BROWSER, get_uow)
+    await authorize()
+    start = time.perf_counter()
+    counts = None
+    try:
+        counts = await asyncio.wait_for(probe.run(authorize=authorize), timeout=15)
+    except BlockedError:
+        raise
+    except Exception:
+        # No exception text, page data or guessed zero counts enter the record.
+        counts = None
+    await authorize()
+    success = bool(
+        counts is not None
+        and counts.success
+        and counts.inspected_fields >= counts.filled_fields > 0
+        and counts.submission_attempts == 0
+        and counts.external_requests == 0
+    )
+    return await _record_functional_probe(
+        uow=uow,
+        owner=str(principal.candidate_id),
+        service=ServiceType.BROWSER,
+        success=success,
+        message=(
+            "Local fixture form was inspected and filled without submission or external requests."
+            if success
+            else (
+                "Local fixture form inspection/fill test failed. "
+                "Live employer operations remain unverified."
+            )
+        ),
+        provider="playwright_generic_fixture",
+        scope="fixture_form_fill",
+        provenance="local_ats_fixture",
+        started=start,
+        test_only=True,
+        counts=counts,
     )
