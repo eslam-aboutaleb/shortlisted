@@ -37,7 +37,6 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, StringConstraints
 
 from app.agents.reviewer import ReviewerAgent
-from app.application.answers.generate import AnswerGenerationService
 from app.application.answers.review import ReviewLoop, ReviewOutcome
 from app.application.answers.validate import TruthfulnessValidator
 from app.application.application.execute import (
@@ -63,11 +62,11 @@ from app.application.application.interrupts import (
     TokenSigner,
     mint_resume_token,
 )
+from app.application.application.owned_planner import build_owned_planner
 from app.application.application.planner import (
     ApplicationPlan,
     ApplicationPlanner,
     PlannedField,
-    PreviousUserAnswer,
 )
 from app.application.application.plans import persist_application_plan
 from app.application.application.prepare_owned import prepare_owned_application
@@ -122,7 +121,6 @@ from app.domain.ports import (
 )
 from app.domain.resume import to_selection_resume
 from app.domain.resume.resume import Resume
-from app.domain.resume.selection import GeneralStrategy
 from app.domain.workflow.tools import (
     ToolCapability,
     WorkflowContext,
@@ -725,34 +723,13 @@ async def _planner(
     so a plan does not depend on an embedding model
     being configured.
     """
-    repositories = _repositories(uow)
     llm = request.app.state.llm
-    profile = await repositories.candidate_profiles.get(candidate_id)
-    facts = await repositories.career_facts.list_for_candidate(candidate_id=candidate_id)
-    previous_answers = await repositories.answers.list_recent_user_answers_for_company(
+    return await build_owned_planner(
+        uow=uow,
+        job=job,
         candidate_id=candidate_id,
-        company_normalized=job.company_normalized,
-    )
-    knowledge = CareerKnowledgeBase(
-        candidate_id=candidate_id,
-        facts=tuple(facts),
-        profile=profile,
-    )
-    return ApplicationPlanner(
-        answers=AnswerGenerationService(
-            llm=llm,
-            knowledge=knowledge,
-            profile=profile,
-            job_title=job.title,
-            job_description=job.description,
-            review_loop=_review_loop(llm, knowledge=knowledge),
-        ),
-        validator=TruthfulnessValidator(llm, knowledge),
-        resume_selection=GeneralStrategy(),
-        previous_user_answers=tuple(
-            PreviousUserAnswer(question=row.question_text, answer=row.value)
-            for row in previous_answers
-        ),
+        llm=llm,
+        review_loop=lambda knowledge: _review_loop(llm, knowledge=knowledge),
     )
 
 
