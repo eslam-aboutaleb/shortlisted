@@ -1,6 +1,9 @@
 """Read-only selected-CV proof; health observations never create permissions."""
 
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from hashlib import sha256
+from typing import Protocol
 
 from app.application.connections.effective import require_service
 from app.application.resume.conflict import ResumeNotFoundError
@@ -38,3 +41,16 @@ async def check_selected_cv(
         and bool(text)
         and all(" ".join(field.split()).casefold() in text for field in expected_fields)
     )
+
+
+@dataclass(frozen=True)
+class BrowserProbeResult:
+    success: bool
+    inspected_fields: int
+    filled_fields: int
+    submission_attempts: int
+    external_requests: int
+
+
+class FunctionalBrowserProbe(Protocol):
+    async def run(self, *, authorize: Callable[[], Awaitable[None]]) -> BrowserProbeResult: ...
