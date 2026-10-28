@@ -7,15 +7,13 @@
  * upload, extraction, configuration, and the
  * settings round-trip on completion.
  *
- * Journeys 2-7 need the pages F2 (dashboard/jobs),
- * F4 (application review) and F5 (browser execution)
- * build. They are declared now - with the flow each
- * one must exercise - and enabled when those
- * phases land; the routes they navigate to already
- * exist as placeholders.
+ * Stateful HTTP fixtures assert browser UX contracts. The real engine,
+ * PostgreSQL authorization races and fake-employer effects are also exercised
+ * in the backend browser/integration suites; these tests make no live-site claims.
  */
 
 import { expect, test, type Page } from "@playwright/test";
+import { applicationJourney } from "./fixtures/application-journey";
 
 /** Opt the page into the MSW worker before any app code runs. */
 async function enableMocking(page: Page) {
@@ -25,6 +23,200 @@ async function enableMocking(page: Page) {
 }
 
 const CV = "e2e/fixtures/cv.pdf";
+const ATS = `http://127.0.0.1:${process.env.E2E_FAKE_ATS_PORT ?? 8931}`;
+
+test("journey 2 - saved exclusions and salary floor retain only eligible jobs", async ({
+  page,
+}) => {
+  const state = await applicationJourney(page);
+  state.excluded = ["ExcludedCo"];
+  const queries: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/jobs") queries.push(request.url());
+  });
+  await page.goto("/jobs");
+  await expect(
+    page.getByRole("heading", { name: "Senior Backend Engineer", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("ExcludedCo", { exact: true })).toHaveCount(0);
+  await page.getByLabel("Minimum salary (posting currency)").fill("1000");
+  await expect(
+    page.getByRole("heading", { name: "Backend low salary", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Senior Backend Engineer", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Search titles and companies").fill("Backend");
+  await expect
+    .poll(() =>
+      queries.some((url) => new URL(url).searchParams.get("search") === "Backend"),
+    )
+    .toBe(true);
+  expect(state.submitted).toBe(0);
+});
+
+test("journey 3 - preparation persists the application and selected CV across reload", async ({
+  page,
+}) => {
+  const state = await applicationJourney(page);
+  await page.goto("/jobs");
+  await page
+    .getByRole("button", { name: "Prepare application", exact: true })
+    .first()
+    .click();
+  await expect.poll(() => state.prepared).toBe(true);
+  await page.goto("/applications/app-1/review");
+  await expect(
+    page.getByRole("heading", { name: "Senior Backend Engineer", exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Original CV", { exact: true }).first()).toBeVisible();
+  expect(state.detail.plan.resume_id).toBe("resume-1");
+  expect(state.detail.status).toBe("READY_FOR_REVIEW");
+  expect(state.submitted).toBe(0);
+});
+
+test("journey 4 - fill reaches review with exact observed IDs and an attached document", async ({
+  page,
+  context,
+}) => {
+  const employer = await context.newPage();
+  const state = await applicationJourney(page, {
+    onFill: async () => {
+      await employer.goto(`${ATS}/fields/2`);
+      await employer.getByLabel("Resume", { exact: true }).setInputFiles(CV);
+      expect(
+        await employer
+          .locator("#resume")
+          .evaluate((element) => (element as HTMLInputElement).files?.length),
+      ).toBe(1);
+    },
+  });
+  await page.goto("/jobs");
+  await page
+    .getByRole("button", { name: /Auto-fill to review/i })
+    .first()
+    .click();
+  await expect
+    .poll(() => state.detail.fields_filled)
+    .toEqual(["full_name", "resume", "why"]);
+  await page.goto("/applications/app-1/browser");
+  await expect(page.getByRole("heading", { name: "Browser Automation" })).toBeVisible();
+  expect(state.detail.attachments).toEqual(["resume-1"]);
+  expect(state.submitted).toBe(0);
+  await employer.close();
+});
+
+test("journey 5 - an unknown employer question requires a candidate answer", async ({
+  page,
+}) => {
+  const state = await applicationJourney(page, { pause: "UNKNOWN_QUESTION" });
+  await page.goto("/applications/app-1/browser");
+  await page.getByLabel(/Notice period at your current employer/).fill("One month");
+  await page.getByRole("button", { name: "Save answers and continue" }).click();
+  await expect.poll(() => state.detail.pause).toBeNull();
+  expect(
+    state.detail.plan.fields.find((field) => field.field_id === "notice"),
+  ).toMatchObject({ answer: "One month", origin: "USER_PROVIDED" });
+  await page.reload();
+  await expect(page.getByRole("region", { name: "User action required" })).toHaveCount(0);
+  expect(state.submitted).toBe(0);
+});
+
+test("journey 6 - OTP stops automation and resumes only after manual browser input", async ({
+  page,
+  context,
+}) => {
+  const employer = await context.newPage();
+  const state = await applicationJourney(page, {
+    pause: "OTP_REQUIRED",
+    onSurface: async () => {
+      await employer.goto(`${ATS}/fields/otp`);
+    },
+    onResume: async () => {
+      await expect(
+        employer.getByRole("heading", { name: "Senior Backend Engineer" }),
+      ).toBeVisible();
+    },
+  });
+  await page.goto("/applications/app-1/browser");
+  await expect(page.getByText(/agent will not answer this itself/i)).toBeVisible();
+  expect(
+    state.requests.filter((request) => request.path.endsWith("/resume")),
+  ).toHaveLength(0);
+  await page.getByRole("button", { name: "Continue in browser", exact: true }).click();
+  await expect(employer.getByLabel("Verification code")).toBeVisible();
+  await employer.getByLabel("Verification code").fill("482913");
+  await employer.getByRole("button", { name: "Continue", exact: true }).click();
+  await page
+    .getByRole("button", { name: "I have finished — continue the run", exact: true })
+    .click();
+  await expect.poll(() => state.detail.status).toBe("READY_FOR_REVIEW");
+  expect(state.submitted).toBe(0);
+  await employer.close();
+});
+
+test("journey 7 - editing invalidates preview and explicit confirmation produces one receipt", async ({
+  page,
+  context,
+}) => {
+  const employer = await context.newPage();
+  let clicks = 0;
+  const state = await applicationJourney(page, {
+    onSubmit: async () => {
+      await employer.goto(`${ATS}/matrix/greenhouse/success`);
+      await employer
+        .getByLabel("Name", { exact: true })
+        .fill(state.detail.plan.fields[0]!.answer);
+      await employer
+        .getByRole("button", { name: "Submit Application", exact: true })
+        .click();
+      await expect(
+        employer.getByRole("heading", { name: "Thank you for your application" }),
+      ).toBeVisible();
+      clicks++;
+    },
+  });
+  state.answers = state.detail.plan.fields
+    .filter((field) => field.kind !== "FILE")
+    .map((field) => ({
+      id: field.field_id,
+      field_id: field.field_id,
+      question_text: field.label,
+      category: field.category,
+      value: field.answer,
+      origin: "MANUAL",
+      needs_user_input: false,
+      edited_by_user: true,
+    }));
+  await page.goto("/applications/app-1/review");
+  await page.getByRole("button", { name: "Edit Full name" }).click();
+  await page
+    .getByRole("textbox", { name: "Your answer", exact: true })
+    .fill("Reviewed Synthetic Name");
+  await page.getByRole("button", { name: "Save answer", exact: true }).click();
+  await page.getByRole("radio", { name: /prefer not to answer/i }).click();
+  await page.getByRole("button", { name: "Submit application", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("Reviewed Synthetic Name");
+  expect(clicks).toBe(0);
+  await page.getByRole("button", { name: "Confirm and submit this application" }).click();
+  await expect.poll(() => state.submitted).toBe(1);
+  expect(clicks).toBe(1);
+  const approved = state.requests.find((request) =>
+    request.path.endsWith("/approve"),
+  )?.body;
+  expect(approved).toMatchObject({ approved: true, preview_token: "preview:1" });
+  const submitted = state.requests.find((request) =>
+    request.path.endsWith("/submit"),
+  )?.body;
+  expect(submitted).toMatchObject({ authorization_id: "authorization:1" });
+  await page.reload();
+  expect(state.detail.status).toBe("SUBMITTED");
+  await expect(
+    page.getByRole("button", { name: "Submit application", exact: true }),
+  ).toBeDisabled();
+  await employer.close();
+});
 
 test.describe("critical journeys", () => {
   test("journey 1 - new user: open app, upload CV, configure search, finish onboarding", async ({
@@ -151,41 +343,5 @@ test.describe("critical journeys", () => {
     await page.getByRole("link", { name: "CV upload" }).click();
     await expect(page.getByText(/resumed from where you left off/i)).toBeVisible();
     await expect(page.getByRole("button", { name: "Start over" })).toBeVisible();
-  });
-});
-
-test.describe("blocked on F2/F4/F5 (pages not built yet)", () => {
-  // The journeys below are critical paths.
-  // They navigate to routes that exist as placeholders
-  // until their phase lands; they are skipped rather
-  // than asserted against placeholder content, because
-  // a placeholder cannot exercise the journey.
-
-  test.skip("journey 2 - job filtering: excluded company removed, below-floor salary removed, correct role retained", async () => {
-    // Needs the F2 jobs list (GET /api/jobs with the
-    // search matrix applied server-side).
-  });
-
-  test.skip("journey 3 - application preparation: select job, prepare, resume selected, review screen", async () => {
-    // Needs F2 job details (Prepare Application) and
-    // the F4 review screen.
-  });
-
-  test.skip("journey 4 - form filling: fields extracted, deterministic fields populated, AI answer generated and validated", async () => {
-    // Needs the F4 review screen with the extracted
-    // form model and answer generation.
-  });
-
-  test.skip("journey 5 - unknown question: workflow pauses, UI displays the user action, user answers, workflow resumes", async () => {
-    // Needs the F5 browser view and its interrupt flow.
-  });
-
-  test.skip("journey 6 - OTP: workflow pauses, user enters OTP, workflow continues", async () => {
-    // Needs the F5 browser view and its OTP interrupt.
-  });
-
-  test.skip("journey 7 - submission approval: review, edit answer, approve, submit, success detected, application recorded", async () => {
-    // Needs the F4 review screen (approve then submit
-    // round-trip) and the applications list.
   });
 });

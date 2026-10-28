@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
@@ -55,5 +55,52 @@ describe("Server-owned assistant history", () => {
     expect(posted).toEqual([
       { content: "Show results", role: "user", provenance: "USER_AUTHORITATIVE" },
     ]);
+  });
+  it("clears only the local draft and preserves saved messages on deletion failure", async () => {
+    let deletes = 0;
+    server.use(
+      http.get("*/api/assistant/threads", () =>
+        HttpResponse.json([
+          {
+            id: "private-thread",
+            title: "Private saved chat",
+            updated_at: "2026-10-27T10:00:00Z",
+          },
+        ]),
+      ),
+      http.get("*/api/assistant/threads/private-thread/messages", () =>
+        HttpResponse.json([
+          {
+            id: "private-message",
+            role: "assistant",
+            content: "Keep this saved message",
+          },
+        ]),
+      ),
+      http.delete("*/api/assistant/threads", () => {
+        deletes++;
+        return HttpResponse.json({ detail: "Deletion unavailable" }, { status: 503 });
+      }),
+    );
+    renderAt("/assistant");
+    await screen.findByText("Keep this saved message");
+    const user = userEvent.setup();
+    const composer = screen.getByRole("textbox", {
+      name: "Message the search assistant",
+    });
+    await user.type(composer, "Private unsent draft");
+    await user.click(screen.getByRole("button", { name: "Clear drafts on this device" }));
+    expect(composer).toHaveValue("");
+    expect(deletes).toBe(0);
+    expect(screen.getByText("Keep this saved message")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete all conversations" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/including other devices/)).toBeInTheDocument();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Delete all conversations" }),
+    );
+    await screen.findByText("Deletion unavailable");
+    expect(deletes).toBe(1);
+    expect(screen.getByText("Keep this saved message")).toBeInTheDocument();
   });
 });

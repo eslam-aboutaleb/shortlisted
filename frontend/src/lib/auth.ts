@@ -149,6 +149,17 @@ export function applySession(response: SessionResponse): void {
  * visitor, so a sign-out must still leave the router guarding the shell.
  */
 export function endSession(): void {
+  const scope = `job-agent.assistant-history.v1.${session.candidate_id ?? "local"}`;
+  for (const name of ["localStorage", "sessionStorage"] as const) {
+    try {
+      const store = window[name];
+      const keys = Array.from({ length: store.length }, (_, index) => store.key(index));
+      for (const key of keys)
+        if (key && (key === scope || key.startsWith(`${scope}:`))) store.removeItem(key);
+    } catch {
+      /* Restricted browser storage is optional. */
+    }
+  }
   clearToken();
   setSession({
     ...session,

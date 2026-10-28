@@ -116,6 +116,8 @@ jobs:
         run: .venv/bin/python -m playwright install --with-deps chromium
 
       - name: Unit and integration tests
+        # Manual takeover promotes Chromium to a headed 1440x900 viewport.
+        # Keep the virtual display larger than that browser and its chrome.
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" .venv/bin/pytest -c pyproject.toml -m "not llm and not eval" --cov --cov-report=xml
 
       - name: Browser tests
@@ -166,9 +168,30 @@ jobs:
       - name: Build
         run: pnpm build
 
+  acceptance:
+    name: acceptance (full fixture stack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and smoke the complete acceptance stack
+        run: |
+          docker compose -f docker-compose.acceptance.yml up -d --build
+          python3 scripts/acceptance_smoke.py
+
+      - name: Acceptance stack diagnostics
+        if: failure()
+        run: docker compose -f docker-compose.acceptance.yml logs --no-color --tail=150
+
+      - name: Stop acceptance stack
+        if: always()
+        run: docker compose -f docker-compose.acceptance.yml down --volumes --remove-orphans
+
   browser:
     name: browser (playwright)
-    runs-on: ubuntu-latest
+    # Keep screenshot font/rendering packages on the reviewed baseline OS.
+    runs-on: ubuntu-24.04
     needs: [backend]
     defaults:
       run:
@@ -221,45 +244,58 @@ jobs:
         working-directory: backend
         run: .venv/bin/alembic upgrade head
 
+      - name: Workspace acceptance (fixture provider, real HTTP and SQL)
+        run: pnpm exec playwright test --config=playwright.acceptance.config.ts
+        env:
+          E2E_DATABASE_URL: ${{ env.APP_DATABASE__URL }}
+          E2E_DATABASE_SYNC_URL: ${{ env.APP_DATABASE__SYNC_URL }}
+
+      - name: Production artifact cannot activate test fixtures
+        run: pnpm test:e2e:production
+
       - name: Browser tests
         # Ports must not collide with anything else on the runner.
-        run: pnpm test:e2e --update-snapshots
+        run: pnpm test:e2e
         env:
           E2E_API_PORT: "8010"
           E2E_FAKE_ATS_PORT: "8931"
+
+      - name: Baselines remain immutable
+        if: always()
+        working-directory: .
+        run: git diff --exit-code -- frontend/e2e/baselines
 
       - name: Upload Playwright report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
-          path: frontend/playwright-report
+          path: |
+            frontend/playwright-report
+            frontend/playwright-report-production
+            frontend/test-results
+            frontend/test-results-production
+            frontend/test-results-acceptance
           if-no-files-found: ignore
 
-  # llm and eval suites hit a real provider and are slow, so they run on a
-  # schedule and on prompt/model changes rather than on every push.
-  nightly:
-    name: nightly (llm + eval)
+  offline-evals:
+    name: Offline model quality (no paid providers)
     runs-on: ubuntu-latest
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    needs: [backend]
-    defaults:
-      run:
-        working-directory: backend
-
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
-
       - uses: astral-sh/setup-uv@v5
         with:
           version: "0.12.22"
-
       - run: uv python install 3.12
-      - run: uv sync --all-groups
-
-      - name: LLM and eval suites
-        env:
-          # Secrets are unavailable to pull requests from forks.
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          APP_LLM__API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: .venv/bin/pytest -c pyproject.toml -m "llm or eval" -v
+      - run: uv sync --all-groups --frozen
+        working-directory: backend
+      - name: Execute pinned dataset quality gate
+        run: backend/.venv/bin/python scripts/run_offline_evals.py
+      - name: Archive category counts and thresholds
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-evaluations
+          path: var/evaluations

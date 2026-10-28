@@ -403,7 +403,9 @@ describe("browser view", () => {
 
     await user.click(await screen.findByRole("button", { name: /mark as failed/i }));
 
-    const alert = await screen.findByRole("alert");
+    const alert = await within(
+      screen.getByRole("region", { name: /controls/i }),
+    ).findByRole("alert");
     expect(alert).toHaveTextContent(
       "illegal transition for application: cannot apply fail while in SKIPPED",
     );
@@ -442,7 +444,11 @@ describe("browser view", () => {
     expect(
       within(screen.getByRole("region", { name: /controls/i })).queryByRole("alert"),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent(/the run failed/i);
+    expect(
+      screen
+        .getAllByRole("alert")
+        .find((alert) => /the run failed/i.test(alert.textContent ?? "")),
+    ).toHaveTextContent(/the run failed/i);
     expect(screen.getByText(/idempotent answer/i)).toBeInTheDocument();
     expect(screen.getByText(/nothing changed/i)).toBeInTheDocument();
   });
@@ -640,7 +646,9 @@ describe("browser view", () => {
     renderAt("/applications/app-1/browser");
     await waitForRoute("Browser Automation");
 
-    const alert = await screen.findByRole("alert");
+    const alert = (
+      await screen.findByText("Submission uncertain", { selector: "p" })
+    ).closest('[role="alert"]');
     expect(alert).toHaveTextContent(/submission uncertain/i);
     expect(alert).toHaveTextContent(/confirm with the company/i);
     // Never presented as sent.

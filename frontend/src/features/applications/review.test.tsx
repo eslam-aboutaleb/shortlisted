@@ -541,6 +541,10 @@ describe("application review screen", () => {
     expect(recorded).toEqual([]);
 
     await user.click(submit);
+    expect(recorded).toHaveLength(0);
+    await user.click(
+      await screen.findByRole("button", { name: "Confirm and submit this application" }),
+    );
 
     await waitFor(() => expect(recorded).toHaveLength(2));
     expect(recorded[0]).toMatchObject({
@@ -579,6 +583,9 @@ describe("application review screen", () => {
     await waitForRoute(/Senior Backend Engineer/i);
     await confirmEeo(user);
     await user.click(screen.getByRole("button", { name: /submit application/i }));
+    await user.click(
+      await screen.findByRole("button", { name: "Confirm and submit this application" }),
+    );
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
@@ -607,6 +614,9 @@ describe("application review screen", () => {
     await waitForRoute(/Senior Backend Engineer/i);
     await confirmEeo(user);
     await user.click(screen.getByRole("button", { name: /submit application/i }));
+    await user.click(
+      await screen.findByRole("button", { name: "Confirm and submit this application" }),
+    );
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/submission uncertain/i);

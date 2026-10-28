@@ -52,6 +52,7 @@ from app.application.application.complexity import (
     ComplexityEstimate,
     estimate_complexity,
 )
+from app.application.llm_scope import budgeted_application
 from app.domain.application.state_machine import (
     SUBMITTING_MODES as _SUBMITTING_MODES,
 )
@@ -66,6 +67,7 @@ from app.domain.application_answer.sensitive import is_restricted, placeholder_a
 from app.domain.candidate.sensitive_data import SensitiveDataScan
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import ApplicationId, JobId, ResumeId
+from app.domain.common.text_norm import stable_hash
 from app.domain.job.job import Job
 from app.domain.ports import (
     ApplicationField,
@@ -245,6 +247,7 @@ class ApplicationPlan:
     mode: OperationMode = OperationMode.PREPARE_ONLY
     complexity: ComplexityEstimate | None = None
     warnings: tuple[str, ...] = ()
+    listing_content_hash: str | None = None
 
     def field(self, field_id: str) -> PlannedField | None:
         """The planned field with this id, or None."""
@@ -358,6 +361,7 @@ class ApplicationPlanner:
         """Answers the candidate typed for this application, by field id."""
         return dict(self._user_answers)
 
+    @budgeted_application
     async def plan(
         self,
         job: Job,
@@ -393,6 +397,7 @@ class ApplicationPlanner:
             mode=mode,
             complexity=estimate_complexity(form, signals),
             warnings=_warnings(planned, resume_id=resume_id, form=form),
+            listing_content_hash=stable_hash(job.description),
         )
 
     async def select_resume(

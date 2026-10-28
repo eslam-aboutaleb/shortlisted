@@ -26,6 +26,45 @@ class InMemoryJobRepository(MemoryRepository):
 
     table = "jobs"
 
+    async def compare_and_set_status(
+        self,
+        job_id: JobId,
+        *,
+        candidate_id: CandidateId,
+        expected: JobStatus,
+        status: JobStatus,
+    ) -> JobRecord | None:
+        current = await self.get(job_id, candidate_id=candidate_id)
+        if current is None or current.status is not expected:
+            return None
+        updated = replace(current, status=status)
+        await self._replace(
+            {"id": str(current.id), "candidate_id": str(candidate_id)}, _to_row(updated)
+        )
+        return updated
+
+    async def save_listing_details(self, record: JobRecord) -> JobRecord:
+        current = await self.get(record.id, candidate_id=record.candidate_id)
+        if current is None:
+            raise PermanentError("Job not found")
+        updated = replace(
+            record,
+            status=current.status,
+            discovered_at=current.discovered_at,
+            id=current.id,
+            fingerprint=current.fingerprint,
+            source=current.source,
+            external_id=current.external_id,
+            url=current.url,
+            title=current.title,
+            company=current.company,
+            company_normalized=current.company_normalized,
+        )
+        await self._replace(
+            {"id": str(current.id), "candidate_id": str(current.candidate_id)}, _to_row(updated)
+        )
+        return updated
+
     async def get(self, job_id: JobId, *, candidate_id: CandidateId) -> JobRecord | None:
         row = await self._find(id=str(job_id), candidate_id=str(candidate_id))
         return _record_of(row)
@@ -50,7 +89,7 @@ class InMemoryJobRepository(MemoryRepository):
         self._session.stage(self.table, _to_row(record))
         return record
 
-    async def upsert(self, record: JobRecord) -> JobRecord:
+    async def upsert(self, record: JobRecord, *, preserve_status: bool = False) -> JobRecord:
         """Insert or update by fingerprint. Returns the stored record.
 
         Same identity rule as the SQL repository: a re-discovered
@@ -62,12 +101,18 @@ class InMemoryJobRepository(MemoryRepository):
             "candidate_id": str(record.candidate_id),
             "fingerprint": record.fingerprint,
         }
+        pending = self._session.pending.get(self.table, [])
+        for index, row in enumerate(pending):
+            if all(row.get(key) == value for key, value in match.items()):
+                merged = _stored_as(record, row["record"], preserve_status=preserve_status)
+                pending[index] = _to_row(merged)
+                return merged
         existing = await self._find(**match)
         if existing is None:
             self._session.stage(self.table, _to_row(record))
             return record
         stored: JobRecord = existing["record"]
-        merged = _stored_as(record, stored)
+        merged = _stored_as(record, stored, preserve_status=preserve_status)
         await self._replace(match, _to_row(merged))
         return merged
 
@@ -134,14 +179,21 @@ def _to_row(record: JobRecord) -> dict[str, Any]:
     }
 
 
-def _stored_as(offered: JobRecord, stored: JobRecord) -> JobRecord:
+def _stored_as(
+    offered: JobRecord, stored: JobRecord, *, preserve_status: bool = False
+) -> JobRecord:
     """`offered` re-stamped with the identity the row already carries.
 
     The mutable columns come from the offered record; `id` and
     `discovered_at` stay the stored row's, which is the same
     rule `apply_record_to_model` applies on the SQL side.
     """
-    return replace(offered, id=stored.id, discovered_at=stored.discovered_at)
+    return replace(
+        offered,
+        id=stored.id,
+        discovered_at=stored.discovered_at,
+        status=stored.status if preserve_status else offered.status,
+    )
 
 
 def _record_of(row: dict[str, Any] | None) -> JobRecord | None:

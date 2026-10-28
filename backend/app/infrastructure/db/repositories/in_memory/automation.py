@@ -22,6 +22,13 @@ class InMemoryAutomationPolicyRepository(MemoryRepository, AutomationPolicyRepos
         super().__init__(session)
 
     async def get_active(self, candidate_id: CandidateId) -> PolicyRecord | None:
+        latest = await self.get_latest(candidate_id)
+        return latest if latest is not None and latest.is_active else None
+
+    async def lock_candidate(self, candidate_id: CandidateId) -> None:
+        del candidate_id  # SQL implements the cross-process transaction lock.
+
+    async def get_latest(self, candidate_id: CandidateId) -> PolicyRecord | None:
         rows = await self._all(candidate_id=str(candidate_id))
         staged = [
             row
@@ -29,12 +36,10 @@ class InMemoryAutomationPolicyRepository(MemoryRepository, AutomationPolicyRepos
             if row.get("candidate_id") == str(candidate_id)
         ]
         all_rows = [*rows, *staged]
-        active: list[PolicyRecord] = [
-            cast(PolicyRecord, r["record"]) for r in all_rows if r["record"].revoked_at is None
-        ]
-        if not active:
+        records = [cast(PolicyRecord, r["record"]) for r in all_rows]
+        if not records:
             return None
-        return max(active, key=lambda p: p.policy_version)
+        return max(records, key=lambda p: (p.policy_version, p.created_at, p.id))
 
     async def get(self, policy_id: str, *, candidate_id: CandidateId) -> PolicyRecord | None:
         row = await self._find(candidate_id=str(candidate_id), id=policy_id)
@@ -76,11 +81,18 @@ class InMemoryAutomationPolicyRepository(MemoryRepository, AutomationPolicyRepos
         rows = await self._all()
         staged = self._session.pending.get(self.table, [])
         all_rows = [*rows, *staged]
-        return [
-            r["record"]
-            for r in all_rows
-            if r["record"].revoked_at is None and r["record"].schedule is not None
-        ]
+        latest: dict[str, PolicyRecord] = {}
+        for row in all_rows:
+            record = cast(PolicyRecord, row["record"])
+            key = str(record.candidate_id)
+            current = latest.get(key)
+            if current is None or (record.policy_version, record.created_at, record.id) > (
+                current.policy_version,
+                current.created_at,
+                current.id,
+            ):
+                latest[key] = record
+        return [record for record in latest.values() if record.is_active and record.schedule]
 
 
 __all__ = ["InMemoryAutomationPolicyRepository"]

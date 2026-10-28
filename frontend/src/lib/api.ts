@@ -415,6 +415,8 @@ export interface JobSummary {
 }
 
 export interface JobDetail extends JobSummary {
+  listing_evidence?: ListingEvidence | null;
+  search_review?: SearchReview | null;
   description_text: string;
   requirements: string[];
   preferred_requirements: string[];
@@ -422,6 +424,39 @@ export interface JobDetail extends JobSummary {
   fit_model_version: string | null;
   fit_prompt_version: string | null;
   explanations: FitExplanation[];
+}
+
+export interface SearchReview {
+  content_hash: string;
+  checked_at: string;
+  checks: {
+    listing: string;
+    geographic_hiring: string;
+    eligibility_country: string | null;
+    personal_work_authorization: string;
+    salary: string;
+    application_availability: string;
+    fit: string;
+    automatic_submission_authorized: false;
+  };
+  excluded_reasons: string[];
+  ranking: { basis: string; reasons: string[] };
+}
+
+export interface ListingEvidence {
+  content_changed?: boolean;
+  status: "refreshed" | "unknown" | "closed" | "identity_changed";
+  url: string;
+  checked_at: string;
+  excerpt: string;
+  geographic_eligibility: {
+    state: "confirmed" | "excluded" | "unknown";
+    country: string | null;
+    reason: string;
+    excerpt: string;
+    work_authorization: "unknown";
+  };
+  salary: { kind: "advertised" | "unknown"; gross_net_basis: "unknown" };
 }
 
 export interface JobListResponse {
@@ -678,6 +713,7 @@ export interface SearchSettings {
   role_aliases: Record<string, string>;
   locations: string[];
   remote_scope: string;
+  workplace_types?: string[];
   employment_types: string[];
   seniority_levels: string[];
   min_experience_years: number;
@@ -758,6 +794,14 @@ export const api = {
   listJobs: (params?: Record<string, string>) =>
     request<JobListResponse>(`/jobs${query(params)}`),
   getJob: (jobId: string) => request<JobDetail>(`/jobs/${jobId}`),
+  refreshJob: (jobId: string, eligibilityCountry?: string) =>
+    request<{ job_id: string; status: string; listing_evidence: ListingEvidence }>(
+      `/jobs/${encodeURIComponent(jobId)}/refresh`,
+      {
+        method: "POST",
+        body: JSON.stringify({ eligibility_country: eligibilityCountry }),
+      },
+    ),
   shortlistJob: (jobId: string) =>
     request<ShortlistResponse>(`/jobs/${jobId}/shortlist`, { method: "POST" }),
   unshortlistJob: (jobId: string) =>
@@ -827,6 +871,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(decision),
     }),
+  getSubmissionPreview: (applicationId: string, resumeId: string | null) =>
+    request<SubmissionPreview>(
+      `/applications/${applicationId}/submission-preview${resumeId ? `?resume_id=${encodeURIComponent(resumeId)}` : ""}`,
+    ),
   submitApplication: (
     applicationId: string,
     body: SubmitRequest,
@@ -1008,7 +1056,51 @@ export const api = {
     request<BatchRun>(`/automation/batches/${batchId}/resume`, { method: "POST" }),
 
   // Assistant Threads & Messages (Plan 43 / Issue #2)
+  getAutomationCapabilities: () =>
+    request<AutomationCapabilities>("/automation/capabilities"),
+  getLlmBudget: () =>
+    request<{
+      currency: string;
+      spent: string;
+      reserved: string;
+      daily_limit: string;
+      remaining: string;
+      next_reset: string;
+      unknown_charges: number;
+      denials: string[];
+    }>("/budgets/llm"),
+  getAtsCapabilities: () =>
+    request<{
+      scope: string;
+      providers: {
+        provider: string;
+        fixture_cases_passed: number;
+        fixture_cases_total: number;
+        fixture_verified: boolean;
+        live_portal_verification: string;
+        limitations: string[];
+      }[];
+    }>("/ats/capabilities"),
   listAssistantThreads: () => request<AssistantThread[]>("/assistant/threads"),
+  listSearchCampaigns: () => request<SearchCampaign[]>("/campaigns"),
+  createSearchCampaign: (
+    query: string,
+    eligibilityCountry?: string,
+    remoteOnly?: boolean,
+  ) =>
+    request<SearchCampaign>("/campaigns", {
+      method: "POST",
+      body: JSON.stringify({
+        query,
+        eligibility_country: eligibilityCountry,
+        ...(remoteOnly ? { workplace_types: ["REMOTE"] } : {}),
+      }),
+    }),
+  changeSearchCampaign: (campaign: SearchCampaign, status: SearchCampaign["status"]) =>
+    request<SearchCampaign>(`/campaigns/${encodeURIComponent(campaign.id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status, expected_revision: campaign.revision }),
+    }),
   createAssistantThread: (body: {
     title?: string;
     campaign_id?: string;
@@ -1038,8 +1130,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  deleteAssistantHistory: () =>
+    request<{ deleted_count: number; failed_ids: string[] }>(
+      "/assistant/threads?confirm=true",
+      { method: "DELETE" },
+    ),
 
   // Connections Center (Plan 43 / Issue #2)
+  listAgentCapabilities: () => request<AgentCapability[]>("/assistant/capabilities"),
   listConnections: () => request<ConnectionCapability[]>("/connections"),
   configureConnection: (
     serviceType: string,
@@ -1306,19 +1404,52 @@ export interface ApproveRequest {
   approved: boolean;
   eeo_legal: string;
   notes: string;
-  source?: "review" | "assistant_yolo";
+  source?: "review";
+  preview_token?: string;
+  resume_id?: string | null;
 }
 
 export interface ApproveResponse {
   application_id: string;
   approved: boolean;
   eeo_legal: string;
+  authorization_id?: string;
+}
+
+export interface SubmissionPreview {
+  preview_token: string;
+  snapshot: {
+    application_id: string;
+    employer: string;
+    recipient: string;
+    posting_url: string;
+    resume_id: string | null;
+    resume_hash: string | null;
+    resume_label: string | null;
+    attachments: string[];
+    fields: {
+      field_id: string;
+      label: string;
+      answer: string;
+      category: string;
+      origin: string;
+      required: boolean;
+      resume_id: string | null;
+    }[];
+    observed_fields: {
+      id: string;
+      label: string;
+      value: string | null;
+      required: boolean;
+    }[];
+  };
 }
 
 /** The submit call: the decision travels with it. */
 export interface SubmitRequest {
   approval: ApproveRequest | null;
   resume_id: string | null;
+  authorization_id?: string;
 }
 
 /** The proof a vendor received the application. */
@@ -1632,6 +1763,18 @@ export type AutoApplyMode =
   | "BATCH_CONFIRMED"
   | "AUTO_APPLY_ELIGIBLE";
 
+export interface AutomationCapabilities {
+  supports_unattended_submission: boolean;
+  policy_revision: number;
+  modes: {
+    mode: AutoApplyMode;
+    available: boolean;
+    batch_available: boolean;
+    reason: string | null;
+    required_setup: string[];
+  }[];
+}
+
 export type SalaryUnknownPolicy = "ACCEPT" | "REJECT" | "PREFER_STATED";
 
 export interface AutomationPolicy {
@@ -1739,7 +1882,15 @@ export interface BatchItemsResponse {
   items: BatchRunItem[];
 }
 
+export interface AgentCapability {
+  name: string;
+  description: string;
+  state: string;
+  handoff?: string | null;
+}
+
 export interface ToolCallReceipt {
+  status?: "COMPLETED" | "FAILED" | "BLOCKED";
   call_id: string;
   tool_name: string;
   input_args: Record<string, unknown>;
@@ -1760,6 +1911,21 @@ export interface AssistantMessage {
   metadata: Record<string, unknown>;
 }
 
+export interface SearchCampaign {
+  eligibility_country?: string | null;
+  id: string;
+  name: string;
+  query: string;
+  preferences: SearchSettings;
+  preferences_version: string;
+  source_names: string[];
+  revision: number;
+  status: "ACTIVE" | "PAUSED" | "CANCELLED";
+  last_run_key: string | null;
+  policy_version: number | null;
+  submission_authorized: false;
+}
+
 export interface AssistantThread {
   id: string;
   candidate_id: string;
@@ -1772,7 +1938,17 @@ export interface AssistantThread {
 }
 
 export interface ConnectionCapability {
-  service_type: "search" | "browser" | "email" | "cv_parser" | "models" | "voice";
+  service_type:
+    | "search"
+    | "browser"
+    | "email"
+    | "cv_parser"
+    | "models"
+    | "voice"
+    | "brave_search"
+    | "webmcp"
+    | "github"
+    | "playwright_mcp";
   name: string;
   status:
     | "connected"

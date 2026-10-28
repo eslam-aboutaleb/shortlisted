@@ -24,10 +24,12 @@ class SqlSettingsRepository:
     async def get(self, candidate_id: CandidateId) -> tuple[SearchPreferences, int] | None:
         row = (
             await self._session.execute(
-                select(SettingModel).where(
+                select(SettingModel)
+                .where(
                     SettingModel.candidate_id == str(candidate_id),
                     SettingModel.key == SETTINGS_KEY,
                 )
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
         if row is None:

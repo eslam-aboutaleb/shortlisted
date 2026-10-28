@@ -31,7 +31,9 @@ class InMemoryAssistantThreadRepository(MemoryRepository, AssistantThreadReposit
                 return cast(AssistantThread, staged["record"])
         return None
 
-    async def list_threads(self, candidate_id: str, *, limit: int = 50) -> list[AssistantThread]:
+    async def list_threads(
+        self, candidate_id: str, *, limit: int = 50, offset: int = 0
+    ) -> list[AssistantThread]:
         threads: list[AssistantThread] = []
         for row in self._session.committed_rows(self.table):
             if row.get("candidate_id") == candidate_id:
@@ -40,7 +42,20 @@ class InMemoryAssistantThreadRepository(MemoryRepository, AssistantThreadReposit
             if staged.get("candidate_id") == candidate_id:
                 threads.append(cast(AssistantThread, staged["record"]))
         threads.sort(key=lambda t: t.updated_at, reverse=True)
-        return threads[:limit]
+        return threads[offset : offset + limit]
+
+    async def delete_all_for_candidate(self, candidate_id: str) -> int:
+        rows = self._session.committed_rows(self.table)
+        ids = {str(row["id"]) for row in rows if row.get("candidate_id") == candidate_id}
+        for thread_id in ids:
+            await self.delete_thread(thread_id)
+        for store in (self._session.committed, self._session.pending):
+            store[self.messages_table] = [
+                row
+                for row in store.get(self.messages_table, [])
+                if str(row.get("thread_id")) not in ids
+            ]
+        return len(ids)
 
     async def create_thread(self, thread: AssistantThread) -> AssistantThread:
         self._session.stage(
@@ -92,6 +107,16 @@ class InMemoryAssistantThreadRepository(MemoryRepository, AssistantThreadReposit
         )
         return message
 
+    async def save_message(self, message: ThreadMessage, *, candidate_id: str) -> ThreadMessage:
+        thread = await self.get_thread(uuid.UUID(message.thread_id))
+        if thread is None or thread.candidate_id != candidate_id:
+            raise LookupError("Thread not found")
+        for row in self._session.committed_rows(self.messages_table):
+            if row.get("id") == message.id and row.get("thread_id") == message.thread_id:
+                row["record"] = message
+                return message
+        raise LookupError("Message not found")
+
     async def list_messages(self, thread_id: uuid.UUID, *, limit: int = 100) -> list[ThreadMessage]:
         messages: list[ThreadMessage] = []
         for row in self._session.committed_rows(self.messages_table):
@@ -101,4 +126,4 @@ class InMemoryAssistantThreadRepository(MemoryRepository, AssistantThreadReposit
             if staged.get("thread_id") == str(thread_id):
                 messages.append(cast(ThreadMessage, staged["record"]))
         messages.sort(key=lambda m: m.created_at)
-        return messages[:limit]
+        return messages[-limit:]

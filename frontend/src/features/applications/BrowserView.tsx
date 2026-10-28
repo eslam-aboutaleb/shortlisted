@@ -84,10 +84,11 @@ const RANK_SUBMITTING = rank("SUBMITTING");
 export function activityMessage(detail: {
   status: string;
   fields_filled: string[];
+  fields_filled_count?: number;
   plan: StartResponse["plan"];
 }): string {
   const total = detail.plan.fields.length;
-  const done = detail.fields_filled.length;
+  const done = detail.fields_filled_count ?? detail.fields_filled.length;
   switch (detail.status) {
     case "DISCOVERED":
       return "Found this job and added it to your applications";
@@ -206,6 +207,7 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
   const [live, setLive] = useState<{
     status?: string;
     fieldsFilled?: number;
+    fieldIds?: string[];
   }>({});
   const [surfaced, setSurfaced] = useState(false);
   const [controlError, setControlError] = useState<string | null>(null);
@@ -229,9 +231,10 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
       "application.interrupted",
       "application.needs_input",
       "application.resumed",
+      "application.fields_filled",
     ],
     onEvent: (event: DomainEvent) => {
-      if (event.application_id && event.application_id !== applicationId) {
+      if (event.application_id !== applicationId) {
         return;
       }
       const fields = event.payload["fields_filled"];
@@ -242,27 +245,31 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
             ? event.payload["current"]
             : previous.status,
         fieldsFilled: typeof fields === "number" ? fields : previous.fieldsFilled,
+        fieldIds:
+          event.payload["snapshot_version"] === 2 &&
+          Array.isArray(event.payload["field_ids"]) &&
+          event.payload["field_ids"].every((id) => typeof id === "string")
+            ? event.payload["field_ids"]
+            : previous.fieldIds,
       }));
     },
   });
 
   const merged = useMemo<StartResponse | null>(() => {
     if (!detail.data) return null;
-    if (live.status === undefined && live.fieldsFilled === undefined) {
+    if (
+      live.status === undefined &&
+      live.fieldsFilled === undefined &&
+      live.fieldIds === undefined
+    ) {
       return detail.data;
     }
     return {
       ...detail.data,
       status: live.status ?? detail.data.status,
-      fields_filled:
-        live.fieldsFilled === undefined
-          ? detail.data.fields_filled
-          : // The stream counts answered fields; the review screen
-            // needs ids, so a count is expanded into placeholders
-            // rather than replacing the list.
-            detail.data.plan.fields
-              .slice(0, live.fieldsFilled)
-              .map((field) => field.field_id),
+      // The stream reports a count, not field identities. Keep only the IDs
+      // observed by the server snapshot; never mark the first N fields filled.
+      fields_filled: live.fieldIds ?? detail.data.fields_filled,
     };
   }, [detail.data, live]);
 
@@ -290,7 +297,7 @@ export function BrowserView({ applicationId }: { applicationId: string }) {
   if (!merged) return null;
 
   const items = progressChecklist(merged);
-  const activity = activityMessage(merged);
+  const activity = activityMessage({ ...merged, fields_filled_count: live.fieldsFilled });
 
   const onSurface = async () => {
     setControlError(null);

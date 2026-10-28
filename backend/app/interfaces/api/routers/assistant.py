@@ -7,14 +7,17 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.domain.assistant.thread import (
     AssistantThread,
     MessageProvenance,
     MessageRole,
     ThreadMessage,
+    ToolCallRecord,
 )
+from app.domain.capabilities import ExecutionContext
+from app.domain.connections.capability import ServiceType
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.routers.deps import Depends_principal
 from app.interfaces.api.schemas.assistant import (
@@ -61,6 +64,7 @@ def _to_message_response(msg: ThreadMessage) -> AssistantMessageResponse:
         attachments=msg.attachments,
         tool_calls=[
             ToolCallSchema(
+                status=tc.status,
                 call_id=tc.call_id,
                 tool_name=tc.tool_name,
                 input_args=tc.input_args,
@@ -90,17 +94,61 @@ def _to_thread_response(th: AssistantThread) -> AssistantThreadResponse:
     )
 
 
+@router.get("/capabilities")
+async def list_capabilities(principal: Any = Depends_principal) -> list[dict[str, Any]]:
+    from app.application.assistant.runtime import TOOLS
+
+    _ = principal
+    return [
+        {"name": name, "description": description, "state": "available"}
+        for name, description in TOOLS.items()
+    ] + [
+        {
+            "name": "submit_application",
+            "description": "Review, approve, and submit using the application review flow.",
+            "state": "secure_handoff",
+            "handoff": "/applications",
+        },
+        {
+            "name": "voice",
+            "description": "Voice input has no configured adapter.",
+            "state": "unavailable",
+        },
+    ]
+
+
 @router.get("/threads", response_model=list[AssistantThreadResponse])
 async def list_threads(
     principal: Any = Depends_principal,
     uow: SqlAlchemyUnitOfWork = Depends_uow,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
 ) -> list[AssistantThreadResponse]:
     """List assistant chat threads for the current candidate."""
     cand_id = _candidate(principal)
     async with uow:
         assert uow.repositories is not None
-        threads = await uow.repositories.assistant_threads.list_threads(cand_id)
+        threads = await uow.repositories.assistant_threads.list_threads(
+            cand_id, limit=limit, offset=offset
+        )
         return [_to_thread_response(t) for t in threads]
+
+
+@router.delete("/threads")
+async def delete_all_history(
+    confirm: bool = Query(default=False),
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+) -> dict[str, Any]:
+    from app.application.assistant.history import delete_history
+
+    if not confirm:
+        raise HTTPException(status_code=422, detail="Confirm account-wide conversation deletion.")
+    async with uow:
+        assert uow.repositories is not None
+        count = await delete_history(uow.repositories.assistant_threads, _candidate(principal))
+        await uow.commit()
+    return {"deleted_count": count, "failed_ids": []}
 
 
 @router.post(
@@ -222,7 +270,7 @@ async def list_messages(
     response_model=AssistantMessageResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def post_message(
+async def post_message(  # noqa: PLR0915
     thread_id: str,
     body: AssistantMessageCreate,
     request: Request,
@@ -271,21 +319,54 @@ async def post_message(
     from app.interfaces.api.routers.assistant_tools import AssistantTools
 
     tools = AssistantTools(request, principal, lambda: uow)
-    try:
-        content, receipts = await run_turn(
-            llm=getattr(request.app.state, "llm", None), history=history, execute=tools.execute
-        )
-    except Exception:
-        logger.exception("Assistant turn failed")
-        content, receipts = (
-            "AI assistance failed. Inspect the application ledger before retrying an action.",
-            [],
-        )
     assistant_msg = ThreadMessage.create_assistant(
         thread_id,
-        content,
-        tool_calls=receipts,
-        provenance=MessageProvenance.TOOL_EVIDENCE if receipts else MessageProvenance.INFERRED,
+        "Processing the request. Recorded activity is available below.",
+        metadata={"status": "running", "user_message_id": user_msg.id},
+    )
+    async with uow:
+        assert uow.repositories is not None
+        await uow.repositories.assistant_threads.add_message(assistant_msg)
+        await uow.commit()
+
+    async def persist_receipt(receipt: ToolCallRecord) -> None:
+        assistant_msg.tool_calls.append(receipt)
+        assistant_msg.provenance = MessageProvenance.TOOL_EVIDENCE
+        async with uow:
+            assert uow.repositories is not None
+            await uow.repositories.assistant_threads.save_message(
+                assistant_msg, candidate_id=cand_id
+            )
+            await uow.commit()
+
+    async def model_enabled() -> bool:
+        async with uow:
+            assert uow.repositories is not None
+            connection = await uow.repositories.tool_connections.get(
+                ServiceType.MODELS, candidate_id=cand_id
+            )
+            return connection is None or connection.enabled
+
+    try:
+        content, receipts = await run_turn(
+            llm=getattr(request.app.state, "llm", None),
+            history=history,
+            execute=tools.execute,
+            context=ExecutionContext(candidate_id=cand_id),
+            persist_receipt=persist_receipt,
+            can_continue=model_enabled,
+        )
+    except Exception as exc:
+        logger.error("Assistant turn failed (%s)", type(exc).__name__)
+        content, receipts = (
+            "AI assistance failed. Inspect the application ledger before retrying an action.",
+            assistant_msg.tool_calls,
+        )
+    assistant_msg.content = content
+    assistant_msg.tool_calls = receipts
+    assistant_msg.metadata = {"status": "finished", "user_message_id": user_msg.id}
+    assistant_msg.provenance = (
+        MessageProvenance.TOOL_EVIDENCE if receipts else MessageProvenance.INFERRED
     )
     async with uow:
         assert uow.repositories is not None
@@ -294,6 +375,8 @@ async def post_message(
             raise HTTPException(status_code=404, detail="Thread not found")
         current.updated_at = datetime.now(UTC)
         await uow.repositories.assistant_threads.update_thread(current)
-        result = await uow.repositories.assistant_threads.add_message(assistant_msg)
+        result = await uow.repositories.assistant_threads.save_message(
+            assistant_msg, candidate_id=cand_id
+        )
         await uow.commit()
         return _to_message_response(result)

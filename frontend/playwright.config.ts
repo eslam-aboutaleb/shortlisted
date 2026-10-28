@@ -15,7 +15,9 @@ import { dirname, resolve } from "node:path";
 // Overridable rather than hard-coded so a collision needs no code change.
 const API_PORT = Number(process.env.E2E_API_PORT ?? 8010);
 const FAKE_ATS_PORT = Number(process.env.E2E_FAKE_ATS_PORT ?? 8931);
-const UI_PORT = 5173;
+const UI_PORT = Number(process.env.E2E_UI_PORT ?? 5173);
+const MOCK_UI_PORT = Number(process.env.E2E_MOCK_UI_PORT ?? 5174);
+const REAL_SPECS = ["shell.spec.ts", "performance.spec.ts"];
 
 // Absolute paths: `webServer.cwd` is resolved against the *playwright
 // process*, not the config file, so a relative path works from one directory
@@ -32,6 +34,12 @@ const REPO_ROOT = resolve(FRONTEND_DIR, "..");
 const BACKEND_DIR = resolve(REPO_ROOT, "backend");
 const VENV_PYTHON = resolve(BACKEND_DIR, ".venv/bin/python");
 
+if (process.env.CI && process.argv.some((arg) => arg.startsWith("--update-snapshots"))) {
+  throw new Error(
+    "CI compares committed baselines; update snapshots locally and review the diff.",
+  );
+}
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
@@ -44,17 +52,26 @@ export default defineConfig({
   // Visual baselines live in `e2e/baselines/` and are committed;
   // regenerate intentionally with `pnpm test:e2e -- --update-snapshots`
   // and review the diff in the commit.
-  snapshotPathTemplate: "{testDir}/baselines/{arg}{ext}",
+  snapshotPathTemplate: "{testDir}/baselines/{platform}/{arg}{ext}",
   use: {
     baseURL: `http://127.0.0.1:${UI_PORT}`,
+    timezoneId: "UTC",
+    locale: "en-US",
+    reducedMotion: "reduce",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     video: "retain-on-failure",
   },
   projects: [
     {
-      name: "chromium",
+      name: "real",
+      testMatch: REAL_SPECS,
       use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      name: "mocked",
+      testIgnore: [...REAL_SPECS, "production-no-msw.spec.ts"],
+      use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${MOCK_UI_PORT}` },
     },
   ],
   webServer: [
@@ -77,6 +94,12 @@ export default defineConfig({
         APP_ENVIRONMENT: "local",
         APP_SERVER__HOST: "127.0.0.1",
         APP_SERVER__PORT: String(API_PORT),
+        ...(process.env.E2E_DATABASE_URL
+          ? { APP_DATABASE__URL: process.env.E2E_DATABASE_URL }
+          : {}),
+        ...(process.env.E2E_DATABASE_SYNC_URL
+          ? { APP_DATABASE__SYNC_URL: process.env.E2E_DATABASE_SYNC_URL }
+          : {}),
         // The API's own origin must be reachable from the browser page.
         APP_BROWSER__ALWAYS_ALLOWED_HOSTS: '["localhost","127.0.0.1"]',
         APP_BROWSER__ALLOWED_LOCAL_PORTS: `[${UI_PORT},${API_PORT},${FAKE_ATS_PORT}]`,
@@ -88,7 +111,15 @@ export default defineConfig({
       // Vite proxies /api to this origin; without it the SPA 404s.
       env: { APP_API_ORIGIN: API_BASE },
       url: `http://127.0.0.1:${UI_PORT}/`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: `pnpm dev:e2e --port ${MOCK_UI_PORT} --strictPort`,
+      cwd: FRONTEND_DIR,
+      env: { APP_API_ORIGIN: API_BASE },
+      url: `http://127.0.0.1:${MOCK_UI_PORT}/`,
+      reuseExistingServer: false,
       timeout: 60_000,
     },
   ],

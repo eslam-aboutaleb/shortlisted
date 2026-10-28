@@ -12,11 +12,21 @@ import {
 } from "@/components/ui/card";
 import { BatchView } from "./BatchView";
 import { PolicyBuilder } from "./PolicyBuilder";
-import { useAutomationPolicy, usePausePolicy, useRevokePolicy } from "./queries";
+import {
+  useAutomationPolicy,
+  usePausePolicy,
+  useRevokePolicy,
+  useAutomationCapabilities,
+} from "./queries";
 import { AUTO_APPLY_MODE_LABELS } from "./types";
 
 export function AutomationPage() {
   const { data: policy, isLoading } = useAutomationPolicy();
+  const capabilities = useAutomationCapabilities();
+  const policyAvailable =
+    capabilities.data?.modes.some(
+      (mode) => mode.mode === policy?.mode && mode.available,
+    ) ?? false;
   const pauseMutation = usePausePolicy();
   const revokeMutation = useRevokePolicy();
   const [isEditing, setIsEditing] = useState(false);
@@ -27,15 +37,13 @@ export function AutomationPage() {
     <div className="container mx-auto space-y-8 py-6">
       <PageHeader
         title="Automation Control Center"
-        description="Manage your autonomous search policies, scheduled discovery, and batch application runs."
+        description="Manage scheduled discovery and preparation. Review each application before submission."
       />
 
       {/* Safety Notice Banner */}
       <div className="rounded-lg border border-border bg-card p-4 text-xs text-muted-foreground shadow-sm">
-        <span className="font-semibold text-foreground">Safety Guarantee (Plan 42):</span>{" "}
-        Auto-apply is opt-in only. The default is review-each. The assistant never guesses
-        answers to sensitive questions, adheres to site allowlists, and pauses whenever
-        user clarification or portal challenges occur.
+        Automated employer submission is unavailable. Supported batch runs prepare
+        applications for your review.
       </div>
 
       {/* Active Policy or Empty State */}
@@ -57,13 +65,17 @@ export function AutomationPage() {
                     Active Search & Automation Policy
                   </CardTitle>
                   <Badge variant="outline">Version {policy.policy_version}</Badge>
-                  {policy.allows_auto_submit ? (
+                  {policy.allows_auto_submit &&
+                  capabilities.data?.supports_unattended_submission &&
+                  policyAvailable ? (
                     <Badge variant="default" className="bg-amber-600">
                       Unattended Auto-Apply Active
                     </Badge>
                   ) : (
                     <Badge variant="secondary">
-                      Supervised ({AUTO_APPLY_MODE_LABELS[policy.mode]})
+                      {policyAvailable
+                        ? `Supervised (${AUTO_APPLY_MODE_LABELS[policy.mode]})`
+                        : "Unavailable — no automated submission"}
                     </Badge>
                   )}
                 </div>

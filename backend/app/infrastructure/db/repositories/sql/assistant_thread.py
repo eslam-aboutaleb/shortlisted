@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any, cast
 
-from sqlalchemy import desc, select
+from sqlalchemy import delete, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.assistant.thread import (
@@ -139,12 +139,15 @@ class SqlAssistantThreadRepository(AssistantThreadRepository):
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return _thread_to_domain(row) if row is not None else None
 
-    async def list_threads(self, candidate_id: str, *, limit: int = 50) -> list[AssistantThread]:
+    async def list_threads(
+        self, candidate_id: str, *, limit: int = 50, offset: int = 0
+    ) -> list[AssistantThread]:
         stmt = (
             select(AssistantThreadModel)
             .where(AssistantThreadModel.candidate_id == candidate_id)
             .order_by(desc(AssistantThreadModel.updated_at))
             .limit(limit)
+            .offset(offset)
         )
         rows = (await self._session.execute(stmt)).scalars().all()
         return [_thread_to_domain(r) for r in rows]
@@ -155,6 +158,20 @@ class SqlAssistantThreadRepository(AssistantThreadRepository):
         await self._session.flush()
         await self._session.refresh(model)
         return _thread_to_domain(model)
+
+    async def delete_all_for_candidate(self, candidate_id: str) -> int:
+        owned = select(AssistantThreadModel.id).where(
+            AssistantThreadModel.candidate_id == candidate_id
+        )
+        await self._session.execute(
+            delete(AssistantMessageModel).where(AssistantMessageModel.thread_id.in_(owned))
+        )
+        deleted = await self._session.scalars(
+            delete(AssistantThreadModel)
+            .where(AssistantThreadModel.candidate_id == candidate_id)
+            .returning(AssistantThreadModel.id)
+        )
+        return len(deleted.all())
 
     async def update_thread(self, thread: AssistantThread) -> AssistantThread:
         th_uuid = _to_uuid(thread.id)
@@ -189,12 +206,34 @@ class SqlAssistantThreadRepository(AssistantThreadRepository):
         await self._session.refresh(model)
         return _message_to_domain(model)
 
+    async def save_message(self, message: ThreadMessage, *, candidate_id: str) -> ThreadMessage:
+        stmt = (
+            select(AssistantMessageModel)
+            .join(
+                AssistantThreadModel,
+                AssistantThreadModel.id == AssistantMessageModel.thread_id,
+            )
+            .where(
+                AssistantMessageModel.id == _to_uuid(message.id),
+                AssistantMessageModel.thread_id == _to_uuid(message.thread_id),
+                AssistantThreadModel.candidate_id == candidate_id,
+            )
+        )
+        model = (await self._session.execute(stmt)).scalar_one()
+        replacement = _message_to_model(message)
+        model.content = replacement.content
+        model.tool_calls = replacement.tool_calls
+        model.metadata_json = replacement.metadata_json
+        model.provenance = replacement.provenance
+        await self._session.flush()
+        return _message_to_domain(model)
+
     async def list_messages(self, thread_id: uuid.UUID, *, limit: int = 100) -> list[ThreadMessage]:
         stmt = (
             select(AssistantMessageModel)
             .where(AssistantMessageModel.thread_id == thread_id)
-            .order_by(AssistantMessageModel.created_at)
+            .order_by(AssistantMessageModel.created_at.desc(), AssistantMessageModel.id.desc())
             .limit(limit)
         )
         rows = (await self._session.execute(stmt)).scalars().all()
-        return [_message_to_domain(r) for r in rows]
+        return [_message_to_domain(r) for r in reversed(rows)]
