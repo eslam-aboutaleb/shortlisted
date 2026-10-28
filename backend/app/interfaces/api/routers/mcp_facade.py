@@ -21,6 +21,7 @@ from app.application.capabilities.external import (
     ToolError,
     ToolHandler,
 )
+from app.application.capabilities.operations import OperationService
 from app.application.capabilities.reads import (
     get_external_job,
     get_external_profile,
@@ -30,6 +31,8 @@ from app.application.capabilities.reads import (
 from app.application.settings.use_cases import get_settings
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import ApplicationId, JobId
+from app.infrastructure.db.engine import get_session_factory
+from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.routers.deps import Depends_principal
 
@@ -38,6 +41,15 @@ router = APIRouter(prefix="/mcp/v1", tags=["mcp"])
 
 def get_uow() -> SqlAlchemyUnitOfWork:
     return SqlAlchemyUnitOfWork()
+
+
+def get_operation_store() -> SqlOperationStore:
+    return SqlOperationStore(get_session_factory())
+
+
+def _operations(request: Request) -> OperationService:
+    factory = request.app.dependency_overrides.get(get_operation_store, get_operation_store)
+    return OperationService(factory())
 
 
 def _uow(request: Request) -> SqlAlchemyUnitOfWork:
@@ -55,7 +67,19 @@ class ToolCall(BaseModel):
 
 def _scopes(request: Request) -> list[str]:
     config = request.app.state.settings.mcp_server
-    return list(config.scopes) if config.enabled and config.read_enabled else []
+    if not config.enabled:
+        return []
+    return [
+        scope
+        for scope in config.scopes
+        if (config.read_enabled or not scope.endswith(":read"))
+        and (config.discovery_enabled or scope != "discovery:write")
+        and (
+            config.preparation_enabled
+            or scope not in {"resumes:write", "applications:prepare", "campaigns:write"}
+        )
+        and (config.browser_enabled or scope != "browser:write")
+    ]
 
 
 def _require_enabled(request: Request) -> None:
@@ -143,8 +167,41 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
             record, ui_base_url=request.app.state.settings.mcp_server.ui_base_url
         )
 
+    async def get_operation(args: dict[str, Any]) -> dict[str, Any]:
+        return (
+            await _operations(request).get(str(principal.candidate_id), str(args["operation_id"]))
+        ).view()
+
+    async def cancel_operation(args: dict[str, Any]) -> dict[str, Any]:
+        return await _operations(request).cancel(
+            str(principal.candidate_id), str(args["operation_id"])
+        )
+
+    async def queue_command(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if name == "search_jobs" and not str(args.get("query", "")).strip():
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, "A search query is required.")
+        arguments = {key: value for key, value in args.items() if key != "idempotency_key"}
+        arguments["_mcp_authority"] = {"kind": "local"}
+        record, replayed = await _operations(request).start(
+            str(principal.candidate_id),
+            name,
+            str(args["idempotency_key"]),
+            arguments,
+        )
+        return {**record.view(), "replayed": replayed, "accepted": True}
+
+    async def search_jobs(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("search_jobs", args)
+
+    async def verify_job(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("verify_job", args)
+
     return {
         "list_jobs": list_jobs,
+        "get_operation": get_operation,
+        "cancel_operation": cancel_operation,
+        "search_jobs": search_jobs,
+        "verify_job": verify_job,
         "get_job": get_job,
         "get_search_preferences": get_search_preferences,
         "get_profile": get_profile,

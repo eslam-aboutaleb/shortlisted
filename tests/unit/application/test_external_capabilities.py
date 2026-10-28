@@ -23,8 +23,9 @@ def _dispatcher(scopes: list[str]) -> ExternalDispatcher:
     return ExternalDispatcher(granted_scopes=lambda: scopes, handlers={"list_jobs": _jobs})
 
 
-def test_catalog_has_no_mutation_tools() -> None:
-    assert all(tool.annotations.read_only and not tool.annotations.destructive for tool in CATALOG)
+def test_catalog_never_grants_approval_or_submission() -> None:
+    assert all(not tool.annotations.destructive for tool in CATALOG)
+    assert next(t for t in CATALOG if t.name == "search_jobs").annotations.open_world
     names = {tool.name for tool in CATALOG}
     assert not names & {"approve_application", "submit_application"}
 
@@ -120,9 +121,16 @@ def test_each_scope_exposes_only_its_own_tools() -> None:
 
     assert names(["profile:read"]) == {"get_search_preferences", "get_profile"}
     assert names(["applications:read"]) == {"list_applications", "inspect_application"}
-    assert names(["jobs:read", "profile:read", "applications:read"]) == {
-        t.name for t in CATALOG
-    } - {"get_capabilities"}
+    assert names(
+        [
+            "jobs:read",
+            "profile:read",
+            "applications:read",
+            "operations:read",
+            "operations:cancel",
+            "discovery:write",
+        ]
+    ) == {t.name for t in CATALOG} - {"get_capabilities"}
 
 
 async def test_application_tools_require_their_scope_on_every_call() -> None:
