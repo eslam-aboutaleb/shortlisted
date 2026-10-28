@@ -80,6 +80,7 @@ class OperationRecord:
     expires_at: datetime
     cancel_requested: bool = False
     result: dict[str, Any] | None = None
+    revision: int = 0
 
     def view(self) -> dict[str, Any]:
         """Bounded, client-safe projection. Never includes the principal or input."""
@@ -95,19 +96,25 @@ class OperationRecord:
         }
 
 
+def can_renew(record: OperationRecord) -> bool:
+    """Uncertain effects require reconciliation even beyond retention."""
+    return record.state in TERMINAL and record.state is not OperationState.UNCERTAIN
+
+
 class OperationStore(Protocol):
     async def reserve(self, record: OperationRecord, now: datetime) -> tuple[OperationRecord, bool]:
         """Atomically insert, or return the live record for (principal, tool, key).
 
         Returns `(record, created)`. An expired record for the same key is
-        replaced. Must be safe under concurrent callers.
+        replaced only after a confirmed terminal outcome. Active and uncertain
+        work keeps its identity until reconciled. Must be safe under concurrent callers.
         """
         ...
 
     async def get(self, principal: str, operation_id: str) -> OperationRecord | None: ...
 
-    async def save(self, record: OperationRecord, *, expected: OperationState) -> bool:
-        """Compare-and-set on the current state; False when another writer won."""
+    async def save(self, record: OperationRecord, *, expected_revision: int) -> bool:
+        """Compare revisions, including cancellation writes; False if another writer won."""
         ...
 
 
@@ -130,7 +137,7 @@ class InMemoryOperationStore:
         key = (record.principal, record.tool, record.idempotency_key)
         async with self._lock:
             existing = self._by_key.get(key)
-            if existing is not None and existing.expires_at > now:
+            if existing is not None and (existing.expires_at > now or not can_renew(existing)):
                 return existing, False
             self._by_key[key] = record
             self._by_id[record.id] = record
@@ -140,10 +147,10 @@ class InMemoryOperationStore:
         record = self._by_id.get(operation_id)
         return record if record is not None and record.principal == principal else None
 
-    async def save(self, record: OperationRecord, *, expected: OperationState) -> bool:
+    async def save(self, record: OperationRecord, *, expected_revision: int) -> bool:
         async with self._lock:
             current = self._by_id.get(record.id)
-            if current is None or current.state != expected:
+            if current is None or current.revision != expected_revision:
                 return False
             self._by_id[record.id] = record
             self._by_key[(record.principal, record.tool, record.idempotency_key)] = record
@@ -214,10 +221,11 @@ class OperationService:
         updated = replace(
             record,
             state=new_state,
+            revision=record.revision + 1,
             updated_at=self._now(),
             result=result if result is not None else record.result,
         )
-        if not await self._store.save(updated, expected=record.state):
+        if not await self._store.save(updated, expected_revision=record.revision):
             raise ToolError(ErrorCode.CONFLICT, "The operation changed concurrently; retry.")
         return updated
 
@@ -228,13 +236,28 @@ class OperationService:
         request: the worker must observe it, so `stopped` stays False. A finished
         operation is returned unchanged; completed side effects are not undone.
         """
-        record = await self.get(principal, operation_id)
-        if record.state in TERMINAL:
-            return {**record.view(), "stopped": True, "note": "Already finished; nothing undone."}
-        if record.state is OperationState.QUEUED:
-            updated = await self.transition(principal, operation_id, OperationState.CANCELLED)
-            return {**updated.view(), "stopped": True}
-        flagged = replace(record, cancel_requested=True, updated_at=self._now())
-        if not await self._store.save(flagged, expected=record.state):
-            return await self.cancel(principal, operation_id)  # state moved; re-evaluate once more
-        return {**flagged.view(), "stopped": False, "note": "Cancellation requested."}
+        for _ in range(5):
+            record = await self.get(principal, operation_id)
+            if record.state in TERMINAL:
+                return {
+                    **record.view(),
+                    "stopped": record.state is not OperationState.UNCERTAIN,
+                    "note": "Outcome requires reconciliation; no replay is authorized."
+                    if record.state is OperationState.UNCERTAIN
+                    else "Already finished; nothing undone.",
+                }
+            queued = record.state is OperationState.QUEUED
+            flagged = replace(
+                record,
+                state=OperationState.CANCELLED if queued else record.state,
+                cancel_requested=True,
+                updated_at=self._now(),
+                revision=record.revision + 1,
+            )
+            if await self._store.save(flagged, expected_revision=record.revision):
+                return {
+                    **flagged.view(),
+                    "stopped": queued,
+                    "note": "Cancelled before starting." if queued else "Cancellation requested.",
+                }
+        raise ToolError(ErrorCode.CONFLICT, "The operation changed concurrently; retry.")
