@@ -1222,6 +1222,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  testSelectedCv: (resumeId: string, expectedFields: string[]) =>
+    request<ConnectionTestResult>("/connections/cv_parser/functional-test", {
+      method: "POST",
+      body: JSON.stringify({ resume_id: resumeId, expected_fields: expectedFields }),
+    }),
   testConnection: (serviceType: string) =>
     request<ConnectionTestResult>(`/connections/${serviceType}/test`, {
       method: "POST",
@@ -2063,6 +2068,11 @@ export interface CompatibilityMatrixEntry {
 }
 
 export interface ConnectionTestResult {
+  probe_type?: string | null;
+  provenance?: string | null;
+  scope?: string | null;
+  provider?: string | null;
+  observed_at?: string | null;
   service_type: string;
   status: string;
   success: boolean;
