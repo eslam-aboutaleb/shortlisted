@@ -1,0 +1,74 @@
+"""Owned operation polling/cancellation and durable acceptance through the real facade."""
+
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from app.application.capabilities.operations import OperationService
+from app.config.settings import McpServerSettings
+from app.domain.common.ids import CandidateId
+from app.domain.ports import Principal
+from app.infrastructure.db.engine import build_engine
+from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
+from app.interfaces.api.routers import mcp_facade
+from app.interfaces.api.routers.deps import get_principal
+
+pytestmark = pytest.mark.integration
+
+
+async def test_owned_operation_acceptance_replay_and_cancellation(settings):
+    engine = build_engine(settings)
+    store = SqlOperationStore(async_sessionmaker(engine, expire_on_commit=False))
+    service = OperationService(store)
+    owner = CandidateId(str(uuid4()))
+    config = McpServerSettings(
+        enabled=True,
+        discovery_enabled=True,
+        scopes=["discovery:write", "operations:read", "operations:cancel"],
+    )
+    app = FastAPI()
+    app.state.settings = settings.model_copy(update={"mcp_server": config})
+    app.include_router(mcp_facade.router, prefix="/api")
+    app.dependency_overrides[get_principal] = lambda: Principal(owner, is_local=True)
+    app.dependency_overrides[mcp_facade.get_operation_store] = lambda: store
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://test"
+        ) as client:
+
+            async def call(tool, arguments):
+                return (
+                    await client.post(f"/api/mcp/v1/tools/{tool}", json={"arguments": arguments})
+                ).json()
+
+            accepted = await call("search_jobs", {"query": "Python", "idempotency_key": "same"})
+            assert accepted["status"] == "accepted" and accepted["operation_id"]
+            identity = accepted["operation_id"]
+            replay = await call("search_jobs", {"query": "Python", "idempotency_key": "same"})
+            assert replay["operation_id"] == identity and replay["data"]["replayed"] is True
+            assert (await call("search_jobs", {"query": "Go", "idempotency_key": "same"}))["error"][
+                "code"
+            ] == "conflict"
+            assert (await call("get_operation", {"operation_id": identity}))["data"][
+                "state"
+            ] == "queued"
+            stopped = await call("cancel_operation", {"operation_id": identity})
+            assert stopped["data"]["stopped"] is True and stopped["data"]["state"] == "cancelled"
+            foreign, _ = await service.start(str(uuid4()), "search_jobs", "same", {})
+            for tool in ["get_operation", "cancel_operation"]:
+                assert (await call(tool, {"operation_id": foreign.id}))["error"][
+                    "code"
+                ] == "not_found"
+            config.discovery_enabled = False
+            assert (await call("search_jobs", {"query": "Python", "idempotency_key": "disabled"}))[
+                "error"
+            ]["code"] == "not_found"
+            # Disabling new acceptance does not erase accepted work or its cancellation surface.
+            assert (await call("get_operation", {"operation_id": identity}))["data"][
+                "state"
+            ] == "cancelled"
+    finally:
+        await engine.dispose()
