@@ -11,7 +11,7 @@ from app.domain.job.remote_eligibility import EligibilityPolicy, assess_remote_e
 NOW = datetime(2026, 10, 27, tzinfo=UTC)
 CASES = json.loads(
     (Path(__file__).parents[3] / "evals/datasets/remote_eligibility.json").read_text()
-)
+)["examples"]
 
 
 def assess(text, country="EG", verified=True):
@@ -27,13 +27,13 @@ def assess(text, country="EG", verified=True):
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case["id"])
 def test_explicit_residence_dataset(case):
-    evidence = assess(case["text"], case["country"])
-    assert evidence.status == case["status"]
+    evidence = assess(case["input"]["text"], case["input"]["country"])
+    assert evidence.status == case["acceptable_outputs"][0]["status"]
     assert evidence.posting_hash
     assert evidence.observed_at == NOW.isoformat()
     assert evidence.posting_url == "https://employer.test/job/1"
     assert evidence.source_name == "employer-fixture"
-    assert evidence.candidate_country_iso2 == case["country"]
+    assert evidence.candidate_country_iso2 == case["input"]["country"]
     assert evidence.group_version
     if evidence.status != "UNKNOWN":
         assert evidence.supporting_excerpts
@@ -87,7 +87,9 @@ async def test_discovery_filters_before_scoring_and_keeps_candidate_evidence(str
     from app.domain.job_search.preferences import SearchPreferences
 
     raw = [
-        _raw_job(index=i, title=f"AI Engineer eligibility {i}", description_html=case["text"])
+        _raw_job(
+            index=i, title=f"AI Engineer eligibility {i}", description_html=case["input"]["text"]
+        )
         for i, case in enumerate(CASES)
     ]
     by_url = {job.url: job for job in raw}
