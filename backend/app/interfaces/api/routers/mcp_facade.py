@@ -21,12 +21,12 @@ from app.application.capabilities.external import (
     ToolHandler,
     truncate_text,
 )
-from app.application.capabilities.reads import get_external_job
+from app.application.capabilities.reads import get_external_job, list_external_jobs
 from app.application.settings.use_cases import get_settings
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import JobId
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
-from app.interfaces.api.routers import applications, jobs
+from app.interfaces.api.routers import applications
 from app.interfaces.api.routers.deps import Depends_principal
 
 router = APIRouter(prefix="/mcp/v1", tags=["mcp"])
@@ -46,10 +46,6 @@ def _uow(request: Request) -> SqlAlchemyUnitOfWork:
 _APPLICATION_FIELDS = (
     "id", "job_id", "status", "stage", "job_title", "company", "blocked_reason",
     "next_action", "created_at", "updated_at", "submitted_at",
-)  # fmt: skip
-_LIST_FIELDS = (
-    "id", "title", "company", "source", "url", "status", "remote_type", "location",
-    "posted_at", "discovered_at", "fit_score",
 )  # fmt: skip
 
 
@@ -82,10 +78,9 @@ def _build_dispatcher(request: Request, principal: Any) -> ExternalDispatcher:
 def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]:
     async def list_jobs(args: dict[str, Any]) -> dict[str, Any]:
         try:
-            result = await jobs.list_jobs(
-                request=request,
-                principal=principal,
+            return await list_external_jobs(
                 uow=_uow(request),
+                candidate_id=principal.candidate_id,
                 search=str(args.get("search") or "") or None,
                 cursor=args.get("cursor"),
                 limit=int(args.get("limit", 20)),
@@ -94,12 +89,6 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
             raise ToolError(
                 ErrorCode.INVALID_ARGUMENTS, "The cursor or filters are invalid."
             ) from exc
-        page = result.model_dump(mode="json")
-        return {
-            "jobs": [{key: item.get(key) for key in _LIST_FIELDS} for item in page["items"]],
-            "next_cursor": page["next_cursor"],
-            "has_more": page["has_more"],
-        }
 
     async def get_job(args: dict[str, Any]) -> dict[str, Any]:
         return await get_external_job(
