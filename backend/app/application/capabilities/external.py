@@ -363,6 +363,24 @@ CATALOG += tuple(
         ),
     )
 )
+CATALOG += (
+    command_tool(
+        "prepare_application",
+        "applications:prepare",
+        "Queue prepare-only work for an owned job. Human review required; no submission.",
+        {"idempotency_key": KEY_SCHEMA, "job_id": ID_SCHEMA, "resume_id": ID_SCHEMA},
+        ["idempotency_key", "job_id"],
+        open_world=True,
+    ),
+    command_tool(
+        "get_application_review",
+        "applications:read",
+        "Inspect owned review state and document references. No submission authority.",
+        {"application_id": ID_SCHEMA},
+        ["application_id"],
+        read_only=True,
+    ),
+)
 TOOLS_BY_NAME = {tool.name: tool for tool in CATALOG}
 
 #: What a caller holds when nothing narrower is configured (local read access).

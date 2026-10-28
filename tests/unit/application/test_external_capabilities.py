@@ -120,7 +120,11 @@ def test_each_scope_exposes_only_its_own_tools() -> None:
         return {t.name for t in _dispatcher(scopes).visible_tools()} - {"get_capabilities"}
 
     assert names(["profile:read"]) == {"get_search_preferences", "get_profile"}
-    assert names(["applications:read"]) == {"list_applications", "inspect_application"}
+    assert names(["applications:read"]) == {
+        "list_applications",
+        "inspect_application",
+        "get_application_review",
+    }
     assert names(
         [
             "jobs:read",
@@ -132,6 +136,7 @@ def test_each_scope_exposes_only_its_own_tools() -> None:
             "campaigns:read",
             "campaigns:write",
             "resumes:write",
+            "applications:prepare",
         ]
     ) == {t.name for t in CATALOG} - {"get_capabilities"}
 

@@ -1,7 +1,7 @@
 """Celery polls committed MCP commands; no broker acknowledgement can lose accepted work."""
 
 import asyncio
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -9,13 +9,18 @@ from app.application.capabilities.campaigns import CampaignCommands
 from app.application.capabilities.delivery import (
     OperationContext,
     OperationHandler,
+    OperationOutcome,
     OperationRunner,
 )
 from app.application.capabilities.discovery import DiscoveryCommands
 from app.application.capabilities.external import TOOLS_BY_NAME, ErrorCode, ToolError
 from app.application.capabilities.operations import OperationRecord
+from app.application.capabilities.preparation import PreparationCommands
 from app.application.capabilities.resumes import ResumeCommands
 from app.config.settings import Settings, get_settings
+from app.domain.common.ids import CandidateId
+from app.domain.job.job import Job
+from app.domain.ports import UnitOfWork
 from app.infrastructure.composition import (
     build_configured_sources,
     build_fx_provider,
@@ -74,11 +79,56 @@ def resume_handlers(settings: Settings, uow_factory: Any) -> dict[str, Operation
                 renderer=PlaywrightResumeRenderer(),
                 validator=AtsValidationAdapter(),
             )
-            return await commands.handlers()[context.record.tool](context)
+            if context.record.tool == "rate_resume":
+                return await commands.rate(context)
+            return await commands.tailor(context)
         finally:
             await llm.aclose()
 
     return {"rate_resume": run, "tailor_resume": run}
+
+
+def preparation_handlers(
+    settings: Settings, uow_factory: Any, sources: Any
+) -> dict[str, OperationHandler]:
+    async def prepare(context: OperationContext) -> OperationOutcome:
+        from app.application.capabilities.model import OperationModel, UnavailableModel
+        from app.infrastructure.application.preparation import build_prepare_only_engine
+        from app.infrastructure.llm.gateway import LiteLLMGateway
+
+        llm = (
+            LiteLLMGateway(settings)
+            if settings.llm.api_key or settings.llm.gateway_mode == "proxy"
+            else None
+        )
+
+        async def engine(
+            work: UnitOfWork, job: Job, owner: CandidateId, current: OperationContext
+        ) -> Any:
+            model = (
+                OperationModel(llm, current, uow_factory) if llm is not None else UnavailableModel()
+            )
+            return await build_prepare_only_engine(
+                uow=cast(SqlAlchemyUnitOfWork, work),
+                job=job,
+                candidate_id=owner,
+                llm=model,
+                events=InProcessEventBus(),
+                signing_key=settings.security.master_key,
+            )
+
+        try:
+            return await PreparationCommands(
+                uow_factory=uow_factory,
+                engine_factory=engine,
+                sources=sources,
+                ui_base_url=settings.mcp_server.ui_base_url,
+            ).prepare(context)
+        finally:
+            if llm is not None:
+                await llm.aclose()
+
+    return {"prepare_application": prepare}
 
 
 async def execute(
@@ -108,6 +158,7 @@ async def execute(
         handlers = {
             **commands.handlers(),
             **resume_handlers(config, uow_factory),
+            **preparation_handlers(config, uow_factory, tuple(registry.job_sources())),
             **CampaignCommands(
                 uow_factory, tuple(source.name for source in registry.job_sources())
             ).handlers(),

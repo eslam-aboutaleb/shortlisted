@@ -1,7 +1,7 @@
 """Recoverable delivery of accepted commands; transport lifetime owns no work."""
 
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -63,7 +63,13 @@ class OperationContext:
             raise ToolError(ErrorCode.CONFLICT, "Operation changed during checkpoint.")
 
 
-OperationHandler = Callable[[OperationContext], Awaitable[dict[str, Any]]]
+@dataclass(frozen=True)
+class OperationOutcome:
+    state: OperationState
+    data: dict[str, Any]
+
+
+OperationHandler = Callable[[OperationContext], Awaitable[dict[str, Any] | OperationOutcome]]
 
 
 class OperationRunner:
@@ -96,7 +102,11 @@ class OperationRunner:
             with operation_budget_scope(record.principal, record.id):
                 async with asyncio.timeout(540):
                     await context.check_cancelled()
-                    result = await self.handlers[record.tool](context)
+                    output = await self.handlers[record.tool](context)
+                    if isinstance(output, OperationOutcome):
+                        state, result = output.state, output.data
+                    else:
+                        result = output
         except OperationCancelledError:
             state, result = OperationState.CANCELLED, {"cancelled": True}
         except ToolError as exc:
