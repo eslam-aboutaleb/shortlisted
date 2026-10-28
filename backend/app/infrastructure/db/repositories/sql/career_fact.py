@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, delete, select
+from sqlalchemy import CursorResult, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.candidate.career import CareerFact, FactCategory
@@ -66,7 +66,7 @@ class SqlCareerFactRepository:
         query = select(CareerFactModel.id, CareerFactModel.category).where(
             CareerFactModel.candidate_id == str(candidate_id),
             CareerFactModel.allowed_for_application.is_(True),
-            CareerFactModel.evidence.is_not(None),
+            func.jsonb_typeof(CareerFactModel.evidence) == "array",
             CareerFactModel.evidence != [],
         )
         if after is not None:

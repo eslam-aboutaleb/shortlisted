@@ -19,19 +19,21 @@ async def test_profile_only_returns_owned_approved_evidenced_references(settings
     owner, other = CandidateId(str(uuid4())), CandidateId(str(uuid4()))
     engine = build_engine(settings)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
-    identities = [uuid4() for _ in range(5)]
+    identities = [uuid4() for _ in range(6)]
     try:
         async with sessions.begin() as session:
             for index, identity in enumerate(identities):
                 session.add(
                     CareerFact(
                         id=identity,
-                        candidate_id=other if index == 4 else owner,
+                        candidate_id=other if index == 5 else owner,
                         category="skill",
                         title="private@example.test",
                         description="Private phone and entire CV text",
                         allowed_for_application=index != 2,
-                        evidence=[{"text": "private evidence"}] if index != 3 else [],
+                        evidence=None
+                        if index == 4
+                        else ([{"text": "private evidence"}] if index != 3 else []),
                     )
                 )
 
