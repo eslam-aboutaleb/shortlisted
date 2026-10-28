@@ -806,6 +806,11 @@ class McpServerSettings(_Group):
     enabled: bool = False
     #: Release A: scoped read tools. Switching it off hides and refuses them.
     read_enabled: bool = True
+    discovery_enabled: bool = False
+    preparation_enabled: bool = False
+    browser_enabled: bool = False
+    worker_enabled: bool = False
+    worker_poll_seconds: int = Field(default=5, ge=1, le=60)
     scopes: list[str] = Field(default_factory=lambda: ["jobs:read"])
     #: Absolute base of the web UI, used to build review links. Empty = no links.
     ui_base_url: str = ""
