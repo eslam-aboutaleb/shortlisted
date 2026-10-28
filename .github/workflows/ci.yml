@@ -190,7 +190,8 @@ jobs:
 
   browser:
     name: browser (playwright)
-    runs-on: ubuntu-latest
+    # Keep screenshot font/rendering packages on the reviewed baseline OS.
+    runs-on: ubuntu-24.04
     needs: [backend]
     defaults:
       run:
@@ -245,6 +246,9 @@ jobs:
 
       - name: Workspace acceptance (fixture provider, real HTTP and SQL)
         run: pnpm exec playwright test --config=playwright.acceptance.config.ts
+        env:
+          E2E_DATABASE_URL: ${{ env.APP_DATABASE__URL }}
+          E2E_DATABASE_SYNC_URL: ${{ env.APP_DATABASE__SYNC_URL }}
 
       - name: Production artifact cannot activate test fixtures
         run: pnpm test:e2e:production
