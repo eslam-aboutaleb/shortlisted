@@ -16,7 +16,12 @@ from app.application.capabilities.operations import (
 
 class DeliveryStore(OperationStore, Protocol):
     async def claim_next(
-        self, *, tools: tuple[str, ...], now: datetime, lease_seconds: int = 120
+        self,
+        *,
+        tools: tuple[str, ...],
+        now: datetime,
+        lease_seconds: int = 120,
+        principal: str | None = None,
     ) -> OperationRecord | None: ...
 
     async def recover_expired(self, *, now: datetime) -> int: ...
@@ -53,15 +58,24 @@ OperationHandler = Callable[[OperationContext], Awaitable[dict[str, Any]]]
 
 
 class OperationRunner:
-    def __init__(self, store: DeliveryStore, handlers: dict[str, OperationHandler]) -> None:
-        self.store, self.handlers = store, handlers
+    def __init__(
+        self,
+        store: DeliveryStore,
+        handlers: dict[str, OperationHandler],
+        *,
+        principal: str | None = None,
+    ) -> None:
+        self.store, self.handlers, self.principal = store, handlers, principal
 
     async def run_once(self) -> bool:
         import asyncio
 
         await self.store.recover_expired(now=datetime.now(UTC))
         record = await self.store.claim_next(
-            tools=tuple(self.handlers), now=datetime.now(UTC), lease_seconds=600
+            tools=tuple(self.handlers),
+            now=datetime.now(UTC),
+            lease_seconds=600,
+            principal=self.principal,
         )
         if record is None:
             return False

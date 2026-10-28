@@ -1071,6 +1071,10 @@ class JobRepository(Protocol):
 class ApplicationRepository(Protocol):
     """Persistence for applications."""
 
+    async def has_confirmed_submission(
+        self, *, candidate_id: CandidateId, job_id: JobId
+    ) -> bool: ...
+
     async def get(
         self, application_id: ApplicationId, *, candidate_id: CandidateId
     ) -> ApplicationRecord | None: ...
