@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from tests.fixtures.submission_policy import allow_fixture_submission
 
 from app.application.application.execute import (
     ExecutionRequest,
@@ -34,7 +35,11 @@ from app.application.application.interrupts import (
     ExecutionCheckpoint,
     ExecutionPhase,
 )
-from app.application.application.planner import ApplicationPlan, FieldOrigin, PlannedField
+from app.application.application.planner import (
+    ApplicationPlan,
+    FieldOrigin,
+    PlannedField,
+)
 from app.application.application.runs import RunRegistry
 from app.application.application.submit import (
     ApprovalDecision,
@@ -246,6 +251,7 @@ def _request(
     submit_guard: Any = None,
 ) -> SubmissionRequest:
     return SubmissionRequest(
+        authorize=allow_fixture_submission,
         application_id=APPLICATION_ID,
         candidate_id=CANDIDATE,
         job_id=JOB_ID,
@@ -280,6 +286,7 @@ async def test_submit_refuses_a_dry_run_row_and_never_clicks() -> None:
     adapter = CountingAdapter()
     bus = RecordingEventBus()
     use_case = SubmitApplicationUseCase(
+        check_policy=allow_fixture_submission,
         repository=repository,
         state_machine=ApplicationStateMachineAdapter(repository),
         events=bus,

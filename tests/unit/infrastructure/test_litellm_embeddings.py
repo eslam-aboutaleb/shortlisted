@@ -19,6 +19,7 @@ from typing import Any
 
 import litellm
 import pytest
+from tests.fixtures.embedding_gateway import FixtureEmbeddingGateway
 
 from app.domain.common.errors import PermanentError, TransientError
 from app.infrastructure.embeddings.litellm_embeddings import (
@@ -89,7 +90,8 @@ def _provider(models: dict[str, str] | None = None, **kwargs: Any) -> LiteLLMEmb
     if models is None:
         models = {"embeddings": "test/embeddings"}
     llm = _LLMSettings(models=models)
-    return LiteLLMEmbeddingProvider(_AppSettings(llm=llm), **kwargs)
+    settings = _AppSettings(llm=llm)
+    return LiteLLMEmbeddingProvider(settings, gateway=FixtureEmbeddingGateway(settings), **kwargs)
 
 
 class TestModelResolution:

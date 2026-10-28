@@ -3,7 +3,8 @@
  *
  * Environment-agnostic: the same handlers back the Node
  * server (vitest) and the browser worker (Playwright e2e,
- * flag-gated via `localStorage["job-agent.msw"]`). They
+ * isolated to the dedicated E2E dev target, then opted in
+ * via `localStorage["job-agent.msw"]`). They
  * mirror the API surface the frontend has been built
  * against so far: health/readiness, the onboarding
  * wizard's endpoints, and 501s for everything else.
@@ -733,6 +734,52 @@ async function replacedResume(
 }
 
 export const handlers = [
+  http.get("/api/budgets/llm", () =>
+    HttpResponse.json({
+      currency: "USD",
+      spent: "0",
+      reserved: "0",
+      daily_limit: "10.00",
+      remaining: "10.00",
+      next_reset: "2026-10-27T00:00:00Z",
+      unknown_charges: 0,
+      denials: [],
+    }),
+  ),
+  http.get("/api/ats/capabilities", () =>
+    HttpResponse.json({
+      scope: "synthetic-fixtures-only",
+      providers: ["greenhouse", "lever", "ashby", "workday"].map((provider) => ({
+        provider,
+        fixture_cases_passed: 0,
+        fixture_cases_total: 10,
+        fixture_verified: false,
+        live_portal_verification: "NOT_MEASURED",
+        limitations: [],
+      })),
+    }),
+  ),
+  http.get("/api/automation/capabilities", () =>
+    HttpResponse.json({
+      supports_unattended_submission: false,
+      policy_revision: 1,
+      modes: [
+        "DISCOVER_ONLY",
+        "PREPARE_ONLY",
+        "REVIEW_EACH",
+        "BATCH_CONFIRMED",
+        "AUTO_APPLY_ELIGIBLE",
+      ].map((mode) => ({
+        mode,
+        available: ["DISCOVER_ONLY", "PREPARE_ONLY", "REVIEW_EACH"].includes(mode),
+        batch_available: ["PREPARE_ONLY", "REVIEW_EACH"].includes(mode),
+        reason: ["BATCH_CONFIRMED", "AUTO_APPLY_ELIGIBLE"].includes(mode)
+          ? "Automated employer submission is not supported. Review each application."
+          : null,
+        required_setup: [],
+      })),
+    }),
+  ),
   http.get("/api/auth/session", () => HttpResponse.json(session())),
 
   http.post("/api/auth/login", async ({ request }) => {

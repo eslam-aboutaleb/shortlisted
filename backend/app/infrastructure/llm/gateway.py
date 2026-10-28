@@ -14,39 +14,28 @@ model. Two consequences that matter:
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import hashlib
+import json
 import re
 import time
+import uuid
 from decimal import Decimal
 from typing import Any
 
+from app.application.llm_scope import current_budget_scope
 from app.config.settings import Settings
-from app.domain.common.errors import PermanentError, TransientError, UnknownError
-from app.domain.ports import LLMRequest, LLMResponse, LLMUsage
+from app.domain.common.errors import BlockedError, PermanentError, TransientError, UnknownError
+from app.domain.llm_budget import BudgetLedger, BudgetScope, PriceUnknown
+from app.domain.ports import LLMMessage, LLMRequest, LLMResponse, LLMUsage
 from app.infrastructure.observability import metrics
 
 
 def _cost_of(model: str, prompt_tokens: int, completion_tokens: int) -> Decimal:
-    """Best-effort cost from LiteLLM's model map, defaulting to zero.
+    from app.infrastructure.llm.budget import price_for
 
-    A missing price must not fail a call; it is visible instead, through the
-    `llm_call_log` row whose cost is then zero.
-    """
-    try:
-        import litellm
-
-        return Decimal(
-            str(
-                litellm.completion_cost(
-                    model=model,
-                    messages=[{"role": "user", "content": ""}],
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                )
-            )
-        )
-    except Exception:
-        return Decimal("0")
+    return price_for(model, {}).quote(model, prompt_tokens, completion_tokens).maximum
 
 
 class LiteLLMGateway:
@@ -58,6 +47,8 @@ class LiteLLMGateway:
         *,
         redactor: Any | None = None,
         recorder: Any | None = None,
+        budget_ledger: BudgetLedger | None = None,
+        budget_scope: BudgetScope | None = None,
     ) -> None:
         self._settings = settings
         self._redactor = redactor
@@ -66,6 +57,9 @@ class LiteLLMGateway:
         #: import-adjacent time would open a connection pool for a gateway that
         #: may never be asked for anything.
         self._audit: _AuditSink | None = None
+        self._budget_ledger = budget_ledger
+        self._explicit_scope = budget_scope
+        self._budget_engine: Any = None
 
     async def aclose(self) -> None:
         """Release the audit engine this gateway opened.
@@ -78,6 +72,9 @@ class LiteLLMGateway:
         self._audit = None
         if sink is not None:
             await sink.aclose()
+        if self._budget_engine is not None:
+            await self._budget_engine.dispose()
+            self._budget_engine = None
 
     # -- public interface --------------------------------------------------
 
@@ -88,7 +85,7 @@ class LiteLLMGateway:
         started = time.perf_counter()
         try:
             raw = await self._invoke(model, messages, request)
-        except (TransientError, PermanentError) as exc:
+        except (TransientError, PermanentError, BlockedError) as exc:
             # The attempt is audited before it is re-raised. A failed call is the
             # one a cost report most needs: an unanswered prompt still costs
             # tokens, and a failure nobody measured is a failure the report
@@ -99,7 +96,7 @@ class LiteLLMGateway:
             await self._record(
                 request,
                 model=model,
-                usage=LLMUsage(),
+                usage=LLMUsage(cost_usd=None),
                 latency=latency,
                 schema_valid=False,
                 error=exc,
@@ -112,7 +109,7 @@ class LiteLLMGateway:
             await self._record(
                 request,
                 model=model,
-                usage=LLMUsage(),
+                usage=LLMUsage(cost_usd=None),
                 latency=latency,
                 schema_valid=False,
                 error=classified,
@@ -120,7 +117,7 @@ class LiteLLMGateway:
             raise classified from exc
 
         latency = time.perf_counter() - started
-        usage = _usage_from(raw, model)
+        usage = _usage_from(raw, model, self._settings.llm.prices)
         metrics.LLM_CALLS.labels(purpose=request.purpose, outcome="ok").inc()
         metrics.LLM_LATENCY.labels(purpose=request.purpose).observe(latency)
         metrics.LLM_TOKENS.labels(purpose=request.purpose, direction="prompt").inc(
@@ -129,7 +126,10 @@ class LiteLLMGateway:
         metrics.LLM_TOKENS.labels(purpose=request.purpose, direction="completion").inc(
             usage.completion_tokens
         )
-        metrics.LLM_COST_USD.labels(purpose=request.purpose, model=model).inc(float(usage.cost_usd))
+        if usage.cost_usd is not None:
+            metrics.LLM_COST_USD.labels(purpose=request.purpose, model=model).inc(
+                float(usage.cost_usd)
+            )
 
         text = _text_of(raw)
         parsed = _parse(text)
@@ -159,6 +159,12 @@ class LiteLLMGateway:
         Raises `PermanentError` on a schema violation without trying another
         provider. See the module docstring.
         """
+        import jsonschema
+
+        try:
+            jsonschema.Draft202012Validator.check_schema(schema)
+        except jsonschema.SchemaError as exc:
+            raise PermanentError("The requested response schema is invalid.") from exc
         response = await self.complete(
             LLMRequest(
                 purpose=request.purpose,
@@ -189,7 +195,6 @@ class LiteLLMGateway:
         return response
 
     async def embed(self, texts: list[str], *, purpose: str = "embeddings") -> list[list[float]]:
-        import litellm
 
         model = self._settings.llm.model_for(purpose)
         try:
@@ -199,10 +204,23 @@ class LiteLLMGateway:
             # configures `APP_LLM__API_KEY` - so embeddings were the one call
             # in the gateway that only worked when the environment happened to
             # carry a key the app had not been given.
-            kwargs: dict[str, Any] = {"model": model, "input": texts}
+            kwargs: dict[str, Any] = {
+                "model": model,
+                "input": texts,
+                "num_retries": 0,
+                "timeout": self._settings.llm.request_timeout_seconds,
+            }
+            if self._settings.llm.gateway_mode == "proxy":
+                kwargs["base_url"] = self._settings.llm.proxy_url
             if self._settings.llm.api_key:
                 kwargs["api_key"] = self._settings.llm.api_key
-            response = await litellm.aembedding(**kwargs)
+            response = await self._provider_call(
+                kwargs,
+                LLMRequest(purpose=purpose, messages=[], prompt_version="embeddings"),
+                embedding=True,
+            )
+        except BlockedError:
+            raise
         except Exception as exc:
             raise _classify(
                 exc, LLMRequest(purpose=purpose, messages=[], prompt_version="n/a")
@@ -240,13 +258,14 @@ class LiteLLMGateway:
         return prepared
 
     async def _invoke(self, model: str, messages: list[dict[str, Any]], request: LLMRequest) -> Any:
-        import litellm
 
         kwargs: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "timeout": self._settings.llm.request_timeout_seconds,
-            "num_retries": self._settings.llm.max_retries,
+            # Retries inside the SDK bypass reservations and can double charge
+            # a timed-out call. Each deliberate attempt must pass our gate.
+            "num_retries": 0,
             "temperature": (
                 request.temperature
                 if request.temperature is not None
@@ -255,15 +274,16 @@ class LiteLLMGateway:
         }
         if self._settings.llm.api_key:
             kwargs["api_key"] = self._settings.llm.api_key
-        if request.max_tokens is not None:
-            kwargs["max_tokens"] = request.max_tokens
+        kwargs["max_tokens"] = request.max_tokens or self._settings.llm.max_output_tokens
         if request.response_schema is not None:
             kwargs["response_format"] = _structured_response_format(request)
 
         if self._settings.llm.gateway_mode == "proxy":
             kwargs["base_url"] = self._settings.llm.proxy_url
         try:
-            return await litellm.acompletion(**kwargs)
+            return await self._provider_call(kwargs, request)
+        except BlockedError:
+            raise
         except Exception as exc:
             if "response_format" not in kwargs or not _rejects_schema_mode(exc):
                 raise
@@ -272,7 +292,108 @@ class LiteLLMGateway:
             # schema is lost, but a parseable answer beats a refused one, and
             # `complete_structured` still rejects a wrong shape downstream.
             kwargs["response_format"] = {"type": "json_object"}
-            return await litellm.acompletion(**kwargs)
+            return await self._provider_call(kwargs, request, attempt="schema-fallback")
+
+    def budget_ledger(self) -> BudgetLedger:
+        if self._budget_ledger is None:
+            from app.infrastructure.db.engine import build_engine
+            from app.infrastructure.llm.budget import SqlBudgetLedger
+
+            self._budget_engine = build_engine(self._settings)
+            self._budget_ledger = SqlBudgetLedger(self._budget_engine, self._settings.llm.budget)
+        return self._budget_ledger
+
+    def _scope(self) -> BudgetScope:
+        scope = current_budget_scope.get() or self._explicit_scope
+        if scope is None:
+            if self._settings.auth.provider != "local_single_user":
+                raise BlockedError(
+                    "A candidate-bound execution context is required.", rule="BUDGET_SCOPE_REQUIRED"
+                )
+            # Standalone local tasks share one conservative run until their
+            # caller supplies a trusted run context; they cannot reset a cap
+            # by omitting an identifier.
+            scope = BudgetScope("local-candidate", "local-unscoped")
+        return scope
+
+    async def _provider_call(
+        self,
+        kwargs: dict[str, Any],
+        request: LLMRequest,
+        *,
+        embedding: bool = False,
+        attempt: str = "primary",
+    ) -> Any:
+        import litellm
+
+        from app.infrastructure.llm.budget import price_for
+
+        scope, ledger = self._scope(), self.budget_ledger()
+        model = str(kwargs["model"])
+        try:
+            price = price_for(model, self._settings.llm.prices)
+        except PriceUnknown as exc:
+            await ledger.deny(scope, model, exc.code)
+            raise
+        # UTF-8 bytes plus protocol overhead provide a conservative input token
+        # bound, including structured schemas. The output bound is sent to the
+        # provider; no unlimited completion can escape the reserved quote.
+        inputs = (
+            len(
+                json.dumps(
+                    kwargs.get("input") if embedding else kwargs.get("messages"), ensure_ascii=False
+                ).encode()
+            )
+            + 256
+        )
+        inputs += len(json.dumps(kwargs.get("response_format", {})).encode())
+        outputs = 0 if embedding else int(kwargs["max_tokens"])
+        if outputs <= 0 and not embedding:
+            raise PermanentError("A positive model output limit is required.")
+        quote = price.quote(model, inputs, outputs)
+        identity = {
+            "candidate": scope.candidate_id,
+            "run": scope.run_id,
+            "application": scope.application_id,
+            "day": str(scope.day),
+            "purpose": request.purpose,
+            "version": request.prompt_version,
+            "model": model,
+            "messages": kwargs.get("messages"),
+            "input": kwargs.get("input"),
+            "format": kwargs.get("response_format"),
+            "max_tokens": outputs,
+        }
+        digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+        key = f"{request.metadata.get('idempotency_key') or digest}:{attempt}"
+        reservation = await ledger.reserve(scope, quote, key)
+        try:
+            raw = await (
+                litellm.aembedding(**kwargs) if embedding else litellm.acompletion(**kwargs)
+            )
+        except BaseException:
+            # Cancellation and provider timeouts are ambiguous after dispatch.
+            # Never refund a potentially accepted request or auto-retry it.
+            await asyncio.shield(ledger.reconcile(reservation, None))
+            raise
+        usage = _get(raw, "usage")
+        if usage is None or (
+            _get(usage, "prompt_tokens") is None and _get(usage, "total_tokens") is None
+        ):
+            await ledger.reconcile(reservation, None)
+            raise UnknownError("Provider usage is unknown; its reservation remains held.")
+        actual = price.quote(
+            model,
+            int(_get(usage, "prompt_tokens") or _get(usage, "total_tokens") or 0),
+            int(_get(usage, "completion_tokens") or 0),
+        ).maximum
+        await ledger.reconcile(reservation, actual)
+        if actual > quote.maximum:
+            raise BlockedError(
+                "Provider usage exceeded its bounded quote; spending requires review.",
+                rule="BUDGET_QUOTE_EXCEEDED",
+            )
+        return raw
 
     async def _record(
         self,
@@ -303,7 +424,20 @@ class LiteLLMGateway:
                 latency_ms=int(latency * 1000),
                 schema_valid=schema_valid,
                 error=error,
-                metadata=request.metadata,
+                metadata={
+                    **request.metadata,
+                    **(
+                        {
+                            "candidate_id": self._scope().candidate_id,
+                            "workflow_id": self._scope().run_id or "",
+                            **(
+                                {"application_id": self._scope().application_id}
+                                if self._scope().application_id
+                                else {}
+                            ),
+                        }
+                    ),
+                },
             )
 
     async def _default_recorder(self) -> Any | None:
@@ -361,18 +495,21 @@ class _AuditSink:
 async def check_llm_gateway(settings: Settings) -> bool:
     """Reachability probe. Cheap, and never raises."""
     try:
-        import litellm
-
-        model = settings.llm.model_for("classification")
         if not settings.llm.api_key:
             return False
-        await litellm.acompletion(
-            model=model,
-            messages=[{"role": "user", "content": "ping"}],
-            max_tokens=1,
-            api_key=settings.llm.api_key,
-            timeout=5,
-        )
+        gateway = LiteLLMGateway(settings)
+        try:
+            await gateway.complete(
+                LLMRequest(
+                    purpose="classification",
+                    messages=[LLMMessage(role="user", content="ping")],
+                    prompt_version="health-probe",
+                    max_tokens=1,
+                    metadata={"idempotency_key": str(uuid.uuid4())},
+                )
+            )
+        finally:
+            await gateway.aclose()
         return True
     except Exception:
         return False
@@ -435,14 +572,22 @@ def _text_of(raw: Any) -> str:
     return str(_get(message, "content") or "")
 
 
-def _usage_from(raw: Any, model: str) -> LLMUsage:
+def _usage_from(
+    raw: Any, model: str, overrides: dict[str, dict[str, Decimal | str]] | None = None
+) -> LLMUsage:
     usage = _get(raw, "usage")
     prompt_tokens = int(_get(usage, "prompt_tokens") or 0)
     completion_tokens = int(_get(usage, "completion_tokens") or 0)
+    from app.infrastructure.llm.budget import price_for
+
     return LLMUsage(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
-        cost_usd=_cost_of(model, prompt_tokens, completion_tokens),
+        cost_usd=(
+            price_for(model, overrides or {}).quote(model, prompt_tokens, completion_tokens).maximum
+            if usage is not None
+            else None
+        ),
     )
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -17,6 +18,7 @@ from app.domain.automation.batch import (
     BatchRunRecord,
     BatchRunStatus,
 )
+from app.domain.automation.capabilities import POLICY_MODES, UNAVAILABLE_REASON, require_policy_mode
 from app.domain.automation.policy import (
     AutoApplyMode,
     PolicyRecord,
@@ -41,6 +43,24 @@ from app.workers.batch import SUPPORTED_MODES, TASK_NAME
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/automation", tags=["automation"])
+
+
+@router.get("/capabilities")
+async def automation_capabilities(principal: Any = Depends_principal) -> dict[str, Any]:  # noqa: ARG001
+    return {
+        "policy_revision": 1,
+        "supports_unattended_submission": False,
+        "modes": [
+            {
+                "mode": mode.value,
+                "available": mode in POLICY_MODES,
+                "batch_available": mode in SUPPORTED_MODES,
+                "reason": None if mode in POLICY_MODES else UNAVAILABLE_REASON,
+                "required_setup": [],
+            }
+            for mode in AutoApplyMode
+        ],
+    }
 
 
 def get_uow() -> SqlAlchemyUnitOfWork:
@@ -151,6 +171,7 @@ async def create_or_update_policy(
 ) -> AutomationPolicyResponse:
     candidate_id = _candidate(principal)
     mode = AutoApplyMode(body.mode)
+    require_policy_mode(mode)
     if body.is_recurring_submit and mode != AutoApplyMode.AUTO_APPLY_ELIGIBLE:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -160,8 +181,13 @@ async def create_or_update_policy(
     now = datetime.now(UTC)
     async with uow:
         assert uow.repositories is not None
-        existing = await uow.repositories.automation_policies.get_active(candidate_id)
+        await uow.repositories.automation_policies.lock_candidate(candidate_id)
+        existing = await uow.repositories.automation_policies.get_latest(candidate_id)
         next_version = (existing.policy_version + 1) if existing is not None else 1
+        if existing is not None and existing.is_active:
+            await uow.repositories.automation_policies.update(
+                replace(existing, revoked_at=now, updated_at=now)
+            )
 
         policy_record = PolicyRecord(
             id=str(uuid.uuid4()),
@@ -203,6 +229,7 @@ async def preview_policy(
     body: AutomationPolicyCreate,
     principal: Any = Depends_principal,  # noqa: ARG001
 ) -> PolicyPreviewResponse:
+    require_policy_mode(AutoApplyMode(body.mode))
     roles_summary = ", ".join(body.roles) if body.roles else "Any target role"
     locations_summary = ", ".join(body.locations) if body.locations else "Any location"
     summary = f"Matching {roles_summary} in {locations_summary} with score >= {body.min_fit_score}"
@@ -230,6 +257,7 @@ async def pause_policy_schedule(
     now = datetime.now(UTC)
     async with uow:
         assert uow.repositories is not None
+        await uow.repositories.automation_policies.lock_candidate(candidate_id)
         policy = await uow.repositories.automation_policies.get_active(candidate_id)
         if policy is None:
             raise HTTPException(
@@ -280,6 +308,7 @@ async def revoke_policy(
     now = datetime.now(UTC)
     async with uow:
         assert uow.repositories is not None
+        await uow.repositories.automation_policies.lock_candidate(candidate_id)
         policy = await uow.repositories.automation_policies.get_active(candidate_id)
         if policy is None:
             raise HTTPException(
@@ -353,11 +382,10 @@ async def start_batch(
         for job_id in body.job_ids:
             if await uow.repositories.jobs.get(JobId(job_id), candidate_id=candidate_id) is None:
                 raise HTTPException(status_code=404, detail="Job not found")
+        policy = None
         if body.policy_id:
-            policy = await uow.repositories.automation_policies.get(
-                body.policy_id, candidate_id=candidate_id
-            )
-            if policy is None or not policy.is_active:
+            policy = await uow.repositories.automation_policies.get_active(candidate_id)
+            if policy is None or policy.id != body.policy_id:
                 raise HTTPException(status_code=404, detail="Active policy not found")
 
         batch_id = BatchRunId(str(uuid.uuid4()))
@@ -390,7 +418,7 @@ async def start_batch(
                 status=BatchItemStatus.QUEUED,
                 application_id=None,
                 attempt=0,
-                policy_version=1,
+                policy_version=policy.policy_version if policy is not None else 1,
                 error_detail=None,
                 created_at=now,
                 updated_at=now,
@@ -629,6 +657,13 @@ async def resume_batch(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Batch run not found",
             )
+        if batch.mode not in SUPPORTED_MODES:
+            require_policy_mode(batch.mode)
+            raise HTTPException(status_code=422, detail=UNAVAILABLE_REASON)
+        if batch.policy_id:
+            active = await uow.repositories.automation_policies.get_active(candidate_id)
+            if active is None or active.id != batch.policy_id:
+                raise HTTPException(status_code=409, detail="The policy was changed or revoked.")
         if batch.status != BatchRunStatus.PAUSED:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

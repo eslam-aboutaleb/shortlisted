@@ -12,9 +12,9 @@ rendered as zero.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class MoneyPayload(BaseModel):
@@ -136,6 +136,13 @@ class JobDetail(JobSummary):
     fit_model_version: str | None = None
     fit_prompt_version: str | None = None
     explanations: list[FitExplanation] = Field(default_factory=list)
+    listing_evidence: dict[str, Any] | None = None
+    search_review: dict[str, Any] | None = None
+
+
+class RefreshListingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    eligibility_country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
 
 
 class JobListResponse(BaseModel):

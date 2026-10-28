@@ -194,6 +194,10 @@ class _FakePage:
 
     def __init__(self, url: str) -> None:
         self.url = url
+        self.values: dict[str, str] = {}
+
+    async def evaluate(self, _script: str) -> list[dict[str, str]]:
+        return [{"id": key, "name": key, "value": value} for key, value in self.values.items()]
 
 
 class _RecordingSession:
@@ -331,6 +335,7 @@ class _RecordingAdapter:
 
     async def fill_field(self, page: Any, field: ApplicationField, answer: str) -> None:
         self.filled.append((field.field_id, answer))
+        page.values[field.field_id] = answer
 
     async def navigate_next(self, page: Any) -> bool:
         return False
@@ -417,9 +422,24 @@ class Harness:
         body: dict[str, Any] | None = None,
     ) -> Any:
         """POST to the one endpoint whose key the middleware requires."""
+        if body is None:
+            body = {"approval": {"approved": True}}
+            # Exercise the real preview and SQL grant path before a deliberate
+            # positive submission; negative request bodies remain untouched.
+            preview = self.client.get(f"/api/applications/{application_id}/submission-preview")
+            if preview.status_code == 200:
+                grant = self.client.post(
+                    f"/api/applications/{application_id}/approve",
+                    json={
+                        "approved": True,
+                        "preview_token": preview.json()["preview_token"],
+                    },
+                )
+                if grant.status_code == 200:
+                    body["authorization_id"] = grant.json()["authorization_id"]
         return self.client.post(
             f"/api/applications/{application_id}/submit",
-            json=body if body is not None else {"approval": {"approved": True}},
+            json=body,
             headers={"Idempotency-Key": key},
         )
 
@@ -922,11 +942,18 @@ def _approved_but_not_carried(harness: Harness, key: str) -> dict[str, Any]:
     prepared = harness.prepare(mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key=key)
     application_id = prepared["application_id"]
     harness.fill_to_review(application_id)
+    preview = harness.client.get(f"/api/applications/{application_id}/submission-preview")
+    assert preview.status_code == 200, preview.text
     approved = harness.client.post(
         f"/api/applications/{application_id}/approve",
-        json={"approved": True, "eeo_legal": "skipped"},
+        json={
+            "approved": True,
+            "eeo_legal": "skipped",
+            "preview_token": preview.json()["preview_token"],
+        },
     )
     assert approved.status_code == 200, approved.text
+    prepared["authorization_id"] = approved.json()["authorization_id"]
     return prepared
 
 
@@ -952,7 +979,7 @@ def test_an_approval_does_not_authorise_a_submit_that_carries_none(harness: Harn
     response = harness.submit(prepared["application_id"], key="gate-approved-key", body={})
 
     assert response.status_code == 409
-    assert "approval" in response.json()["detail"]
+    assert "preview" in response.json()["detail"]
     assert harness.adapter.filled  # the form was filled; nothing was sent
     fetched = harness.client.get(f"/api/applications/{prepared['application_id']}")
     assert fetched.json()["status"] != "SUBMITTED"
@@ -964,7 +991,10 @@ def test_a_submit_that_carries_its_own_approval_is_accepted(harness: Harness) ->
     response = harness.submit(
         prepared["application_id"],
         key="gate-carried-key",
-        body={"approval": {"approved": True, "eeo_legal": "skipped"}},
+        body={
+            "approval": {"approved": True, "eeo_legal": "skipped"},
+            "authorization_id": prepared["authorization_id"],
+        },
     )
 
     assert response.status_code == 200, response.text
@@ -1899,7 +1929,7 @@ class TestRecoveringAnUncertainSubmission:
         submitted = harness.submit(application_id, key="cycle-then-submit", body={})
 
         assert submitted.status_code == 409
-        assert "approval" in submitted.json()["detail"]
+        assert "preview" in submitted.json()["detail"]
         assert _summary(harness, application_id)["status"] == "READY_FOR_REVIEW"
 
     @pytest.mark.parametrize("status", ["SUBMITTING", "SUBMITTED", "SUBMISSION_UNCERTAIN"])
@@ -2012,3 +2042,35 @@ def test_a_foreign_application_never_resolves_a_transition(harness: Harness, act
 
     assert response.status_code == 404
     assert response.json()["code"] == "application_not_found"
+
+
+def test_boolean_only_and_legacy_yolo_consent_never_authorize_a_click(harness):
+    prepared = harness.prepare(mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="scoped-gate")
+    application_id = prepared["application_id"]
+    harness.fill_to_review(application_id)
+    for body in [{"approved": True}, {"approved": True, "source": "assistant_yolo"}]:
+        response = harness.client.post(f"/api/applications/{application_id}/approve", json=body)
+        assert response.status_code in {409, 422}
+    refused = harness.submit(
+        application_id, key="boolean-only", body={"approval": {"approved": True}}
+    )
+    assert refused.status_code == 409
+    assert harness.adapter.submit_calls == 0
+
+
+def test_live_value_edit_invalidates_the_preview_and_issued_grant(harness):
+    prepared = _approved_but_not_carried(harness, "stale-final-values")
+    application_id = prepared["application_id"]
+    harness.registry.get(ApplicationId(application_id)).run.driver.page.values["full_name"] = (
+        "Edited"
+    )
+    refused = harness.submit(
+        application_id,
+        key="stale-grant",
+        body={
+            "approval": {"approved": True},
+            "authorization_id": prepared["authorization_id"],
+        },
+    )
+    assert refused.status_code == 409
+    assert harness.adapter.submit_calls == 0

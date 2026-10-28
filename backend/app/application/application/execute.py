@@ -72,6 +72,7 @@ from app.domain.application_answer.unmatched import UnmatchedQuestionStore
 from app.domain.common.clock import Clock, IdGenerator
 from app.domain.common.errors import BlockedError, NeedsUserActionError, PermanentError
 from app.domain.common.ids import ApplicationId, CandidateId, JobId, ResumeId, SessionId
+from app.domain.common.text_norm import stable_hash
 from app.domain.job.job import Job
 from app.domain.ports import (
     ApplicationField,
@@ -686,7 +687,38 @@ class _ExecutionEngine:
                 checkpoint,
                 phase=ExecutionPhase.FILLED,
                 filled_field_ids=tuple(walk.state.fields_filled[already:]),
+                field_journal=(
+                    *checkpoint.field_journal,
+                    *[
+                        {
+                            "field_id": field.field_id,
+                            "step": form.step_index,
+                            "label": field.label,
+                            "kind": field.kind.value,
+                            "origin": field.origin.value,
+                            "evidence_ids": list(field.evidence_ids),
+                            "filled": field.field_id in walk.state.fields_filled[already:],
+                            "resume_id": str(field.resume_id) if field.resume_id else None,
+                            "resume_hash": next(
+                                (
+                                    resume.content_hash
+                                    for resume in walk.request.resumes
+                                    if resume.id == field.resume_id
+                                ),
+                                None,
+                            ),
+                            "screenshots": list(walk.state.screenshots),
+                        }
+                        for field in plan.fields
+                    ],
+                ),
             )
+        )
+        await self._publish(
+            walk.state,
+            "application.fields_filled",
+            snapshot_version=2,
+            field_ids=list(walk.state.fields_filled),
         )
 
     async def _fill_candidate_answers(
@@ -1040,6 +1072,7 @@ class _ExecutionEngine:
             mode=request.mode,
             application_id=request.application_id,
             warnings=(f"the run paused before this page could be planned: {pause.reason.value}",),
+            listing_content_hash=stable_hash(request.job.description),
         )
 
     def _checkpoint(
@@ -1399,6 +1432,7 @@ def _merge_plans(plans: Sequence[ApplicationPlan], request: ExecutionRequest) ->
         mode=request.mode,
         complexity=_worst_complexity(plans),
         warnings=tuple(dict.fromkeys(w for plan in plans for w in plan.warnings)),
+        listing_content_hash=stable_hash(request.job.description),
     )
 
 

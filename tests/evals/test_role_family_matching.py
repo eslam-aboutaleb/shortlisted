@@ -25,7 +25,7 @@ from tests.evals.support import (
     synthetic_resumes,
 )
 
-pytestmark = pytest.mark.eval
+pytestmark = [pytest.mark.eval, pytest.mark.eval_offline]
 
 BEHAVIOUR = "role_family_matching"
 dataset = load_dataset(BEHAVIOUR)

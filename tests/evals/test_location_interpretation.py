@@ -26,7 +26,7 @@ from tests.evals.support import (
     synthetic_job,
 )
 
-pytestmark = pytest.mark.eval
+pytestmark = [pytest.mark.eval, pytest.mark.eval_offline]
 
 BEHAVIOUR = "location_interpretation"
 dataset = load_dataset(BEHAVIOUR)

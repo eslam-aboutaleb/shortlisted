@@ -25,11 +25,13 @@ HTTP stack with its middleware is
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from tests.fixtures.submission_policy import allow_fixture_submission
 
 from app.application.application.execute import FillOutcome, StartedRun
 from app.application.application.interrupts import (
@@ -139,7 +141,7 @@ def _field(
 class _Driver:
     """The page a submit is clicked through."""
 
-    page: Any = field(default_factory=object)
+    page: Any = field(default_factory=lambda: SimpleNamespace(url=REVIEW_URL))
 
 
 @dataclass
@@ -307,6 +309,7 @@ def _request(
 ) -> SubmissionRequest:
     chosen = plan if plan is not None else _plan()
     return SubmissionRequest(
+        authorize=allow_fixture_submission,
         application_id=APPLICATION_ID,
         candidate_id=CANDIDATE,
         job_id=JOB_ID,
@@ -322,6 +325,7 @@ def _request(
 
 def _use_case(repository: InMemoryApplicationRepository, bus: RecordingEventBus) -> Any:
     return SubmitApplicationUseCase(
+        check_policy=allow_fixture_submission,
         repository=repository,
         state_machine=ApplicationStateMachineAdapter(repository),
         events=bus,
@@ -340,6 +344,64 @@ def _row(store: MemorySession) -> dict[str, Any]:
 async def _commit(store: MemorySession) -> None:
     """Land the staged row, as the API's transaction would."""
     await store.commit()
+
+
+async def test_policy_change_after_approval_blocks_the_click_without_recording_vendor_failure():
+    store = MemorySession()
+    repository = InMemoryApplicationRepository(store)
+    await _stored(repository)
+    await _commit(store)
+    adapter = FakeAdapter()
+    calls = []
+
+    async def current_policy(request):
+        calls.append(request.application_id)
+        if len(calls) == 2:
+            raise NeedsUserActionError("Employer was excluded during review")
+
+    case = SubmitApplicationUseCase(
+        repository=repository,
+        state_machine=ApplicationStateMachineAdapter(repository),
+        events=RecordingEventBus(),
+        clock=FrozenClock(NOW),
+        check_policy=current_policy,
+    )
+    with pytest.raises(NeedsUserActionError, match="excluded"):
+        await case.execute(_request(adapter, FakeSession()))
+    assert len(calls) == 2
+    assert adapter.submit_calls == 0
+    assert (await repository.get_by_id(APPLICATION_ID)).status is not ApplicationStatus.FAILED
+
+
+@pytest.mark.parametrize("field", ["candidate_id", "job_id"])
+async def test_submission_service_rejects_foreign_context_before_reporting_a_duplicate(field):
+    store = MemorySession()
+    repository = InMemoryApplicationRepository(store)
+    await _stored(repository, status=ApplicationStatus.SUBMITTED)
+    await _commit(store)
+    adapter = FakeAdapter()
+    request = replace(_request(adapter, FakeSession()), **{field: "foreign"})
+    with pytest.raises(PermanentError):
+        await _use_case(repository, RecordingEventBus()).execute(request)
+    assert adapter.submit_calls == 0
+
+
+async def test_refreshed_listing_cannot_reuse_a_plan_from_the_old_description():
+    from app.domain.common.text_norm import stable_hash
+
+    store = MemorySession()
+    repository = InMemoryApplicationRepository(store)
+    await _stored(repository)
+    await _commit(store)
+    adapter = FakeAdapter()
+    # Another request has already refreshed the stored job, so comparing the
+    # source response only with the current job would miss this change.
+    plan = replace(_plan(), listing_content_hash=stable_hash("Previous role requirements"))
+    request = _request(adapter, FakeSession(), plan=plan)
+    with pytest.raises(NeedsUserActionError, match="changed since planning"):
+        await _use_case(repository, RecordingEventBus()).execute(request)
+    assert adapter.submit_calls == 0
+    assert (await repository.get_by_id(APPLICATION_ID)).status is ApplicationStatus.READY_FOR_REVIEW
 
 
 # ---------------------------------------------------------------------------

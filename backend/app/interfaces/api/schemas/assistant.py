@@ -11,6 +11,7 @@ from app.domain.assistant.thread import MessageProvenance, MessageRole
 
 
 class ToolCallSchema(BaseModel):
+    status: str = "COMPLETED"
     call_id: str
     tool_name: str
     input_args: dict[str, Any] = Field(default_factory=dict)

@@ -18,6 +18,7 @@ from app.domain.connections.capability import ServiceType
 from app.domain.ports import Principal, RawJob
 from app.infrastructure.db.repositories.in_memory._base import MemorySession
 from app.infrastructure.db.repositories.sql.assistant_thread import _message_to_domain
+from app.infrastructure.events.bus import InProcessEventBus
 from app.infrastructure.sources.registry import SourceRegistry
 from app.interfaces.api.routers import assistant, connections
 from app.interfaces.api.routers.deps import get_principal
@@ -77,6 +78,7 @@ def app():
     app = FastAPI()
     app.include_router(assistant.router, prefix="/api")
     app.include_router(connections.router, prefix="/api")
+    app.state.event_bus = InProcessEventBus()
     shared = MemorySession()
     app.dependency_overrides[assistant.get_uow] = lambda: PersistentUnitOfWork(shared)
     app.dependency_overrides[connections.get_uow] = lambda: PersistentUnitOfWork(shared)
@@ -89,6 +91,7 @@ def app():
 def test_chat_calls_actual_source_and_persists_observation(app):
     class Source:
         name = "test"
+        requires_credentials = False
 
         def __init__(self):
             self.queries = []
@@ -104,6 +107,7 @@ def test_chat_calls_actual_source_and_persists_observation(app):
                     external_id="1",
                     url="https://employer.test/job",
                     title="Python Engineer",
+                    posted_at=datetime.now(UTC),
                     description_html="",
                     company_raw="Example",
                 )
@@ -187,8 +191,16 @@ async def test_browser_action_guard_refuses_when_candidate_holds_control():
 
     guarded = _exclusive_browser_action(browser_action)
     with pytest.raises(NeedsUserActionError):
-        await guarded("a", request=SimpleNamespace(), registry=registry)
+        await guarded(
+            "a",
+            request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
+            registry=registry,
+        )
     assert calls == []
     entry.control_owner = None
-    await guarded("a", request=SimpleNamespace(), registry=registry)
+    await guarded(
+        "a",
+        request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())),
+        registry=registry,
+    )
     assert calls == ["a"]

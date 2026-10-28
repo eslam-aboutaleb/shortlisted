@@ -33,7 +33,7 @@ from tests.evals.support import (
     synthetic_profile,
 )
 
-pytestmark = pytest.mark.eval
+pytestmark = [pytest.mark.eval, pytest.mark.eval_offline]
 
 BEHAVIOUR = "answer_grounding"
 dataset = load_dataset(BEHAVIOUR)

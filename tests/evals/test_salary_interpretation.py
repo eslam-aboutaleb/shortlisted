@@ -21,7 +21,7 @@ from app.domain.job.salary import SalaryInfo, SalaryState
 from app.domain.job.salary_parser import parse_salary_detailed
 from tests.evals.support import MIN_EXAMPLES, EvalExample, load_dataset
 
-pytestmark = pytest.mark.eval
+pytestmark = [pytest.mark.eval, pytest.mark.eval_offline]
 
 BEHAVIOUR = "salary_interpretation"
 dataset = load_dataset(BEHAVIOUR)

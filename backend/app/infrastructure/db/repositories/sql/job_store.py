@@ -45,18 +45,14 @@ class SqlJobStore:
         those analyses must use the id the row carries rather
         than the one this cycle minted.
         """
-        stored: list[JobRecord] = []
-        for job in jobs:
-            stored.append(
-                await self._jobs.upsert(
-                    job_to_record(
-                        job,
-                        candidate_id=candidate_id,
-                        discovered_at=discovered_at,
-                    )
-                )
-            )
-        return stored
+        # Overlapping search transactions take conflict-row locks in one order.
+        # Preserve the caller's result order after writing, without deadlocking
+        # when two providers returned the same postings in opposite orders.
+        stored: dict[str, JobRecord] = {}
+        for job in sorted(jobs, key=lambda entry: entry.fingerprint):
+            incoming = job_to_record(job, candidate_id=candidate_id, discovered_at=discovered_at)
+            stored[job.fingerprint] = await self._jobs.upsert(incoming, preserve_status=True)
+        return [stored[job.fingerprint] for job in jobs]
 
 
 __all__ = ["SqlJobStore"]

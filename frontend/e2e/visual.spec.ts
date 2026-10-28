@@ -33,6 +33,8 @@
  */
 
 import { expect, test, type Page } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import { readFile } from "node:fs/promises";
 
 /** Opt the page into the MSW worker before any app code runs. */
 async function enableMocking(page: Page) {
@@ -57,7 +59,7 @@ async function enableMocking(page: Page) {
  * 09:00 local, because it is a plausible hour to be at the machine and it
  * is fixed by construction rather than by when the suite happens to run.
  */
-const GREETING_MOMENT = new Date(2026, 0, 15, 9, 0, 0);
+const GREETING_MOMENT = new Date("2026-01-15T09:00:00Z");
 
 /** What a page must show before its screenshot is taken. */
 type Readiness = (page: Page) => Promise<void>;
@@ -194,6 +196,7 @@ const PAGES: readonly BaselinePage[] = [
 ];
 
 const WIDTHS = [
+  { name: "mobile", width: 375, height: 812 },
   { name: "desktop", width: 1440, height: 900 },
   { name: "tablet", width: 834, height: 1112 },
 ] as const;
@@ -216,10 +219,46 @@ test.describe("visual baselines", () => {
         // The page is code-split: wait for the route's
         // content, never screenshot the loading fallback.
         await (page.ready ?? shellReady)(browserPage);
+        await browserPage.evaluate(() => document.fonts.ready);
         await expect(browserPage).toHaveScreenshot(`${page.name}-${viewport.name}.png`, {
           fullPage: page.fullPage ?? false,
+          // The test harness marker has its own browser/screenshot coverage;
+          // product baselines compare the UI that production users receive.
+          stylePath: fileURLToPath(
+            new URL("./fixtures/product-screenshot.css", import.meta.url),
+          ),
         });
       });
     }
   }
+});
+
+// A controlled style regression must fail comparison without rewriting evidence.
+test("visual comparison rejects deliberate drift and preserves its baseline", async ({
+  page,
+}, testInfo) => {
+  await enableMocking(page);
+  await page.clock.install({ time: GREETING_MOMENT });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await shellReady(page);
+  await page.evaluate(() => document.fonts.ready);
+  const path = testInfo.snapshotPath("dashboard-desktop.png");
+  const before = await readFile(path);
+  await page.addStyleTag({ content: "body { filter: invert(1) !important; }" });
+  let rejected = false;
+  try {
+    await expect(page).toHaveScreenshot("dashboard-desktop.png", {
+      timeout: 700,
+      stylePath: fileURLToPath(
+        new URL("./fixtures/product-screenshot.css", import.meta.url),
+      ),
+    });
+  } catch (error) {
+    rejected = /Screenshot comparison failed|pixels.*different|Expected.*image/s.test(
+      String(error),
+    );
+  }
+  expect(rejected).toBe(true);
+  expect(await readFile(path)).toEqual(before);
 });

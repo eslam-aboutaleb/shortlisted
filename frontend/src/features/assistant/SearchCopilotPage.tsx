@@ -92,6 +92,7 @@ export function SearchCopilotPage() {
   );
   const [historySaved, setHistorySaved] = useState(true);
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false);
+  const [deleteConversationOpen, setDeleteConversationOpen] = useState(false);
   const activeConversation =
     conversations.find((conversation) => conversation.id === activeConversationId) ??
     conversations[0]!;
@@ -201,9 +202,11 @@ export function SearchCopilotPage() {
 
   const clearHistory = async () => {
     try {
-      await Promise.all(
-        [...serverThreads.current].map((id) => api.deleteAssistantThread(id)),
-      );
+      const result = await api.deleteAssistantHistory();
+      if (result.failed_ids.length)
+        throw new Error(
+          "Some conversations could not be deleted. Refresh history and retry.",
+        );
       serverThreads.current.clear();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "History could not be deleted.");
@@ -214,6 +217,27 @@ export function SearchCopilotPage() {
     setActiveConversationId(conversation.id);
     setDraft("");
     setNotice(null);
+  };
+
+  const deleteActiveConversation = async () => {
+    try {
+      await api.deleteAssistantThread(activeConversation.threadId);
+      serverThreads.current.delete(activeConversation.threadId);
+      const remaining = conversations.filter(
+        (conversation) => conversation.id !== activeConversation.id,
+      );
+      const next = remaining.length ? remaining : [createAssistantConversation()];
+      setConversations(next);
+      setActiveConversationId(next[0]!.id);
+      setDraft("");
+      setNotice(null);
+    } catch (error) {
+      setNotice(
+        error instanceof Error
+          ? error.message
+          : "The conversation could not be deleted. Saved history is retained.",
+      );
+    }
   };
 
   const submit = async (value: string) => {
@@ -412,8 +436,33 @@ export function SearchCopilotPage() {
           }
           onClick={() => setClearHistoryOpen(true)}
         >
-          Clear history
+          Delete all conversations
         </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={busy || !serverThreads.current.has(activeConversation.threadId)}
+          onClick={() => setDeleteConversationOpen(true)}
+        >
+          Delete conversation
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={busy || !draft}
+          onClick={() => {
+            setDraft("");
+            setNotice("Draft cleared on this device. Saved conversations are unchanged.");
+          }}
+        >
+          Clear drafts on this device
+        </Button>
+        <p className="w-full text-xs text-secondary">
+          Showing up to 15 recent conversations. Other saved conversations remain in your
+          account.
+        </p>
         <div className="flex w-full gap-2 overflow-x-auto pt-1" role="list">
           {conversations.map((conversation) => (
             <button
@@ -653,11 +702,20 @@ export function SearchCopilotPage() {
       <ConfirmDialog
         open={clearHistoryOpen}
         onOpenChange={setClearHistoryOpen}
-        title="Clear assistant history?"
-        description="This removes saved conversations from this browser on this device. It does not change your jobs, filters, or applications."
-        confirmLabel="Clear history"
+        title="Delete all conversations?"
+        description="Deletes all saved conversations from your account, including other devices and conversations not currently shown. This cannot be undone. Your jobs, filters, and applications are unchanged."
+        confirmLabel="Delete all conversations"
         variant="destructive"
         onConfirm={clearHistory}
+      />
+      <ConfirmDialog
+        open={deleteConversationOpen}
+        onOpenChange={setDeleteConversationOpen}
+        title="Delete this conversation?"
+        description="Deletes this saved conversation from your account on all devices. This cannot be undone."
+        confirmLabel="Delete conversation"
+        variant="destructive"
+        onConfirm={() => void deleteActiveConversation()}
       />
     </>
   );

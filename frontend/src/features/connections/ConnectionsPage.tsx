@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { AtsCapabilitiesPanel } from "./AtsCapabilitiesPanel";
 import { PageHeader } from "@/components/layout/AppShell";
 import { LoadingState } from "@/components/ui/page-states";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +17,7 @@ import {
   type CompatibilityMatrixEntry,
   type ConnectionTestResult,
 } from "@/lib/api";
+import { isWebMcpSupported } from "@/lib/webmcp";
 
 function CheckCircleIcon() {
   return (
@@ -209,17 +211,22 @@ export function ConnectionsPage() {
   const [capabilities, setCapabilities] = useState<ConnectionCapability[]>([]);
   const [matrix, setMatrix] = useState<CompatibilityMatrixEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [testingService, setTestingService] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, ConnectionTestResult>>(
     {},
   );
 
+  const [browserWebMcpSupported, setBrowserWebMcpSupported] = useState(false);
+
   useEffect(() => {
     void loadData();
+    setBrowserWebMcpSupported(isWebMcpSupported());
   }, []);
 
   async function loadData() {
     setIsLoading(true);
+    setError(null);
     try {
       const [caps, mat] = await Promise.all([
         api.listConnections(),
@@ -228,7 +235,9 @@ export function ConnectionsPage() {
       setCapabilities(caps);
       setMatrix(mat);
     } catch (err) {
-      console.error("Failed to load connections data:", err);
+      setError(
+        err instanceof Error ? err.message : "Connection status could not be loaded.",
+      );
     } finally {
       setIsLoading(false);
     }
@@ -242,7 +251,9 @@ export function ConnectionsPage() {
       const updatedCaps = await api.listConnections();
       setCapabilities(updatedCaps);
     } catch (err) {
-      console.error(`Failed to test connection ${serviceType}:`, err);
+      setError(
+        err instanceof Error ? err.message : "The provider test could not be completed.",
+      );
     } finally {
       setTestingService(null);
     }
@@ -258,19 +269,25 @@ export function ConnectionsPage() {
       const updatedCaps = await api.listConnections();
       setCapabilities(updatedCaps);
     } catch (err) {
-      console.error(`Failed to toggle connection ${serviceType}:`, err);
+      setError(
+        err instanceof Error ? err.message : "The connection change could not be saved.",
+      );
     }
   }
 
   function getServiceIcon(type: string) {
     switch (type) {
       case "search":
+      case "brave_search":
         return <GlobeIcon />;
       case "browser":
+      case "playwright_mcp":
+      case "webmcp":
         return <CpuIcon />;
       case "email":
         return <MailIcon />;
       case "cv_parser":
+      case "github":
         return <FileTextIcon />;
       case "models":
         return <ShieldCheckIcon />;
@@ -279,6 +296,16 @@ export function ConnectionsPage() {
       default:
         return <GlobeIcon />;
     }
+  }
+
+  function getTransportLabel(type: string) {
+    if (type === "brave_search" || type === "github" || type === "playwright_mcp") {
+      return "Remote MCP";
+    }
+    if (type === "webmcp") {
+      return "WebMCP Bridge";
+    }
+    return "Native Provider";
   }
 
   function getStatusBadge(status: string) {
@@ -313,19 +340,55 @@ export function ConnectionsPage() {
 
   return (
     <div className="container mx-auto space-y-8 py-6">
+      {error ? (
+        <p role="alert" className="mb-3 text-status-danger">
+          {error}
+        </p>
+      ) : null}
       <PageHeader
         title="Tools & Connections Center"
         description="Monitor system capability health, configure integrations, and inspect ATS compatibility."
       />
+      <AtsCapabilitiesPanel />
 
       {/* Provenance and Security Notice Banner */}
       <div className="rounded-lg border border-border bg-card p-4 text-xs text-muted-foreground shadow-sm">
         <span className="font-semibold text-foreground">
-          Verified Capability Contract (Plan 43):
+          Verified Capability Contract (Plan 43 / Issue #4):
         </span>{" "}
         The assistant operates under candidate-scoped credentials with explicit capability
         boundaries. Credentials never leak to LLMs or conversation transcripts, and
         automated submissions are verified against the published compatibility matrix.
+      </div>
+
+      {/* Protocol & Runtime Architecture Summary */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="rounded-lg border border-border-subtle bg-surface-subtle p-3 text-xs">
+          <div className="font-semibold text-primary">MCP Server Ecosystem</div>
+          <div className="text-muted-safe mt-1">
+            Brave Search, GitHub Portfolio, and Playwright MCP adapters active.
+          </div>
+        </div>
+        <div className="rounded-lg border border-border-subtle bg-surface-subtle p-3 text-xs">
+          <div className="font-semibold text-primary">WebMCP Browser Support</div>
+          <div className="mt-1">
+            {browserWebMcpSupported ? (
+              <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                Active (document.modelContext detected)
+              </span>
+            ) : (
+              <span className="text-muted-safe">
+                Native UI fallback active (WebMCP API unavailable)
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="rounded-lg border border-border-subtle bg-surface-subtle p-3 text-xs">
+          <div className="font-semibold text-primary">Employer Site Bridge</div>
+          <div className="text-muted-safe mt-1">
+            Origin-qualified tool discovery with automatic ATS adapter fallback.
+          </div>
+        </div>
       </div>
 
       {isLoading ? (
@@ -357,9 +420,14 @@ export function ConnectionsPage() {
                         </div>
                         {getStatusBadge(cap.status)}
                       </div>
-                      <CardDescription className="text-xs font-mono uppercase">
-                        {cap.service_type}
-                      </CardDescription>
+                      <div className="flex items-center justify-between pt-1">
+                        <CardDescription className="text-xs font-mono uppercase">
+                          {cap.service_type}
+                        </CardDescription>
+                        <span className="rounded bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                          {getTransportLabel(cap.service_type)}
+                        </span>
+                      </div>
                     </CardHeader>
                     <CardContent className="space-y-4 text-sm">
                       <div className="space-y-1">

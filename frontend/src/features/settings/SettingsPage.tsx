@@ -28,6 +28,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { LlmBudgetPanel } from "./LlmBudgetPanel";
 
 import { PageHeader } from "@/components/layout/AppShell";
 import { ErrorState, LoadingState } from "@/components/ui/page-states";
@@ -212,9 +213,10 @@ export function SettingsPage() {
     <>
       <PageHeader
         title="Settings"
-        description="Search preferences and limits. Assistant YOLO mode can submit one selected application after you enable it."
+        description="Search preferences and limits. Each application requires review before submission."
       />
       <ReadinessNotice />
+      <LlmBudgetPanel />
 
       <SystemStopPanel />
 

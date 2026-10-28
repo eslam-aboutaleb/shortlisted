@@ -60,6 +60,7 @@ from app.interfaces.api.routers import (
     auth,
     automation,
     browser_lease,
+    campaigns,
     connections,
     dashboard,
     discovery,
@@ -256,6 +257,10 @@ def _include_routers(app: FastAPI) -> None:
     is why a replaced path is *removed* from it rather than left to be shadowed.
     """
     app.include_router(health.router, prefix=API_PREFIX)
+    from app.interfaces.api.routers import ats_capabilities, budgets
+
+    app.include_router(ats_capabilities.router, prefix=API_PREFIX)
+    app.include_router(budgets.router, prefix=API_PREFIX)
     app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(profile.router, prefix=API_PREFIX)
     app.include_router(resumes.router, prefix=API_PREFIX)
@@ -270,6 +275,7 @@ def _include_routers(app: FastAPI) -> None:
     app.include_router(automation.router, prefix=API_PREFIX)
     app.include_router(agentic.router, prefix=API_PREFIX)
     app.include_router(assistant.router, prefix=API_PREFIX)
+    app.include_router(campaigns.router, prefix=API_PREFIX)
     app.include_router(connections.router, prefix=API_PREFIX)
     app.include_router(browser_lease.router, prefix=API_PREFIX)
     # Spec §35: the record of what was sent. Two routers because one path hangs
