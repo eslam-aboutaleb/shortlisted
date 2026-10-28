@@ -1216,3 +1216,41 @@ class LLMBudgetEntry(Base):
     state: Mapped[str] = mapped_column(Text)
     reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CapabilityOperation(Base):
+    """Transport-neutral accepted work; old identities remain readable after key renewal."""
+
+    __tablename__ = "capability_operations"
+    __table_args__ = (
+        CheckConstraint("revision >= 0", name="revision_nonnegative"),
+        CheckConstraint(
+            "state IN ('queued','running','needs_user_action','ready_for_review',"
+            "'succeeded','failed','cancelled','uncertain')",
+            name="valid_state",
+        ),
+        Index("ix_capability_operations_principal_created_at", "principal", "created_at"),
+    )
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    principal: Mapped[str] = mapped_column(Text, nullable=False)
+    tool: Mapped[str] = mapped_column(Text, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(Text, nullable=False)
+    input_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    state: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class CapabilityOperationKey(Base):
+    """One current operation for each principal/tool/key, locked during renewal."""
+
+    __tablename__ = "capability_operation_keys"
+    __table_args__ = (ForeignKeyConstraint(["operation_id"], ["capability_operations.id"]),)
+    principal: Mapped[str] = mapped_column(Text, primary_key=True)
+    tool: Mapped[str] = mapped_column(Text, primary_key=True)
+    idempotency_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    operation_id: Mapped[str] = mapped_column(Text, nullable=False)
