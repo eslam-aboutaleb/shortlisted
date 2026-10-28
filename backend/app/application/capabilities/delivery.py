@@ -31,10 +31,16 @@ class OperationCancelledError(Exception):
     pass
 
 
+AuthorityCheck = Callable[[OperationRecord], Awaitable[None]]
+
+
 class OperationContext:
-    def __init__(self, store: DeliveryStore, record: OperationRecord) -> None:
+    def __init__(
+        self, store: DeliveryStore, record: OperationRecord, authorize: AuthorityCheck | None = None
+    ) -> None:
         self.store, self.record = store, record
         self.service = OperationService(store)
+        self.authorize = authorize
 
     async def check_cancelled(self) -> None:
         current = await self.service.get(self.record.principal, self.record.id)
@@ -42,6 +48,8 @@ class OperationContext:
             raise OperationCancelledError
         if current.state is not OperationState.RUNNING:
             raise ToolError(ErrorCode.UNCERTAIN_OUTCOME, "Worker ownership was lost.")
+        if self.authorize is not None:
+            await self.authorize(current)
 
     async def checkpoint(self, data: dict[str, Any]) -> None:
         """Persist safe references before the next effect; never store secrets or raw inputs."""
@@ -64,8 +72,10 @@ class OperationRunner:
         handlers: dict[str, OperationHandler],
         *,
         principal: str | None = None,
+        authorize: AuthorityCheck | None = None,
     ) -> None:
         self.store, self.handlers, self.principal = store, handlers, principal
+        self.authorize = authorize
 
     async def run_once(self) -> bool:
         import asyncio
@@ -79,7 +89,7 @@ class OperationRunner:
         )
         if record is None:
             return False
-        context = OperationContext(self.store, record)
+        context = OperationContext(self.store, record, self.authorize)
         state = OperationState.SUCCEEDED
         try:
             async with asyncio.timeout(540):
