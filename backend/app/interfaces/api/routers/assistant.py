@@ -318,7 +318,9 @@ async def post_message(  # noqa: PLR0915
     from app.application.assistant.runtime import run_turn
     from app.interfaces.api.routers.assistant_tools import AssistantTools
 
-    tools = AssistantTools(request, principal, lambda: uow)
+    tools = AssistantTools(
+        request, principal, request.app.dependency_overrides.get(get_uow, get_uow)
+    )
     assistant_msg = ThreadMessage.create_assistant(
         thread_id,
         "Processing the request. Recorded activity is available below.",

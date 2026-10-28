@@ -19,6 +19,13 @@ class ConnectionCapabilityResponse(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     last_tested_at: datetime | None = None
     error_message: str | None = None
+    supported: bool = False
+    configured: bool = False
+    healthy: bool | None = None
+    authorized: bool = False
+    operational: bool = False
+    reason: str | None = None
+    providers: list[str] = Field(default_factory=list)
 
 
 class ConnectionConfigureRequest(BaseModel):

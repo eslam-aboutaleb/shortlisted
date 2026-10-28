@@ -26,14 +26,20 @@ class FixtureSource:
     name = "acceptance_fixture"
     requires_credentials = False
 
+    def __init__(self):
+        self.search_calls = 0
+        self.listing_calls = 0
+
     async def is_configured(self) -> bool:
         return True
 
     async def search(self, query: JobQuery) -> list[RawJob]:
+        self.search_calls += 1
         del query
         return [await self.get_job(os.environ.get("ACCEPTANCE_ATS_URL", "http://fixtures:8931/"))]
 
     async def get_job(self, job_url: str) -> RawJob:
+        self.listing_calls += 1
         return RawJob(
             source=self.name,
             external_id="python-egypt-1",
@@ -154,7 +160,8 @@ def fixture_settings():
 def app_factory():
     settings = fixture_settings()
     sources = SourceRegistry()
-    sources.register_job_source(FixtureSource())
+    fixture_source = FixtureSource()
+    sources.register_job_source(fixture_source)
     app = create_app(
         settings,
         llm_provider=FixtureModel(),
@@ -172,5 +179,12 @@ def app_factory():
     @app.get("/api/acceptance/identity")
     async def fixture_identity():
         return {"fixture": True, "provider": "scripted"}
+
+    @app.get("/api/acceptance/source-observations")
+    async def source_observations():
+        return {
+            "search_calls": fixture_source.search_calls,
+            "listing_calls": fixture_source.listing_calls,
+        }
 
     return app

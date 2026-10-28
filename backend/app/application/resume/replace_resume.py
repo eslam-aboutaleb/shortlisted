@@ -29,6 +29,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from app.application.candidate.ingest_cv import _safe_filename, require_a_supported_cv
+from app.application.connections.effective import require_service
 from app.application.resume.conflict import (
     ResumeDuplicateBytesError,
     ResumeNotFoundError,
@@ -40,6 +41,7 @@ from app.application.resume.rules import (
 )
 from app.domain.candidate.career import ResumeDocument
 from app.domain.common.ids import CandidateId, ResumeId
+from app.domain.connections.capability import ServiceType
 from app.domain.ports import DocumentParser, Storage, UnitOfWork
 from app.domain.resume import ResumeKind
 
@@ -116,6 +118,7 @@ async def replace_resume(
                 },
             )
 
+    await require_service(uow, str(candidate_id), ServiceType.CV_PARSER)
     parsed = await parser.parse(data, filename=filename)
     warnings.extend(str(w) for w in (parsed.metadata or {}).get("warnings", ()))
     if parsed.is_scanned:

@@ -46,10 +46,16 @@ def submission_policy_check(
     *, request: Request, uow: SqlAlchemyUnitOfWork, candidate_id: CandidateId
 ) -> Callable[[SubmissionRequest], Awaitable[None]]:
     """One owned refresh per submission; fresh saved exclusions on every call."""
+    from app.domain.connections.capability import ServiceType
+    from app.interfaces.api.capabilities import connection_authorizer
+    from app.interfaces.api.routers.applications import get_uow
+
+    authorize_browser = connection_authorizer(request, candidate_id, ServiceType.BROWSER, get_uow)
     refreshed = False
 
     async def check(submission: SubmissionRequest) -> None:
         nonlocal refreshed
+        await authorize_browser()
         assert uow.repositories is not None
         current = await uow.repositories.jobs.get(submission.job_id, candidate_id=candidate_id)
         if current is None:

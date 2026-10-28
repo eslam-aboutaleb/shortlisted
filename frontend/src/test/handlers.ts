@@ -1026,6 +1026,9 @@ export const handlers = [
     });
   }),
 
+  http.get("/api/work-items", () =>
+    HttpResponse.json({ items: [], open_count: 0, has_more: false, next_cursor: null }),
+  ),
   http.get("/api/jobs", ({ request }) => {
     const url = new URL(request.url);
     const status = url.searchParams.get("status");

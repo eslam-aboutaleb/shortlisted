@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from app.agents.extract_profile import ExtractProfileAgent, ValidationReport
+from app.application.connections.effective import require_service
 from app.domain.candidate.career import (
     CandidateProfile,
     CareerFact,
@@ -25,6 +26,7 @@ from app.domain.candidate.career import (
 )
 from app.domain.common.errors import NeedsUserActionError, PermanentError
 from app.domain.common.ids import CandidateId, ResumeId
+from app.domain.connections.capability import ServiceType
 from app.domain.ports import DocumentParser, EmbeddingProvider, LLMProvider, Storage, UnitOfWork
 
 CV_TEXT_PLACEHOLDER = "<cv_text>"
@@ -85,6 +87,7 @@ async def upload_resume(
     if existing is not None:
         return UploadResumeResult(document=existing, already_stored=True)
 
+    await require_service(uow, str(candidate_id), ServiceType.CV_PARSER)
     parsed = await parser.parse(data, filename=filename)
     warnings = tuple(str(w) for w in (parsed.metadata or {}).get("warnings", ()))
 

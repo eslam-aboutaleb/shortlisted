@@ -50,7 +50,7 @@ export default defineConfig({
   timeout: 30_000,
   expect: { timeout: 7_500 },
   // Visual baselines live in `e2e/baselines/` and are committed;
-  // regenerate intentionally with `pnpm test:e2e -- --update-snapshots`
+  // regenerate intentionally with `pnpm exec playwright test e2e/visual.spec.ts -g "visual baselines" --update-snapshots`
   // and review the diff in the commit.
   snapshotPathTemplate: "{testDir}/baselines/{platform}/{arg}{ext}",
   use: {
