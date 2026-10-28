@@ -1,0 +1,95 @@
+"""PostgreSQL identity reservation; each public method owns one short transaction."""
+
+from dataclasses import asdict
+from datetime import datetime
+
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.application.capabilities.operations import OperationRecord, OperationState, can_renew
+from app.infrastructure.db.models import CapabilityOperation as Model
+from app.infrastructure.db.models import CapabilityOperationKey as Key
+
+
+def _record(row: Model) -> OperationRecord:
+    return OperationRecord(
+        id=row.id,
+        principal=row.principal,
+        tool=row.tool,
+        idempotency_key=row.idempotency_key,
+        input_hash=row.input_hash,
+        state=OperationState(row.state),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        expires_at=row.expires_at,
+        cancel_requested=row.cancel_requested,
+        result=row.result,
+        revision=row.revision,
+    )
+
+
+class SqlOperationStore:
+    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+        self._sessions = sessions
+
+    async def reserve(self, record: OperationRecord, now: datetime) -> tuple[OperationRecord, bool]:
+        async with self._sessions.begin() as session:
+            await session.execute(insert(Model).values(**asdict(record)))
+            identity = {
+                "principal": record.principal,
+                "tool": record.tool,
+                "idempotency_key": record.idempotency_key,
+            }
+            claimed = await session.scalar(
+                insert(Key)
+                .values(**identity, operation_id=record.id)
+                .on_conflict_do_nothing()
+                .returning(Key.operation_id)
+            )
+            if claimed:
+                return record, True
+            key = (
+                await session.execute(select(Key).filter_by(**identity).with_for_update())
+            ).scalar_one()
+            # The key lock serializes renewal, and a row lock serializes it with state changes.
+            row = (
+                await session.execute(
+                    select(Model).where(Model.id == key.operation_id).with_for_update()
+                )
+            ).scalar_one()
+            existing = _record(row)
+            if existing.expires_at <= now and can_renew(existing):
+                key.operation_id = record.id
+                return record, True
+            await session.execute(delete(Model).where(Model.id == record.id))
+            return existing, False
+
+    async def get(self, principal: str, operation_id: str) -> OperationRecord | None:
+        async with self._sessions() as session:
+            row = (
+                await session.execute(
+                    select(Model).where(Model.id == operation_id, Model.principal == principal)
+                )
+            ).scalar_one_or_none()
+            return _record(row) if row is not None else None
+
+    async def save(self, record: OperationRecord, *, expected_revision: int) -> bool:
+        async with self._sessions.begin() as session:
+            changed = await session.scalar(
+                update(Model)
+                .where(
+                    Model.id == record.id,
+                    Model.principal == record.principal,
+                    Model.revision == expected_revision,
+                )
+                .values(
+                    state=record.state.value,
+                    updated_at=record.updated_at,
+                    cancel_requested=record.cancel_requested,
+                    result=record.result,
+                    revision=expected_revision + 1,
+                )
+                .returning(Model.id)
+            )
+            return changed is not None

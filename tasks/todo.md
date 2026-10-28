@@ -1,6 +1,6 @@
 # MCP migration implementation checklist
 
-> Progress (2026-10-28): implementation is in progress. The inherited local stdio/dispatcher slice passes 36 focused tests on patched SDK 1.30.0. A transport-boundary regression now refuses unregistered/path-traversal tool names before any authenticated HTTP call (26 related tests pass). Owned job detail reading is extracted to an application service and reused by REST/MCP; 24 existing read/API checks and 5 shared-service/SQL contract checks pass. Shared job listing now has REST/assistant parity and scoped cross-transport pagination tests. Complete read projections, durable SQL operations, hosted OIDC/HTTP and workflow checkpoints remain open. PostgreSQL is available locally; the earlier database blocker is resolved.
+> Progress (2026-10-28): implementation is in progress. The inherited local stdio/dispatcher slice passes 36 focused tests on patched SDK 1.30.0. A transport-boundary regression now refuses unregistered/path-traversal tool names before any authenticated HTTP call (26 related tests pass). Owned job detail reading is extracted to an application service and reused by REST/MCP; 24 existing read/API checks and 5 shared-service/SQL contract checks pass. Shared job listing now has REST/assistant parity and scoped cross-transport pagination tests. Complete read projections, operation dispatch/outbox and hosted OIDC/HTTP and workflow checkpoints remain open. PostgreSQL is available locally; the earlier database blocker is resolved.
 
 Plan: [plan.md](plan.md). Checked items describe verified work; unchecked items still require implementation or validation.
 Paths marked “new” are proposed. Keep each task to roughly 3–5 files; split it further if implementation reveals a larger change. Existing API and internal assistant behavior must remain covered during extraction.
@@ -66,7 +66,7 @@ Verification: pagination stability, oversized results, absent profile, ownership
 ## 6. Persist operation identity and replay protection
 
 - [ ] Map existing run records to the operation contract; add only missing durable operation/idempotency storage.
-- [ ] Atomically enforce principal/tool/key/input-hash uniqueness and immutable replay identity. (rules done and tested on an in-memory store; the PostgreSQL unique constraint, repository and migration are NOT written or verified)
+- [x] Atomically enforce principal/tool/key/input-hash identity in PostgreSQL with a unique key table, row-locked renewal and revision compare-and-set. Twenty concurrent identical starts create one operation; changed input conflicts; a recreated service retains identity. Confirmed terminal keys renew after retention while old results remain readable. Active/uncertain work never expires into replay.
 - [x] Define retention and uncertain-outcome recovery behavior. (24h retention window and `uncertain` state defined in application/capabilities/operations.py; recovery/reconciliation not implemented)
 
 Dependencies: 3. Scope: medium.
