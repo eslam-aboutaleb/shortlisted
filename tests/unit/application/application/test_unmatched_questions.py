@@ -22,6 +22,7 @@ assert the consequences, not the mechanism:
 from __future__ import annotations
 
 import base64
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -273,6 +274,7 @@ class _FakeSession:
 
     def __init__(self) -> None:
         self.navigated: list[str] = []
+        self.closed = False
         self.filled: list[tuple[str, str]] = []
 
     @property
@@ -293,7 +295,7 @@ class _FakeSession:
         return f"stored/{label}"
 
     async def close(self) -> None:
-        return None
+        self.closed = True
 
 
 class _FixedSessionFactory:
@@ -360,6 +362,7 @@ class _Harness:
     session: MemorySession
     adapter: _RecordingAdapter
     browser: _FakeSession
+    factory: _FixedSessionFactory
 
     async def request(
         self,
@@ -426,15 +429,17 @@ def _engine(
     *,
     plans: tuple[ApplicationPlan, ...],
     store: InMemoryUnmatchedQuestionRepository | None = None,
+    authorize_browser: Callable[[], Awaitable[None]] | None = None,
 ) -> _Harness:
     """The engine, its browser fakes and the row it runs against."""
     adapter = _RecordingAdapter()
     browser = _FakeSession()
     session = MemorySession()
     applications = InMemoryApplicationRepository(session)
+    factory = _FixedSessionFactory(browser)
     engine = build_execution_engine(
         planner=_ScriptedPlanner(*plans),
-        sessions=_FixedSessionFactory(browser),  # type: ignore[arg-type]
+        sessions=factory,  # type: ignore[arg-type]
         ats=_FixedResolver(adapter),  # type: ignore[arg-type]
         state_machine=ApplicationStateMachineAdapter(applications),
         events=InProcessEventBus(),
@@ -443,6 +448,7 @@ def _engine(
         ids=SequentialGenerator("engine"),
         signer=HmacTokenSigner(b"engine-triage-signing-key"),
         unmatched=store,
+        authorize_browser=authorize_browser,
     )
     return _Harness(
         fill_use_case=FillApplicationUseCase(engine),
@@ -451,6 +457,7 @@ def _engine(
         session=session,
         adapter=adapter,
         browser=browser,
+        factory=factory,
     )
 
 

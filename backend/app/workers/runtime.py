@@ -228,12 +228,14 @@ class WorkerRequestShim:
     verbatim rather than grow a second copy of it.
     """
 
-    __slots__ = ("app",)
+    __slots__ = ("app", "state")
 
     def __init__(self, *, settings: Settings, llm: Any, events: EventBus) -> None:
         self.app = SimpleNamespace(
-            state=SimpleNamespace(settings=settings, llm=llm, event_bus=events)
+            state=SimpleNamespace(settings=settings, llm=llm, event_bus=events),
+            dependency_overrides={},
         )
+        self.state = SimpleNamespace()
 
 
 async def request_shim(runtime: WorkerRuntime) -> WorkerRequestShim:
@@ -282,6 +284,7 @@ def application_workspace(
         from app.interfaces.api.routers import applications as api_applications
 
         shim = await request_shim(runtime)
+        shim.state.capability_uow_factory = runtime.uow_factory
         async with runtime.uow_factory() as uow:
             repositories = _repositories(uow)
             record = await repositories.applications.get_by_id(request.application_id)

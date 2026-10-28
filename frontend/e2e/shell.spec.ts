@@ -70,7 +70,7 @@ const PRIMARY_NAV = [
 test.describe("shell", () => {
   test("renders landmarks and the skip link", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("banner")).toBeVisible();
+    await expect(page.locator('header[role="banner"]')).toBeVisible();
     await expect(page.getByRole("main")).toBeVisible();
     await expect(
       page.getByRole("navigation", { name: "Primary", exact: true }),
@@ -140,15 +140,11 @@ test.describe("shell", () => {
   // asserting a toggle this page no longer renders would only pin a lie.
   // The agent's own state is still reported as text below.
 
-  test("reports agent status as text", async ({ page }) => {
+  test("keeps the header free of generic agent activity", async ({ page }) => {
     await page.goto("/");
-    // The live region is the <p>, which carries the glyph, the "Agent:" label
-    // and the value as sibling spans.
-    const status = page.locator('p[aria-live="polite"]').filter({ hasText: "Agent:" });
-    await expect(status).toBeVisible();
-    await expect(status).toHaveText(/Agent:\s*(Idle|Running|Needs your input|Paused)/);
-    // Never colour alone: a textual state is always present.
-    await expect(status).not.toHaveText(/Agent:\s*$/);
+    await expect(page.locator('header[role="banner"]')).not.toContainText(
+      /Agent:\s*(Idle|Running|Paused)/,
+    );
   });
 });
 

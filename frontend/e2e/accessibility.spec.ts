@@ -551,22 +551,10 @@ test.describe("accessibility", () => {
     });
   }
 
-  test("agent status is conveyed by text and shape, never colour alone", async ({
-    page,
-  }) => {
+  test("routine activity produces no global live announcement", async ({ page }) => {
     await page.goto("/");
     await dashboardReady(page);
-
-    const status = page.locator('p[aria-live="polite"]').filter({ hasText: "Agent:" });
-    await expect(status).toBeVisible();
-
-    // The state is written out, not only tinted.
-    await expect(status).toHaveText(/Agent:\s*(Idle|Running|Needs your input|Paused)/);
-
-    // A second cue rides along, so the state survives colour blindness
-    // and a monochrome print.
-    const glyph = status.locator('span[aria-hidden="true"]');
-    await expect(glyph).toBeVisible();
-    await expect(glyph).toHaveText(/[○◐▲❙]/);
+    await expect(page.locator("header [aria-live]")).toHaveCount(0);
+    await expect(page.locator('header[role="banner"]')).not.toContainText(/Agent:/);
   });
 });

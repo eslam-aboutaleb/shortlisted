@@ -116,6 +116,8 @@ class InMemoryAnswerRepository(MemoryRepository):
                 row["value"] = value
                 row["origin"] = "MANUAL"
                 row["edited_by_user"] = True
+                if value.strip():
+                    row["needs_user_input"] = False
                 return True
         return False
 

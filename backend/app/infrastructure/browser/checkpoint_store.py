@@ -74,6 +74,9 @@ class SqlSessionCheckpointStore:
                     current_url=checkpoint.url,
                     current_step=checkpoint.step_index,
                     checkpoint=payload,
+                    interrupt_reason=checkpoint.intervention_reason
+                    if checkpoint.phase.value == "PAUSED"
+                    else None,
                 )
             )
             return
@@ -82,6 +85,9 @@ class SqlSessionCheckpointStore:
         row.current_url = checkpoint.url
         row.current_step = checkpoint.step_index
         row.checkpoint = payload
+        row.interrupt_reason = (
+            checkpoint.intervention_reason if checkpoint.phase.value == "PAUSED" else None
+        )
 
     async def load(
         self,

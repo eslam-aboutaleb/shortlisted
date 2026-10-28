@@ -210,11 +210,7 @@ test.describe("compact navigation", () => {
     await expect(opened).toHaveAttribute("aria-controls", "mobile-primary-navigation");
     await expect(compactNav(page)).toBeVisible();
 
-    // The state is announced, not merely visual: the header carries the
-    // agent's state in a polite live region, as text and a shape.
-    await expect(page.locator('header p[aria-live="polite"]')).toHaveText(
-      /Agent:\s*(Idle|Running|Needs your input|Paused)/,
-    );
+    await expect(page.locator('header[role="banner"]')).not.toContainText(/Agent:/);
   });
 
   test("views the applications list", async ({ page }) => {

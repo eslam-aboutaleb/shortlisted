@@ -18,8 +18,8 @@
  *     message would be a lie of omission.
  */
 
-import { useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useRouterState } from "@tanstack/react-router";
 
 import { PageHeader } from "@/components/layout/AppShell";
 import { ErrorState, LoadingState } from "@/components/ui/page-states";
@@ -188,6 +188,16 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
   const retry = useRetryApplication(applicationId);
 
   const plan = detail.data?.plan ?? null;
+  const searchString = useRouterState({ select: (state) => state.location.searchStr });
+  const openedField = useRef<string | null>(null);
+  useEffect(() => {
+    const fieldId = new URLSearchParams(searchString).get("field_id");
+    const field = plan?.fields.find((item) => item.field_id === fieldId);
+    if (field && openedField.current !== field.field_id) {
+      openedField.current = field.field_id;
+      setEditing(field);
+    }
+  }, [plan, searchString]);
   const stored = useMemo(() => {
     const map = new Map<string, AnswerPayload>();
     for (const row of answers.data?.answers ?? []) {

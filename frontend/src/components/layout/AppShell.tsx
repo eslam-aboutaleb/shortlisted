@@ -7,7 +7,7 @@
  *  - explicit `banner` / `navigation` / `main` landmarks, so a screen reader can
  *    jump between regions;
  *  - the active route marked with `aria-current="page"`, not colour alone;
- *  - agent status conveyed by text plus a shape, never by hue on its own.
+ *  - attention refers only to concrete, persisted work needing the candidate.
  */
 
 import {
@@ -19,7 +19,7 @@ import {
 } from "react";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 
-import { AgentStatusIndicator } from "@/components/layout/AgentStatusIndicator";
+import { AttentionIndicator } from "@/features/work/WorkItems";
 import {
   Bot,
   Briefcase,
@@ -216,7 +216,7 @@ export function AppShell() {
               >
                 {mobileMenuOpen ? "Close menu" : "Menu"}
               </button>
-              <AgentStatusIndicator />
+              <AttentionIndicator />
             </div>
 
             <div className="flex items-center gap-3">

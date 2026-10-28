@@ -100,3 +100,32 @@ def test_get_ats_compatibility_matrix(client: TestClient) -> None:
     names = [e["ats_name"] for e in matrix]
     assert "Greenhouse" in names
     assert "Workday" in names
+
+
+def test_enable_unconfigured_search_returns_setup_required(client: TestClient) -> None:
+    response = client.post("/api/connections/search/configure", json={"enabled": True})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["configured"] is False
+    assert data["authorized"] is False
+    assert data["reason"] == "CONFIGURATION_REQUIRED"
+    assert data["status"] == "not_configured"
+
+
+def test_basic_parser_probe_does_not_verify_workflow(client: TestClient) -> None:
+    client.post("/api/connections/cv_parser/configure", json={"enabled": True})
+    response = client.post("/api/connections/cv_parser/test")
+    assert response.json()["success"] is True
+    cap = next(x for x in client.get("/api/connections").json() if x["service_type"] == "cv_parser")
+    assert cap["healthy"] is True
+    assert cap["operational"] is False
+    assert cap["status"] != "connected"
+    assert cap["scopes"] == []
+    assert cap["metadata"]["probe_type"] == "basic"
+
+
+def test_no_adapter_cannot_become_connected(client: TestClient) -> None:
+    cap = client.post("/api/connections/voice/configure", json={"enabled": True}).json()
+    assert cap["supported"] is False
+    assert cap["authorized"] is False
+    assert cap["reason"] == "NO_ADAPTER"

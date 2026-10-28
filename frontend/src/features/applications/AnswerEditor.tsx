@@ -141,6 +141,7 @@ export function AnswerEditor({
         </Label>
         <Textarea
           id={fieldId}
+          autoFocus
           value={value}
           rows={3}
           aria-invalid={error !== null || fieldError !== null}
