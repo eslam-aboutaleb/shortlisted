@@ -260,9 +260,9 @@ async def test_the_migration_upgrade_and_downgrade_both_work(
 
     Reversing on the shared compose database would drop the column out
     from under whichever other integration module is running, so the
-    downgrade runs against a disposable container that is left at head.
+    downgrade runs against a disposable container left at the tested revision.
     """
-    upgraded = _alembic("upgrade head", migration_container)
+    upgraded = _alembic("upgrade 0008_failure_evidence", migration_container)
     assert upgraded.returncode == 0, upgraded.stderr[-2000:]
     assert await _migrated_column(migration_container, "failure_evidence") is True
 
@@ -270,7 +270,7 @@ async def test_the_migration_upgrade_and_downgrade_both_work(
     assert downgraded.returncode == 0, downgraded.stderr[-2000:]
     assert await _migrated_column(migration_container, "failure_evidence") is False
 
-    restored = _alembic("upgrade head", migration_container)
+    restored = _alembic("upgrade 0008_failure_evidence", migration_container)
     assert restored.returncode == 0, restored.stderr[-2000:]
     assert await _migrated_column(migration_container, "failure_evidence") is True
 
