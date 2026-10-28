@@ -10,11 +10,13 @@ import json
 import os
 import re
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from app.config.settings import load_settings
 from app.domain.ports import JobQuery, LLMRequest, LLMResponse, LLMUsage, RawJob
 from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
+from app.infrastructure.fx.fake_fx import FakeFXRateProvider
 from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
 from app.infrastructure.sources.registry import SourceRegistry
 from app.interfaces.api.app import create_app
@@ -156,6 +158,11 @@ def app_factory():
     app = create_app(
         settings,
         llm_provider=FixtureModel(),
+        fx_provider=FakeFXRateProvider(
+            {"EGP/USD": Decimal(".02")},
+            name="acceptance-fixed-fx-v1",
+            rate_timestamp=datetime.now(UTC),
+        ),
         sources=sources,
         # Keep this journey's persisted plans out of the normal shell suite's
         # empty candidate, even when the two suites share one test database.

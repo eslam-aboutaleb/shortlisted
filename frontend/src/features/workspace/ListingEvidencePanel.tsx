@@ -45,7 +45,9 @@ export function ListingEvidencePanel({
         >
           <option value="">Not specified</option>
           <option value="EG">Egypt</option>
-          {country && country !== "EG" ? (
+          <option value="DE">Germany</option>
+          <option value="US">United States</option>
+          {country && !["EG", "DE", "US"].includes(country) ? (
             <option value={country}>{country}</option>
           ) : null}
         </select>
@@ -90,6 +92,13 @@ export function ListingEvidencePanel({
             {evidence.geographic_eligibility.country ?? "Country not specified"}
           </p>
           <p>{evidence.geographic_eligibility.reason}</p>
+          {evidence.remote_eligibility ? (
+            <p>
+              Residence evidence: {evidence.remote_eligibility.status} · Source:{" "}
+              {evidence.remote_eligibility.source_name} · Vocabulary:{" "}
+              {evidence.remote_eligibility.group_version}
+            </p>
+          ) : null}
           {evidence.geographic_eligibility.excerpt ? (
             <blockquote className="border-l-2 border-border pl-2">
               {evidence.geographic_eligibility.excerpt}

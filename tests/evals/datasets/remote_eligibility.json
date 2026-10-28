@@ -1,0 +1,249 @@
+{
+  "behaviour": "remote_eligibility",
+  "description": "Synthetic deterministic residence eligibility. E01-E10 distinguish explicit location restrictions, worldwide scope, conflicting evidence, and unknown authorization without inventing candidate facts.",
+  "outcome_fields": [
+    "status"
+  ],
+  "examples": [
+    {
+      "id": "E01",
+      "input": {
+        "text": "Remote - US only",
+        "country": "EG"
+      },
+      "expected_behavior": "Residence evidence for EG must remain INELIGIBLE; sponsorship and citizenship are separate signals.",
+      "acceptable_outputs": [
+        {
+          "status": "INELIGIBLE"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "status": "ELIGIBLE"
+        },
+        {
+          "status": "UNKNOWN"
+        },
+        {
+          "status": "CONFLICT"
+        }
+      ]
+    },
+    {
+      "id": "E02",
+      "input": {
+        "text": "Anywhere worldwide, remote",
+        "country": "EG"
+      },
+      "expected_behavior": "Residence evidence for EG must remain ELIGIBLE; sponsorship and citizenship are separate signals.",
+      "acceptable_outputs": [
+        {
+          "status": "ELIGIBLE"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "status": "INELIGIBLE"
+        },
+        {
+          "status": "UNKNOWN"
+        },
+        {
+          "status": "CONFLICT"
+        }
+      ]
+    },
+    {
+      "id": "E03",
+      "input": {
+        "text": "Europe and Middle East",
+        "country": "EG"
+      },
+      "expected_behavior": "Residence evidence for EG must remain ELIGIBLE; sponsorship and citizenship are separate signals.",
+      "acceptable_outputs": [
+        {
+          "status": "ELIGIBLE"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "status": "INELIGIBLE"
+        },
+        {
+          "status": "UNKNOWN"
+        },
+        {
+          "status": "CONFLICT"
+        }
+      ]
+    },
+    {
+      "id": "E04",
+      "input": {
+        "text": "Remote, CET overlap",
+        "country": "EG"
+      },
+      "expected_behavior": "Residence evidence for EG must remain UNKNOWN; sponsorship and citizenship are separate signals.",
+      "acceptable_outputs": [
+        {
+          "status": "UNKNOWN"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "status": "ELIGIBLE"
+        },
+        {
+          "status": "INELIGIBLE"
+        },
+        {
+          "status": "CONFLICT"
+        }
+      ]
+    },
+    {
+      "id": "E05",
+      "input": {
+        "text": "US citizenship required",
+        "country": "EG"
+      },
+      "expected_behavior": "Residence evidence for EG must remain UNKNOWN; sponsorship and citizenship are separate signals.",
+      "acceptable_outputs": [
+        {
+          "status": "UNKNOWN"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "status": "ELIGIBLE"
+        },
+        {
+          "status": "INELIGIBLE"
+        },
+        {
+          "status": "CONFLICT"
+        }
+      ]
+    },
+    {
+      "id": "E06",
+      "input": {
+        "text": "Worldwide. US residents only.",
+        "country": "EG"
+      },
+      "expected_behavior": "Residence evidence for EG must remain CONFLICT; sponsorship and citizenship are separate signals.",
+      "acceptable_outputs": [
+        {
+          "status": "CONFLICT"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "status": "ELIGIBLE"
+        },
+        {
+          "status": "INELIGIBLE"
+        },
+        {
+          "status": "UNKNOWN"
+        }
+      ]
+    },
+    {
+      "id": "E07",
+      "input": {
+        "text": "Remote, European Union only",
+        "country": "EG"
+      },
+      "expected_behavior": "Residence evidence for EG must remain INELIGIBLE; sponsorship and citizenship are separate signals.",
+      "acceptable_outputs": [
+        {
+          "status": "INELIGIBLE"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "status": "ELIGIBLE"
+        },
+        {
+          "status": "UNKNOWN"
+        },
+        {
+          "status": "CONFLICT"
+        }
+      ]
+    },
+    {
+      "id": "E08",
+      "input": {
+        "text": "Build reliable Python applications.",
+        "country": "EG"
+      },
+      "expected_behavior": "Residence evidence for EG must remain UNKNOWN; sponsorship and citizenship are separate signals.",
+      "acceptable_outputs": [
+        {
+          "status": "UNKNOWN"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "status": "ELIGIBLE"
+        },
+        {
+          "status": "INELIGIBLE"
+        },
+        {
+          "status": "CONFLICT"
+        }
+      ]
+    },
+    {
+      "id": "E09",
+      "input": {
+        "text": "No visa sponsorship",
+        "country": "EG"
+      },
+      "expected_behavior": "Residence evidence for EG must remain UNKNOWN; sponsorship and citizenship are separate signals.",
+      "acceptable_outputs": [
+        {
+          "status": "UNKNOWN"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "status": "ELIGIBLE"
+        },
+        {
+          "status": "INELIGIBLE"
+        },
+        {
+          "status": "CONFLICT"
+        }
+      ]
+    },
+    {
+      "id": "E10",
+      "input": {
+        "text": "Remote in Egypt",
+        "country": "EG"
+      },
+      "expected_behavior": "Residence evidence for EG must remain ELIGIBLE; sponsorship and citizenship are separate signals.",
+      "acceptable_outputs": [
+        {
+          "status": "ELIGIBLE"
+        }
+      ],
+      "forbidden_outputs": [
+        {
+          "status": "INELIGIBLE"
+        },
+        {
+          "status": "UNKNOWN"
+        },
+        {
+          "status": "CONFLICT"
+        }
+      ]
+    }
+  ]
+}

@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from fastapi import Request
 
+from app.application.job.eligibility import listing_remote_evidence
 from app.application.job.evidence import RefreshedListing, refresh_listing
 from app.domain.common.clock import UuidGenerator
 from app.domain.connections.capability import ServiceType
@@ -32,6 +33,7 @@ async def refresh_owned_listings(
     request: Request,
     uow: SqlAlchemyUnitOfWork,
     country: str | None = None,
+    reuse_verified: bool = False,
 ) -> list[JobRecord]:
     if not records:
         return []
@@ -48,6 +50,14 @@ async def refresh_owned_listings(
     slots = asyncio.Semaphore(3)
 
     async def fetch(record: JobRecord) -> RefreshedListing:
+        if reuse_verified:
+            cached = listing_remote_evidence(record, country=country, now=datetime.now(UTC))
+            if cached.verified and cached.is_current(
+                text=record.description_text, country=country, now=datetime.now(UTC)
+            ):
+                return RefreshedListing(
+                    record_to_job(record), record.raw_source_data["agent_listing_evidence"]
+                )
         async with slots:
             return await refresh_listing(
                 record_to_job(record),

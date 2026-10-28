@@ -1043,6 +1043,18 @@ class JobRepository(Protocol):
         """Insert or update by fingerprint. Returns the stored record."""
         ...
 
+    async def list_for_candidate(
+        self,
+        *,
+        candidate_id: CandidateId,
+        status: JobStatus | None = None,
+        source: str | None = None,
+        search: str = "",
+        remote_type: str | None = None,
+        cursor: Cursor | None = None,
+        limit: int = 100,
+    ) -> Page[JobRecord]: ...
+
     async def list_by_status(
         self,
         *,
@@ -1135,6 +1147,9 @@ class ApplicationRepository(Protocol):
         status: ApplicationStatus | None = None,
         cursor: Cursor | None = None,
         limit: int = 50,
+        sort: str = "created",
+        job_id: JobId | None = None,
+        company: str | None = None,
     ) -> Page[ApplicationRecord]: ...
 
 
@@ -1172,6 +1187,7 @@ class JobRecord:
     salary_max: MoneyLike | None = None
     salary_currency: str | None = None
     salary_period: str = "UNKNOWN"
+    salary_kind: str = "UNKNOWN"
     status: JobStatus = JobStatus.DISCOVERED
     posted_at: datetime | None = None
     tags: tuple[str, ...] = ()
@@ -1199,6 +1215,12 @@ class ApplicationRecord:
     created_at: datetime
     updated_at: datetime
     blocked_reason: str | None = None
+    job_title: str | None = None
+    company: str | None = None
+    submitted_at: datetime | None = None
+    confirmation_ref: str | None = None
+    confirmation_evidence: Mapping[str, Any] | None = None
+    status_changed_at: datetime | None = None
 
 
 # ---------------------------------------------------------------------------

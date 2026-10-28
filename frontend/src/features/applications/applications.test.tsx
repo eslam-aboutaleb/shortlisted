@@ -65,7 +65,7 @@ const APPLICATIONS = applicationList([
 ]);
 
 describe("applications page", () => {
-  it("lists every application with status, mode, attempt and applied date", async () => {
+  it("identifies role and employer and separates creation from confirmed submission", async () => {
     server.use(...applicationHandlers({ list: APPLICATIONS }));
     renderAt("/applications");
     await waitForRoute("Applications");
@@ -76,8 +76,13 @@ describe("applications page", () => {
 
     const first = rows[1]!;
     expect(within(first).getByText("Ready for review")).toBeInTheDocument();
-    expect(within(first).getByText("Review and submit")).toBeInTheDocument();
-    expect(within(first).getByText("1")).toBeInTheDocument();
+    expect(
+      within(first).getByRole("link", { name: "Review and submit" }),
+    ).toBeInTheDocument();
+    expect(within(first).getByText("Senior Backend Engineer")).toBeInTheDocument();
+    expect(within(first).getByText("Example Labs")).toBeInTheDocument();
+    expect(within(first).getByText("Not submitted")).toBeInTheDocument();
+    expect(within(first).getByText(/Attempt 1/)).toBeInTheDocument();
     // Applied and Updated are different columns with different
     // dates, so neither assertion can be satisfied by the other.
     expect(within(first).getByText("Oct 1, 2026")).toBeInTheDocument();
@@ -101,7 +106,7 @@ describe("applications page", () => {
     renderAt("/applications");
     await waitForRoute("Applications");
 
-    const review = await screen.findByRole("link", { name: /review app-1/i });
+    const review = await screen.findByRole("link", { name: /^Review and submit$/i });
     expect(review).toHaveAttribute("href", "/applications/app-1/review");
   });
 
@@ -116,7 +121,9 @@ describe("applications page", () => {
     const failed = await screen.findByRole("option", { name: /^failed/i });
     await user.click(failed);
 
-    expect(await screen.findByText("Failed")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Failed", { selector: "td span" }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Ready for review")).not.toBeInTheDocument();
     expect(screen.queryByText("Submitted")).not.toBeInTheDocument();
     expect(screen.getAllByRole("row")).toHaveLength(2);
@@ -132,9 +139,11 @@ describe("applications page", () => {
     filter.focus();
     // The list opens on an arrow key, with "All statuses"
     // highlighted; three downs reaches the failed option.
-    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{Enter}");
+    await user.keyboard("{ArrowDown}Failed{Enter}");
 
-    expect(await screen.findByText("Failed")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Failed", { selector: "td span" }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Submitted")).not.toBeInTheDocument();
   });
 
@@ -233,7 +242,7 @@ describe("applications page", () => {
     // The row that really was submitted still says so, so the
     // distinction is in the data and not in every row reading
     // "needs you".
-    const submitted = screen.getByRole("row", { name: /app-8|submitted/i });
+    const submitted = screen.getByText("Submitted", { selector: "span" }).closest("tr")!;
     expect(within(submitted).getByText("Submitted")).toBeInTheDocument();
     expect(within(submitted).queryByText(/confirm with the company/i)).toBeNull();
   });

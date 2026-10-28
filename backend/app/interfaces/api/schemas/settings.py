@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.domain.common.text_norm import Seniority
 from app.domain.job.job import RemoteType
+from app.domain.job.remote_eligibility import EligibilityPolicy
 from app.domain.job_search.preferences import (
     DEFAULT_DISCOVER,
     DEFAULT_MAX_AGE_DAYS,
@@ -62,6 +63,8 @@ class SearchPreferencesSchema(BaseModel):
     #: arrangement, which is the behaviour a candidate who never saw the
     #: option expects. The vocabulary is the posting's own.
     workplace_types: list[RemoteType] = Field(default_factory=list)
+    eligibility_country: str | None = None
+    eligibility_policy: EligibilityPolicy = EligibilityPolicy.ALLOW_UNKNOWN_FOR_REVIEW
     min_experience_years: int = 0
     #: Keys are `CURRENCY/PERIOD`, e.g. `EGP/MONTH`.
     salary_floors: dict[str, int] = Field(default_factory=dict)

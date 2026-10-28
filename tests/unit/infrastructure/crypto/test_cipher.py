@@ -96,10 +96,16 @@ class TestEnvelopeKeyVersion:
     def test_an_envelope_carries_no_plaintext(self) -> None:
         cipher = AesGcmCipher(EnvMasterKeyProvider(THIRD_B64, version=3))
 
-        envelope = cipher.encrypt("Eslam's CV text", context="resume:r1")
+        plaintext = "Eslam's confidential CV text"
+        envelope = cipher.encrypt(plaintext, context="resume:r1")
 
-        assert "Eslam" not in envelope
-        assert "CV" not in envelope
+        # Short words can occur by chance in random base64 ciphertext. Inspect
+        # the decoded payload, rather than rejecting random two-letter tokens.
+        blob = envelope.rsplit(".", 1)[1]
+        payload = base64.urlsafe_b64decode(blob + "=" * (-len(blob) % 4))
+        assert plaintext not in envelope
+        assert plaintext.encode() not in payload
+        assert cipher.decrypt(envelope, context="resume:r1") == plaintext
 
 
 class TestRotationReadPath:

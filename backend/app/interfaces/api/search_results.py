@@ -39,7 +39,9 @@ async def inspect_search_results(
         record = await uow.repositories.jobs.get(entry.job.id, candidate_id=candidate_id)
         if record is not None:
             records.append(record)
-    refreshed = await refresh_owned_listings(records, request=request, uow=uow, country=country)
+    refreshed = await refresh_owned_listings(
+        records, request=request, uow=uow, country=country, reuse_verified=True
+    )
     # Exclusions can change while source requests are in flight.
     current = await get_settings(uow=uow, candidate_id=candidate_id)
     policy = await uow.repositories.automation_policies.get_active(candidate_id)

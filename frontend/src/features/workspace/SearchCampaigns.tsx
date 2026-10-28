@@ -147,7 +147,7 @@ export function SearchCampaigns({
                     Search campaign
                   </button>
                   <button
-                    disabled={pending}
+                    disabled={busy || pending}
                     onClick={() =>
                       void change(
                         campaign,
@@ -159,7 +159,7 @@ export function SearchCampaigns({
                     {campaign.status === "ACTIVE" ? "Pause" : "Resume"}
                   </button>
                   <button
-                    disabled={pending}
+                    disabled={busy || pending}
                     onClick={() => void change(campaign, "CANCELLED")}
                     aria-label={`Cancel ${campaign.name}`}
                   >

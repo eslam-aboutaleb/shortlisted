@@ -178,6 +178,14 @@ def _application(
         mode=OperationMode.REVIEW_AND_SUBMIT,
         idempotency_key=idempotency_key,
         attempt=1,
+        submitted_at=created_at if status is ApplicationStatus.SUBMITTED else None,
+        confirmation_evidence={
+            "captured_at": created_at.isoformat(),
+            "url": "https://fixture.test/thanks",
+            "text": "Synthetic employer receipt",
+        }
+        if status is ApplicationStatus.SUBMITTED
+        else None,
         submission_token=str(uuid.uuid4()),
         created_at=created_at,
         updated_at=created_at,

@@ -59,6 +59,14 @@ def _application(
         submission_token="t",
         created_at=created_at,
         updated_at=created_at,
+        submitted_at=created_at if status is ApplicationStatus.SUBMITTED else None,
+        confirmation_evidence={
+            "captured_at": created_at.isoformat(),
+            "url": "https://fixture.test/thanks",
+            "text": "Synthetic receipt",
+        }
+        if status is ApplicationStatus.SUBMITTED
+        else None,
     )
 
 
