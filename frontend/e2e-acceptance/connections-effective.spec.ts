@@ -175,3 +175,84 @@ test("Browser and parser disable persists and blocks real API actions", async ({
     }
   }
 });
+
+test("selected CV functional test reparses owned encrypted bytes, records provenance and grants no scopes", async ({
+  page,
+}, info) => {
+  const root = resolve(import.meta.dirname, "../..");
+  const seeded = JSON.parse(
+    execFileSync(
+      resolve(root, "backend/.venv/bin/python"),
+      ["-m", "tests.fixtures.selected_cv_probe_seed"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, PYTHONPATH: `${root}/backend:${root}` },
+      },
+    ),
+  ) as { resume_id: string; filename: string; foreign_id: string };
+  await page.request.post("/api/connections/cv_parser/configure", {
+    data: { enabled: true },
+  });
+  await page.goto("/connections");
+  const parser = page.getByRole("region", { name: "Cv Parser", exact: true });
+  await parser.getByRole("button", { name: "Test selected CV", exact: true }).click();
+  await parser
+    .getByRole("combobox", { name: "CV to test", exact: true })
+    .selectOption(seeded.resume_id);
+  await parser
+    .getByRole("textbox", { name: "Fields to corroborate", exact: false })
+    .fill("Fixture Candidate\nPython Engineer");
+  await parser.getByRole("button", { name: "Run CV test", exact: true }).click();
+  await expect(parser.getByRole("status")).toContainText(
+    "all supplied fields were corroborated",
+  );
+  await expect(parser.getByRole("status")).toContainText("Selected document only");
+  await expect(parser).toContainText("Workflow unverified");
+  await expect(parser).toContainText("No verified scopes");
+  await info.attach("cv-probe-confirmed", {
+    body: await page.screenshot({
+      path: info.outputPath("cv-probe-confirmed.png"),
+      fullPage: true,
+    }),
+    contentType: "image/png",
+  });
+  const connections = (await (await page.request.get("/api/connections")).json()) as {
+    service_type: string;
+    metadata: Record<string, string>;
+    scopes: string[];
+    operational: boolean;
+  }[];
+  const observed = connections.find((cap) => cap.service_type === "cv_parser")!;
+  expect(observed.metadata.probe_type).toBe("functional");
+  expect(observed.metadata.provenance).toBe("candidate_selected_document");
+  expect(observed.scopes).toEqual([]);
+  expect(observed.operational).toBe(false);
+  expect(JSON.stringify(observed)).not.toContain("Fixture Candidate");
+  const forbidden = await page.request.post(
+    "/api/connections/cv_parser/functional-test",
+    { data: { resume_id: seeded.foreign_id, expected_fields: ["Fixture Candidate"] } },
+  );
+  expect(forbidden.status()).toBe(404);
+  const mismatch = await page.request.post("/api/connections/cv_parser/functional-test", {
+    data: {
+      resume_id: seeded.resume_id,
+      expected_fields: ["Uncorroborated sensitive claim"],
+    },
+  });
+  expect(((await mismatch.json()) as { success: boolean }).success).toBe(false);
+  await page.reload();
+  await expect(parser).toContainText("Degraded");
+  await expect(parser).toContainText("could not corroborate");
+  for (const width of [375, 834, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await info.attach(`cv-probe-${width}`, {
+      body: await page.screenshot({
+        path: info.outputPath(`cv-probe-${width}.png`),
+        fullPage: true,
+      }),
+      contentType: "image/png",
+    });
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  }
+});

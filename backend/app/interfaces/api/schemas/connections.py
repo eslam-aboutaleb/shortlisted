@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
+from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.domain.connections.capability import ConnectionStatus, ServiceType
 
@@ -35,12 +36,24 @@ class ConnectionConfigureRequest(BaseModel):
     metadata: dict[str, Any] | None = None
 
 
+class ParserFunctionalTestRequest(BaseModel):
+    resume_id: UUID
+    expected_fields: list[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    ] = Field(min_length=1, max_length=8)
+
+
 class ConnectionTestResponse(BaseModel):
     service_type: ServiceType
     status: ConnectionStatus
     success: bool
     latency_ms: float
     message: str
+    probe_type: str | None = None
+    provenance: str | None = None
+    scope: str | None = None
+    provider: str | None = None
+    observed_at: datetime | None = None
 
 
 class CompatibilityMatrixEntrySchema(BaseModel):

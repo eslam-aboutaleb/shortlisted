@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { SelectedCvProbe } from "./SelectedCvProbe";
 import { AtsCapabilitiesPanel } from "./AtsCapabilitiesPanel";
 import { PageHeader } from "@/components/layout/AppShell";
 import { LoadingState } from "@/components/ui/page-states";
@@ -455,10 +456,29 @@ export function ConnectionsPage() {
                                 : (cap.error_message ?? cap.reason)}
                         </p>
                       )}
+                      {typeof cap.metadata.probe_type === "string" && (
+                        <p className="text-xs text-muted-foreground">
+                          Last test: {cap.metadata.probe_type}
+                          {cap.metadata.provenance === "candidate_selected_document"
+                            ? " · Selected document only"
+                            : ""}
+                          {typeof cap.metadata.provider === "string"
+                            ? ` · ${cap.metadata.provider}`
+                            : ""}
+                        </p>
+                      )}
                       {cap.last_tested_at && (
                         <p className="text-xs text-muted-foreground">
                           Last diagnostic: {new Date(cap.last_tested_at).toLocaleString()}
                         </p>
+                      )}
+                      {cap.service_type === "cv_parser" && cap.supported && (
+                        <SelectedCvProbe
+                          disabled={!cap.enabled || cap.configured === false}
+                          onComplete={async () =>
+                            setCapabilities(await api.listConnections())
+                          }
+                        />
                       )}
                       {testResult && (
                         <div

@@ -13,14 +13,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
 from app.domain.connections.capability import ConnectionCapability, ConnectionStatus, ServiceType
-from app.domain.ports import JobQuery
+from app.domain.ports import DocumentParser, JobQuery, Storage
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.routers.deps import Depends_principal
+from app.interfaces.api.routers.resumes import get_parser, get_storage
 from app.interfaces.api.schemas.connections import (
     CompatibilityMatrixEntrySchema,
     ConnectionCapabilityResponse,
     ConnectionConfigureRequest,
     ConnectionTestResponse,
+    ParserFunctionalTestRequest,
 )
 
 router = APIRouter(prefix="/connections", tags=["connections"])
@@ -31,6 +33,8 @@ def get_uow() -> SqlAlchemyUnitOfWork:
 
 
 Depends_uow = Depends(get_uow)
+Depends_storage = Depends(get_storage)
+Depends_parser = Depends(get_parser)
 
 
 def _default(service: ServiceType) -> ConnectionCapability:
@@ -128,7 +132,7 @@ async def _effective_response(
             "metadata": {
                 k: v
                 for k, v in cap.metadata.items()
-                if k in {"probe_type", "probe_scope", "observed_at"}
+                if k in {"probe_type", "probe_scope", "observed_at", "provenance", "provider"}
             },
             "scopes": ["search"] if operational else [],
         }
@@ -353,3 +357,83 @@ async def get_compatibility_matrix(
         )
         for entry in DEFAULT_COMPATIBILITY_MATRIX
     ]
+
+
+@router.post("/cv_parser/functional-test", response_model=ConnectionTestResponse)
+async def functional_parser_test(
+    body: ParserFunctionalTestRequest,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+    storage: Storage = Depends_storage,
+    parser: DocumentParser = Depends_parser,
+) -> ConnectionTestResponse:
+    from app.application.connections.diagnostics import check_selected_cv
+    from app.application.connections.effective import require_service
+    from app.application.resume.conflict import ResumeNotFoundError
+    from app.domain.common.errors import BlockedError
+    from app.domain.common.ids import ResumeId
+
+    owner = str(principal.candidate_id)
+    start = time.perf_counter()
+    async with uow:
+        try:
+            success = await asyncio.wait_for(
+                check_selected_cv(
+                    owner=principal.candidate_id,
+                    resume_id=ResumeId(str(body.resume_id)),
+                    expected_fields=body.expected_fields,
+                    uow=uow,
+                    storage=storage,
+                    parser=parser,
+                ),
+                timeout=15,
+            )
+        except ResumeNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="CV not found") from exc
+        except BlockedError:
+            raise
+        except Exception:
+            success = False
+    observed_at = datetime.now(UTC)
+    status = ConnectionStatus.AVAILABLE if success else ConnectionStatus.DEGRADED
+    message = (
+        "Selected CV was parsed and all supplied fields were corroborated."
+        if success
+        else "Selected CV could not corroborate all supplied fields. Check the file and retry."
+    )
+    provider = type(parser).__name__
+    metadata = {
+        "probe_type": "functional",
+        "probe_scope": "selected_cv_parse",
+        "observed_at": observed_at.isoformat(),
+        "provider": provider,
+        "provenance": "candidate_selected_document",
+    }
+    async with uow:
+        assert uow.repositories is not None
+        await require_service(uow, owner, ServiceType.CV_PARSER)
+        stored = await uow.repositories.tool_connections.get(
+            ServiceType.CV_PARSER, candidate_id=owner
+        )
+        cap = replace(
+            stored or _default(ServiceType.CV_PARSER),
+            enabled=True,
+            status=status,
+            last_tested_at=observed_at,
+            error_message=None if success else message,
+            metadata=metadata,
+        )
+        await uow.repositories.tool_connections.upsert(cap, candidate_id=owner)
+        await uow.commit()
+    return ConnectionTestResponse(
+        service_type=ServiceType.CV_PARSER,
+        status=status,
+        success=success,
+        latency_ms=round((time.perf_counter() - start) * 1000, 2),
+        message=message,
+        probe_type="functional",
+        provenance="candidate_selected_document",
+        scope="selected_cv_parse",
+        provider=provider,
+        observed_at=observed_at,
+    )

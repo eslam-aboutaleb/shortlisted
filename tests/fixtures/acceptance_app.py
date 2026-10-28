@@ -153,7 +153,7 @@ def fixture_settings():
                 "fixture/model",
             ),
         },
-        security={"master_key": "acceptance-only-master-key-not-a-secret"},
+        security={"master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="},
     )
 
 
