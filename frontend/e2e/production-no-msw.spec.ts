@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const API_BASE = "http://127.0.0.1:18110";
+const FIXTURE_COMPANY = "Acceptance Fixture Employer";
+const JOBS_PATH = `/api/jobs?search=${encodeURIComponent(FIXTURE_COMPANY)}`;
 type Jobs = { items: { id: string; title: string; company: string }[] };
 let storedJobs: Jobs;
 
@@ -18,7 +20,7 @@ test.beforeAll(async ({ request }) => {
     },
   });
   expect(reply.status()).toBe(201);
-  const response = await request.get(`${API_BASE}/api/jobs`);
+  const response = await request.get(`${API_BASE}${JOBS_PATH}`);
   expect(response.ok()).toBe(true);
   storedJobs = (await response.json()) as Jobs;
   expect(
@@ -28,13 +30,18 @@ test.beforeAll(async ({ request }) => {
 });
 
 async function expectStoredJobs(page: Page) {
+  // Other acceptance cases seed more than one page. Find the authoritative
+  // fixture through the real global filter instead of assuming page one.
+  await page
+    .getByRole("searchbox", { name: "Search titles and companies" })
+    .fill(FIXTURE_COMPANY);
   await expect(
     page.getByText("Acceptance Fixture Employer", { exact: true }),
   ).toBeVisible();
-  const result = await page.evaluate(async () => {
-    const response = await fetch("/api/jobs");
+  const result = await page.evaluate(async (path) => {
+    const response = await fetch(path);
     return response.json() as Promise<Jobs>;
-  });
+  }, JOBS_PATH);
   expect(result.items.map((job) => job.id)).toEqual(
     storedJobs.items.map((job) => job.id),
   );
