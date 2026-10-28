@@ -12,6 +12,7 @@ from app.application.capabilities.operations import (
     OperationState,
     OperationStore,
 )
+from app.application.llm_scope import operation_budget_scope
 
 
 class DeliveryStore(OperationStore, Protocol):
@@ -92,9 +93,10 @@ class OperationRunner:
         context = OperationContext(self.store, record, self.authorize)
         state = OperationState.SUCCEEDED
         try:
-            async with asyncio.timeout(540):
-                await context.check_cancelled()
-                result = await self.handlers[record.tool](context)
+            with operation_budget_scope(record.principal, record.id):
+                async with asyncio.timeout(540):
+                    await context.check_cancelled()
+                    result = await self.handlers[record.tool](context)
         except OperationCancelledError:
             state, result = OperationState.CANCELLED, {"cancelled": True}
         except ToolError as exc:

@@ -189,6 +189,12 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
     async def create_campaign(args: dict[str, Any]) -> dict[str, Any]:
         return await queue_command("create_campaign", args)
 
+    async def rate_resume(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("rate_resume", args)
+
+    async def tailor_resume(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("tailor_resume", args)
+
     async def get_operation(args: dict[str, Any]) -> dict[str, Any]:
         return (
             await _operations(request).get(str(principal.candidate_id), str(args["operation_id"]))
@@ -221,6 +227,8 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
     return {
         "list_jobs": list_jobs,
         "get_operation": get_operation,
+        "rate_resume": rate_resume,
+        "tailor_resume": tailor_resume,
         "create_campaign": create_campaign,
         "list_campaigns": list_campaigns,
         "inspect_campaign": inspect_campaign,
