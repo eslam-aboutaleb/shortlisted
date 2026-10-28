@@ -11,16 +11,19 @@ Status: implemented for the local stdio read slice. Plan: [tasks/plan.md](../../
 | Transport   | stdio only. Streamable HTTP is a later release                       |
 | Verified by | `tests/integration/test_mcp_stdio.py` (real subprocess + SDK client) |
 
-**Decision: use patched 1.30.0 on the maintained 1.x API.** Security advisories affecting 1.26.0 were fixed by 1.30.0. The inherited stdio suite passes all 36 tests against this pin. Upstream `v2.3.0` exists, but no target client currently requires it, and the 2.x server and auth APIs have not been compared against this code. Re-evaluate before the hosted HTTP/OAuth release (plan task 13/14). Exact client versions and negotiated protocol revisions are **not yet recorded**: that remains open until a real assistant is connected (Checkpoint A).
+**Decision: retain patched 1.30.0 and the existing 1.x client/server API.** It fixes the advisories in the inherited 1.26.0 pin without changing the outbound MCP integration. Installed protocol support and observed Python/TypeScript clients are recorded below. Re-evaluate SDK migration before hosted HTTP/OAuth exposure.
 
 ## Launch
 
 ```bash
 # 1. Enable the inbound facade on the backend (disabled by default)
-APP_MCP_SERVER__ENABLED=true
-APP_MCP_SERVER__SCOPES='["jobs:read"]'   # add "profile:read", "applications:read" to opt in
+export APP_MCP_SERVER__ENABLED=true
+export APP_MCP_SERVER__SCOPES='["jobs:read"]'   # add "profile:read", "applications:read" to opt in
 
-# 2. Point an MCP client at the launcher
+# Start the existing API with these settings, then configure the client launcher.
+make dev-api
+
+# In the client launch configuration (a separate process):
 uv run --project backend python -m app.interfaces.mcp
 ```
 
@@ -62,9 +65,9 @@ Example client config (no secrets committed):
 | `list_jobs`              | `jobs:read`         | Bounded page (`limit` 1-50), opaque `cursor`, optional `search`                           |
 | `get_job`                | `jobs:read`         | One owned job; description capped at 8000 chars and marked untrusted                      |
 | `get_search_preferences` | `profile:read`      | Saved search filters and exclusions                                                       |
-| `get_profile`            | `profile:read`      | Only evidence-backed career facts approved for applications; no contact details or raw CV |
+| `get_profile`            | `profile:read`      | Approved evidence-backed fact IDs/categories; scoped cursor and 1–50 limit; no free text |
 | `list_applications`      | `applications:read` | Bounded page, opaque `cursor`                                                             |
-| `inspect_application`    | `applications:read` | Id, job id and status of one owned application                                            |
+| `inspect_application`    | `applications:read` | Owned status and bounded job labels/times; optional absolute UI review URL                                            |
 
 All tools are read-only. There are no mutation, approval, or submission tools. Inputs reject unknown fields, and identity is never an argument.
 
@@ -93,14 +96,11 @@ Error codes: `invalid_arguments`, `forbidden`, `not_found`, `unavailable`, `rate
 
 `GET /api/mcp/v1/tools` and `POST /api/mcp/v1/tools/{name}` on the existing API (existing auth). The facade serves only registered catalog tools, reads grants from settings on each request, and returns 404 while disabled. Settings: `APP_MCP_SERVER__ENABLED`, `__READ_ENABLED`, `__SCOPES`, `__UI_BASE_URL`.
 
-## Known limitations and deviations from the plan
+## Verified implementation and remaining work
 
-- Job detail uses the shared `application/job/read.py` service, verified through REST and MCP against PostgreSQL. List/profile/application orchestration extraction and internal assistant reuse are in progress.
-- The legacy `CapabilityRegistry.list_capabilities` still ignores the execution context. External callers use `ExternalDispatcher`, which does filter by scope (plan task 3, partially done).
-- Scopes are static settings for the local single candidate. Per-client grants arrive with hosted OAuth.
-- Review URLs are not returned yet: the frontend has no application-review route to link to.
-- The four tools added after Release A's first slice (profile, preferences, applications) are covered by dispatcher/scope unit tests only; their handlers have not been run against Postgres because no database was available.
-- Not yet covered: cross-candidate isolation tests against Postgres, real-assistant verification, pagination stability tests.
+Job list/detail and application list/detail use application services shared with REST and the internal assistant where those operations exist. PostgreSQL tests verify ownership, cursor resumption, changed-filter refusal and secret exclusion. The profile query selects only approved evidence references/categories with a SQL limit. Preferences reuse the existing application settings use case.
+
+Local scopes are deployment settings for the existing authenticated candidate, rechecked on every call. Per-client grants, hosted OAuth/OIDC and HTTP transport remain pending. The external dispatcher is distinct from the legacy internal capability registry; its annotations do not grant authority. Browser-assistant product setup, remote identity and durable discovery/preparation workflows are unverified and remain unchecked in the task plan.
 
 The launcher accepts only names in the registered catalog before constructing a backend HTTP path. Unregistered names, including path traversal strings and submission attempts, make zero authenticated backend requests. Job description/requirements/skills are returned in a bounded `untrusted_content` object; source URL credential query keys and userinfo are omitted.
 
@@ -128,4 +128,6 @@ Official SDK examples reviewed at tag `v1.30.0`:
 - [Stateless Streamable HTTP](https://github.com/modelcontextprotocol/python-sdk/tree/v1.30.0/examples/servers/simple-streamablehttp-stateless): one SDK session manager in the application lifespan, stateless request handling and explicit shutdown. Wildcard example CORS will not be adopted for hosted exposure.
 - [Pagination](https://github.com/modelcontextprotocol/python-sdk/tree/v1.30.0/examples/servers/simple-pagination): catalog pagination differs from application data cursors. The current seven-tool scoped catalog fits one page; job/application/profile cursors bind their owned data query rather than inheriting the example's offsets.
 
-These are design references; no upstream implementation source was copied. The official Python and TypeScript SDK repositories use MIT licenses and both exceed the requested 1,000-star threshold (counts checked on 2026-10-28). The separate client fixture adds no production frontend dependency.
+These are design references; no upstream implementation source was copied. The Python SDK repository has 24,699 stars and the TypeScript SDK repository has 13,673 (checked 2026-10-28). The reviewed Python tag and installed TypeScript package 1.32.2 carry MIT licenses; the current TypeScript repository documents an Apache-2.0/MIT licensing transition in its LICENSE. Both meet the requested 1,000-star threshold. The separate client fixture adds no production frontend dependency.
+
+The dispatcher caps returned data at 128 KiB of UTF-8 JSON, refusing oversized output without returning a partial payload. Free text has separate field limits; the launcher additionally bounds the full HTTP response at 1 MiB.
