@@ -159,6 +159,7 @@ export function WorkspacePage() {
           /* Optional cache. */
         }
       }
+      await client.invalidateQueries({ queryKey: ["search-campaigns"] });
       await client.invalidateQueries({ queryKey: ["assistant-messages", selected] });
       await client.invalidateQueries({ queryKey: ["assistant-threads"] });
       return true;
@@ -320,7 +321,7 @@ export function WorkspacePage() {
             onSearch={(campaign) => {
               void send(
                 `Search saved campaign ${campaign.id} using its saved query: ${campaign.query}. Do not submit applications.`,
-              ).then(() => client.invalidateQueries({ queryKey: ["search-campaigns"] }));
+              );
             }}
           />
           <div className="max-h-[60vh] space-y-4 overflow-y-auto p-4">
