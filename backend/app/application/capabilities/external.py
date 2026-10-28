@@ -161,14 +161,15 @@ CATALOG: tuple[ExternalTool, ...] = (
         name="get_profile",
         title="Get verified profile facts",
         description=(
-            "Minimal verified career facts approved for applications. Contact details and "
-            "the raw CV are never returned."
+            "Approved evidence-backed career fact references and categories. "
+            "Contact details, free text and the raw CV are never returned."
         ),
         required_scope="profile:read",
         input_schema={
             "type": "object",
             "properties": {
-                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 25}
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 25},
+                "cursor": {"type": "string", "maxLength": 512},
             },
             "additionalProperties": False,
         },
