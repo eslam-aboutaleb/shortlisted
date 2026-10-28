@@ -313,6 +313,7 @@ async def test_sql_connections_threads_and_receipts_are_owned_through_http(engin
         assert response.status_code == 200
         receipt = response.json()[0]["tool_calls"][0]
         assert receipt["call_id"] == "preserved-receipt"
+        assert receipt["status"] == "BLOCKED"
         assert receipt["output_result"] == {"status": "blocked"}
         app.dependency_overrides[get_principal] = lambda: Principal(
             candidate_id=CandidateId("bob"), is_local=True
