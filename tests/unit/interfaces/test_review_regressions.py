@@ -170,7 +170,7 @@ def test_parser_probe_executes_and_connection_state_is_real(app):
         client.post("/api/connections/cv_parser/configure", json={"enabled": True})
         result = client.post("/api/connections/cv_parser/test").json()
         assert result["success"] is True
-        assert result["status"] == "connected"
+        assert result["status"] == "available"
         assert "fixture" in result["message"]
 
 

@@ -175,3 +175,64 @@ that remaining scope.
 
 #22 (effective provider capabilities) follows this slice. No issue is closed or
 published merely because a local implementation exists.
+
+## #22: enforce Search revocation and distinguish diagnostic readiness
+
+The candidate's Search connection now gates REST discovery, assistant discovery,
+scheduled discovery, worker enrichment, and owned listing refresh. Provider handles
+re-read the candidate's saved setting in a fresh transaction before each query,
+retry, or detail fetch. A queued handle cannot preserve an earlier permission;
+other candidates retain their own deployment-authorized access. Replaying a
+completed run still returns its recorded result without contacting a provider.
+Chat tools now use fresh transaction factories rather than nesting capability
+checks inside a reused request session.
+
+An empty/unconfigured source deployment returns an actionable
+`CONFIGURATION_REQUIRED` response before creating a search task. Disabling Search
+returns `USER_DISABLED`. Connections reports configured providers, authorization,
+health, diagnostic provenance, and operational verification separately. A generated
+PDF or local browser page proves basic health only, with no verified workflow
+scopes. Unsupported services cannot appear connected. Arbitrary stored provider
+metadata is excluded from the response. The UI removes the unconditional claims
+that MCP adapters are active and credentials/workflows are verified. Its mobile
+compatibility table is keyboard accessible.
+
+| Requirement | Verification |
+| --- | --- |
+| Candidate isolation and revocation across REST/chat/worker | `tests/integration/test_effective_capabilities.py::test_disable_search_blocks_all_entry_points` uses PostgreSQL and two counted sources |
+| Queued handles and detail fetches cannot bypass revocation | `tests/unit/interfaces/test_effective_search_capabilities.py::test_revocation_blocks_queued_source_calls_and_preserves_other_candidate` |
+| Enabling an unconfigured source explains setup | `tests/unit/interfaces/test_connections_router.py::test_enable_unconfigured_search_returns_setup_required` |
+| Basic parser health grants no workflow | `tests/unit/interfaces/test_connections_router.py::test_basic_parser_probe_does_not_verify_workflow` |
+| Reload, disable/enable, real source call counts, parser status and inaccessible voice | `frontend/e2e-acceptance/connections-effective.spec.ts`, real API/SQL with local injected providers; screenshots and axe at 375/834/1440px |
+| Empty source registries never claim successful discovery | `tests/integration/test_composition.py::test_a_search_with_no_sources_requires_setup` |
+
+No migration or new dependency is required. Existing connection rows hold the
+preferences and bounded probe provenance. Rollback is the code commit; there are
+no new provider credentials to migrate. The dedicated 0008 migration regression
+now upgrades to its own revision rather than replaying later migrations onto a
+schema created from current models. The idempotency search fixture explicitly
+installs its local source instead of relying on an empty deployment to start.
+
+This is the Search enforcement slice of #22 and the empty-deployment blocker from
+#26. #22 remains open for shared Browser/Email/model/CV execution enforcement,
+functional workflow probes, and the provider factory/catalog work. Existing P0
+submission gates remain authoritative; passing these diagnostics grants no
+submission authorization. #26 still needs provider-level configuration and
+onboarding.
+
+Validation for this slice: the complete backend unit/contract/CI/integration run
+passed **4,475 tests** (four skips, eight expected failures), including real SQL,
+container migration and Redis worker recovery. Frontend **635 tests** passed;
+ESLint, TypeScript, production build/bundle budget, Ruff formatting/lint, mypy
+(374 source files) and all three import contracts passed. The complete real
+API/SQL browser acceptance suite passed **nine tests**, including the new
+Connections journey and three viewport accessibility checks. Test logs are in
+`/tmp/rest-capability-*`; normal CI should reproduce these checks.
+
+The regular browser run verified **144 unique checks**: 143 passed in the full
+run; one browser-close disk-write failure passed on its targeted rerun. Three
+existing deprecated-flow skips remain. The final Connections screenshot rerun
+also passed after releasing temporary browser files and clearing the generated
+mypy cache. Screenshots were inspected. Both reruns used normal assertion mode;
+no visual baseline was regenerated. `E2E_UI_PORT` and `E2E_MOCK_UI_PORT` now permit
+isolated UI ports when another local stack occupies the defaults.

@@ -228,12 +228,14 @@ class WorkerRequestShim:
     verbatim rather than grow a second copy of it.
     """
 
-    __slots__ = ("app",)
+    __slots__ = ("app", "state")
 
     def __init__(self, *, settings: Settings, llm: Any, events: EventBus) -> None:
         self.app = SimpleNamespace(
-            state=SimpleNamespace(settings=settings, llm=llm, event_bus=events)
+            state=SimpleNamespace(settings=settings, llm=llm, event_bus=events),
+            dependency_overrides={},
         )
+        self.state = SimpleNamespace()
 
 
 async def request_shim(runtime: WorkerRuntime) -> WorkerRequestShim:
