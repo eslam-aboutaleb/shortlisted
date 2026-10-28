@@ -113,6 +113,10 @@ typecheck: ## mypy --strict, tsc --noEmit
 	@cd $(BACKEND) && $(MYPY)
 	@cd $(FRONTEND) && pnpm typecheck
 
+.PHONY: test-mcp
+test-mcp: ## Offline MCP checks (dispatcher + real stdio subprocess); no providers, no DB
+	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml -m "" ../tests/unit/application/test_external_capabilities.py ../tests/unit/application/test_operations.py ../tests/integration/test_mcp_stdio.py
+
 .PHONY: contracts
 contracts: ## Architecture import contracts (domain must stay framework-free)
 	@cd $(BACKEND) && $(BIN)/lint-imports

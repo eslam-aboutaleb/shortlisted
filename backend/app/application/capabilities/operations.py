@@ -1,0 +1,240 @@
+"""Durable operation identity, replay protection and the operation state machine.
+
+Storage is a port: the SQL adapter must make `reserve` atomic on
+`(principal, tool, idempotency_key)`. These rules are transport-neutral and are
+verified here against an in-memory store; the SQL adapter is a separate step.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from typing import Any, Protocol
+
+from app.application.capabilities.external import ErrorCode, ToolError
+
+#: How long an idempotency key keeps returning its original operation.
+DEFAULT_RETENTION = timedelta(hours=24)
+
+
+class OperationState(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    NEEDS_USER_ACTION = "needs_user_action"
+    READY_FOR_REVIEW = "ready_for_review"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    UNCERTAIN = "uncertain"
+
+
+TERMINAL = frozenset(
+    {
+        OperationState.SUCCEEDED,
+        OperationState.FAILED,
+        OperationState.CANCELLED,
+        OperationState.UNCERTAIN,
+    }
+)
+_ALLOWED: dict[OperationState, frozenset[OperationState]] = {
+    OperationState.QUEUED: frozenset(
+        {OperationState.RUNNING, OperationState.CANCELLED, OperationState.FAILED}
+    ),
+    OperationState.RUNNING: frozenset(
+        {
+            OperationState.NEEDS_USER_ACTION,
+            OperationState.READY_FOR_REVIEW,
+            OperationState.SUCCEEDED,
+            OperationState.FAILED,
+            OperationState.CANCELLED,
+            OperationState.UNCERTAIN,
+        }
+    ),
+    OperationState.NEEDS_USER_ACTION: frozenset(
+        {OperationState.RUNNING, OperationState.CANCELLED, OperationState.FAILED}
+    ),
+    OperationState.READY_FOR_REVIEW: frozenset(
+        {OperationState.SUCCEEDED, OperationState.CANCELLED, OperationState.FAILED}
+    ),
+    # Terminal states never change: a completed effect is not rewritten.
+    **{state: frozenset() for state in TERMINAL},
+}
+
+
+@dataclass(frozen=True, slots=True)
+class OperationRecord:
+    id: str
+    principal: str
+    tool: str
+    idempotency_key: str
+    input_hash: str
+    state: OperationState
+    created_at: datetime
+    updated_at: datetime
+    expires_at: datetime
+    cancel_requested: bool = False
+    result: dict[str, Any] | None = None
+
+    def view(self) -> dict[str, Any]:
+        """Bounded, client-safe projection. Never includes the principal or input."""
+        return {
+            "operation_id": self.id,
+            "tool": self.tool,
+            "state": self.state.value,
+            "terminal": self.state in TERMINAL,
+            "cancel_requested": self.cancel_requested,
+            "created_at": self.created_at.isoformat(),
+            "updated_at": self.updated_at.isoformat(),
+            "result": self.result,
+        }
+
+
+class OperationStore(Protocol):
+    async def reserve(self, record: OperationRecord, now: datetime) -> tuple[OperationRecord, bool]:
+        """Atomically insert, or return the live record for (principal, tool, key).
+
+        Returns `(record, created)`. An expired record for the same key is
+        replaced. Must be safe under concurrent callers.
+        """
+        ...
+
+    async def get(self, principal: str, operation_id: str) -> OperationRecord | None: ...
+
+    async def save(self, record: OperationRecord, *, expected: OperationState) -> bool:
+        """Compare-and-set on the current state; False when another writer won."""
+        ...
+
+
+def input_hash(tool: str, arguments: dict[str, Any]) -> str:
+    canonical = json.dumps(
+        {"tool": tool, "arguments": arguments}, sort_keys=True, separators=(",", ":"), default=str
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+class InMemoryOperationStore:
+    """Reference store for tests. A lock stands in for the SQL unique constraint."""
+
+    def __init__(self) -> None:
+        self._by_key: dict[tuple[str, str, str], OperationRecord] = {}
+        self._by_id: dict[str, OperationRecord] = {}
+        self._lock = asyncio.Lock()
+
+    async def reserve(self, record: OperationRecord, now: datetime) -> tuple[OperationRecord, bool]:
+        key = (record.principal, record.tool, record.idempotency_key)
+        async with self._lock:
+            existing = self._by_key.get(key)
+            if existing is not None and existing.expires_at > now:
+                return existing, False
+            self._by_key[key] = record
+            self._by_id[record.id] = record
+            return record, True
+
+    async def get(self, principal: str, operation_id: str) -> OperationRecord | None:
+        record = self._by_id.get(operation_id)
+        return record if record is not None and record.principal == principal else None
+
+    async def save(self, record: OperationRecord, *, expected: OperationState) -> bool:
+        async with self._lock:
+            current = self._by_id.get(record.id)
+            if current is None or current.state != expected:
+                return False
+            self._by_id[record.id] = record
+            self._by_key[(record.principal, record.tool, record.idempotency_key)] = record
+            return True
+
+
+class OperationService:
+    def __init__(
+        self,
+        store: OperationStore,
+        *,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        retention: timedelta = DEFAULT_RETENTION,
+    ) -> None:
+        self._store, self._now, self._retention = store, now, retention
+
+    async def start(
+        self, principal: str, tool: str, idempotency_key: str, arguments: dict[str, Any]
+    ) -> tuple[OperationRecord, bool]:
+        """Reserve an operation. Returns `(record, replayed)`.
+
+        Identical retries return the original record; the same key with a
+        different payload is a conflict and never overwrites it.
+        """
+        if not idempotency_key or len(idempotency_key) > 128:
+            raise ToolError(
+                ErrorCode.INVALID_ARGUMENTS, "An idempotency key (1-128 chars) is required."
+            )
+        now = self._now()
+        digest = input_hash(tool, arguments)
+        candidate = OperationRecord(
+            id=f"op_{uuid.uuid4().hex}",
+            principal=principal,
+            tool=tool,
+            idempotency_key=idempotency_key,
+            input_hash=digest,
+            state=OperationState.QUEUED,
+            created_at=now,
+            updated_at=now,
+            expires_at=now + self._retention,
+        )
+        record, created = await self._store.reserve(candidate, now)
+        if not created and record.input_hash != digest:
+            raise ToolError(
+                ErrorCode.CONFLICT, "This idempotency key was already used with different input."
+            )
+        return record, not created
+
+    async def get(self, principal: str, operation_id: str) -> OperationRecord:
+        record = await self._store.get(principal, operation_id)
+        if record is None:  # another principal's id is indistinguishable from a missing one
+            raise ToolError(ErrorCode.NOT_FOUND, "No such operation.")
+        return record
+
+    async def transition(
+        self,
+        principal: str,
+        operation_id: str,
+        new_state: OperationState,
+        *,
+        result: dict[str, Any] | None = None,
+    ) -> OperationRecord:
+        record = await self.get(principal, operation_id)
+        if new_state not in _ALLOWED[record.state]:
+            raise ToolError(
+                ErrorCode.CONFLICT, f"Cannot move an operation from {record.state} to {new_state}."
+            )
+        updated = replace(
+            record,
+            state=new_state,
+            updated_at=self._now(),
+            result=result if result is not None else record.result,
+        )
+        if not await self._store.save(updated, expected=record.state):
+            raise ToolError(ErrorCode.CONFLICT, "The operation changed concurrently; retry.")
+        return updated
+
+    async def cancel(self, principal: str, operation_id: str) -> dict[str, Any]:
+        """Cooperative cancellation. Reports whether work has actually stopped.
+
+        A queued operation stops immediately. A running one only records the
+        request: the worker must observe it, so `stopped` stays False. A finished
+        operation is returned unchanged; completed side effects are not undone.
+        """
+        record = await self.get(principal, operation_id)
+        if record.state in TERMINAL:
+            return {**record.view(), "stopped": True, "note": "Already finished; nothing undone."}
+        if record.state is OperationState.QUEUED:
+            updated = await self.transition(principal, operation_id, OperationState.CANCELLED)
+            return {**updated.view(), "stopped": True}
+        flagged = replace(record, cancel_requested=True, updated_at=self._now())
+        if not await self._store.save(flagged, expected=record.state):
+            return await self.cancel(principal, operation_id)  # state moved; re-evaluate once more
+        return {**flagged.view(), "stopped": False, "note": "Cancellation requested."}

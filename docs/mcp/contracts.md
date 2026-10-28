@@ -1,0 +1,90 @@
+# MCP server contracts (Release A: local read access)
+
+Status: implemented for the local stdio read slice. Plan: [tasks/plan.md](../../tasks/plan.md).
+
+## Protocol baseline (task 1 decision)
+
+| Item | Value |
+| --- | --- |
+| SDK | official `mcp==1.30.0` (pinned in `backend/pyproject.toml`) |
+| Server API | `mcp.server.lowlevel.Server` (dynamic, scope-filtered tool list) |
+| Transport | stdio only. Streamable HTTP is a later release |
+| Verified by | `tests/integration/test_mcp_stdio.py` (real subprocess + SDK client) |
+
+**Decision: use patched 1.30.0 on the maintained 1.x API.** Security advisories affecting 1.26.0 were fixed by 1.30.0. The inherited stdio suite passes all 36 tests against this pin. Upstream `v2.3.0` exists, but no target client currently requires it, and the 2.x server and auth APIs have not been compared against this code. Re-evaluate before the hosted HTTP/OAuth release (plan task 13/14). Exact client versions and negotiated protocol revisions are **not yet recorded**: that remains open until a real assistant is connected (Checkpoint A).
+
+## Launch
+
+```bash
+# 1. Enable the inbound facade on the backend (disabled by default)
+APP_MCP_SERVER__ENABLED=true
+APP_MCP_SERVER__SCOPES='["jobs:read"]'   # add "profile:read", "applications:read" to opt in
+
+# 2. Point an MCP client at the launcher
+uv run --project backend python -m app.interfaces.mcp
+```
+
+Launcher environment (trusted user config; never tool arguments):
+
+| Variable | Meaning |
+| --- | --- |
+| `JOB_AGENT_MCP_BACKEND_URL` | Backend base URL, default `http://127.0.0.1:8000` |
+| `JOB_AGENT_MCP_API_TOKEN` | Value of `APP_AUTH__API_TOKEN`, if the backend requires one |
+
+Stdout carries protocol messages only; logs go to stderr.
+
+Example client config (no secrets committed):
+
+```json
+{
+  "mcpServers": {
+    "job-hunting-assistant": {
+      "command": "uv",
+      "args": ["run", "--project", "backend", "python", "-m", "app.interfaces.mcp"],
+      "env": {"JOB_AGENT_MCP_API_TOKEN": "<set locally>"}
+    }
+  }
+}
+```
+
+## Tools
+
+| Tool | Scope | Behaviour |
+| --- | --- | --- |
+| `get_capabilities` | none | Granted scopes and visible tool names |
+| `list_jobs` | `jobs:read` | Bounded page (`limit` 1-50), opaque `cursor`, optional `search` |
+| `get_job` | `jobs:read` | One owned job; description capped at 8000 chars and marked untrusted |
+| `get_search_preferences` | `profile:read` | Saved search filters and exclusions |
+| `get_profile` | `profile:read` | Only evidence-backed career facts approved for applications; no contact details or raw CV |
+| `list_applications` | `applications:read` | Bounded page, opaque `cursor` |
+| `inspect_application` | `applications:read` | Id, job id and status of one owned application |
+
+All tools are read-only. There are no mutation, approval, or submission tools. Inputs reject unknown fields, and identity is never an argument.
+
+## Result envelope
+
+```json
+{"schema_version": "1.0", "status": "succeeded|failed", "data": {}, "operation_id": null,
+ "warnings": [], "error": null}
+```
+
+Results are delivered as `structuredContent` plus an equivalent JSON text block. Tool failures set `isError: true`.
+
+Error codes: `invalid_arguments`, `forbidden`, `not_found`, `unavailable`, `rate_limited`, `conflict`, `policy_blocked`, `user_action_required`, `uncertain_outcome`, `internal_error`. Each carries `retryable` and a `correlation_id`; messages never include provider errors, tokens, or CV text. A hidden or ungranted tool is reported as `not_found`.
+
+## Annotations
+
+`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint` are set per tool. They describe behaviour only and never authorize it: scope is re-checked on every call.
+
+## Backend facade
+
+`GET /api/mcp/v1/tools` and `POST /api/mcp/v1/tools/{name}` on the existing API (existing auth). The facade serves only registered catalog tools, reads grants from settings on each request, and returns 404 while disabled. Settings: `APP_MCP_SERVER__ENABLED`, `__READ_ENABLED`, `__SCOPES`, `__UI_BASE_URL`.
+
+## Known limitations and deviations from the plan
+
+- The facade handlers in `routers/mcp_facade.py` call the existing `jobs.list_jobs` / `jobs.get_job` route functions, as `assistant_tools.py` already does. Extraction into an application-layer service (plan task 2) is deferred.
+- The legacy `CapabilityRegistry.list_capabilities` still ignores the execution context. External callers use `ExternalDispatcher`, which does filter by scope (plan task 3, partially done).
+- Scopes are static settings for the local single candidate. Per-client grants arrive with hosted OAuth.
+- Review URLs are not returned yet: the frontend has no application-review route to link to.
+- The four tools added after Release A's first slice (profile, preferences, applications) are covered by dispatcher/scope unit tests only; their handlers have not been run against Postgres because no database was available.
+- Not yet covered: cross-candidate isolation tests against Postgres, real-assistant verification, pagination stability tests.
