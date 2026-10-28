@@ -60,6 +60,11 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from app.application.connections.effective import (
+    CapabilityUnavailableError,
+    EffectiveCapabilityResolver,
+    guard_sources,
+)
 from app.application.job.discovery import DiscoverJobsUseCase, DiscoverySummary
 from app.config.settings import Settings
 from app.domain.common.clock import Clock, IdGenerator, SystemClock, UuidGenerator
@@ -67,6 +72,7 @@ from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId
 from app.domain.common.pagination import DEFAULT_PAGE_SIZE
 from app.domain.common.text_norm import Seniority
+from app.domain.connections.capability import ServiceType
 from app.domain.job.events import (
     JOB_DISCOVERED,
     JOB_FILTERED,
@@ -178,8 +184,8 @@ def get_sources(request: Request) -> tuple[JobSource, ...]:
     """FastAPI dependency: the registered job sources.
 
     Composition owns registration, so an empty registry is a normal state, not
-    a wiring fault: the run then discovers nothing and records an empty cycle
-    rather than reaching for a site on its own.
+    a wiring fault: the REST boundary reports a setup blocker instead of
+    reaching for a site on its own.
     """
     registry = getattr(request.app.state, "sources", None)
     if isinstance(registry, SourceRegistry):
@@ -704,7 +710,9 @@ async def _execute_run(
                 else None
             )
             summary = await DiscoverJobsUseCase(
-                sources=sources,
+                sources=guard_sources(
+                    sources, EffectiveCapabilityResolver(uow_factory, str(run.candidate_id))
+                ),
                 fx_provider=fx_provider,
                 event_bus=_RunEventBus(event_bus, run, registry, clock),
                 search_run_store=repositories.search_runs,
@@ -811,8 +819,9 @@ async def start_search(
 ) -> SearchRunResponse:
     """Start one discovery cycle and answer with its run id.
 
-    202 for every outcome, because every outcome is "accepted; the result
-    arrives over SSE". Three answers, one run:
+    Missing source configuration or a disabled Search connection returns a
+    setup blocker before a task is claimed. Accepted work returns 202 and its
+    result arrives over SSE. Three accepted answers, one run:
 
     * a key with no row and no run in flight starts a cycle on a background
       task and this call returns `replayed: false`;
@@ -843,6 +852,26 @@ async def start_search(
             run_key=run_key,
             status=str(recorded["status"]),
             replayed=True,
+        )
+    decision = await EffectiveCapabilityResolver(task_uow, str(candidate_id)).resolve(
+        ServiceType.SEARCH, configured=bool(sources)
+    )
+    if decision.authorized:
+        checks = await asyncio.gather(
+            *(source.is_configured() for source in sources), return_exceptions=True
+        )
+        decision = await EffectiveCapabilityResolver(task_uow, str(candidate_id)).resolve(
+            ServiceType.SEARCH, configured=any(value is True for value in checks)
+        )
+    if not decision.authorized:
+        raise CapabilityUnavailableError(
+            decision.reason or "POLICY_BLOCK",
+            "Enable Search in Connections"
+            if decision.reason == "USER_DISABLED"
+            else (
+                "No job source configured. Ask the server administrator "
+                "to configure an approved source."
+            ),
         )
     run = registry.claim(
         candidate_id,

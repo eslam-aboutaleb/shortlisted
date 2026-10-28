@@ -308,34 +308,20 @@ export function ConnectionsPage() {
     return "Native Provider";
   }
 
-  function getStatusBadge(status: string) {
-    switch (status.toLowerCase()) {
-      case "connected":
-      case "available":
-        return (
-          <Badge className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20">
-            Connected
-          </Badge>
-        );
-      case "degraded":
-        return (
-          <Badge className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20">
-            Degraded
-          </Badge>
-        );
-      case "disconnected":
-        return (
-          <Badge variant="outline" className="text-muted-foreground">
-            Disconnected
-          </Badge>
-        );
-      default:
-        return (
-          <Badge variant="secondary" className="text-xs">
-            Not Configured
-          </Badge>
-        );
-    }
+  function getStatusBadge(cap: ConnectionCapability) {
+    const label =
+      cap.supported === false
+        ? "Setup unavailable"
+        : !cap.enabled
+          ? "Disabled"
+          : cap.configured === false
+            ? "Setup required"
+            : cap.status === "degraded"
+              ? "Degraded"
+              : cap.operational === true
+                ? "Verified search"
+                : "Workflow unverified";
+    return <Badge variant="secondary">{label}</Badge>;
   }
 
   return (
@@ -351,22 +337,18 @@ export function ConnectionsPage() {
       />
       <AtsCapabilitiesPanel />
 
-      {/* Provenance and Security Notice Banner */}
-      <div className="rounded-lg border border-border bg-card p-4 text-xs text-muted-foreground shadow-sm">
-        <span className="font-semibold text-foreground">
-          Verified Capability Contract (Plan 43 / Issue #4):
-        </span>{" "}
-        The assistant operates under candidate-scoped credentials with explicit capability
-        boundaries. Credentials never leak to LLMs or conversation transcripts, and
-        automated submissions are verified against the published compatibility matrix.
-      </div>
+      <p className="text-sm text-muted-foreground">
+        Enable or disable configured services for your account. Basic diagnostics check
+        local health; they do not verify employer form filling or submission. Provider
+        credentials are configured by the server administrator.
+      </p>
 
       {/* Protocol & Runtime Architecture Summary */}
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-lg border border-border-subtle bg-surface-subtle p-3 text-xs">
           <div className="font-semibold text-primary">MCP Server Ecosystem</div>
           <div className="text-muted-safe mt-1">
-            Brave Search, GitHub Portfolio, and Playwright MCP adapters active.
+            Each service below reports the providers configured by this deployment.
           </div>
         </div>
         <div className="rounded-lg border border-border-subtle bg-surface-subtle p-3 text-xs">
@@ -386,7 +368,7 @@ export function ConnectionsPage() {
         <div className="rounded-lg border border-border-subtle bg-surface-subtle p-3 text-xs">
           <div className="font-semibold text-primary">Employer Site Bridge</div>
           <div className="text-muted-safe mt-1">
-            Origin-qualified tool discovery with automatic ATS adapter fallback.
+            Employer workflows require separate evidence of supported operations.
           </div>
         </div>
       </div>
@@ -411,14 +393,19 @@ export function ConnectionsPage() {
               {capabilities.map((cap) => {
                 const testResult = testResults[cap.service_type];
                 return (
-                  <Card key={cap.service_type} className="flex flex-col justify-between">
+                  <Card
+                    key={cap.service_type}
+                    role="region"
+                    aria-label={cap.name}
+                    className="flex flex-col justify-between"
+                  >
                     <CardHeader className="pb-3">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-2">
                           {getServiceIcon(cap.service_type)}
                           <CardTitle className="text-base">{cap.name}</CardTitle>
                         </div>
-                        {getStatusBadge(cap.status)}
+                        {getStatusBadge(cap)}
                       </div>
                       <div className="flex items-center justify-between pt-1">
                         <CardDescription className="text-xs font-mono uppercase">
@@ -446,12 +433,33 @@ export function ConnectionsPage() {
                             ))
                           ) : (
                             <span className="text-xs text-muted-foreground">
-                              Default scopes
+                              No verified scopes
                             </span>
                           )}
                         </div>
                       </div>
 
+                      {cap.providers?.length ? (
+                        <p className="text-xs text-muted-foreground">
+                          Providers: {cap.providers.join(", ")}
+                        </p>
+                      ) : null}
+                      {cap.reason && (
+                        <p className="text-xs text-muted-foreground">
+                          {cap.reason === "CONFIGURATION_REQUIRED"
+                            ? "Ask the server administrator to configure an approved provider."
+                            : cap.reason === "NO_ADAPTER"
+                              ? "No executable adapter is installed for this service."
+                              : cap.reason === "USER_DISABLED"
+                                ? "Disabled for your account."
+                                : (cap.error_message ?? cap.reason)}
+                        </p>
+                      )}
+                      {cap.last_tested_at && (
+                        <p className="text-xs text-muted-foreground">
+                          Last diagnostic: {new Date(cap.last_tested_at).toLocaleString()}
+                        </p>
+                      )}
                       {testResult && (
                         <div
                           className={`rounded p-2 text-xs flex items-start gap-1.5 ${
@@ -474,7 +482,12 @@ export function ConnectionsPage() {
                         <Button
                           variant="outline"
                           size="sm"
-                          disabled={testingService === cap.service_type}
+                          disabled={
+                            testingService === cap.service_type ||
+                            !cap.enabled ||
+                            cap.supported === false ||
+                            cap.configured === false
+                          }
                           onClick={() => handleTest(cap.service_type)}
                           className="text-xs"
                         >
@@ -491,6 +504,7 @@ export function ConnectionsPage() {
                         <Button
                           variant={cap.enabled ? "ghost" : "secondary"}
                           size="sm"
+                          disabled={!cap.enabled && cap.supported === false}
                           onClick={() => handleToggle(cap.service_type, cap.enabled)}
                           className="text-xs gap-1"
                         >
@@ -518,7 +532,12 @@ export function ConnectionsPage() {
             </h2>
             <Card>
               <CardContent className="p-0">
-                <div className="overflow-x-auto">
+                <div
+                  className="overflow-x-auto"
+                  tabIndex={0}
+                  role="region"
+                  aria-label="ATS compatibility table"
+                >
                   <table className="w-full text-left text-sm">
                     <thead className="bg-muted/50 text-xs uppercase tracking-wider text-muted-foreground border-b border-border">
                       <tr>

@@ -142,6 +142,7 @@ from app.infrastructure.crypto.cipher import (
 from app.infrastructure.db.mappers.answer import (
     ApplicationAnswerRecord,
     origin_to_column,
+    restored_review_origin,
 )
 from app.infrastructure.db.mappers.job import record_to_job
 from app.infrastructure.db.repositories.sql.unmatched import (
@@ -827,6 +828,9 @@ async def _engine(
     settings = request.app.state.settings
     cipher = AesGcmCipher(EnvMasterKeyProvider(settings.security.master_key))
     repositories = _repositories(uow)
+    from app.domain.connections.capability import ServiceType
+    from app.interfaces.api.capabilities import connection_authorizer
+
     return build_execution_engine(
         planner=await _planner(
             uow=uow,
@@ -844,6 +848,9 @@ async def _engine(
         signer=get_signer(request),
         credentials=None,
         unmatched=SqlUnmatchedQuestionRepository(uow.session, cipher=cipher),
+        authorize_browser=connection_authorizer(
+            request, candidate_id, ServiceType.BROWSER, get_uow
+        ),
     )
 
 
@@ -3055,6 +3062,10 @@ async def submit_application(
                 )
             finally:
                 await engine.dispose()
+            from app.domain.connections.capability import ServiceType
+            from app.interfaces.api.capabilities import connection_authorizer
+
+            await connection_authorizer(request, candidate_id, ServiceType.BROWSER, get_uow)()
 
         use_case = SubmitApplicationUseCase(
             repository=applications,
@@ -3259,7 +3270,7 @@ def _plan_from_rows(
                 required=False,
                 category="unknown",
                 answer=row.value or "",
-                origin=row.origin,
+                origin=restored_review_origin(row.origin),
                 confidence=0.0,
                 evidence_ids=[],
                 resume_id=None,

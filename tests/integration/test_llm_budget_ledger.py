@@ -237,3 +237,85 @@ async def test_gateway_timeout_holds_charge_and_blocks_retry_without_network(
     with pytest.raises(BlockedError):
         await gateway.complete(request)
     assert len(calls) == 1
+
+
+async def test_model_revocation_blocks_completion_and_embedding_and_records_denial(
+    ledger, settings, monkeypatch
+):
+    import litellm
+
+    from app.domain.connections.capability import (
+        ConnectionCapability,
+        ConnectionStatus,
+        ServiceType,
+    )
+    from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+
+    owner, other = str(uuid.uuid4()), str(uuid.uuid4())
+    calls = []
+
+    async def completion(**kwargs):
+        calls.append(kwargs)
+        return {
+            "choices": [{"message": {"content": '{"ok":true}'}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        }
+
+    async def embedding(**kwargs):
+        raise AssertionError("disabled embedding reached the transport")
+
+    monkeypatch.setattr(litellm, "acompletion", completion)
+    monkeypatch.setattr(litellm, "aembedding", embedding)
+    gateway = LiteLLMGateway(
+        settings,
+        budget_ledger=ledger,
+        recorder=NoopRecorder(),
+        budget_scope=BudgetScope(owner, "revocation"),
+    )
+
+    def request(key):
+        return LLMRequest(
+            purpose="classification",
+            messages=[LLMMessage("user", "fixture")],
+            prompt_version="revocation",
+            max_tokens=10,
+            metadata={"idempotency_key": key},
+        )
+
+    await gateway.complete(request("before"))
+    async with SqlAlchemyUnitOfWork(engine=ledger.engine) as uow:
+        await uow.repositories.tool_connections.upsert(
+            ConnectionCapability(
+                ServiceType.MODELS, "Models", ConnectionStatus.DISCONNECTED, enabled=False
+            ),
+            candidate_id=owner,
+        )
+        await uow.commit()
+    for invoke in (gateway.complete(request("after")), gateway.embed(["fixture"])):
+        with pytest.raises(BlockedError) as denied:
+            await invoke
+        assert denied.value.rule == "USER_DISABLED"
+    assert len(calls) == 1
+    token = current_budget_scope.set(BudgetScope(other, "other"))
+    try:
+        await gateway.complete(request("other"))
+    finally:
+        current_budget_scope.reset(token)
+    assert len(calls) == 2
+    status = await ledger.status(BudgetScope(owner, "revocation"))
+    assert status["denials"] == ["USER_DISABLED"]
+    from sqlalchemy import func, select
+
+    from app.infrastructure.db.models import LLMBudgetEntry
+
+    async with ledger.sessions() as session:
+        count = await session.scalar(
+            select(func.count())
+            .select_from(LLMBudgetEntry)
+            .where(
+                LLMBudgetEntry.candidate_id == owner,
+                LLMBudgetEntry.state == "DENIED",
+                LLMBudgetEntry.reason == "USER_DISABLED",
+            )
+        )
+        assert count == 2

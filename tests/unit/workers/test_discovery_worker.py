@@ -107,6 +107,12 @@ class FakeUnitOfWork:
         self.job_store = _JobStore()
         self.job_matches = _MatchStore()
         self.settings = _SettingsStore()
+        from app.infrastructure.db.repositories.in_memory._base import MemorySession
+        from app.infrastructure.db.repositories.in_memory.tool_connection import (
+            InMemoryToolConnectionRepository,
+        )
+
+        self.tool_connections = InMemoryToolConnectionRepository(MemorySession())
         self._bucket = _Bucket(self)
         self.repositories = _Bucket(self)
 

@@ -559,22 +559,14 @@ def test_the_app_builds_with_no_providers_at_all(settings: Settings) -> None:
     assert asyncio.run(unavailable.get_rate("USD", "EGP")) is None
 
 
-def test_a_search_with_no_sources_records_an_empty_cycle(
+def test_a_search_with_no_sources_requires_setup(
     settings: Settings,
     harness: Callable[..., Harness],
 ) -> None:
-    """No source is a completed run that found nothing, not a failed run."""
     built = harness(sources=build_source_registry(settings))
-    run_key = Harness.key("no-sources")
-
-    started = built.start(run_key)
-
-    assert started["replayed"] is False
-    finished = built.await_run(run_key)
-    assert finished["status"] == "COMPLETED"
-    assert finished["jobs_discovered"] == 0
-    assert finished["error"] is None
-    # Nothing was searched, so nothing was normalized either.
+    response = built.client.post("/api/search", json={"idempotency_key": Harness.key("no-sources")})
+    assert response.status_code == 409
+    assert response.json()["code"] == "CONFIGURATION_REQUIRED"
     assert "job.discovered" not in built.bus.names()
 
 

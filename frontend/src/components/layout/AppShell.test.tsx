@@ -129,18 +129,19 @@ describe("app shell", () => {
     expect(screen.queryByText(/pause requested/i)).toBeNull();
   });
 
-  it("conveys agent status as text, not colour alone", async () => {
+  it("keeps routine agent activity out of the permanent header", async () => {
     renderAt("/");
-    await waitFor(() => expect(screen.getByText(/^Agent:/)).toBeInTheDocument());
-    // A textual label accompanies the glyph.
-    expect(screen.getByText(/Agent:/).parentElement?.textContent).toMatch(
-      /Idle|Running|Needs your input|Paused/,
+    await waitFor(() =>
+      expect(document.querySelector('header[role="banner"]')).toBeInTheDocument(),
     );
+    expect(screen.queryByText(/^Agent:/)).toBeNull();
   });
 
   it("offers no sign-out control on the default single-user deployment", async () => {
     renderAt("/");
-    await waitFor(() => expect(screen.getByText(/^Agent:/)).toBeInTheDocument());
+    await waitFor(() =>
+      expect(document.querySelector('header[role="banner"]')).toBeInTheDocument(),
+    );
     // Nothing to sign out of, and a control that greyed itself out would
     // suggest an account management story this deployment does not have.
     expect(screen.queryByRole("button", { name: /sign out/i })).toBeNull();
