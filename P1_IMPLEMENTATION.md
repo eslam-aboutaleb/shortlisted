@@ -122,3 +122,8 @@ unrecognized names, ambiguous/unsupported language and missing employer evidence
 remain unknown. Live verification expires after 24 hours. Inspecting a fresh
 result can reuse the source check; an explicit refresh or submission refresh
 still asks the source again.
+
+The E01-E10 residence corpus is registered with the strict offline evaluation
+contract and uses its standard acceptable/forbidden outcome schema. All ten
+classifications and negative classification checks run in the offline quality
+gate; the dataset is neither ignored nor exempted from validation.
