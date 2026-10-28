@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.application.application.read import get_owned_application, read_owned_applications
 from app.application.capabilities.external import (
     ErrorCode,
     ExternalDispatcher,
@@ -21,12 +22,15 @@ from app.application.capabilities.external import (
     ToolHandler,
     truncate_text,
 )
-from app.application.capabilities.reads import get_external_job, list_external_jobs
+from app.application.capabilities.reads import (
+    get_external_job,
+    list_external_jobs,
+    public_application,
+)
 from app.application.settings.use_cases import get_settings
 from app.domain.common.errors import PermanentError
-from app.domain.common.ids import JobId
+from app.domain.common.ids import ApplicationId, JobId
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
-from app.interfaces.api.routers import applications
 from app.interfaces.api.routers.deps import Depends_principal
 
 router = APIRouter(prefix="/mcp/v1", tags=["mcp"])
@@ -41,12 +45,6 @@ def _uow(request: Request) -> SqlAlchemyUnitOfWork:
         get_uow, get_uow
     )
     return factory()
-
-
-_APPLICATION_FIELDS = (
-    "id", "job_id", "status", "stage", "job_title", "company", "blocked_reason",
-    "next_action", "created_at", "updated_at", "submitted_at",
-)  # fmt: skip
 
 
 class ToolCall(BaseModel):
@@ -125,35 +123,38 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
 
     async def list_applications(args: dict[str, Any]) -> dict[str, Any]:
         try:
-            result = await applications.list_applications(
-                principal=principal,
+            page = await read_owned_applications(
+                candidate_id=principal.candidate_id,
                 uow=_uow(request),
                 cursor=args.get("cursor"),
                 limit=int(args.get("limit", 20)),
             )
         except PermanentError as exc:
             raise ToolError(ErrorCode.INVALID_ARGUMENTS, "The cursor is invalid.") from exc
-        page = result.model_dump(mode="json")
         return {
             "applications": [
-                {key: item.get(key) for key in _APPLICATION_FIELDS} for item in page["items"]
+                public_application(
+                    record, ui_base_url=request.app.state.settings.mcp_server.ui_base_url
+                )
+                for record in page.items
             ],
-            "next_cursor": page["next_cursor"],
-            "has_more": page["has_more"],
+            "next_cursor": page.next_cursor,
+            "has_more": page.has_more,
         }
 
     async def inspect_application(args: dict[str, Any]) -> dict[str, Any]:
         async with _uow(request) as uow:
-            record = await applications._record(
-                uow, principal.candidate_id, str(args["application_id"])
+            assert uow.repositories is not None
+            record = await get_owned_application(
+                repository=uow.repositories.applications,
+                candidate_id=principal.candidate_id,
+                application_id=ApplicationId(str(args["application_id"])),
             )
         if record is None:
             raise ToolError(ErrorCode.NOT_FOUND, "No such application.")
-        return {
-            "id": str(record.id),
-            "job_id": str(record.job_id),
-            "status": record.status.value,
-        }
+        return public_application(
+            record, ui_base_url=request.app.state.settings.mcp_server.ui_base_url
+        )
 
     return {
         "list_jobs": list_jobs,

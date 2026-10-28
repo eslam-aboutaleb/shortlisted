@@ -10,6 +10,7 @@ from uuid import uuid4
 from fastapi import HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 
+from app.application.application.read import get_owned_application
 from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
 from app.application.job.discovery import DiscoverJobsUseCase
 from app.application.job.read import read_owned_jobs
@@ -17,7 +18,7 @@ from app.application.job.salary_comparison import CachedFX
 from app.application.job.search_intent import SEARCH_FIELDS, requested_criteria, search_preferences
 from app.application.settings.use_cases import get_settings
 from app.domain.common.clock import SystemClock, UuidGenerator
-from app.domain.common.ids import CandidateId
+from app.domain.common.ids import ApplicationId, CandidateId
 from app.domain.connections.capability import ServiceType
 from app.domain.job_search.campaign import CampaignStatus
 from app.domain.ports import OperationMode
@@ -112,7 +113,11 @@ class AssistantTools:
                 settings = await get_settings(uow=uow, candidate_id=candidate_id)
                 return settings.preferences.to_dict()
             if name == "inspect_application":
-                record = await applications._record(uow, candidate_id, str(args["application_id"]))
+                record = await get_owned_application(
+                    repository=uow.repositories.applications,
+                    candidate_id=candidate_id,
+                    application_id=ApplicationId(str(args["application_id"])),
+                )
                 if record is None:
                     raise HTTPException(status_code=404, detail="Application not found")
                 return {
