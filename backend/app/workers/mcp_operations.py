@@ -6,10 +6,15 @@ from typing import Any
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.application.capabilities.campaigns import CampaignCommands
-from app.application.capabilities.delivery import OperationRunner
+from app.application.capabilities.delivery import (
+    OperationContext,
+    OperationHandler,
+    OperationRunner,
+)
 from app.application.capabilities.discovery import DiscoveryCommands
 from app.application.capabilities.external import TOOLS_BY_NAME, ErrorCode, ToolError
 from app.application.capabilities.operations import OperationRecord
+from app.application.capabilities.resumes import ResumeCommands
 from app.config.settings import Settings, get_settings
 from app.infrastructure.composition import (
     build_configured_sources,
@@ -41,8 +46,39 @@ async def require_authority(record: OperationRecord, settings: Settings) -> None
         raise ToolError(
             ErrorCode.POLICY_BLOCKED, "This operation is disabled or its authority was revoked."
         )
+    if (
+        record.tool in {"rate_resume", "tailor_resume", "prepare_application"}
+        and not config.preparation_enabled
+    ):
+        raise ToolError(ErrorCode.POLICY_BLOCKED, "Preparation operations are disabled.")
     if record.arguments.get("_mcp_authority", {}).get("kind", "local") != "local":
         raise ToolError(ErrorCode.FORBIDDEN, "The operation grant is not valid.")
+
+
+def resume_handlers(settings: Settings, uow_factory: Any) -> dict[str, OperationHandler]:
+    async def run(context: OperationContext) -> dict[str, Any]:
+        from app.infrastructure.llm.gateway import LiteLLMGateway
+        from app.infrastructure.resume.rendering import PlaywrightResumeRenderer
+        from app.infrastructure.resume.services import AtsValidationAdapter, build_resume_storage
+
+        if not settings.llm.api_key and settings.llm.gateway_mode != "proxy":
+            raise ToolError(
+                ErrorCode.UNAVAILABLE, "Configure a model provider for resume assistance."
+            )
+        llm = LiteLLMGateway(settings)
+        try:
+            commands = ResumeCommands(
+                uow_factory=uow_factory,
+                llm=llm,
+                storage=build_resume_storage(settings),
+                renderer=PlaywrightResumeRenderer(),
+                validator=AtsValidationAdapter(),
+            )
+            return await commands.handlers()[context.record.tool](context)
+        finally:
+            await llm.aclose()
+
+    return {"rate_resume": run, "tailor_resume": run}
 
 
 async def execute(
@@ -71,6 +107,7 @@ async def execute(
 
         handlers = {
             **commands.handlers(),
+            **resume_handlers(config, uow_factory),
             **CampaignCommands(
                 uow_factory, tuple(source.name for source in registry.job_sources())
             ).handlers(),

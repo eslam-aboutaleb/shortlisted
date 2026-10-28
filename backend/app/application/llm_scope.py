@@ -1,6 +1,7 @@
 """Trusted execution context, shared by nested model calls and embeddings."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
 from inspect import signature
@@ -54,3 +55,12 @@ def budgeted_application[**P, R](function: Callable[P, Awaitable[R]]) -> Callabl
             current_budget_scope.reset(token)
 
     return wrapped
+
+
+@contextmanager
+def operation_budget_scope(candidate_id: str, operation_id: str) -> Iterator[None]:
+    token = current_budget_scope.set(BudgetScope(candidate_id, operation_id))
+    try:
+        yield
+    finally:
+        current_budget_scope.reset(token)

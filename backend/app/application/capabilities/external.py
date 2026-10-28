@@ -334,6 +334,35 @@ CATALOG += (
         ["idempotency_key", "query"],
     ),
 )
+CATALOG += tuple(
+    command_tool(
+        name,
+        "resumes:write",
+        description,
+        {
+            "idempotency_key": KEY_SCHEMA,
+            "resume_id": ID_SCHEMA,
+            "job_id": ID_SCHEMA,
+            **(
+                {"instructions": {"type": "string", "maxLength": 2000}}
+                if name == "tailor_resume"
+                else {}
+            ),
+        },
+        ["idempotency_key", "resume_id", "job_id"],
+        open_world=True,
+    )
+    for name, description in (
+        (
+            "rate_resume",
+            "Queue an evidence-grounded assessment of an owned resume against a saved job.",
+        ),
+        (
+            "tailor_resume",
+            "Queue a versioned, evidence-preserving resume artifact. Keep the original unchanged.",
+        ),
+    )
+)
 TOOLS_BY_NAME = {tool.name: tool for tool in CATALOG}
 
 #: What a caller holds when nothing narrower is configured (local read access).
