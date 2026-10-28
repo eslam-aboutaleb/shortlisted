@@ -126,12 +126,33 @@ class InMemoryJobRepository(MemoryRepository):
         cursor: Cursor | None = None,
         limit: int = 50,
     ) -> Page[JobRecord]:
+        return await self.list_for_candidate(
+            candidate_id=candidate_id,
+            status=status,
+            source=source,
+            posted_since=posted_since,
+            cursor=cursor,
+            limit=limit,
+        )
+
+    async def list_for_candidate(
+        self,
+        *,
+        candidate_id: CandidateId,
+        status: JobStatus | None = None,
+        search: str = "",
+        remote_type: str | None = None,
+        source: str | None = None,
+        posted_since: datetime | None = None,
+        cursor: Cursor | None = None,
+        limit: int = 50,
+    ) -> Page[JobRecord]:
         size = clamp_page_size(limit)
         rows = [
             row
             for row in self._session.committed_rows(self.table)
             if row.get("candidate_id") == str(candidate_id)
-            and row.get("status") == status.value
+            and (status is None or row.get("status") == status.value)
             and (source is None or row.get("source") == source)
             and (
                 posted_since is None
@@ -145,6 +166,19 @@ class InMemoryJobRepository(MemoryRepository):
                 for row in rows
                 if (row["discovered_at"], row["id"]) > (cursor.created_at, cursor.entity_id)
             ]
+        rows = [
+            row
+            for row in rows
+            if (record := _record_of(row)) is not None
+            and (not remote_type or record.remote_type == remote_type)
+            and (
+                not search
+                or any(
+                    search.casefold() in value.casefold()
+                    for value in (record.title, record.company, *record.location)
+                )
+            )
+        ]
         has_more = len(rows) > size
         page = rows[:size]
         next_cursor: str | None = None

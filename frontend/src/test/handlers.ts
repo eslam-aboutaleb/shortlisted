@@ -489,6 +489,15 @@ const APPLICATION_SUMMARIES = [
   {
     id: "app-1",
     job_id: "example-job",
+    job_title: "Senior Backend Engineer",
+    company: "Example Labs",
+    canonical_posting_id: "example-job",
+    stage: "READY_FOR_REVIEW",
+    submitted_at: null,
+    next_action: "Review and submit",
+    last_activity_at: "2026-10-03T09:40:00Z",
+    last_activity_kind: "Status changed",
+    confirmation_ref: null,
     status: "READY_FOR_REVIEW",
     mode: "REVIEW_AND_SUBMIT",
     attempt: 1,
@@ -499,6 +508,15 @@ const APPLICATION_SUMMARIES = [
   {
     id: "app-2",
     job_id: "example-job-2",
+    job_title: "Backend Engineer",
+    company: "Synthetic Systems",
+    canonical_posting_id: "example-job-2",
+    stage: "SUBMITTED",
+    submitted_at: "2026-10-04T16:25:00Z",
+    next_action: "View confirmation",
+    last_activity_at: "2026-10-04T16:25:00Z",
+    last_activity_kind: "Submission confirmed",
+    confirmation_ref: "fixture-receipt",
     status: "SUBMITTED",
     mode: "REVIEW_AND_SUBMIT",
     attempt: 1,
@@ -509,6 +527,15 @@ const APPLICATION_SUMMARIES = [
   {
     id: "app-3",
     job_id: "example-job-3",
+    job_title: "Platform Engineer",
+    company: "Example Labs",
+    canonical_posting_id: "example-job-3",
+    stage: "BLOCKED",
+    submitted_at: null,
+    next_action: "Resolve blocker",
+    last_activity_at: "2026-10-01T10:30:00Z",
+    last_activity_kind: "Status changed",
+    confirmation_ref: null,
     status: "BLOCKED",
     mode: "REVIEW_AND_SUBMIT",
     attempt: 2,
@@ -1062,14 +1089,28 @@ export const handlers = [
 
   http.get("/api/discovery/runs", () => HttpResponse.json({ items: DISCOVERY_RUNS })),
 
-  http.get("/api/applications", () =>
-    HttpResponse.json({
-      items: APPLICATION_SUMMARIES,
-      next_cursor: null,
+  http.get("/api/applications", ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    return HttpResponse.json({
+      items: APPLICATION_SUMMARIES.filter(
+        (item) =>
+          (!params.get("status") || item.stage === params.get("status")) &&
+          (!params.get("job_id") || item.job_id === params.get("job_id")),
+      ),
       has_more: false,
+      next_cursor: null,
+      count_available: false,
+    });
+  }),
+
+  http.get("/api/applications/:applicationId/confirmation", () =>
+    HttpResponse.json({
+      text: "Synthetic employer confirmed receipt",
+      url: "https://fixture.test/thanks",
+      captured_at: "2026-10-04T16:25:00Z",
+      screenshot: "fixture-receipt",
     }),
   ),
-
   http.get("/api/applications/:applicationId", ({ params }) =>
     HttpResponse.json({
       application_id: String(params.applicationId),

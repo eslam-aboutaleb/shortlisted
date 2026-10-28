@@ -65,6 +65,7 @@ class AssistantTools:
             return verification
         if name == "list_jobs":
             result = await jobs.list_jobs(
+                request=self.request,
                 principal=self.principal,
                 uow=self.uow_factory(),
                 search=str(args.get("search", "")),
@@ -183,6 +184,7 @@ class AssistantTools:
                 }
             preferences = replace(
                 effective,
+                eligibility_country=country or effective.eligibility_country,
                 limits=replace(
                     effective.limits,
                     discover=min(effective.limits.discover, 10),
@@ -238,6 +240,7 @@ class AssistantTools:
             or any(job["verification"]["listing"] != "refreshed" for job in [*found, *excluded])
             else ("completed" if summary.sources_queried else "unavailable"),
             "run_key": summary.run_key,
+            "source_health": dict(summary.source_health),
             "campaign_id": campaign.id if campaign else None,
             "eligibility_country": country,
             "query_plan": {"requested": requested, "effective_preferences": preferences.to_dict()},

@@ -14,3 +14,5 @@ pnpm exec playwright test e2e/visual.spec.ts -g 'visual baselines' --update-snap
 ```
 
 Review the image differences, then run the suite in comparison mode, including the deliberate-drift case. Never update snapshots in CI.
+
+P1 page updates: the nine Linux job list/detail and application-list captures were reviewed at all three widths from [run 40739051261](https://github.com/eslam-aboutaleb/job-hunting-assistant/actions/runs/40739051261), artifact 12840685848, source head `5ed2a0356b879b9f09455800866fd14bfcac8838`. Original and retry captures are byte-identical. These match the intentional P1 currency/cadence filters, direct application association, receipt-based submission date and attention ordering already represented by the macOS images. All 135 functional tests and the production isolation suite passed in that run. The nine images were promoted locally; CI still only compares committed baselines.

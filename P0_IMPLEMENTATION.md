@@ -1,18 +1,18 @@
 # Priority implementation evidence
 
 Local implementation for GitHub issues #19, #20, #28, #27, #9, #13, #7 and #21.
-No live employer applications or paid provider evaluations were run.
+No live employer applications or live evaluation workflow were run. See the test-isolation correction below for earlier provider health probes.
 
-| Issue | Implemented behavior | Regression evidence |
-| --- | --- | --- |
-| #19 | Production cannot import fixture handlers; legacy worker cleanup runs before startup; explicit isolated fixture server | `production-no-msw.spec.ts`, `msw-test-build.spec.ts`, `production-import-boundary.test.ts` |
-| #20 | PostgreSQL candidate lock atomically reserves intersecting daily/run/application budgets before completion, structured fallback and embeddings; ambiguous charges stay reserved; unknown prices block; UI reports actual ledger | `test_llm_budget_ledger.py`, `test_llm_budget.py` |
-| #28 | Final live-value preview, expiring purpose-bound token, exact candidate/application/value hash, single-use SQL grant, durable attempt before click; YOLO rejected | `test_submission_authorization.py`, `test_applications_api.py` scoped consent and edited-value regressions, journey 7 |
-| #27 | Draft clearing makes no DELETE; explicit single/all account deletion; bulk SQL includes unloaded threads and preserves other candidates; errors retain history | `test_assistant_history_deletion.py` (26 owned threads plus foreign thread), `server-history.test.tsx` |
-| #9 | Capability registry exposes only implemented modes; unavailable modes rejected at API and disabled in UI; queued policy revisions rechecked; unattended submission false | `test_automation_api.py`, `test_policy.py`, `automation.test.tsx` |
-| #13 | Four adapter providers x ten synthetic scenarios; exact locator identity, immutable step journal, persistent execution ownership, real field IDs, uncertain receipts never reported as success | `test_ats_provider_matrix.py`, `test_ats_journal_lease.py`, `tests/browser/test_submission.py`, `test_submit.py` |
-| #7 | J01–J07 runnable; committed screenshots at 375/834/1440; UTC/locale/motion/fonts pinned; deliberate CSS drift rejected without changing baseline | `journeys.spec.ts`, `visual.spec.ts`, CI baseline diff guard |
-| #21 | PR offline quality gates produce denominator-aware JSON/Markdown; trusted scheduled/manual live workflow requires explicit credentials and persistent ledger; missing setup reports skipped, zero calls | `tests/ci/test_workflow_reachability.py`, `test_offline_quality_gate.py`, `scripts/run_offline_evals.py` |
+| Issue | Implemented behavior                                                                                                                                                                                                            | Regression evidence                                                                                                   |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| #19   | Production cannot import fixture handlers; legacy worker cleanup runs before startup; explicit isolated fixture server                                                                                                          | `production-no-msw.spec.ts`, `msw-test-build.spec.ts`, `production-import-boundary.test.ts`                           |
+| #20   | PostgreSQL candidate lock atomically reserves intersecting daily/run/application budgets before completion, structured fallback and embeddings; ambiguous charges stay reserved; unknown prices block; UI reports actual ledger | `test_llm_budget_ledger.py`, `test_llm_budget.py`                                                                     |
+| #28   | Final live-value preview, expiring purpose-bound token, exact candidate/application/value hash, single-use SQL grant, durable attempt before click; YOLO rejected                                                               | `test_submission_authorization.py`, `test_applications_api.py` scoped consent and edited-value regressions, journey 7 |
+| #27   | Draft clearing makes no DELETE; explicit single/all account deletion; bulk SQL includes unloaded threads and preserves other candidates; errors retain history                                                                  | `test_assistant_history_deletion.py` (26 owned threads plus foreign thread), `server-history.test.tsx`                |
+| #9    | Capability registry exposes only implemented modes; unavailable modes rejected at API and disabled in UI; queued policy revisions rechecked; unattended submission false                                                        | `test_automation_api.py`, `test_policy.py`, `automation.test.tsx`                                                     |
+| #13   | Four adapter providers x ten synthetic scenarios; exact locator identity, immutable step journal, persistent execution ownership, real field IDs, uncertain receipts never reported as success                                  | `test_ats_provider_matrix.py`, `test_ats_journal_lease.py`, `tests/browser/test_submission.py`, `test_submit.py`      |
+| #7    | J01–J07 runnable; committed screenshots at 375/834/1440; UTC/locale/motion/fonts pinned; deliberate CSS drift rejected without changing baseline                                                                                | `journeys.spec.ts`, `visual.spec.ts`, CI baseline diff guard                                                          |
+| #21   | PR offline quality gates produce denominator-aware JSON/Markdown; trusted scheduled/manual live workflow requires explicit credentials and persistent ledger; missing setup reports skipped, zero calls                         | `tests/ci/test_workflow_reachability.py`, `test_offline_quality_gate.py`, `scripts/run_offline_evals.py`              |
 
 ## Verified local results (2026-10-27)
 
@@ -91,3 +91,13 @@ Keep ledger, attempt and evidence records during rollback; dropping them loses
 spending and duplicate-submission protection. Downgrade functions exist for a
 clean disposable database, not as an instruction to discard production evidence.
 Retain production fixture blocking and worker cleanup when rolling back UI code.
+
+## Test-isolation correction
+
+Regular browser readiness checks initially inherited the developer's local model
+key and sent provider health pings. The disposable database ledger records 98
+charged `openai/gpt-4o-mini` probes totaling USD 0.000408. No employer application
+was submitted. The regular Playwright API configuration now explicitly blanks the
+provider key and refuses to reuse an existing API server, so its isolation cannot
+be bypassed by a separately running local process. Production/acceptance use the
+scripted test composition. Live model evaluations were not dispatched.

@@ -66,7 +66,7 @@ async def refresh_listing(
     previous = job.raw_source_data.get(EVIDENCE_KEY)
     previous_changed = isinstance(previous, dict) and bool(previous.get("content_changed"))
     evidence = {
-        "version": 1,
+        "version": 2,
         "status": status,
         "source": job.source,
         "url": job.job_url,
@@ -77,6 +77,7 @@ async def refresh_listing(
         or (status == "refreshed" and current.description != job.description),
         "excerpt": current.description[:1500] if status == "refreshed" else "",
         "geographic_eligibility": geography.to_dict(),
+        "remote_eligibility": geography.remote_eligibility,
         "salary": {
             "kind": "advertised" if status == "refreshed" and current.salary else "unknown",
             "value": current.salary.to_dict() if status == "refreshed" and current.salary else None,

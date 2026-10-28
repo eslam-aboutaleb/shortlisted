@@ -6,12 +6,14 @@ from fastapi import Request
 
 from app.application.application.policy import enforce_exclusions, enforce_listing_availability
 from app.application.application.submit import SubmissionRequest
+from app.application.job.eligibility import listing_remote_evidence
 from app.application.settings.use_cases import get_settings
+from app.domain.common.clock import SystemClock
 from app.domain.common.errors import NeedsUserActionError
 from app.domain.common.ids import CandidateId
 from app.domain.common.text_norm import stable_hash
 from app.domain.job.job import Job
-from app.infrastructure.db.mappers.job import record_to_job
+from app.infrastructure.db.mappers.job import job_to_record, record_to_job
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.listing_evidence import refresh_owned_listing
 
@@ -26,6 +28,18 @@ async def enforce_saved_exclusions(
     saved = await get_settings(uow=uow, candidate_id=candidate_id)
     policy = await uow.repositories.automation_policies.get_active(candidate_id)
     enforce_exclusions(job, preferences=saved.preferences, policy=policy)
+    if saved.preferences.eligibility_country:
+        now = SystemClock().now()
+        residence = listing_remote_evidence(
+            job_to_record(job, candidate_id=candidate_id, discovered_at=now),
+            country=saved.preferences.eligibility_country,
+            now=now,
+        )
+        if not saved.preferences.eligibility_policy.accepts(residence):
+            raise NeedsUserActionError(
+                "Current residence policy blocks this listing; refresh and review its evidence",
+                details={"remote_eligibility": residence.to_dict()},
+            )
 
 
 def submission_policy_check(

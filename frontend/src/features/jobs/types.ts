@@ -22,9 +22,7 @@ export type {
   ShortlistResponse,
 } from "@/lib/api";
 
-import type { DashboardSummary, JobSummary } from "@/lib/api";
-
-import { salaryRange } from "./state";
+import type { DashboardSummary } from "@/lib/api";
 
 /** The five dashboard cards (spec §39), in the order the summary declares them. */
 export const DASHBOARD_CARDS = [
@@ -87,10 +85,13 @@ export interface JobFilters {
   readonly status: string;
   readonly source: string;
   readonly search: string;
-  /** Applied to the page the candidate is already looking at. */
   readonly remoteType: string;
-  /** A floor in the posting's own currency; postings with no stated salary are kept. */
   readonly salaryFloor: string;
+  readonly salaryCurrency?: string;
+  readonly salaryPeriod?: string;
+  readonly salaryUnknown?: string;
+  readonly eligibilityCountry?: string;
+  readonly eligibilityPolicy?: string;
 }
 
 export const EMPTY_JOB_FILTERS: JobFilters = {
@@ -99,72 +100,52 @@ export const EMPTY_JOB_FILTERS: JobFilters = {
   search: "",
   remoteType: "",
   salaryFloor: "",
+  salaryCurrency: "USD",
+  salaryPeriod: "MONTH",
+  salaryUnknown: "INCLUDE_WITH_LABEL",
 };
 
-/** `JobFilters` -> the query string the API understands. */
+export function validSalaryFilter(filters: JobFilters): boolean {
+  return (
+    filters.salaryFloor === "" ||
+    (/^\d+(\.\d+)?$/.test(filters.salaryFloor) &&
+      Number.isFinite(Number(filters.salaryFloor)) &&
+      Number(filters.salaryFloor) <= 1e12)
+  );
+}
+
+export function validResidenceFilter(filters: JobFilters): boolean {
+  return !filters.eligibilityCountry || /^[A-Z]{2}$/.test(filters.eligibilityCountry);
+}
+
+/** All displayed filters are server predicates; original decimal text is preserved. */
 export function jobQueryParams(filters: JobFilters): Record<string, string> {
   const params: Record<string, string> = {};
   if (filters.status) params.status = filters.status;
   if (filters.source) params.source = filters.source;
   if (filters.search.trim()) params.search = filters.search.trim();
+  if (filters.remoteType) params.remote_type = filters.remoteType;
+  if (filters.eligibilityCountry) {
+    params.eligibility_country = filters.eligibilityCountry;
+    params.eligibility_policy = filters.eligibilityPolicy ?? "ALLOW_UNKNOWN_FOR_REVIEW";
+  }
+  if (filters.salaryFloor) {
+    params.salary_amount = filters.salaryFloor;
+    params.salary_currency = filters.salaryCurrency ?? "USD";
+    params.salary_period = filters.salaryPeriod ?? "MONTH";
+    params.salary_unknown = filters.salaryUnknown ?? "INCLUDE_WITH_LABEL";
+  }
   return params;
 }
 
-/**
- * Whether a posting survives the filters the list endpoint does not
- * support.
- *
- * A posting with no stated salary survives a salary floor: it did
- * not state a salary, which is not the same as stating zero, and
- * hiding it would silently drop the postings least likely to be
- * quantified on the vendor's site.
- */
-export function passesLocalFilters(job: JobSummary, filters: JobFilters): boolean {
-  if (filters.remoteType && job.remote_type !== filters.remoteType) return false;
-  const floor = filters.salaryFloor.trim();
-  if (!floor) return true;
-  const parsed = Number(floor);
-  if (!Number.isFinite(parsed)) return true;
-  const range = salaryRange(job.salary);
-  // A posting that stated no salary survives the floor, and so does a
-  // range with no upper end to compare against: neither is a posting
-  // that pays less than the floor.
-  if (range === null) return true;
-  const top = range.max ?? range.min;
-  if (top === null) return true;
-  const amount = Number(top.amount);
-  return !Number.isFinite(amount) || amount >= parsed;
-}
-
-/**
- * Whether any *local* filter is narrowing the page.
- *
- * Local means the two filters the endpoint has no parameter for, so
- * they are applied to the pages the browser already holds.
- */
-export function hasLocalFilters(filters: JobFilters): boolean {
-  return filters.remoteType.length > 0 || filters.salaryFloor.trim().length > 0;
-}
-
-/**
- * Whether **any** filter is narrowing the list, server-side or local.
- *
- * The two predicates answer different questions and are deliberately
- * kept apart. `hasLocalFilters` asks *"could the API have done this
- * itself?"* — the question behind the note explaining why the page
- * holds fewer postings than the list returned. `hasAnyFilter` asks
- * *"is anything visibly applied?"* — the question behind a "clear
- * filters" control, which must clear what the candidate can see is
- * applied, including the status, source and search terms that
- * travelled as query parameters. Widening `hasLocalFilters` would make
- * that note speak about server-side narrowing it was never written to
- * explain.
- */
+/** Whether any server-backed predicate is selected. */
 export function hasAnyFilter(filters: JobFilters): boolean {
   return (
     filters.status.length > 0 ||
     filters.source.length > 0 ||
     filters.search.trim().length > 0 ||
-    hasLocalFilters(filters)
+    filters.remoteType.length > 0 ||
+    filters.salaryFloor.trim().length > 0 ||
+    Boolean(filters.eligibilityCountry)
   );
 }

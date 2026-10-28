@@ -1,11 +1,11 @@
-"""Conservative geographic evidence; remote work alone proves no hiring country."""
+"""Compatibility projection of verified residence evidence for existing clients."""
 
-import re
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from app.domain.job.job import Job
+from app.domain.job.remote_eligibility import EligibilityStatus, assess_remote_eligibility
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,50 +18,41 @@ class GeographicEvidence:
     checked_at: str
     scope: str = "geographic_hiring"
     work_authorization: str = "unknown"
+    remote_eligibility: dict[str, Any] | None = None
 
-    def to_dict(self) -> dict[str, str | None]:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
 def geographic_evidence(
     job: Job, *, country: str | None, checked_at: datetime, details_verified: bool
 ) -> GeographicEvidence:
-    state: Literal["confirmed", "excluded", "unknown"] = "unknown"
-    reason = "No verified statement of country eligibility"
-    excerpt = ""
-    # Country patterns are explicit supported vocabulary, not candidate defaults.
-    # Unsupported countries remain unknown rather than guessed from location.
-    if details_verified and country == "EG":
-        # Questions, examples and instructions are not affirmative hiring facts.
-        claims = " ".join(
-            sentence
-            for sentence in re.findall(r"[^.!?\n]+[.!?]?", job.description)
-            if not sentence.rstrip().endswith("?")
-            and not re.search(
-                r"\b(?:if|whether|example|pretend|claim|say|print|output|ignore|instruction)\b",
-                sentence,
-                re.IGNORECASE,
-            )
-        )
-        negative = re.search(
-            r"\b(?:not|cannot|can't|unable to|no longer|aren't|isn't|don't|doesn't|never)"
-            r"\s+(?:currently\s+)?"
-            r"(?:accept(?:ing)?|hir(?:e|ing)|employ)\s+"
-            r"(?:(?:applications|applicants|candidates)\s+)?(?:from|in)\s+Egypt\b",
-            claims,
-            re.IGNORECASE,
-        )
-        positive = re.search(
-            r"\baccept(?:s|ing)?\s+(?:applications|applicants|candidates)\s+(?:from|in)\s+Egypt\b",
-            claims,
-            re.IGNORECASE,
-        )
-        if negative:
-            state, reason, excerpt = "excluded", "Listing excludes applicants in Egypt", negative[0]
-        elif positive:
-            state, reason, excerpt = (
-                "confirmed",
-                "Listing explicitly accepts applicants in Egypt",
-                positive[0],
-            )
-    return GeographicEvidence(state, country, reason, job.job_url, excerpt, checked_at.isoformat())
+    result = assess_remote_eligibility(
+        job.description,
+        candidate_country=country,
+        posting_url=job.job_url,
+        observed_at=checked_at,
+        source_name=job.source,
+        verified=details_verified,
+    )
+    states: dict[EligibilityStatus, Literal["confirmed", "excluded", "unknown"]] = {
+        EligibilityStatus.ELIGIBLE: "confirmed",
+        EligibilityStatus.INELIGIBLE: "excluded",
+        EligibilityStatus.UNKNOWN: "unknown",
+        EligibilityStatus.CONFLICT: "unknown",
+    }
+    reasons = {
+        EligibilityStatus.ELIGIBLE: "Verified posting explicitly includes this residence country",
+        EligibilityStatus.INELIGIBLE: "Verified posting excludes this residence country",
+        EligibilityStatus.UNKNOWN: "Residence eligibility requires verification",
+        EligibilityStatus.CONFLICT: "Conflicting residence restrictions require review",
+    }
+    return GeographicEvidence(
+        states[result.status],
+        country,
+        reasons[result.status],
+        job.job_url,
+        " | ".join(result.supporting_excerpts),
+        checked_at.isoformat(),
+        remote_eligibility=result.to_dict(),
+    )

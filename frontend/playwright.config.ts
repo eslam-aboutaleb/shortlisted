@@ -88,10 +88,12 @@ export default defineConfig({
         `cd "${BACKEND_DIR}" && .venv/bin/uvicorn app.interfaces.api.app:create_app ` +
         `--factory --host 127.0.0.1 --port ${API_PORT}`,
       url: `${API_BASE}/api/health`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       timeout: 60_000,
       env: {
         APP_ENVIRONMENT: "local",
+        // Real shell checks exercise infrastructure, with no paid health probes.
+        APP_LLM__API_KEY: "",
         APP_SERVER__HOST: "127.0.0.1",
         APP_SERVER__PORT: String(API_PORT),
         ...(process.env.E2E_DATABASE_URL

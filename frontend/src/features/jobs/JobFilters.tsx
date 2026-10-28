@@ -1,19 +1,4 @@
-/**
- * The jobs list filters (spec §39, §40).
- *
- * Five filters, and the split between them is the point. Status,
- * source and the search term are parameters the list endpoint
- * understands, so they travel in the query string and the server
- * does the narrowing. Remote type and the salary floor are not
- * parameters the endpoint has, so they are applied to the pages the
- * page already holds.
- *
- * The salary floor's rule is stated on screen rather than left to be
- * inferred: a posting that never stated a salary is **kept**, because
- * "did not say what it pays" is not "pays nothing", and a filter
- * that silently hid exactly those postings would be hiding the ones
- * a candidate most needs to see.
- */
+/** Explicit server-backed salary, cadence, currency and job filters. */
 
 import {
   Select,
@@ -24,7 +9,7 @@ import {
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 
-import type { JobFilters } from "./types";
+import { validSalaryFilter, type JobFilters } from "./types";
 
 /** `jobs.status` values, in lifecycle order. */
 const STATUS_OPTIONS = [
@@ -84,8 +69,8 @@ export function JobFilterBar({
       <h2 id="jobs-filters-heading" className="sr-only">
         Filter jobs
       </h2>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="col-span-2 sm:col-span-1">
           <label htmlFor="jobs-search" className="mb-1 block text-sm font-medium">
             Search titles and companies
           </label>
@@ -172,19 +157,119 @@ export function JobFilterBar({
 
         <div>
           <label htmlFor="jobs-salary-floor" className="mb-1 block text-sm font-medium">
-            Minimum salary (posting currency)
+            Minimum pay ({(filters.salaryPeriod ?? "MONTH").toLowerCase()})
           </label>
           <Input
             id="jobs-salary-floor"
-            type="number"
-            inputMode="numeric"
+            type="text"
+            inputMode="decimal"
             min={0}
             value={filters.salaryFloor}
-            placeholder="e.g. 90000"
+            step="any"
+            aria-invalid={!validSalaryFilter(filters)}
+            aria-describedby={
+              !validSalaryFilter(filters) ? "salary-filter-error" : "salary-filter-help"
+            }
+            placeholder="e.g. 3000"
             onChange={(event) => onChange({ salaryFloor: event.target.value })}
           />
         </div>
 
+        <label className="block text-sm font-medium">
+          Salary currency
+          <select
+            aria-label="Salary currency"
+            className="mt-1 block min-h-10 w-full rounded border border-border bg-canvas px-3"
+            value={filters.salaryCurrency ?? "USD"}
+            onChange={(event) => onChange({ salaryCurrency: event.target.value })}
+          >
+            {[
+              ...new Set([
+                "USD",
+                "EGP",
+                "EUR",
+                "GBP",
+                "CAD",
+                "AUD",
+                "SAR",
+                "AED",
+                filters.salaryCurrency ?? "USD",
+              ]),
+            ].map((currency) => (
+              <option key={currency}>{currency}</option>
+            ))}
+          </select>
+        </label>
+        <details className="col-span-2 text-sm">
+          <summary className="cursor-pointer font-medium">
+            Advanced salary comparison
+          </summary>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            <label>
+              Pay period
+              <select
+                aria-label="Pay period"
+                className="mt-1 block min-h-10 w-full rounded border border-border bg-canvas px-3"
+                value={filters.salaryPeriod ?? "MONTH"}
+                onChange={(event) => onChange({ salaryPeriod: event.target.value })}
+              >
+                {["HOUR", "DAY", "WEEK", "MONTH", "YEAR"].map((period) => (
+                  <option key={period}>{period}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Unknown salary
+              <select
+                aria-label="Unknown salary"
+                className="mt-1 block min-h-10 w-full rounded border border-border bg-canvas px-3"
+                value={filters.salaryUnknown ?? "INCLUDE_WITH_LABEL"}
+                onChange={(event) => onChange({ salaryUnknown: event.target.value })}
+              >
+                <option value="INCLUDE_WITH_LABEL">Include and label</option>
+                <option value="REVIEW">Keep for review</option>
+                <option value="EXCLUDE">Exclude unknown</option>
+              </select>
+            </label>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label>
+              Residence country (ISO code)
+              <Input
+                aria-label="Residence country (ISO code)"
+                placeholder="e.g. EG or DE"
+                maxLength={2}
+                value={filters.eligibilityCountry ?? ""}
+                onChange={(event) =>
+                  onChange({ eligibilityCountry: event.target.value.toUpperCase() })
+                }
+              />
+            </label>
+            <label>
+              Residence evidence policy
+              <select
+                className="mt-1 block min-h-10 w-full rounded border border-border bg-canvas px-3"
+                aria-label="Residence evidence policy"
+                value={filters.eligibilityPolicy ?? "ALLOW_UNKNOWN_FOR_REVIEW"}
+                onChange={(event) => onChange({ eligibilityPolicy: event.target.value })}
+              >
+                <option value="ALLOW_UNKNOWN_FOR_REVIEW">
+                  Include unknown for review
+                </option>
+                <option value="STRICT_VERIFIED">Verified eligible only</option>
+              </select>
+            </label>
+          </div>
+          <p className="mt-2 text-xs">
+            Remote work alone does not establish residence eligibility. Evidence expires
+            after 24 hours; refresh the employer listing to verify it.
+          </p>
+          <p className="mt-2 text-xs">
+            Hourly and daily comparisons use the posting's recorded work schedule; the
+            default is 2,080 hours / 260 days per year. Gross/net differences are never
+            converted.
+          </p>
+        </details>
         {/* The action the page's own note asks for. Offered only when
             something is applied, so a clean bar stays clean, and it
             clears every filter rather than the client-side ones alone. */}
@@ -201,9 +286,19 @@ export function JobFilterBar({
         ) : null}
       </div>
 
-      <p className="mt-2 text-xs text-muted-safe">
-        Postings with no stated salary are kept: a posting that never said what it pays is
-        not below any floor.
+      {!validSalaryFilter(filters) ? (
+        <p
+          id="salary-filter-error"
+          role="alert"
+          className="mt-2 text-sm text-status-danger"
+        >
+          Enter a non-negative amount up to 1 trillion.
+        </p>
+      ) : null}
+      <p id="salary-filter-help" className="mt-2 text-xs text-muted-safe">
+        Salary and remote filters cover all saved jobs. A range overlapping your minimum
+        is a possible match; undisclosed pay and unverified FX remain unknown, according
+        to your selected policy.
       </p>
     </section>
   );
