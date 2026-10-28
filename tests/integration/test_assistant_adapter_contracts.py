@@ -123,14 +123,20 @@ async def test_memory_only_exposes_owned_evidenced_facts_and_saved_preferences(a
     ],
 )
 async def test_public_configuration_cannot_store_credentials_or_grant_scopes(adapters, payload):
-    app, _, _ = adapters
+    app, factory, tools = adapters
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
     ) as client:
         response = await client.post("/api/connections/models/configure", json=payload)
         assert response.status_code == 422
         assert "synthetic-secret" not in response.text
-        assert all(not row["enabled"] for row in (await client.get("/api/connections")).json())
+        async with factory() as uow:
+            assert (
+                await uow.repositories.tool_connections.list_all(
+                    candidate_id=str(tools.principal.candidate_id)
+                )
+                == []
+            )
 
 
 @pytest.mark.parametrize("service", ["models", "search", "cv_parser", "browser"])
@@ -150,7 +156,7 @@ async def test_diagnostic_success_requires_an_actual_probe(adapters, service):
     ) as client:
         await client.post(f"/api/connections/{service}/configure", json={"enabled": True})
         result = (await client.post(f"/api/connections/{service}/test")).json()
-        assert result["success"] is True and result["status"] == "connected", result
+        assert result["success"] is True and result["status"] == "available", result
         stored = next(
             row
             for row in (await client.get("/api/connections")).json()

@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
+from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
 from app.application.job.discovery import normalize_raw_job
 from app.config.settings import Settings
 from app.domain.common.clock import Clock, IdGenerator
@@ -162,7 +163,10 @@ async def enrich(
     """Re-fetch one posting and persist the normalized entity."""
     if deps.rates is not None:
         await deps.rates.wait(request.host)
-    source = deps.source_for(request.source_name)
+    source = guard_sources(
+        (deps.source_for(request.source_name),),
+        EffectiveCapabilityResolver(deps.uow_factory, str(request.candidate_id)),
+    )[0]
     raw = await source.get_job(request.job_url)
     job = normalize_raw_job(raw, id_generator=deps.ids)
     async with deps.uow_factory() as uow:

@@ -27,6 +27,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
+from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
 from app.application.job.discovery import DiscoverJobsUseCase
 from app.application.llm_scope import budgeted_worker
 from app.config.settings import Settings
@@ -198,7 +199,10 @@ async def discover(
             else None
         )
         summary = await DiscoverJobsUseCase(
-            sources=deps.sources,
+            sources=guard_sources(
+                deps.sources,
+                EffectiveCapabilityResolver(deps.uow_factory, str(request.candidate_id)),
+            ),
             fx_provider=deps.fx_provider,
             event_bus=deps.events,
             search_run_store=repositories.search_runs,
