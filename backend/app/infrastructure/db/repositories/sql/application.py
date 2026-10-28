@@ -63,6 +63,22 @@ class SqlApplicationRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    async def has_confirmed_submission(self, *, candidate_id: CandidateId, job_id: JobId) -> bool:
+        rows = await self._session.stream_scalars(
+            select(ApplicationModel.confirmation_evidence).where(
+                ApplicationModel.candidate_id == str(candidate_id),
+                ApplicationModel.job_id == uuid.UUID(str(job_id)),
+                ApplicationModel.status == "SUBMITTED",
+            )
+        )
+        try:
+            async for evidence in rows:
+                if _captured_at(evidence) is not None:
+                    return True
+            return False
+        finally:
+            await rows.close()
+
     async def get(
         self, application_id: ApplicationId, *, candidate_id: CandidateId
     ) -> ApplicationRecord | None:

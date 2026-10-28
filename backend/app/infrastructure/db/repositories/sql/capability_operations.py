@@ -97,7 +97,12 @@ class SqlOperationStore:
             return changed is not None
 
     async def claim_next(
-        self, *, tools: tuple[str, ...], now: datetime, lease_seconds: int = 120
+        self,
+        *,
+        tools: tuple[str, ...],
+        now: datetime,
+        lease_seconds: int = 120,
+        principal: str | None = None,
     ) -> OperationRecord | None:
         """Claim registered handlers once; running work cannot be reclaimed by redelivery."""
         if not tools or lease_seconds < 1:
@@ -106,7 +111,11 @@ class SqlOperationStore:
             row = (
                 await session.execute(
                     select(Model)
-                    .where(Model.state == OperationState.QUEUED.value, Model.tool.in_(tools))
+                    .where(
+                        Model.state == OperationState.QUEUED.value,
+                        Model.tool.in_(tools),
+                        *([Model.principal == principal] if principal else []),
+                    )
                     .order_by(Model.created_at, Model.id)
                     .limit(1)
                     .with_for_update(skip_locked=True)
