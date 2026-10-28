@@ -15,8 +15,8 @@ import { dirname, resolve } from "node:path";
 // Overridable rather than hard-coded so a collision needs no code change.
 const API_PORT = Number(process.env.E2E_API_PORT ?? 8010);
 const FAKE_ATS_PORT = Number(process.env.E2E_FAKE_ATS_PORT ?? 8931);
-const UI_PORT = 5173;
-const MOCK_UI_PORT = 5174;
+const UI_PORT = Number(process.env.E2E_UI_PORT ?? 5173);
+const MOCK_UI_PORT = Number(process.env.E2E_MOCK_UI_PORT ?? 5174);
 const REAL_SPECS = ["shell.spec.ts", "performance.spec.ts"];
 
 // Absolute paths: `webServer.cwd` is resolved against the *playwright
@@ -52,7 +52,7 @@ export default defineConfig({
   // Visual baselines live in `e2e/baselines/` and are committed;
   // regenerate intentionally with `pnpm test:e2e -- --update-snapshots`
   // and review the diff in the commit.
-  snapshotPathTemplate: "{testDir}/baselines/{arg}{ext}",
+  snapshotPathTemplate: "{testDir}/baselines/{platform}/{arg}{ext}",
   use: {
     baseURL: `http://127.0.0.1:${UI_PORT}`,
     timezoneId: "UTC",
