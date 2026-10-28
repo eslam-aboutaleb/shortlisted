@@ -36,7 +36,7 @@ class ErrorCode(StrEnum):
     INTERNAL = "internal_error"
 
 
-_RETRYABLE = {ErrorCode.UNAVAILABLE, ErrorCode.RATE_LIMITED, ErrorCode.UNCERTAIN_OUTCOME}
+_RETRYABLE = {ErrorCode.UNAVAILABLE, ErrorCode.RATE_LIMITED}
 
 
 class ToolError(Exception):
