@@ -69,6 +69,8 @@ from app.application.application.planner import (
     PlannedField,
     PreviousUserAnswer,
 )
+from app.application.application.plans import persist_application_plan
+from app.application.application.prepare_owned import prepare_owned_application
 from app.application.application.read import get_owned_application, read_owned_applications
 from app.application.application.runs import (
     RunEntry,
@@ -116,6 +118,7 @@ from app.domain.ports import (
     InterruptReason,
     OperationMode,
     Storage,
+    UnitOfWork,
 )
 from app.domain.resume import to_selection_resume
 from app.domain.resume.resume import Resume
@@ -141,7 +144,6 @@ from app.infrastructure.crypto.cipher import (
 )
 from app.infrastructure.db.mappers.answer import (
     ApplicationAnswerRecord,
-    origin_to_column,
     restored_review_origin,
 )
 from app.infrastructure.db.mappers.job import record_to_job
@@ -943,25 +945,7 @@ async def _persist_plan(
     review screen and the answer endpoints show the current
     plan and not its history.
     """
-    answers = _repositories(uow).answers
-    for planned in plan.fields:
-        await answers.upsert(
-            ApplicationAnswerRecord(
-                id=ids.new_id(),
-                candidate_id=str(record.candidate_id),
-                application_id=str(record.id),
-                field_id=planned.field_id,
-                question_text=planned.label,
-                question_type=planned.kind.value,
-                value=planned.answer or None,
-                origin=origin_to_column(planned.origin.value),
-                confidence=planned.confidence or None,
-                needs_user_input=planned.needs_user,
-                edited_by_user=(
-                    planned.origin.value == "USER_PROVIDED" and not planned.is_attachment
-                ),
-            )
-        )
+    await persist_application_plan(uow, record=record, plan=plan, ids=ids)
 
 
 def _field_payload(field: PlannedField) -> FieldPayload:
@@ -1531,6 +1515,58 @@ async def prepare_application(
     browser sessions for one job.
     """
     candidate_id = _candidate(principal)
+    if body.mode is OperationMode.PREPARE_ONLY:
+
+        async def engine_factory(work: UnitOfWork, owned_job: Job, owner: CandidateId) -> Any:
+            return await _engine(
+                uow=cast(SqlAlchemyUnitOfWork, work),
+                request=request,
+                job=owned_job,
+                candidate_id=owner,
+                target_host=_host_of(body.url or owned_job.apply_url or ""),
+            )
+
+        async def refresh(stored: Any, work: UnitOfWork) -> Any:
+            from app.interfaces.api.listing_evidence import refresh_owned_listing
+
+            country = (
+                stored.raw_source_data.get("agent_listing_evidence", {})
+                .get("geographic_eligibility", {})
+                .get("country")
+            )
+            return await refresh_owned_listing(
+                stored, request=request, uow=cast(SqlAlchemyUnitOfWork, work), country=country
+            )
+
+        prepared = await prepare_owned_application(
+            uow=uow,
+            candidate_id=candidate_id,
+            job_id=JobId(body.job_id),
+            application_id=ApplicationId(ids.new_id()),
+            idempotency_key=body.idempotency_key,
+            ids=ids,
+            clock=clock,
+            engine_factory=engine_factory,
+            user_answers=body.user_answers,
+            refresh=refresh if getattr(request.app.state, "sources", None) is not None else None,
+        )
+        outcome = prepared.outcome
+        if outcome is None:
+            async with uow:
+                return await _replayed(
+                    uow,
+                    prepared.record,
+                    candidate_id,
+                    await _job(uow, candidate_id, body.job_id),
+                    registry,
+                )
+        return PrepareResponse(
+            application_id=str(prepared.record.id),
+            status=outcome.status.value,
+            mode=outcome.mode.value,
+            opened_browser=False,
+            plan=_plan_payload(outcome.plan),
+        )
     async with uow:
         job = await _job(uow, candidate_id, body.job_id)
         from app.application.application.policy import enforce_listing_availability
