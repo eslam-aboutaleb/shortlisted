@@ -76,7 +76,7 @@ Verification: PostgreSQL concurrent identical requests return one operation; con
 
 ## 7. Make operation delivery recoverable
 
-- [ ] Implement transactional outbox or equivalent recoverable queue dispatch with existing worker infrastructure.
+- [ ] Wire worker dispatch to the durable operation queue. Commands are now stored atomically with identity (migration 0027); row-locked SKIP LOCKED claims prevent duplicate delivery, and expired worker leases become uncertain without replay. Celery polling/handlers and workflow checkpoints remain pending.
 - [ ] Store checkpoints and terminal results so delivery retries cannot repeat completed effects.
 - [ ] Make queued work recoverable after a process crash without reporting false success.
 
