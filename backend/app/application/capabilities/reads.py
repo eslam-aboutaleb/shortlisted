@@ -1,0 +1,72 @@
+"""Bounded external projections of shared, owned application reads."""
+
+from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from app.application.capabilities.external import ErrorCode, ToolError, truncate_text
+from app.application.job.read import read_owned_job
+from app.domain.common.ids import CandidateId, JobId
+from app.domain.ports import JobRecord, UnitOfWork
+
+_SECRET_QUERY_KEYS = frozenset({"token", "access_token", "api_key", "key", "password", "secret"})
+
+
+def public_job(record: JobRecord) -> dict[str, Any]:
+    url = urlsplit(record.url)
+    public_url = None
+    if url.scheme in {"http", "https"} and url.hostname and not url.username and not url.password:
+        public_url = urlunsplit(
+            (
+                url.scheme,
+                url.netloc,
+                url.path,
+                urlencode(
+                    [
+                        (key, value)
+                        for key, value in parse_qsl(url.query)
+                        if key.casefold() not in _SECRET_QUERY_KEYS
+                    ]
+                ),
+                "",
+            )
+        )[:2048]
+    salary = record.salary.original if record.salary else None
+    return {
+        "id": str(record.id),
+        "title": truncate_text(record.title, 300)[0],
+        "company": truncate_text(record.company, 200)[0],
+        "source": record.source[:100],
+        "url": public_url,
+        "status": record.status.value,
+        "remote_type": record.remote_type,
+        "location": [value[:200] for value in record.location[:20]],
+        "discovered_at": record.discovered_at.isoformat(),
+        "salary": {
+            "min": str(salary.min.amount) if salary.min else None,
+            "max": str(salary.max.amount) if salary.max else None,
+            "currency": salary.currency,
+            "period": salary.period.value,
+        }
+        if salary
+        else None,
+    }
+
+
+async def get_external_job(
+    *, uow: UnitOfWork, candidate_id: CandidateId, job_id: JobId
+) -> dict[str, Any]:
+    found = await read_owned_job(uow=uow, candidate_id=candidate_id, job_id=job_id)
+    if found is None:
+        raise ToolError(ErrorCode.NOT_FOUND, "No such job.")
+    record = found.record
+    description, clipped = truncate_text(record.description_text)
+    return {
+        "job": public_job(record),
+        "untrusted_content": {
+            "description": description,
+            "requirements": [value[:500] for value in record.requirements[:50]],
+            "skills": [value[:100] for value in record.skills[:50]],
+        },
+        "untrusted_fields": ["untrusted_content", "job.title", "job.company"],
+        "truncated": clipped,
+    }

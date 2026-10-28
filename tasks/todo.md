@@ -1,8 +1,8 @@
 # MCP migration implementation checklist
 
-> Progress (2026-10-28): tasks 1, 3, 4 done; task 6 partly done (OperationService, state machine, cancellation semantics, in-memory store, 14 tests; SQL adapter and migration blocked: Docker/Postgres is not running); task 5 partly done (profile/preferences/applications tools added; DB-backed verification, cursor-stability and ownership tests, and review URLs are still open). Task 2 partly done: the facade exists, but the job read is not yet extracted into an application service and the existing API/assistant path does not reuse it. Not done: recording real client versions and revisions (task 1), Checkpoint A with a real assistant, and tasks 5 to 17. See docs/mcp/contracts.md for deviations.
+> Progress (2026-10-28): implementation is in progress. The inherited local stdio/dispatcher slice passes 36 focused tests on patched SDK 1.30.0. A transport-boundary regression now refuses unregistered/path-traversal tool names before any authenticated HTTP call (26 related tests pass). Owned job detail reading is extracted to an application service and reused by REST/MCP; 24 existing read/API checks and 5 shared-service/SQL contract checks pass. Internal assistant list reuse, complete read projections, durable SQL operations, hosted OIDC/HTTP and workflow checkpoints remain open. PostgreSQL is available locally; the earlier database blocker is resolved.
 
-Plan: [plan.md](plan.md). All tasks below are proposed and unstarted.
+Plan: [plan.md](plan.md). Checked items describe verified work; unchecked items still require implementation or validation.
 Paths marked “new” are proposed. Keep each task to roughly 3–5 files; split it further if implementation reveals a larger change. Existing API and internal assistant behavior must remain covered during extraction.
 
 ## 1. Verify the protocol baseline
@@ -20,7 +20,7 @@ Verification: SDK fixture round trip; no production data or external providers.
 
 ## 2. Extract one shared read operation
 
-- [ ] Move candidate-scoped job reading behind an application service with injected ports and explicit DTOs.
+- [x] Move candidate-scoped job detail reading behind an application service with injected ports and explicit DTOs; REST/MCP SQL parity and cross-candidate denial pass.
 - [x] Add an authenticated internal capability facade for the local launcher; allow only registered operations.
 - [ ] Reuse it from the existing API/assistant adapter without calling FastAPI route functions from the application layer.
 
@@ -55,7 +55,7 @@ Verification: real subprocess initialize/list/call, clean stdout, backend unavai
 
 ## 5. Complete bounded read access
 
-- [x] Add minimal profile/preferences and application inspection tools through shared services. (tools exist in the facade; not yet through extracted shared services, and not verified against Postgres)
+- [ ] Add minimal profile/preferences and application inspection tools through shared services. (Facade prototypes exist; extraction and PostgreSQL verification remain.)
 - [ ] Implement validated cursors, list limits, output limits, and absolute review URLs.
 - [ ] Ensure profile output excludes raw CV/contact data by default and each tool requires its own scope.
 
