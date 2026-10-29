@@ -145,12 +145,12 @@ write was not persisted.
 
 ## Requirements
 
-| Tool | Version | Notes |
-| --- | --- | --- |
-| Python | 3.12 | managed by `uv`; do not use the system Python |
-| Node | 22 LTS | for `frontend/` |
-| pnpm | 9+ | via `corepack` |
-| Docker Desktop | any recent | provides PostgreSQL 16 + pgvector and Redis |
+| Tool           | Version    | Notes                                         |
+| -------------- | ---------- | --------------------------------------------- |
+| Python         | 3.12       | managed by `uv`; do not use the system Python |
+| Node           | 22 LTS     | for `frontend/`                               |
+| pnpm           | 9+         | via `corepack`                                |
+| Docker Desktop | any recent | provides PostgreSQL 16 + pgvector and Redis   |
 
 ## Quick start
 
@@ -229,14 +229,14 @@ suite.
 
 The gates in use:
 
-| Gate | Command | State |
-| --- | --- | --- |
-| Unit | `make test-unit` | 2276 passed, 8 xfailed |
-| Evals | `make evals` | 158 passed (offline, scripted provider) |
-| Real provider | `make evals` | 8 tests, `llm`-marked — run, or skip, on `APP_LLM__API_KEY` |
-| Lint/format | `make lint` | ruff + eslint clean |
-| Types | `make typecheck` | mypy strict + tsc clean |
-| Architecture | `make contracts` | import-linter clean |
+| Gate          | Command          | State                                                       |
+| ------------- | ---------------- | ----------------------------------------------------------- |
+| Unit          | `make test-unit` | 2276 passed, 8 xfailed                                      |
+| Evals         | `make evals`     | 158 passed (offline, scripted provider)                     |
+| Real provider | `make evals`     | 8 tests, `llm`-marked — run, or skip, on `APP_LLM__API_KEY` |
+| Lint/format   | `make lint`      | ruff + eslint clean                                         |
+| Types         | `make typecheck` | mypy strict + tsc clean                                     |
+| Architecture  | `make contracts` | import-linter clean                                         |
 
 The `llm`-marked suite (`tests/evals/test_real_provider.py`) is the one place a
 real model is contacted. Set `APP_LLM__API_KEY` in `.env` (all six
@@ -270,7 +270,7 @@ login/session reuse, stealth plugins, proxy rotation, or CAPTCHA/MFA bypass.
 An override is possible but writes an audit row attributing the ToS decision to
 you.
 
-Prometheus carries that decision as a *bounded* label: the two compliance
+Prometheus carries that decision as a _bounded_ label: the two compliance
 counters (`jobagent_compliance_decisions_total`,
 `jobagent_compliance_overrides_total`) are labelled with the registrable
 `domain`, not the raw host, so the series count cannot grow with the web. A
@@ -287,3 +287,9 @@ Commercial use, including incorporation into commercial products or services, re
 For commercial licensing, contact [eslam-aboutaleb](https://github.com/eslam-aboutaleb).
 
 Third-party dependencies and separately identified third-party code retain their own licenses. This license applies only to rights the copyright holder is entitled to license. Previously granted licenses for earlier versions are not revoked by this change.
+
+## MCP integration
+
+Standard MCP clients can use local stdio or opt-in authenticated Streamable HTTP through the existing API. Scoped tools support owned reads, durable discovery/campaigns, resume assistance and prepare-only human review. Optional fill-only assistance reuses an existing web-owned browser. Approval and submission remain human web actions.
+
+See [client setup and rollback](docs/mcp/integrations.md) and the [tested SDK/transport matrix](docs/mcp/contracts.md). Hosted access uses an operator-configured existing OAuth/OIDC provider plus explicit account/client grants; it is disabled by default. Run `make test-mcp` for offline protocol checks or `make test-mcp-integration` with the migrated test database and Chromium.

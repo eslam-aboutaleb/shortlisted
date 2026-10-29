@@ -1,14 +1,13 @@
 # MCP migration implementation checklist
 
-> Progress (2026-10-28): local stdio reads, shared owned job/application services, SQL-paginated private profile references, bounded results, PostgreSQL operation identities and two independent SDK clients are implemented. Full unit/contract suite: 3,913 passed, 4 skipped, 8 expected failures; focused SQL and protocol checks are recorded in docs/mcp/contracts.md. Durable dispatch/outbox, mutation workflows, hosted OIDC/HTTP and later checkpoints remain open.
-
+> Progress (2026-10-29): shared reads and durable discovery/campaign/resume/preparation workflows, existing-provider OIDC grants, stateless HTTP, API-owned fill-only assistance, SQL quotas/audit receipts and drain controls are implemented. Python and independent TypeScript SDK clients complete the full find-to-review workflow over stdio and HTTP; TypeScript also passes local issuer discovery/PKCE/resource validation. Release-wide final checks and exact-head CI are still pending below.
 
 Plan: [plan.md](plan.md). Checked items describe verified work; unchecked items still require implementation or validation.
 Paths marked “new” are proposed. Keep each task to roughly 3–5 files; split it further if implementation reveals a larger change. Existing API and internal assistant behavior must remain covered during extraction.
 
 ## 1. Verify the protocol baseline
 
-- [x] Decide `mcp==1.30.0` vs `v2.x` (decided: stay on patched 1.30.0; see docs/mcp/contracts.md) (latest `v2.3.0`): compare server/auth APIs, supported protocol revisions, and migration notes; record the decision.
+- [x] Decide `mcp==1.30.0` vs `v2.x` (decided: stay on patched 1.30.0; see docs/mcp/contracts.md): compare server/auth APIs, supported protocol revisions, and migration notes; record the decision.
 - [x] Study official v1.30.0 authentication, stateless HTTP and pagination examples; record applicable decisions and example limitations in docs/mcp/contracts.md.
 - [x] Record Python MCP 1.30.0 and independent TypeScript SDK 1.32.2 clients. Real stdio tests negotiate four supported Python revisions and TypeScript 2025-11-25; hosted/assistant-product compatibility remains unverified.
 - [x] Define tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) in the catalog conventions.
@@ -33,7 +32,7 @@ Verification: API/assistant read parity, missing-job behavior, cross-candidate d
 
 - [x] Filter tool discovery by authenticated scopes and validate authority again on every call.
 - [x] Add safe stable error codes and output contracts while preserving existing receipt consumers.
-- [x] Classify reads, network/cost-bearing writes (external catalog is read-only; legacy registry unchanged), gated browser actions, and administrative operations accurately.
+- [x] Classify reads, network/cost-bearing writes, gated browser actions, and administrative operations accurately.
 
 Dependencies: 2. Scope: medium.
 Likely files: capability registry/models, assistant catalog, new contract DTOs, registry tests.
@@ -52,7 +51,7 @@ Verification: real subprocess initialize/list/call, clean stdout, backend unavai
 ### Checkpoint A: Local integration
 
 - [x] Per the client-agnostic requirement, independent Python and TypeScript SDK clients inspect real owned PostgreSQL jobs through the real stdio launcher and refuse foreign IDs; no assistant-provider-specific extension is required.
-- [x] Existing job/application/assistant API regressions, architecture contracts and the full unit/contract suite pass (3,914 passed, 4 skipped, 8 expected failures).
+- [x] Existing job/application/assistant API regressions, architecture contracts and the full unit/contract suite pass (3,934 passed, 4 skipped, 8 expected failures).
 
 ## 5. Complete bounded read access
 
@@ -66,9 +65,9 @@ Verification: pagination stability, oversized results, absent profile, ownership
 
 ## 6. Persist operation identity and replay protection
 
-- [ ] Map existing run records to the operation contract; add only missing durable operation/idempotency storage.
+- [x] Map existing run records to the operation contract; add only missing durable operation/idempotency storage.
 - [x] Atomically enforce principal/tool/key/input-hash identity in PostgreSQL with a unique key table, row-locked renewal and revision compare-and-set. Twenty concurrent identical starts create one operation; changed input conflicts; a recreated service retains identity. Confirmed terminal keys renew after retention while old results remain readable. Active/uncertain work never expires into replay.
-- [x] Define retention and uncertain-outcome recovery behavior. (24h retention window and `uncertain` state defined in application/capabilities/operations.py; recovery/reconciliation not implemented)
+- [x] Define retention and uncertain-outcome recovery behavior: active/uncertain work cannot expire into replay, and expired running leases become uncertain for explicit reconciliation.
 
 Dependencies: 3. Scope: medium.
 Likely files: operation model/port, database model, repository, migration, integration tests.
@@ -76,9 +75,9 @@ Verification: PostgreSQL concurrent identical requests return one operation; con
 
 ## 7. Make operation delivery recoverable
 
-- [ ] Wire worker dispatch to the durable operation queue. Commands are now stored atomically with identity (migration 0027); row-locked SKIP LOCKED claims prevent duplicate delivery, and expired worker leases become uncertain without replay. Celery polling/handlers and workflow checkpoints remain pending.
-- [ ] Store checkpoints and terminal results so delivery retries cannot repeat completed effects.
-- [ ] Make queued work recoverable after a process crash without reporting false success.
+- [x] Wire Celery polling to committed command snapshots; row-locked SKIP LOCKED claims and lease recovery fence duplicate or lost delivery. Provider effects use stable run/artifact/application checkpoints.
+- [x] Store checkpoints and terminal results so delivery retries cannot repeat completed effects.
+- [x] Make queued work recoverable after a process crash without reporting false success.
 
 Dependencies: 6. Scope: medium.
 Likely files: operation orchestration, enqueue/outbox adapter, worker task, persistence mapping, fault-injection tests.
@@ -86,9 +85,9 @@ Verification: crash before/after commit and enqueue, duplicate delivery, provide
 
 ## 8. Expose operation status and cancellation
 
-- [ ] Add owned `get_operation` and `cancel_operation` tools with explicit cancellation-requested versus stopped behavior.
-- [ ] Map domain states to operation states and return safe handoff details.
-- [ ] Keep accepted background work independent of transport disconnects.
+- [x] Add owned `get_operation` and `cancel_operation` tools with explicit cancellation-requested versus stopped behavior.
+- [x] Map domain states to operation states and return safe handoff details.
+- [x] Keep accepted background work independent of transport disconnects.
 
 Dependencies: 5, 7. Scope: medium.
 Likely files: operation service, tool catalog, internal facade, worker cancellation integration, operation tests.
@@ -96,11 +95,11 @@ Verification: disconnect/reconnect polling, cancellation races, cross-account op
 
 ## 9. Deliver discovery as an agent workflow
 
-- [ ] Expose durable `search_jobs` and `verify_job` through existing discovery/verification use cases.
-- [ ] Enforce saved exclusions, explicit criteria, source authorization, rate limits, and budgets.
-- [ ] Return evidence and honest unavailable/partial/uncertain states.
-- [ ] Flag `already_seen`/`already_applied` on results from existing records; keep LinkedIn as manual handoff (no session-cookie scraping).
-- [ ] Add hostile job-description fixtures (prompt injection) and verify untrusted text is delimited and size-capped.
+- [x] Expose durable `search_jobs` and `verify_job` through existing discovery/verification use cases.
+- [x] Enforce saved exclusions, explicit criteria, source authorization, rate limits, and budgets.
+- [x] Return evidence and honest unavailable/partial/uncertain states.
+- [x] Flag `already_seen`/`already_applied` on results from existing records; keep LinkedIn as manual handoff (no session-cookie scraping).
+- [x] Add hostile job-description fixtures (prompt injection) and verify untrusted text is delimited and size-capped.
 
 Dependencies: 8. Scope: medium.
 Likely files: shared discovery adapter, assistant tool adapter, catalog, facade wiring, discovery integration tests.
@@ -108,9 +107,9 @@ Verification: deterministic source fixtures, no configured provider, provider ti
 
 ## 10. Expose campaign management
 
-- [ ] Extract reusable create/list/inspect campaign handlers with read/write scope separation.
-- [ ] Preserve saved criteria snapshots and revision checks.
-- [ ] Reuse shared handlers from the internal assistant and MCP.
+- [x] Extract reusable create/list/inspect campaign handlers with read/write scope separation.
+- [x] Preserve saved criteria snapshots and revision checks.
+- [x] Reuse shared handlers from the internal assistant and MCP.
 
 Dependencies: 9. Scope: medium.
 Likely files: shared campaign service, campaign router, assistant adapter, catalog, campaign tests.
@@ -118,14 +117,14 @@ Verification: create replay, candidate isolation, paused campaign, concurrent re
 
 ### Checkpoint B: Durable discovery
 
-- [ ] An external client starts a search, disconnects, reconnects, and inspects the same operation/results.
-- [ ] Restart and retry tests show no duplicate accepted work; existing discovery UI still works.
+- [x] An external client starts a search, disconnects, reconnects, and inspects the same operation/results.
+- [x] Restart and retry tests show no duplicate accepted work; existing discovery UI still works.
 
 ## 11. Deliver resume assistance
 
-- [ ] Expose scoped `rate_resume` and `tailor_resume` as durable operations using owned resume/job identifiers.
-- [ ] Preserve evidence validation and versioned artifacts; never overwrite the original implicitly.
-- [ ] Return an owned artifact reference or UI URL with explicit retention/access behavior.
+- [x] Expose scoped `rate_resume` and `tailor_resume` as durable operations using owned resume/job identifiers.
+- [x] Preserve evidence validation and versioned artifacts; never overwrite the original implicitly.
+- [x] Return an owned artifact reference or UI URL with explicit retention/access behavior.
 
 Dependencies: 9. Scope: medium.
 Likely files: resume capability service, catalog, facade wiring, artifact authorization, resume workflow tests.
@@ -133,9 +132,9 @@ Verification: fake LLM/provider, unsupported claims, another candidate's resume,
 
 ## 12. Deliver application preparation
 
-- [ ] Expose `prepare_application` and `get_application_review` through the existing prepare-only use case.
-- [ ] Return a current review link and grounded answer/document references.
-- [ ] Keep approval and submission absent from the external catalog and reject attempts to invoke them.
+- [x] Expose `prepare_application` and `get_application_review` through the existing prepare-only use case.
+- [x] Return a current review link and grounded answer/document references.
+- [x] Keep approval and submission absent from the external catalog and reject attempts to invoke them.
 
 Dependencies: 11. Scope: medium.
 Likely files: application capability service, assistant adapter, catalog, facade wiring, preparation tests.
@@ -143,14 +142,14 @@ Verification: find-to-review client journey; fresh exclusions, evidence failure,
 
 ### Checkpoint C: Preparation release
 
-- [ ] A tool-only MCP client searches, inspects, tailors, and prepares a reviewable application.
-- [ ] Human review/submission and existing web workflows remain intact.
+- [x] A tool-only MCP client searches, inspects, tailors, and prepares a reviewable application.
+- [x] Human review/submission and existing web workflows remain intact.
 
 ## 13. Implement hosted identity and grants
 
-- [ ] Select an established OAuth provider/library and implement protected resource/authorization discovery for the supported revision.
-- [ ] Map validated resource-bound tokens to candidate/client grants with scope, expiry, revocation, and explicit account linking.
-- [ ] Keep browser sessions, local shared tokens, and provider credentials separate from remote OAuth credentials.
+- [x] Select an established OAuth provider/library and implement protected resource/authorization discovery for the supported revision.
+- [x] Map validated resource-bound tokens to candidate/client grants with scope, expiry, revocation, and explicit account linking.
+- [x] Keep browser sessions, local shared tokens, and provider credentials separate from remote OAuth credentials.
 
 Dependencies: 3; required before hosted exposure. Scope: medium; split provider provisioning from application integration if needed.
 Likely files: new MCP auth adapter, identity/grant service, settings/composition, auth tests, deployment configuration.
@@ -158,9 +157,9 @@ Verification: wrong issuer/audience, expired/revoked token, insufficient scope, 
 
 ## 14. Ship authenticated Streamable HTTP
 
-- [ ] Mount SDK HTTP MCP in the existing API lifespan with feature controls and shared service composition; evaluate stateless HTTP mode.
-- [ ] Apply transport security, per-principal limits, correct auth challenges, and graceful shutdown.
-- [ ] Expose the same authorized catalog and result semantics as stdio.
+- [x] Mount SDK HTTP MCP in the existing API lifespan with feature controls and shared service composition; evaluate stateless HTTP mode.
+- [x] Apply transport security, per-principal limits, correct auth challenges, and graceful shutdown.
+- [x] Expose the same authorized catalog and result semantics as stdio.
 
 Dependencies: 12, 13. Scope: medium.
 Likely files: MCP HTTP adapter, API lifespan, settings, scope composition, HTTP integration tests.
@@ -168,14 +167,14 @@ Verification: SDK HTTP round trip, malformed Origin/host, missing credentials, p
 
 ### Checkpoint D: Hosted compatibility
 
-- [ ] Two independent client implementations complete the supported flow; at least one exercises hosted OAuth discovery.
-- [ ] Publish versions and limitations. Do not claim universal assistant support.
+- [x] Two independent client implementations complete the supported flow; at least one exercises hosted OAuth discovery.
+- [x] Publish versions and limitations. Do not claim universal assistant support.
 
 ## 15. Add optional managed browser assistance
 
-- [ ] Route fill/pause/resume through the existing browser owner with exclusivity, scoped authority, and stop checks.
-- [ ] Surface login/MFA/CAPTCHA/missing-answer pauses with owned UI links; preserve existing manual handoffs.
-- [ ] Detect lost sessions after restart and require recovery instead of pretending a browser resumed.
+- [x] Route fill/pause/resume through an existing explicitly FILL_ONLY web-owned run with shared engine, SQL execution lease, exclusivity, scoped authority and stop checks. No prepare-only widening or new browser owner.
+- [x] Surface login/MFA/CAPTCHA/missing-answer pauses with owned UI links; preserve existing manual handoffs.
+- [x] Detect lost sessions after restart and require recovery instead of pretending a browser resumed.
 
 Dependencies: 12, 14. Scope: medium; split fill from pause/resume if needed.
 Likely files: browser capability adapter, application operation mapping, catalog, run-owner integration, fake ATS tests.
@@ -183,9 +182,9 @@ Verification: fake ATS fill-to-review, concurrent browser calls, lost owner, sto
 
 ## 16. Add release observability and rollback controls
 
-- [ ] Record safe mutation audit receipts and bounded outcome/latency/queue metrics.
-- [ ] Implement independent read/discovery/preparation/browser switches and document accepted-work drain behavior.
-- [ ] Exercise grant revocation, MCP disablement, and continued web access during rollback.
+- [x] Record safe mutation audit receipts and bounded outcome/latency/queue metrics.
+- [x] Implement independent read/discovery/preparation/browser switches and document accepted-work drain behavior.
+- [x] Exercise grant revocation, MCP disablement, and continued web access during rollback.
 
 Dependencies: 14; extend for 15 when browser ships. Scope: medium.
 Likely files: telemetry adapter, settings, MCP dispatch integration, rollback tests, operations runbook.
@@ -193,9 +192,9 @@ Verification: secret/PII redaction, bounded metric labels, disabled transport, a
 
 ## 17. Publish integrations and CI coverage
 
-- [ ] Document tested local command and hosted URL/OAuth setup for selected assistants, with secrets outside committed examples.
-- [ ] Publish the compatibility matrix, tool reference, scopes, lifecycle, privacy behavior, version policy, and troubleshooting.
-- [ ] Add focused offline MCP CI checks and a real-client smoke checklist; keep optional resources/prompts and non-MCP bridges deferred.
+- [x] Document tested standard local command and hosted URL/OAuth setup for client-agnostic SDK integration, with secrets outside committed examples.
+- [x] Publish the compatibility matrix, tool reference, scopes, lifecycle, privacy behavior, version policy, and troubleshooting.
+- [x] Add focused offline MCP CI checks and a real-client smoke checklist; keep optional resources/prompts and non-MCP bridges deferred.
 
 Dependencies: 16; include 15 only if browser is advertised. Scope: medium.
 Likely files: `docs/mcp/integrations.md`, MCP protocol tests, Makefile, CI workflow, README.

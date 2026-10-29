@@ -92,6 +92,10 @@ jobs:
       - name: Architecture contracts
         run: .venv/bin/lint-imports
 
+      - name: Offline MCP transport and authorization contracts
+        working-directory: .
+        run: make test-mcp
+
       # The same gate a local commit runs, so a hook that passes locally and
       # fails here (or the reverse) is a bug in the hook, not a surprise.
       - name: Pre-commit gate
