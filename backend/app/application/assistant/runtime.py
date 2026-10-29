@@ -97,14 +97,21 @@ REQUIRED = {
 
 def build_registry(
     execute: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
+    *,
+    names: frozenset[str] | None = None,
+    is_available: Callable[[str], Awaitable[bool]] | None = None,
 ) -> CapabilityRegistry:
     registry = CapabilityRegistry(deadline_seconds=60)
     for name, description in TOOLS.items():
+        if names is not None and name not in names:
+            continue
 
         async def handler(
             args: dict[str, Any], context: ExecutionContext, tool: str = name
         ) -> dict[str, Any]:
             del context
+            if is_available is not None and not await is_available(tool):
+                raise PermissionError("Capability is unavailable for this account")
             return await execute(tool, args)
 
         registry.register(
@@ -126,6 +133,14 @@ def build_registry(
             handler,
         )
     return registry
+
+
+async def _available_registry(
+    execute: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
+    check: Callable[[str], Awaitable[bool]] | None,
+) -> CapabilityRegistry:
+    names = None if check is None else frozenset([name for name in TOOLS if await check(name)])
+    return build_registry(execute, names=names, is_available=check)
 
 
 def response_schema(registry: CapabilityRegistry) -> dict[str, Any]:
@@ -173,6 +188,7 @@ async def run_turn(
     context: ExecutionContext | None = None,
     persist_receipt: Callable[[ToolCallRecord], Awaitable[None]] | None = None,
     can_continue: Callable[[], Awaitable[bool]] | None = None,
+    is_available: Callable[[str], Awaitable[bool]] | None = None,
 ) -> tuple[str, list[ToolCallRecord]]:
     if llm is None:
         return "AI assistance is not configured. No search or application was executed.", []
@@ -213,6 +229,13 @@ async def run_turn(
                 "no further work was started."
             )
             break
+        registry = await _available_registry(execute, is_available)
+        messages[0] = LLMMessage(
+            role="system",
+            content=SYSTEM
+            + "\nAvailable tools:\n"
+            + json.dumps(registry.as_llm_tools(execution_context)),
+        )
         try:
             async with asyncio.timeout(model_timeout_seconds):
                 response = await llm.complete_structured(
@@ -238,7 +261,7 @@ async def run_turn(
         message = str(parsed.get("message") or "").strip()
         if tool == "finish":
             return message or "No further actions were taken.", receipts
-        if tool not in TOOLS:
+        if tool not in TOOLS or registry.get(tool) is None:
             return (
                 "The model requested an unsupported capability. No further action was taken.",
                 receipts,

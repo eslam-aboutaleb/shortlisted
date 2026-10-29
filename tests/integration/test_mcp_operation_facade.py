@@ -20,6 +20,11 @@ pytestmark = pytest.mark.integration
 
 
 async def test_owned_operation_acceptance_replay_and_cancellation(settings):
+    from tests.unit.application.job.test_discovery import FakeSource
+
+    from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+    from app.infrastructure.sources.registry import SourceRegistry
+
     engine = build_engine(settings)
     store = SqlOperationStore(async_sessionmaker(engine, expire_on_commit=False))
     service = OperationService(store)
@@ -31,6 +36,9 @@ async def test_owned_operation_acceptance_replay_and_cancellation(settings):
     )
     app = FastAPI()
     app.state.settings = settings.model_copy(update={"mcp_server": config})
+    app.state.sources = SourceRegistry()
+    app.state.sources.register_job_source(FakeSource([]))
+    app.dependency_overrides[mcp_facade.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
     app.include_router(mcp_facade.router, prefix="/api")
     app.dependency_overrides[get_principal] = lambda: Principal(owner, is_local=True)
     app.dependency_overrides[mcp_facade.get_operation_store] = lambda: store

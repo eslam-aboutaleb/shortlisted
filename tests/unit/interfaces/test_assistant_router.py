@@ -97,3 +97,13 @@ def test_delete_thread(client: TestClient) -> None:
     # Verify not found
     get_resp = client.get(f"/api/assistant/threads/{thread_id}")
     assert get_resp.status_code == 404
+
+
+def test_capability_inventory_does_not_advertise_unconfigured_provider_actions(client):
+    response = client.get("/api/assistant/capabilities")
+    assert response.status_code == 200
+    items = {item["name"]: item for item in response.json()}
+    assert items["search_jobs"]["state"] == "unavailable"
+    assert items["search_jobs"]["reason"] == "CONFIGURATION_REQUIRED"
+    assert items["list_jobs"]["state"] == "available"
+    assert items["voice"]["state"] == "unavailable"
