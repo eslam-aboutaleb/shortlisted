@@ -1,6 +1,6 @@
 # MCP migration implementation checklist
 
-> Progress (2026-10-29): shared reads and durable discovery/campaign/resume/preparation workflows, existing-provider OIDC grants, stateless HTTP, API-owned fill-only assistance, SQL quotas/audit receipts and drain controls are implemented. Python and independent TypeScript SDK clients complete the full find-to-review workflow over stdio and HTTP; TypeScript also passes local issuer discovery/PKCE/resource validation. Local release gates pass: 80 offline checks, 49 MCP workflow checks plus final HTTP/browser race checks, 3,934 unit/contract tests (4 skipped, 8 expected failures), 635 frontend tests, all 12 full-stack acceptance journeys, lint/types and three import contracts. Exact-head CI remains mandatory before merge.
+> Progress (2026-10-29): shared reads and durable discovery/campaign/resume/preparation workflows, existing-provider OIDC grants, stateless HTTP, API-owned fill-only assistance, SQL quotas/audit receipts and drain controls are implemented. Python and independent TypeScript SDK clients complete the full find-to-review workflow over stdio and HTTP; TypeScript also passes local issuer discovery/PKCE/resource validation. Local release gates pass: 82 offline checks, 50 MCP workflow checks, 3,936 unit/contract tests (4 skipped, 8 expected failures), 635 frontend tests, all 12 full-stack acceptance journeys, lint/types and three import contracts. Exact-head CI remains mandatory before merge.
 
 Plan: [plan.md](plan.md). Checked items describe verified work; unchecked items still require implementation or validation.
 Paths marked “new” are proposed. Keep each task to roughly 3–5 files; split it further if implementation reveals a larger change. Existing API and internal assistant behavior must remain covered during extraction.
@@ -51,7 +51,7 @@ Verification: real subprocess initialize/list/call, clean stdout, backend unavai
 ### Checkpoint A: Local integration
 
 - [x] Per the client-agnostic requirement, independent Python and TypeScript SDK clients inspect real owned PostgreSQL jobs through the real stdio launcher and refuse foreign IDs; no assistant-provider-specific extension is required.
-- [x] Existing job/application/assistant API regressions, architecture contracts and the full unit/contract suite pass (3,934 passed, 4 skipped, 8 expected failures).
+- [x] Existing job/application/assistant API regressions, architecture contracts and the full unit/contract suite pass (3,936 passed, 4 skipped, 8 expected failures).
 
 ## 5. Complete bounded read access
 
