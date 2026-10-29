@@ -1258,3 +1258,20 @@ class CapabilityOperationKey(Base):
     tool: Mapped[str] = mapped_column(Text, primary_key=True)
     idempotency_key: Mapped[str] = mapped_column(Text, primary_key=True)
     operation_id: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class McpClientGrant(Base):
+    """One explicit account link per OIDC subject and OAuth client."""
+
+    __tablename__ = "mcp_client_grants"
+    __table_args__ = (
+        UniqueConstraint("issuer", "subject", "client_id", name="uq_mcp_grant_identity"),
+    )
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+    issuer: Mapped[str] = mapped_column(Text, nullable=False)
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    client_id: Mapped[str] = mapped_column(Text, nullable=False)
+    scopes: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
