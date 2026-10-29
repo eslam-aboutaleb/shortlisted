@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.dml import Insert, Update
 
 from app.domain.connections.capability import (
     ConnectionCapability,
     ConnectionStatus,
+    ProviderPreference,
     ServiceType,
 )
 from app.domain.ports import ToolConnectionRepository
+from app.infrastructure.db.models import ProviderConnection
 from app.infrastructure.db.models import ToolConnection as ToolConnectionModel
 
 
@@ -112,3 +116,76 @@ class SqlToolConnectionRepository(ToolConnectionRepository):
         await self._session.delete(model)
         await self._session.flush()
         return True
+
+    async def get_provider(
+        self, service_type: ServiceType, provider_id: str, *, candidate_id: str
+    ) -> ProviderPreference | None:
+        row = await self._session.get(
+            ProviderConnection, (candidate_id, service_type.value, provider_id)
+        )
+        return _provider_to_domain(row) if row is not None else None
+
+    async def list_providers(
+        self, service_type: ServiceType, *, candidate_id: str
+    ) -> list[ProviderPreference]:
+        rows = (
+            (
+                await self._session.execute(
+                    select(ProviderConnection)
+                    .where(
+                        ProviderConnection.candidate_id == candidate_id,
+                        ProviderConnection.service_type == service_type.value,
+                    )
+                    .order_by(ProviderConnection.provider_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [_provider_to_domain(row) for row in rows]
+
+    async def configure_provider(
+        self, preference: ProviderPreference, *, candidate_id: str, expected_revision: int
+    ) -> bool:
+        values = {
+            "candidate_id": candidate_id,
+            "service_type": preference.service_type.value,
+            "provider_id": preference.provider_id,
+            "enabled": preference.enabled,
+            "allowed_scopes": None
+            if preference.allowed_scopes is None
+            else sorted(preference.allowed_scopes),
+            "revision": expected_revision + 1,
+        }
+        statement: Insert | Update
+        if expected_revision == 0:
+            statement = insert(ProviderConnection).values(**values).on_conflict_do_nothing()
+        else:
+            from sqlalchemy import update
+
+            statement = (
+                update(ProviderConnection)
+                .where(
+                    ProviderConnection.candidate_id == candidate_id,
+                    ProviderConnection.service_type == preference.service_type.value,
+                    ProviderConnection.provider_id == preference.provider_id,
+                    ProviderConnection.revision == expected_revision,
+                )
+                .values(
+                    enabled=values["enabled"],
+                    allowed_scopes=values["allowed_scopes"],
+                    revision=expected_revision + 1,
+                )
+            )
+        result = await self._session.execute(statement.returning(ProviderConnection.revision))
+        return result.scalar_one_or_none() is not None
+
+
+def _provider_to_domain(row: ProviderConnection) -> ProviderPreference:
+    return ProviderPreference(
+        ServiceType(row.service_type),
+        row.provider_id,
+        row.enabled,
+        None if row.allowed_scopes is None else frozenset(row.allowed_scopes),
+        row.revision,
+    )

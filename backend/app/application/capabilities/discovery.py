@@ -20,7 +20,17 @@ from app.domain.ports import EventBus, FXRateProvider, JobSource, UnitOfWork
 class OperationCapabilityResolver:
     context: OperationContext
 
-    async def resolve(self, service: ServiceType, *, configured: bool) -> EffectiveCapability:
+    async def resolve(
+        self,
+        service: ServiceType,
+        *,
+        configured: bool,
+        provider_id: str | None = None,
+        required_scope: str | None = None,
+    ) -> EffectiveCapability:
+        # This additional wrapper checks operation cancellation. The shared
+        # search workflow applies the account/provider resolver separately.
+        del provider_id, required_scope
         if service is not ServiceType.SEARCH:
             return EffectiveCapability(False, configured, False, False, "Unsupported operation")
         await self.context.check_cancelled()

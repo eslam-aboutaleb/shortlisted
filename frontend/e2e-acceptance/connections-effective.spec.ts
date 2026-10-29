@@ -329,3 +329,94 @@ test("browser basic health and fixture form proof never grant live ATS scopes; f
     await page.request.post("/api/acceptance/browser-probe/failure/false");
   }
 });
+
+test("Provider restrictions survive reload and prevent real source calls", async ({
+  page,
+}, info) => {
+  await page.request.post("/api/connections/search/configure", {
+    data: { enabled: true },
+  });
+  const providers = (await (
+    await page.request.get("/api/connections/search/providers")
+  ).json()) as { provider_id: string; revision: number }[];
+  expect(providers).toHaveLength(1);
+  const provider = providers[0]!;
+  try {
+    await page.goto("/connections");
+    const controls = page.getByRole("region", { name: "Search provider controls" });
+    await controls
+      .getByRole("button", { name: `Disable provider ${provider.provider_id}` })
+      .click();
+    await expect(controls).toContainText("Disabled for your account");
+    await page.reload();
+    await expect(
+      controls.getByRole("button", { name: `Enable provider ${provider.provider_id}` }),
+    ).toBeVisible();
+    const before: unknown = await (
+      await page.request.get("/api/acceptance/source-observations")
+    ).json();
+    const key = `provider-restricted-${Date.now()}`;
+    expect(
+      (
+        await page.request.post("/api/search", { data: { idempotency_key: key } })
+      ).status(),
+    ).toBe(202);
+    await expect
+      .poll(async () => {
+        const data = (await (
+          await page.request.get("/api/discovery/runs")
+        ).json()) as Runs;
+        return data.items.find((item) => item.run_key === key)?.status;
+      })
+      .toBe("COMPLETED");
+    expect(
+      await (await page.request.get("/api/acceptance/source-observations")).json(),
+    ).toEqual(before);
+    await controls
+      .getByRole("button", { name: `Enable provider ${provider.provider_id}` })
+      .click();
+    await expect(controls.getByRole("checkbox", { name: "Search jobs" })).toBeChecked();
+    await controls.getByRole("checkbox", { name: "Search jobs" }).uncheck();
+    await expect(
+      controls.getByRole("checkbox", { name: "Search jobs" }),
+    ).not.toBeChecked();
+    await expect(controls.getByRole("checkbox", { name: "Search jobs" })).toBeEnabled();
+    await page.reload();
+    await expect(
+      controls.getByRole("checkbox", { name: "Search jobs" }),
+    ).not.toBeChecked();
+    await expect(
+      controls.getByRole("checkbox", { name: "Read job details" }),
+    ).toBeChecked();
+    const cap = (
+      (await (await page.request.get("/api/connections")).json()) as {
+        service_type: string;
+        authorized: boolean;
+        operational: boolean;
+      }[]
+    ).find((item) => item.service_type === "search");
+    expect(cap?.authorized).toBe(false);
+    expect(cap?.operational).toBe(false);
+    await info.attach("provider-restrictions", {
+      body: await page.screenshot({
+        path: info.outputPath("provider-restrictions.png"),
+        fullPage: true,
+      }),
+      contentType: "image/png",
+    });
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  } finally {
+    const latest = (
+      (await (await page.request.get("/api/connections/search/providers")).json()) as {
+        provider_id: string;
+        revision: number;
+      }[]
+    )[0]!;
+    await page.request.post(
+      `/api/connections/search/providers/${encodeURIComponent(latest.provider_id)}/configure`,
+      {
+        data: { enabled: true, expected_revision: latest.revision, allowed_scopes: null },
+      },
+    );
+  }
+});
