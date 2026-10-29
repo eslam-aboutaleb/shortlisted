@@ -810,6 +810,14 @@ class McpServerSettings(_Group):
     preparation_enabled: bool = False
     browser_enabled: bool = False
     worker_enabled: bool = False
+    hosted_enabled: bool = False
+    oidc_issuer: str = ""
+    oauth_resource: str = ""
+    #: For offline fixtures only; production requires HTTPS.
+    oidc_allow_loopback: bool = False
+    allowed_hosts: list[str] = Field(default_factory=list)
+    allowed_origins: list[str] = Field(default_factory=list)
+    requests_per_minute: int = Field(default=120, ge=1, le=1000)
     worker_poll_seconds: int = Field(default=5, ge=1, le=60)
     scopes: list[str] = Field(default_factory=lambda: ["jobs:read"])
     #: Absolute base of the web UI, used to build review links. Empty = no links.
