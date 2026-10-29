@@ -68,6 +68,7 @@ from app.interfaces.api.routers import (
     history,
     jobs,
     mcp_facade,
+    mcp_grants,
     profile,
     resume_coach,
     resumes,
@@ -155,7 +156,9 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
-        async with _default_lifespan(app):
+        from app.interfaces.mcp.http import hosted_lifespan
+
+        async with _default_lifespan(app), hosted_lifespan(app):
             if lifespan is not None:
                 async with _wrap(lifespan, app):
                     yield
@@ -272,6 +275,10 @@ def _include_routers(app: FastAPI) -> None:
     app.include_router(applications.router, prefix=API_PREFIX)
     app.include_router(jobs.router, prefix=API_PREFIX)
     app.include_router(mcp_facade.router, prefix=API_PREFIX)
+    app.include_router(mcp_grants.router, prefix=API_PREFIX)
+    from app.interfaces.mcp.http import install_hosted_mcp
+
+    app.state.mcp_transport = install_hosted_mcp(app)
     app.include_router(discovery.router, prefix=API_PREFIX)
     app.include_router(dashboard.router, prefix=API_PREFIX)
     app.include_router(analytics.router, prefix=API_PREFIX)

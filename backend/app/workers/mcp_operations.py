@@ -1,6 +1,7 @@
 """Celery polls committed MCP commands; no broker acknowledgement can lose accepted work."""
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -29,6 +30,7 @@ from app.infrastructure.composition import (
 )
 from app.infrastructure.db.engine import build_engine
 from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
+from app.infrastructure.db.repositories.sql.mcp_grants import SqlGrantStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.events.bus import InProcessEventBus
 from app.infrastructure.queue.celery_app import celery_app
@@ -36,7 +38,9 @@ from app.workers.names import MCP_OPERATIONS_TASK
 from app.workers.runtime import UnavailableFXRateProvider
 
 
-async def require_authority(record: OperationRecord, settings: Settings) -> None:
+async def require_authority(
+    record: OperationRecord, settings: Settings, grants: SqlGrantStore | None = None
+) -> None:
     config = settings.mcp_server
     tool = TOOLS_BY_NAME.get(record.tool)
     if (
@@ -56,8 +60,28 @@ async def require_authority(record: OperationRecord, settings: Settings) -> None
         and not config.preparation_enabled
     ):
         raise ToolError(ErrorCode.POLICY_BLOCKED, "Preparation operations are disabled.")
-    if record.arguments.get("_mcp_authority", {}).get("kind", "local") != "local":
+    authority = record.arguments.get("_mcp_authority", {})
+    kind = authority.get("kind", "local")
+    if kind == "local":
+        return
+    if kind != "oauth" or grants is None or not config.hosted_enabled:
         raise ToolError(ErrorCode.FORBIDDEN, "The operation grant is not valid.")
+    grant = await grants.get(record.principal, str(authority.get("grant_id", "")))
+    try:
+        expiry = datetime.fromisoformat(authority.get("token_expires_at", ""))
+        valid = (
+            grant is not None
+            and not grant.revoked
+            and min(grant.expires_at, expiry) > datetime.now(UTC)
+            and grant.issuer == config.oidc_issuer
+            and authority.get("resource") == config.oauth_resource
+            and tool.required_scope in grant.scopes
+            and tool.required_scope in authority.get("token_scopes", [])
+        )
+    except (ValueError, TypeError):
+        valid = False
+    if not valid:
+        raise ToolError(ErrorCode.FORBIDDEN, "The operation grant expired or was revoked.")
 
 
 def resume_handlers(settings: Settings, uow_factory: Any) -> dict[str, OperationHandler]:
@@ -153,7 +177,9 @@ async def execute(
         )
 
         async def authorize(record: OperationRecord) -> None:
-            await require_authority(record, config)
+            await require_authority(
+                record, config, SqlGrantStore(async_sessionmaker(engine, expire_on_commit=False))
+            )
 
         handlers = {
             **commands.handlers(),

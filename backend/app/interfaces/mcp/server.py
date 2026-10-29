@@ -4,17 +4,21 @@ the client only ever sees tools its grants allow."""
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Protocol
 
 from mcp import types
 from mcp.server.lowlevel import Server
 
-from app.interfaces.mcp.api_client import BackendClient
-
 SERVER_NAME = "job-hunting-assistant"
 
 
-def build_server(client: BackendClient) -> Server:
+class CapabilityClient(Protocol):
+    async def list_tools(self) -> list[dict[str, Any]]: ...
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]: ...
+
+
+def build_server(client: CapabilityClient) -> Server:
     server: Server = Server(SERVER_NAME)
 
     @server.list_tools()  # type: ignore[no-untyped-call,untyped-decorator]
