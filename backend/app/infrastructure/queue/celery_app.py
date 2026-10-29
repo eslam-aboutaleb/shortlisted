@@ -30,6 +30,7 @@ _TASK_MODULES: tuple[str, ...] = (
     "app.workers.batch",
     "app.workers.retention",
     "app.workers.profiles",
+    "app.workers.mcp_operations",
 )
 
 
@@ -64,7 +65,7 @@ def _beat_schedule(settings: Settings) -> dict[str, dict[str, Any]]:
         month_of_year=month_of_year,
         day_of_week=day_of_week,
     )
-    return {
+    schedule = {
         "scheduled-discovery": {
             "task": DISCOVERY_BEAT_TASK,
             "schedule": cadence,
@@ -79,6 +80,16 @@ def _beat_schedule(settings: Settings) -> dict[str, dict[str, Any]]:
             "options": {"queue": APPLICATIONS_QUEUE, **options},
         },
     }
+
+    if settings.mcp_server.worker_enabled:
+        from app.workers.names import MCP_OPERATIONS_TASK
+
+        schedule["mcp-operations"] = {
+            "task": MCP_OPERATIONS_TASK,
+            "schedule": float(settings.mcp_server.worker_poll_seconds),
+            "options": {"queue": DISCOVERY_QUEUE, **options},
+        }
+    return schedule
 
 
 def create_celery_app(settings: Settings) -> Celery:

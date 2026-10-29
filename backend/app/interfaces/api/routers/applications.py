@@ -26,7 +26,7 @@ import base64
 import contextlib
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
@@ -37,7 +37,6 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, StringConstraints
 
 from app.agents.reviewer import ReviewerAgent
-from app.application.answers.generate import AnswerGenerationService
 from app.application.answers.review import ReviewLoop, ReviewOutcome
 from app.application.answers.validate import TruthfulnessValidator
 from app.application.application.execute import (
@@ -45,7 +44,6 @@ from app.application.application.execute import (
     BROWSER_MODES,
     ATSResolver,
     BrowserSessionFactory,
-    ExecutionRequest,
     FillApplicationUseCase,
     FillOutcome,
     StartApplicationUseCase,
@@ -53,22 +51,24 @@ from app.application.application.execute import (
     build_execution_engine,
 )
 from app.application.application.interrupts import (
-    ExecutionCheckpoint,
-    ExecutionPhase,
     HmacTokenSigner,
     Pause,
-    PauseKind,
     ResumeInput,
     SpentResumeTokens,
     TokenSigner,
-    mint_resume_token,
 )
+from app.application.application.managed_helpers import execution_request as _execution_request
+from app.application.application.managed_helpers import manual_pause as _manual_pause
+from app.application.application.managed_helpers import pause_of as _pause_of
+from app.application.application.owned_planner import build_owned_planner
 from app.application.application.planner import (
     ApplicationPlan,
     ApplicationPlanner,
     PlannedField,
-    PreviousUserAnswer,
 )
+from app.application.application.plans import persist_application_plan
+from app.application.application.prepare_owned import prepare_owned_application
+from app.application.application.read import get_owned_application, read_owned_applications
 from app.application.application.runs import (
     RunEntry,
     RunRegistry,
@@ -103,8 +103,7 @@ from app.domain.common.ids import (
     ResumeId,
     SessionId,
 )
-from app.domain.common.pagination import DEFAULT_PAGE_SIZE, Cursor
-from app.domain.common.text_norm import stable_hash
+from app.domain.common.pagination import DEFAULT_PAGE_SIZE
 from app.domain.job.job import Job
 from app.domain.ports import (
     ApplicationRecord,
@@ -113,13 +112,12 @@ from app.domain.ports import (
     DomainEvent,
     Event,
     EventBus,
-    InterruptReason,
     OperationMode,
     Storage,
+    UnitOfWork,
 )
 from app.domain.resume import to_selection_resume
 from app.domain.resume.resume import Resume
-from app.domain.resume.selection import GeneralStrategy
 from app.domain.workflow.tools import (
     ToolCapability,
     WorkflowContext,
@@ -141,7 +139,6 @@ from app.infrastructure.crypto.cipher import (
 )
 from app.infrastructure.db.mappers.answer import (
     ApplicationAnswerRecord,
-    origin_to_column,
     restored_review_origin,
 )
 from app.infrastructure.db.mappers.job import record_to_job
@@ -664,8 +661,10 @@ async def _record(
     answers with the same 404 either way: an id belonging to another candidate
     must not be distinguishable from an id that was never issued.
     """
-    return await _repositories(uow).applications.get(
-        ApplicationId(application_id), candidate_id=candidate_id
+    return await get_owned_application(
+        repository=_repositories(uow).applications,
+        candidate_id=candidate_id,
+        application_id=ApplicationId(application_id),
     )
 
 
@@ -712,6 +711,7 @@ async def _planner(
     request: Request,
     job: Job,
     candidate_id: CandidateId,
+    llm_override: Any = None,
 ) -> ApplicationPlanner:
     """The planner for one job, from the candidate's own data.
 
@@ -721,34 +721,13 @@ async def _planner(
     so a plan does not depend on an embedding model
     being configured.
     """
-    repositories = _repositories(uow)
-    llm = request.app.state.llm
-    profile = await repositories.candidate_profiles.get(candidate_id)
-    facts = await repositories.career_facts.list_for_candidate(candidate_id=candidate_id)
-    previous_answers = await repositories.answers.list_recent_user_answers_for_company(
+    llm = llm_override if llm_override is not None else request.app.state.llm
+    return await build_owned_planner(
+        uow=uow,
+        job=job,
         candidate_id=candidate_id,
-        company_normalized=job.company_normalized,
-    )
-    knowledge = CareerKnowledgeBase(
-        candidate_id=candidate_id,
-        facts=tuple(facts),
-        profile=profile,
-    )
-    return ApplicationPlanner(
-        answers=AnswerGenerationService(
-            llm=llm,
-            knowledge=knowledge,
-            profile=profile,
-            job_title=job.title,
-            job_description=job.description,
-            review_loop=_review_loop(llm, knowledge=knowledge),
-        ),
-        validator=TruthfulnessValidator(llm, knowledge),
-        resume_selection=GeneralStrategy(),
-        previous_user_answers=tuple(
-            PreviousUserAnswer(question=row.question_text, answer=row.value)
-            for row in previous_answers
-        ),
+        llm=llm,
+        review_loop=lambda knowledge: _review_loop(llm, knowledge=knowledge),
     )
 
 
@@ -809,6 +788,8 @@ async def _engine(
     job: Job,
     candidate_id: CandidateId,
     target_host: str,
+    additional_authorize: Callable[[], Awaitable[None]] | None = None,
+    llm_override: Any = None,
 ) -> Any:
     """The execution engine, wired to this request's transaction.
 
@@ -831,12 +812,20 @@ async def _engine(
     from app.domain.connections.capability import ServiceType
     from app.interfaces.api.capabilities import connection_authorizer
 
+    connection_check = connection_authorizer(request, candidate_id, ServiceType.BROWSER, get_uow)
+
+    async def authorize() -> None:
+        if additional_authorize is not None:
+            await additional_authorize()
+        await connection_check()
+
     return build_execution_engine(
         planner=await _planner(
             uow=uow,
             request=request,
             job=job,
             candidate_id=candidate_id,
+            llm_override=llm_override,
         ),
         sessions=_session_factory(request, target_host=target_host, owner=candidate_id),
         ats=get_ats(),
@@ -848,52 +837,7 @@ async def _engine(
         signer=get_signer(request),
         credentials=None,
         unmatched=SqlUnmatchedQuestionRepository(uow.session, cipher=cipher),
-        authorize_browser=connection_authorizer(
-            request, candidate_id, ServiceType.BROWSER, get_uow
-        ),
-    )
-
-
-def _execution_request(
-    *,
-    record: ApplicationRecord,
-    job: Job,
-    ids: IdGenerator,
-    resumes: tuple[Resume, ...],
-    user_answers: Mapping[str, str],
-    url: str,
-    resume: ResumeInput | None = None,
-    dry_run: bool = False,
-    status: ApplicationStatus | None = None,
-) -> ExecutionRequest:
-    """The engine's request for one run.
-
-    `status` defaults to the row's: a status is re-read before every use case
-    runs (`?spec=29`), and a request that disagreed with the table would be
-    refused by it. `start_application` passes the status `start` actually
-    reached instead, because the two use cases in one request are one run: the
-    second would otherwise re-assert the row's status from before the first
-    one planned, and ask the table for events that have already been applied.
-
-    `dry_run` travels through unchanged rather than being defaulted here:
-    it is the candidate's switch for this run, and the engine is the only
-    code that knows what to stop doing when it is set. Nothing else in the
-    request depends on it, so a caller that says nothing gets exactly the
-    run it always got.
-    """
-    return ExecutionRequest(
-        application_id=record.id,
-        candidate_id=record.candidate_id,
-        job_id=record.job_id,
-        session_id=SessionId(ids.new_id()),
-        job=job,
-        url=url,
-        mode=record.mode,
-        status=record.status if status is None else status,
-        resumes=resumes,
-        user_answers=dict(user_answers),
-        resume=resume,
-        dry_run=dry_run,
+        authorize_browser=authorize,
     )
 
 
@@ -941,25 +885,7 @@ async def _persist_plan(
     review screen and the answer endpoints show the current
     plan and not its history.
     """
-    answers = _repositories(uow).answers
-    for planned in plan.fields:
-        await answers.upsert(
-            ApplicationAnswerRecord(
-                id=ids.new_id(),
-                candidate_id=str(record.candidate_id),
-                application_id=str(record.id),
-                field_id=planned.field_id,
-                question_text=planned.label,
-                question_type=planned.kind.value,
-                value=planned.answer or None,
-                origin=origin_to_column(planned.origin.value),
-                confidence=planned.confidence or None,
-                needs_user_input=planned.needs_user,
-                edited_by_user=(
-                    planned.origin.value == "USER_PROVIDED" and not planned.is_attachment
-                ),
-            )
-        )
+    await persist_application_plan(uow, record=record, plan=plan, ids=ids)
 
 
 def _field_payload(field: PlannedField) -> FieldPayload:
@@ -1119,84 +1045,6 @@ def _answer_payload(row: ApplicationAnswerRecord) -> AnswerPayload:
         origin=row.origin,
         needs_user_input=row.needs_user_input,
         edited_by_user=row.edited_by_user,
-    )
-
-
-def _pause_of(entry: RunEntry) -> Pause | None:
-    """The pause a resume would be answering, if the run is stopped.
-
-    A pause the candidate asked for outranks one the engine detected: its
-    token is the token `/resume` was handed, and the engine verifies the
-    token against the pause it is given, so the two have to be the same
-    object or an honest resume is refused. A detected pause from a later
-    fill outranks the one the start reported, because it is the later
-    position.
-    """
-    if entry.pause is not None:
-        return entry.pause
-    outcome = entry.outcome
-    if outcome is not None and outcome.pause is not None:
-        return outcome.pause
-    return entry.run.pause
-
-
-#: What a manual `/pause` is, in the vocabulary the rest of the system speaks.
-#:
-#: Surfacing the window asks the candidate to do by hand the one thing
-#: automation may not: sign in to the site the run is standing on. That is
-#: `LOGIN_REQUIRED`, whose prompt already says "in the browser window, then
-#: resume" - the window is exactly what this endpoint promoted. It is
-#: `NEEDS_INPUT` rather than `ACCOUNT_CREATION_REQUIRED` because nothing is
-#: being created: a value only the candidate has is being given. `interrupts`
-#: states the rule - there is no third vocabulary - so these are the two
-#: members that are true, not the two that read nicest.
-MANUAL_PAUSE_KIND = PauseKind.NEEDS_INPUT
-MANUAL_PAUSE_REASON = InterruptReason.LOGIN_REQUIRED
-
-MANUAL_PAUSE_PROMPT = (
-    "The run is waiting on you in the browser window: sign in to the site, or "
-    "clear whatever it is asking for, then resume this application."
-)
-
-
-def _manual_pause(
-    record: ApplicationRecord,
-    entry: RunEntry,
-    *,
-    candidate_id: CandidateId,
-    signer: TokenSigner,
-    ids: IdGenerator,
-    clock: Clock,
-) -> Pause:
-    """The pause a `/pause` call mints, with a token `/resume` will accept.
-
-    The token comes from `interrupts.mint_resume_token`, the same mint every
-    engine-detected pause uses, so there is one signature scheme and one
-    verification: a manual pause is not a weaker kind of pause.
-    """
-    checkpoint: ExecutionCheckpoint = replace(
-        entry.run.checkpoint,
-        phase=ExecutionPhase.PAUSED,
-    )
-    return Pause(
-        kind=MANUAL_PAUSE_KIND,
-        reason=MANUAL_PAUSE_REASON,
-        application_id=record.id,
-        candidate_id=candidate_id,
-        job_id=record.job_id,
-        prompt=MANUAL_PAUSE_PROMPT,
-        checkpoint=checkpoint,
-        token=mint_resume_token(
-            application_id=record.id,
-            session_id=checkpoint.session_id,
-            step_index=checkpoint.step_index,
-            reason=MANUAL_PAUSE_REASON,
-            signer=signer,
-            ids=ids,
-            clock=clock,
-        ),
-        created_at=clock.now(),
-        field_ids=tuple(control.field_id for control in entry.run.form.fields),
     )
 
 
@@ -1529,6 +1377,58 @@ async def prepare_application(
     browser sessions for one job.
     """
     candidate_id = _candidate(principal)
+    if body.mode is OperationMode.PREPARE_ONLY:
+
+        async def engine_factory(work: UnitOfWork, owned_job: Job, owner: CandidateId) -> Any:
+            return await _engine(
+                uow=cast(SqlAlchemyUnitOfWork, work),
+                request=request,
+                job=owned_job,
+                candidate_id=owner,
+                target_host=_host_of(body.url or owned_job.apply_url or ""),
+            )
+
+        async def refresh(stored: Any, work: UnitOfWork) -> Any:
+            from app.interfaces.api.listing_evidence import refresh_owned_listing
+
+            country = (
+                stored.raw_source_data.get("agent_listing_evidence", {})
+                .get("geographic_eligibility", {})
+                .get("country")
+            )
+            return await refresh_owned_listing(
+                stored, request=request, uow=cast(SqlAlchemyUnitOfWork, work), country=country
+            )
+
+        prepared = await prepare_owned_application(
+            uow=uow,
+            candidate_id=candidate_id,
+            job_id=JobId(body.job_id),
+            application_id=ApplicationId(ids.new_id()),
+            idempotency_key=body.idempotency_key,
+            ids=ids,
+            clock=clock,
+            engine_factory=engine_factory,
+            user_answers=body.user_answers,
+            refresh=refresh if getattr(request.app.state, "sources", None) is not None else None,
+        )
+        outcome = prepared.outcome
+        if outcome is None:
+            async with uow:
+                return await _replayed(
+                    uow,
+                    prepared.record,
+                    candidate_id,
+                    await _job(uow, candidate_id, body.job_id),
+                    registry,
+                )
+        return PrepareResponse(
+            application_id=str(prepared.record.id),
+            status=outcome.status.value,
+            mode=outcome.mode.value,
+            opened_browser=False,
+            plan=_plan_payload(outcome.plan),
+        )
     async with uow:
         job = await _job(uow, candidate_id, body.job_id)
         from app.application.application.policy import enforce_listing_availability
@@ -1677,40 +1577,19 @@ async def list_applications(
     between two pages cannot shift the window the second page reads.
     """
     candidate_id = _candidate(principal)
-    binding = stable_hash(f"{candidate_id}|{status}|{job_id}|{company}|{sort}")[:24]
-    position = Cursor.decode(cursor) if cursor else None
-    if position:
-        prefix, separator, entity = position.entity_id.partition("@")
-        if not separator or prefix != binding:
-            raise PermanentError("This cursor belongs to different application filters.")
-        position = Cursor(created_at=position.created_at, entity_id=entity)
-    async with uow:
-        if (
-            job_id
-            and await _repositories(uow).jobs.get(JobId(str(job_id)), candidate_id=candidate_id)
-            is None
-        ):
-            return ApplicationListResponse()
-        page = await _repositories(uow).applications.list_by_status(
-            candidate_id=candidate_id,
-            status=status,
-            sort=sort,
-            job_id=JobId(str(job_id)) if job_id else None,
-            company=company,
-            cursor=position,
-            limit=limit,
-        )
-        await uow.commit()
+    page = await read_owned_applications(
+        uow=uow,
+        candidate_id=candidate_id,
+        cursor=cursor,
+        limit=limit,
+        sort=sort,
+        status=status,
+        job_id=JobId(str(job_id)) if job_id else None,
+        company=company,
+    )
     return ApplicationListResponse(
         items=[_summary(record) for record in page.items],
-        next_cursor=(
-            Cursor(
-                created_at=Cursor.decode(page.next_cursor).created_at,
-                entity_id=f"{binding}@{Cursor.decode(page.next_cursor).entity_id}",
-            ).encode()
-            if page.next_cursor
-            else None
-        ),
+        next_cursor=page.next_cursor,
         has_more=page.has_more,
     )
 

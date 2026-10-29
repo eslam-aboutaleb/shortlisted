@@ -796,6 +796,35 @@ class AnswersSettings(_Group):
     reviewer_score_threshold: int = Field(default=7, ge=0, le=10)
 
 
+class McpServerSettings(_Group):
+    """Inbound MCP server controls (distinct from the outbound `sources.mcp` searcher).
+
+    Disabled by default. Scopes are the grants a local connection holds; each
+    tool re-checks them on every call.
+    """
+
+    enabled: bool = False
+    #: Release A: scoped read tools. Switching it off hides and refuses them.
+    read_enabled: bool = True
+    discovery_enabled: bool = False
+    accept_new_commands: bool = True
+    preparation_enabled: bool = False
+    browser_enabled: bool = False
+    worker_enabled: bool = False
+    hosted_enabled: bool = False
+    oidc_issuer: str = ""
+    oauth_resource: str = ""
+    #: For offline fixtures only; production requires HTTPS.
+    oidc_allow_loopback: bool = False
+    allowed_hosts: list[str] = Field(default_factory=list)
+    allowed_origins: list[str] = Field(default_factory=list)
+    requests_per_minute: int = Field(default=120, ge=1, le=1000)
+    worker_poll_seconds: int = Field(default=5, ge=1, le=60)
+    scopes: list[str] = Field(default_factory=lambda: ["jobs:read"])
+    #: Absolute base of the web UI, used to build review links. Empty = no links.
+    ui_base_url: str = ""
+
+
 class Settings(BaseSettings):
     """Root settings object."""
 
@@ -835,6 +864,7 @@ class Settings(BaseSettings):
     test: TestSettings = Field(default_factory=TestSettings)
     sources: SourcesSettings = Field(default_factory=SourcesSettings)
     compliance: ComplianceSettings = Field(default_factory=ComplianceSettings)
+    mcp_server: McpServerSettings = Field(default_factory=McpServerSettings)
 
     @property
     def is_test(self) -> bool:

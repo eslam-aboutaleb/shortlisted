@@ -18,6 +18,7 @@ from typing import Final
 
 DISCOVERY_QUEUE: Final[str] = "discovery"
 DISCOVERY_TASK: Final[str] = "app.workers.discovery.run_discovery"
+MCP_OPERATIONS_TASK: Final[str] = "app.workers.discovery.poll_mcp_operations"
 DISCOVERY_BEAT_TASK: Final[str] = "app.workers.discovery.scheduled_discovery"
 
 ENRICHMENT_QUEUE: Final[str] = "enrichment"
@@ -43,6 +44,7 @@ RETENTION_TASK: Final[str] = "app.workers.applications.purge_screenshots"
 #: "the worker can run something".
 ALL_TASK_NAMES: Final[tuple[str, ...]] = (
     DISCOVERY_TASK,
+    MCP_OPERATIONS_TASK,
     DISCOVERY_BEAT_TASK,
     ENRICHMENT_TASK,
     SCORING_TASK,
