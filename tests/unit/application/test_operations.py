@@ -211,3 +211,61 @@ async def test_refreshing_trusted_oauth_authority_does_not_change_client_replay_
     )
     assert repeated and replay.id == first.id
     assert replay.arguments == first.arguments  # Accepted work retains its original authority.
+
+
+async def test_cancellation_after_an_effect_retains_its_checkpoint_receipt():
+    from app.application.capabilities.delivery import OperationCancelledError, OperationContext
+
+    store = InMemoryOperationStore()
+    service = OperationService(store)
+    accepted, _ = await service.start("alice", "tailor_resume", "receipt", {})
+    running = await service.transition("alice", accepted.id, OperationState.RUNNING)
+    await service.cancel("alice", accepted.id)
+    context = OperationContext(store, running)
+    with pytest.raises(OperationCancelledError):
+        await context.checkpoint({"artifact_id": "already-saved-owned-artifact"})
+    assert (await service.get("alice", accepted.id)).result == {
+        "artifact_id": "already-saved-owned-artifact"
+    }
+
+
+async def test_revocation_after_an_effect_retains_its_checkpoint_receipt():
+    from app.application.capabilities.delivery import OperationContext
+
+    store = InMemoryOperationStore()
+    service = OperationService(store)
+    accepted, _ = await service.start("alice", "tailor_resume", "receipt", {})
+    running = await service.transition("alice", accepted.id, OperationState.RUNNING)
+
+    async def revoked(record):
+        raise ToolError(ErrorCode.FORBIDDEN, "Grant was revoked.")
+
+    context = OperationContext(store, running, revoked)
+    with pytest.raises(ToolError):
+        await context.checkpoint({"artifact_id": "already-saved-owned-artifact"})
+    assert (await service.get("alice", accepted.id)).result == {
+        "artifact_id": "already-saved-owned-artifact"
+    }
+
+
+async def test_cancellation_revision_race_preserves_both_receipt_and_stop_request():
+    from app.application.capabilities.delivery import OperationCancelledError, OperationContext
+
+    class RacingStore(InMemoryOperationStore):
+        raced = False
+
+        async def save(self, record, *, expected_revision):
+            if record.result and not self.raced:
+                self.raced = True
+                await OperationService(self).cancel(record.principal, record.id)
+                return False
+            return await super().save(record, expected_revision=expected_revision)
+
+    store = RacingStore()
+    service = OperationService(store)
+    accepted, _ = await service.start("alice", "tailor_resume", "receipt", {})
+    running = await service.transition("alice", accepted.id, OperationState.RUNNING)
+    with pytest.raises(OperationCancelledError):
+        await OperationContext(store, running).checkpoint({"artifact_id": "saved"})
+    final = await service.get("alice", accepted.id)
+    assert store.raced and final.cancel_requested and final.result == {"artifact_id": "saved"}

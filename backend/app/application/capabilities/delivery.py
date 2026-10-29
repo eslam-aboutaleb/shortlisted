@@ -54,14 +54,23 @@ class OperationContext:
             await self.authorize(current)
 
     async def checkpoint(self, data: dict[str, Any]) -> None:
-        """Persist safe references before the next effect; never store secrets or raw inputs."""
-        await self.check_cancelled()
-        current = await self.service.get(self.record.principal, self.record.id)
-        updated = replace(
-            current, result=data, revision=current.revision + 1, updated_at=datetime.now(UTC)
+        """Persist safe effect references, then recheck cancellation and authority."""
+        for _ in range(5):
+            current = await self.service.get(self.record.principal, self.record.id)
+            if current.state is not OperationState.RUNNING:
+                raise ToolError(ErrorCode.UNCERTAIN_OUTCOME, "Worker ownership was lost.")
+            # Receipts preserve completed work; they never authorize a new effect.
+            # Retry a cancellation writer's revision without erasing its flag.
+            updated = replace(
+                current, result=data, revision=current.revision + 1, updated_at=datetime.now(UTC)
+            )
+            if await self.store.save(updated, expected_revision=current.revision):
+                await self.check_cancelled()
+                return
+        raise ToolError(
+            ErrorCode.UNCERTAIN_OUTCOME,
+            "Concurrent updates prevented recording the effect receipt; reconcile before retrying.",
         )
-        if not await self.store.save(updated, expected_revision=current.revision):
-            raise ToolError(ErrorCode.CONFLICT, "Operation changed during checkpoint.")
 
 
 @dataclass(frozen=True)
