@@ -1284,3 +1284,16 @@ class McpRequestWindow(Base):
     candidate_id: Mapped[str] = mapped_column(Text, primary_key=True)
     window: Mapped[int] = mapped_column(Integer, nullable=False)
     requests: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class McpOperationAudit(Base):
+    """Mutation receipts contain identifiers and state only, never input/output payloads."""
+
+    __tablename__ = "mcp_operation_audit"
+    __table_args__ = (Index("ix_mcp_audit_operation_created", "operation_id", "created_at"),)
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    operation_id: Mapped[str] = mapped_column(Text, nullable=False)
+    principal: Mapped[str] = mapped_column(Text, nullable=False)
+    tool: Mapped[str] = mapped_column(Text, nullable=False)
+    event: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

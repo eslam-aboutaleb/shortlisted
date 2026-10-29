@@ -184,4 +184,7 @@ async def hosted_lifespan(api: FastAPI) -> AsyncIterator[None]:
             api.state.mcp_token_verifier = verifier
             stack.push_async_callback(verifier.aclose)
         await stack.enter_async_context(api.state.mcp_transport.run())
+        from app.interfaces.mcp.browser_owner import managed_browser_lifespan
+
+        await stack.enter_async_context(managed_browser_lifespan(api))
         yield

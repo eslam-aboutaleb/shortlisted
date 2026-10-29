@@ -381,6 +381,20 @@ CATALOG += (
         read_only=True,
     ),
 )
+CATALOG += tuple(
+    command_tool(
+        name,
+        "browser:write",
+        "Queue optional assistance on an existing API-owned FILL_ONLY run. "
+        "Use the web UI for login, MFA, CAPTCHA, answers and session recovery. "
+        "No approval or submission is authorized.",
+        {"application_id": ID_SCHEMA, "idempotency_key": KEY_SCHEMA},
+        ["application_id", "idempotency_key"],
+        open_world=True,
+    )
+    for name in ["fill_application", "pause_application", "resume_application"]
+)
+
 TOOLS_BY_NAME = {tool.name: tool for tool in CATALOG}
 
 #: What a caller holds when nothing narrower is configured (local read access).
