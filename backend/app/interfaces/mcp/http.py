@@ -117,7 +117,7 @@ class HostedTransport:
             return
         try:
             values = request.headers.getlist("authorization")
-            if len(values) != 1 or not values[0].startswith("Bearer "):
+            if len(values) != 1 or values[0][:7].casefold() != "bearer ":
                 raise ValueError("Missing bearer token")
             verifier: OidcTokenVerifier = self.api.state.mcp_token_verifier
             token = await verifier.verify(values[0][7:])

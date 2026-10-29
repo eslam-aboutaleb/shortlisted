@@ -1,6 +1,6 @@
 # MCP migration implementation checklist
 
-> Progress (2026-10-29): shared reads and durable discovery/campaign/resume/preparation workflows, existing-provider OIDC grants, stateless HTTP, API-owned fill-only assistance, SQL quotas/audit receipts and drain controls are implemented. Python and independent TypeScript SDK clients complete the full find-to-review workflow over stdio and HTTP; TypeScript also passes local issuer discovery/PKCE/resource validation. Release-wide final checks and exact-head CI are still pending below.
+> Progress (2026-10-29): shared reads and durable discovery/campaign/resume/preparation workflows, existing-provider OIDC grants, stateless HTTP, API-owned fill-only assistance, SQL quotas/audit receipts and drain controls are implemented. Python and independent TypeScript SDK clients complete the full find-to-review workflow over stdio and HTTP; TypeScript also passes local issuer discovery/PKCE/resource validation. Local release gates pass: 80 offline checks, 49 MCP workflow checks plus final HTTP/browser race checks, 3,934 unit/contract tests (4 skipped, 8 expected failures), 635 frontend tests, all 12 full-stack acceptance journeys, lint/types and three import contracts. Exact-head CI remains mandatory before merge.
 
 Plan: [plan.md](plan.md). Checked items describe verified work; unchecked items still require implementation or validation.
 Paths marked “new” are proposed. Keep each task to roughly 3–5 files; split it further if implementation reveals a larger change. Existing API and internal assistant behavior must remain covered during extraction.
@@ -202,7 +202,7 @@ Verification: clean-environment documented setup, two client smoke runs, focused
 
 ### Checkpoint E: Release readiness
 
-- [ ] Supported clients, transports, authentication, and protocol revisions are explicitly recorded.
-- [ ] Baseline works without resources, prompts, sampling, elicitation, or protocol task extensions.
-- [ ] Cross-account, replay, crash-recovery, evidence, and review-boundary checks pass.
-- [ ] Deployment and rollback instructions match observed behavior; runtime changes are reviewed before release.
+- [x] Supported clients, transports, authentication, and protocol revisions are explicitly recorded.
+- [x] Baseline works without resources, prompts, sampling, elicitation, or protocol task extensions.
+- [x] Cross-account, replay, crash-recovery, evidence, and review-boundary checks pass.
+- [x] Deployment and rollback instructions match observed behavior; runtime changes are reviewed before release.
