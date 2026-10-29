@@ -175,3 +175,157 @@ test("Browser and parser disable persists and blocks real API actions", async ({
     }
   }
 });
+
+test("selected CV functional test reparses owned encrypted bytes, records provenance and grants no scopes", async ({
+  page,
+}, info) => {
+  const root = resolve(import.meta.dirname, "../..");
+  const seeded = JSON.parse(
+    execFileSync(
+      resolve(root, "backend/.venv/bin/python"),
+      ["-m", "tests.fixtures.selected_cv_probe_seed"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, PYTHONPATH: `${root}/backend:${root}` },
+      },
+    ),
+  ) as { resume_id: string; filename: string; foreign_id: string };
+  await page.request.post("/api/connections/cv_parser/configure", {
+    data: { enabled: true },
+  });
+  await page.goto("/connections");
+  const parser = page.getByRole("region", { name: "Cv Parser", exact: true });
+  await parser.getByRole("button", { name: "Test selected CV", exact: true }).click();
+  await parser
+    .getByRole("combobox", { name: "CV to test", exact: true })
+    .selectOption(seeded.resume_id);
+  await parser
+    .getByRole("textbox", { name: "Fields to corroborate", exact: false })
+    .fill("Fixture Candidate\nPython Engineer");
+  await parser.getByRole("button", { name: "Run CV test", exact: true }).click();
+  await expect(parser.getByRole("status")).toContainText(
+    "all supplied fields were corroborated",
+  );
+  await expect(parser.getByRole("status")).toContainText("Selected document only");
+  await expect(parser).toContainText("Workflow unverified");
+  await expect(parser).toContainText("No verified scopes");
+  await info.attach("cv-probe-confirmed", {
+    body: await page.screenshot({
+      path: info.outputPath("cv-probe-confirmed.png"),
+      fullPage: true,
+    }),
+    contentType: "image/png",
+  });
+  const connections = (await (await page.request.get("/api/connections")).json()) as {
+    service_type: string;
+    metadata: Record<string, string>;
+    scopes: string[];
+    operational: boolean;
+  }[];
+  const observed = connections.find((cap) => cap.service_type === "cv_parser")!;
+  expect(observed.metadata.probe_type).toBe("functional");
+  expect(observed.metadata.provenance).toBe("candidate_selected_document");
+  expect(observed.scopes).toEqual([]);
+  expect(observed.operational).toBe(false);
+  expect(JSON.stringify(observed)).not.toContain("Fixture Candidate");
+  const forbidden = await page.request.post(
+    "/api/connections/cv_parser/functional-test",
+    { data: { resume_id: seeded.foreign_id, expected_fields: ["Fixture Candidate"] } },
+  );
+  expect(forbidden.status()).toBe(404);
+  const mismatch = await page.request.post("/api/connections/cv_parser/functional-test", {
+    data: {
+      resume_id: seeded.resume_id,
+      expected_fields: ["Uncorroborated sensitive claim"],
+    },
+  });
+  expect(((await mismatch.json()) as { success: boolean }).success).toBe(false);
+  await page.reload();
+  await expect(parser).toContainText("Degraded");
+  await expect(parser).toContainText("could not corroborate");
+  for (const width of [375, 834, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await info.attach(`cv-probe-${width}`, {
+      body: await page.screenshot({
+        path: info.outputPath(`cv-probe-${width}.png`),
+        fullPage: true,
+      }),
+      contentType: "image/png",
+    });
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  }
+});
+
+test("browser basic health and fixture form proof never grant live ATS scopes; failed form proof is degraded", async ({
+  page,
+}, info) => {
+  await page.request.post("/api/connections/browser/configure", {
+    data: { enabled: true },
+  });
+  await page.request.post("/api/acceptance/browser-probe/failure/false");
+  try {
+    await page.goto("/connections");
+    const browser = page.getByRole("region", { name: "Browser", exact: true });
+    await browser.getByRole("button", { name: "Test Diagnostic", exact: true }).click();
+    await expect(browser).toContainText("An isolated browser launched");
+    await expect(browser).toContainText("Workflow unverified");
+    await expect(browser).toContainText("No verified scopes");
+    const good = page.waitForResponse((r) =>
+      r.url().endsWith("/connections/browser/functional-test"),
+    );
+    await browser.getByRole("button", { name: "Test fixture form", exact: true }).click();
+    const proof = (await (await good).json()) as {
+      success: boolean;
+      filled_fields: number;
+      submission_attempts: number;
+      external_requests: number;
+    };
+    expect(proof.success).toBe(true);
+    expect(proof.filled_fields).toBe(2);
+    expect(proof.submission_attempts).toBe(0);
+    expect(proof.external_requests).toBe(0);
+    await expect(browser).toContainText("Test provider");
+    await expect(browser).toContainText("Fixture only · No employer permissions granted");
+    await expect(browser).toContainText("Submission attempts: 0");
+    await expect(browser).toContainText("No verified scopes");
+    await info.attach("browser-fixture-confirmed", {
+      body: await page.screenshot({
+        path: info.outputPath("browser-fixture-confirmed.png"),
+        fullPage: true,
+      }),
+      contentType: "image/png",
+    });
+    await page.request.post("/api/acceptance/browser-probe/failure/true");
+    await browser.getByRole("button", { name: "Test fixture form", exact: true }).click();
+    await expect(browser).toContainText("Local fixture form inspection/fill test failed");
+    await expect(browser).toContainText("Degraded");
+    await page.reload();
+    await expect(browser).toContainText("Degraded");
+    await expect(browser).toContainText("No verified scopes");
+    const cap = (
+      (await (await page.request.get("/api/connections")).json()) as {
+        service_type: string;
+        scopes: string[];
+        operational: boolean;
+        metadata: { test_only: boolean };
+      }[]
+    ).find((c) => c.service_type === "browser")!;
+    expect(cap.operational).toBe(false);
+    expect(cap.scopes).toEqual([]);
+    expect(cap.metadata.test_only).toBe(true);
+    for (const width of [375, 834, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await info.attach(`browser-fixture-${width}`, {
+        body: await page.screenshot({
+          path: info.outputPath(`browser-fixture-${width}.png`),
+          fullPage: true,
+        }),
+        contentType: "image/png",
+      });
+      expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    }
+  } finally {
+    await page.request.post("/api/acceptance/browser-probe/failure/false");
+  }
+});
