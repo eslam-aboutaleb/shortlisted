@@ -131,6 +131,7 @@ export function connectionsHandlers() {
   let lease = { ...sampleControlLease };
 
   return [
+    http.get("/api/connections/search/providers", () => HttpResponse.json([])),
     http.get("/api/connections", () => {
       return HttpResponse.json(capabilities);
     }),
