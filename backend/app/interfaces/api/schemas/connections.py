@@ -27,6 +27,8 @@ class ConnectionCapabilityResponse(BaseModel):
     operational: bool = False
     reason: str | None = None
     providers: list[str] = Field(default_factory=list)
+    configuration_mode: str = "restart_required"
+    test_only: bool = False
 
 
 class ConnectionConfigureRequest(BaseModel):
