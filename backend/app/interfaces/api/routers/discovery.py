@@ -72,7 +72,6 @@ from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId
 from app.domain.common.pagination import DEFAULT_PAGE_SIZE
 from app.domain.common.text_norm import Seniority
-from app.domain.connections.capability import ServiceType
 from app.domain.job.events import (
     JOB_DISCOVERED,
     JOB_FILTERED,
@@ -853,24 +852,25 @@ async def start_search(
             status=str(recorded["status"]),
             replayed=True,
         )
-    decision = await EffectiveCapabilityResolver(task_uow, str(candidate_id)).resolve(
-        ServiceType.SEARCH, configured=bool(sources)
+    from app.interfaces.api.provider_registry import provider_availability
+
+    decision = await provider_availability(request, str(candidate_id), task_uow).for_tool(
+        "search_jobs"
     )
-    if decision.authorized:
-        checks = await asyncio.gather(
-            *(source.is_configured() for source in sources), return_exceptions=True
-        )
-        decision = await EffectiveCapabilityResolver(task_uow, str(candidate_id)).resolve(
-            ServiceType.SEARCH, configured=any(value is True for value in checks)
-        )
     if not decision.authorized:
         raise CapabilityUnavailableError(
             decision.reason or "POLICY_BLOCK",
-            "Enable Search in Connections"
-            if decision.reason == "USER_DISABLED"
-            else (
-                "No job source configured. Ask the server administrator "
-                "to configure an approved source."
+            {
+                "USER_DISABLED": "Enable Search in Connections",
+                "PROVIDER_DISABLED": "Enable a search provider in Connections",
+                "SCOPE_RESTRICTED": "Allow Search jobs in Connections provider settings",
+                "PROVIDER_UNHEALTHY": "Search provider unavailable. Check Connections and retry.",
+            }.get(
+                decision.reason or "",
+                (
+                    "No job source configured. Ask the server administrator "
+                    "to configure an approved source."
+                ),
             ),
         )
     run = registry.claim(
