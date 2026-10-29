@@ -122,7 +122,10 @@ class OperationStore(Protocol):
 
 def input_hash(tool: str, arguments: dict[str, Any]) -> str:
     canonical = json.dumps(
-        {"tool": tool, "arguments": arguments}, sort_keys=True, separators=(",", ":"), default=str
+        {"tool": tool, "arguments": {k: v for k, v in arguments.items() if k != "_mcp_authority"}},
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
     )
     return hashlib.sha256(canonical.encode()).hexdigest()
 

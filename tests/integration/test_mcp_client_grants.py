@@ -55,3 +55,42 @@ async def test_explicit_link_cannot_be_taken_by_another_account_and_revocation_i
             renewed.authorize(expired)
     finally:
         await engine.dispose()
+
+
+async def test_request_quota_is_atomic_across_store_instances(settings):
+    import asyncio
+
+    from app.infrastructure.db.repositories.sql.mcp_limits import SqlMcpLimits
+
+    engine = build_engine(settings)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    candidate = str(uuid4())
+    try:
+        allowed = await asyncio.gather(
+            *[SqlMcpLimits(sessions).consume(candidate, 5) for _ in range(20)]
+        )
+        assert sum(allowed) == 5
+        assert await SqlMcpLimits(sessions).consume(str(uuid4()), 5)
+    finally:
+        await engine.dispose()
+
+
+async def test_accepted_queue_limit_allows_replay_but_bounds_new_work(settings):
+    from app.application.capabilities.operations import OperationService
+    from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
+
+    engine = build_engine(settings)
+    store = SqlOperationStore(async_sessionmaker(engine, expire_on_commit=False), max_active=2)
+    service = OperationService(store)
+    owner = str(uuid4())
+    try:
+        first, _ = await service.start(owner, "search_jobs", "first", {"query": "one"})
+        await service.start(owner, "search_jobs", "second", {"query": "two"})
+        replay, repeated = await service.start(owner, "search_jobs", "first", {"query": "one"})
+        assert repeated and replay.id == first.id
+        with pytest.raises(ToolError, match="accepted-work limit"):
+            await service.start(owner, "search_jobs", "third", {"query": "three"})
+        await service.cancel(owner, first.id)
+        await service.start(owner, "search_jobs", "third", {"query": "three"})
+    finally:
+        await engine.dispose()

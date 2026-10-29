@@ -92,17 +92,29 @@ def _require_enabled(request: Request) -> None:
         raise HTTPException(status_code=404, detail="Not Found")
 
 
-def _build_dispatcher(request: Request, principal: Any) -> ExternalDispatcher:
+def _build_dispatcher(
+    request: Request,
+    principal: Any,
+    *,
+    granted_scopes: Callable[[], list[str]] | None = None,
+    authority: dict[str, Any] | None = None,
+) -> ExternalDispatcher:
     override: dict[str, ToolHandler] | None = getattr(
         request.app.state, "mcp_handlers_override", None
     )
     handlers = (
-        override if override is not None else _job_handlers(request=request, principal=principal)
+        override
+        if override is not None
+        else _job_handlers(request=request, principal=principal, authority=authority)
     )
-    return ExternalDispatcher(granted_scopes=lambda: _scopes(request), handlers=handlers)
+    return ExternalDispatcher(
+        granted_scopes=granted_scopes or (lambda: _scopes(request)), handlers=handlers
+    )
 
 
-def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]:
+def _job_handlers(
+    *, request: Request, principal: Any, authority: dict[str, Any] | None = None
+) -> dict[str, ToolHandler]:
     async def list_jobs(args: dict[str, Any]) -> dict[str, Any]:
         try:
             return await list_external_jobs(
@@ -255,7 +267,7 @@ def _job_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
         if name in {"search_jobs", "create_campaign"} and not str(args.get("query", "")).strip():
             raise ToolError(ErrorCode.INVALID_ARGUMENTS, "A search query is required.")
         arguments = {key: value for key, value in args.items() if key != "idempotency_key"}
-        arguments["_mcp_authority"] = {"kind": "local"}
+        arguments["_mcp_authority"] = authority or {"kind": "local"}
         record, replayed = await _operations(request).start(
             str(principal.candidate_id),
             name,

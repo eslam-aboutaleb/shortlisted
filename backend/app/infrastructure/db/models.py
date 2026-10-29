@@ -1275,3 +1275,12 @@ class McpClientGrant(Base):
     scopes: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class McpRequestWindow(Base):
+    """A bounded counter per linked candidate, shared by API replicas."""
+
+    __tablename__ = "mcp_request_windows"
+    candidate_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    window: Mapped[int] = mapped_column(Integer, nullable=False)
+    requests: Mapped[int] = mapped_column(Integer, nullable=False)
