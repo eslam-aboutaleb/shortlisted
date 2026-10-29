@@ -2,15 +2,17 @@
 
 from dataclasses import asdict
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.application.capabilities.external import ErrorCode, ToolError
+from app.application.capabilities.external import TOOLS_BY_NAME, ErrorCode, ToolError
 from app.application.capabilities.operations import OperationRecord, OperationState, can_renew
 from app.infrastructure.db.models import CapabilityOperation as Model
 from app.infrastructure.db.models import CapabilityOperationKey as Key
+from app.infrastructure.db.models import McpOperationAudit as Audit
 
 
 def _record(row: Model) -> OperationRecord:
@@ -29,6 +31,19 @@ def _record(row: Model) -> OperationRecord:
         revision=row.revision,
         arguments=row.arguments,
         lease_expires_at=row.lease_expires_at,
+    )
+
+
+def _audit(session: AsyncSession, record: OperationRecord, event: str, now: datetime) -> None:
+    session.add(
+        Audit(
+            id=str(uuid4()),
+            operation_id=record.id,
+            principal=record.principal,
+            tool=record.tool if record.tool in TOOLS_BY_NAME else "unknown",
+            event=event,
+            created_at=now,
+        )
     )
 
 
@@ -59,6 +74,7 @@ class SqlOperationStore:
                 .returning(Key.operation_id)
             )
             if claimed:
+                _audit(session, record, "accepted", now)
                 return record, True
             key = (
                 await session.execute(select(Key).filter_by(**identity).with_for_update())
@@ -72,6 +88,7 @@ class SqlOperationStore:
             existing = _record(row)
             if existing.expires_at <= now and can_renew(existing):
                 key.operation_id = record.id
+                _audit(session, record, "accepted", now)
                 return record, True
             await session.execute(delete(Model).where(Model.id == record.id))
             return existing, False
@@ -151,6 +168,15 @@ class SqlOperationStore:
                 )
                 .returning(Model.id)
             )
+            if changed is not None:
+                _audit(
+                    session,
+                    record,
+                    "cancellation_requested"
+                    if record.cancel_requested and record.state is not OperationState.CANCELLED
+                    else record.state.value,
+                    record.updated_at,
+                )
             return changed is not None
 
     async def claim_next(
@@ -184,7 +210,23 @@ class SqlOperationStore:
             row.updated_at = now
             row.revision += 1
             row.lease_expires_at = now + timedelta(seconds=lease_seconds)
-            return _record(row)
+            result = _record(row)
+            _audit(session, result, "running", now)
+            return result
+
+    async def browser_cancellations(self) -> list[OperationRecord]:
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(Model)
+                .where(
+                    Model.tool.in_(["fill_application", "pause_application", "resume_application"]),
+                    Model.cancel_requested.is_(True),
+                    Model.state.in_(["needs_user_action", "ready_for_review"]),
+                )
+                .order_by(Model.created_at)
+                .limit(20)
+            )
+            return [_record(row) for row in rows]
 
     async def recover_expired(self, *, now: datetime) -> int:
         """Unknown worker outcomes require reconciliation, never automatic effect replay."""
@@ -202,10 +244,12 @@ class SqlOperationStore:
                             updated_at=now,
                             revision=Model.revision + 1,
                         )
-                        .returning(Model.id)
+                        .returning(Model)
                     )
                 )
                 .scalars()
                 .all()
             )
+            for row in identities:
+                _audit(session, _record(row), "uncertain", now)
             return len(identities)

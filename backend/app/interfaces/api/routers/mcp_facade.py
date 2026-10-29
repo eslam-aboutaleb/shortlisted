@@ -264,6 +264,10 @@ def _job_handlers(
         )
 
     async def queue_command(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if not request.app.state.settings.mcp_server.accept_new_commands:
+            raise ToolError(
+                ErrorCode.UNAVAILABLE, "New commands are paused while accepted work drains."
+            )
         if name in {"search_jobs", "create_campaign"} and not str(args.get("query", "")).strip():
             raise ToolError(ErrorCode.INVALID_ARGUMENTS, "A search query is required.")
         arguments = {key: value for key, value in args.items() if key != "idempotency_key"}
@@ -283,6 +287,9 @@ def _job_handlers(
         return await queue_command("verify_job", args)
 
     return {
+        "fill_application": lambda args: queue_command("fill_application", args),
+        "pause_application": lambda args: queue_command("pause_application", args),
+        "resume_application": lambda args: queue_command("resume_application", args),
         "list_jobs": list_jobs,
         "get_operation": get_operation,
         "prepare_application": prepare_application,
