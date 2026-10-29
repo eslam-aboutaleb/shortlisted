@@ -355,20 +355,11 @@ test("Provider restrictions survive reload and prevent real source calls", async
     const before: unknown = await (
       await page.request.get("/api/acceptance/source-observations")
     ).json();
-    const key = `provider-restricted-${Date.now()}`;
-    expect(
-      (
-        await page.request.post("/api/search", { data: { idempotency_key: key } })
-      ).status(),
-    ).toBe(202);
-    await expect
-      .poll(async () => {
-        const data = (await (
-          await page.request.get("/api/discovery/runs")
-        ).json()) as Runs;
-        return data.items.find((item) => item.run_key === key)?.status;
-      })
-      .toBe("COMPLETED");
+    const denied = await page.request.post("/api/search", {
+      data: { idempotency_key: `provider-restricted-${Date.now()}` },
+    });
+    expect(denied.status()).toBe(409);
+    expect(((await denied.json()) as { code: string }).code).toBe("PROVIDER_DISABLED");
     expect(
       await (await page.request.get("/api/acceptance/source-observations")).json(),
     ).toEqual(before);
