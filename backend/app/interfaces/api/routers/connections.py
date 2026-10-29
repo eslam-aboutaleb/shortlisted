@@ -17,7 +17,7 @@ from app.application.connections.effective import (
     resolve_connection,
     restrict_provider,
 )
-from app.application.connections.providers import CapabilityProviderFactory, ProviderReadiness
+from app.application.connections.providers import ProviderReadiness
 from app.domain.connections.capability import (
     ConnectionCapability,
     ConnectionStatus,
@@ -26,6 +26,7 @@ from app.domain.connections.capability import (
 )
 from app.domain.ports import DocumentParser, JobQuery, Storage
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.interfaces.api.provider_registry import provider_factory
 from app.interfaces.api.routers.deps import Depends_principal
 from app.interfaces.api.routers.resumes import get_parser, get_storage
 from app.interfaces.api.schemas.connections import (
@@ -72,28 +73,13 @@ def _to_response(cap: ConnectionCapability) -> ConnectionCapabilityResponse:
     )
 
 
-def _provider_factory(request: Request) -> CapabilityProviderFactory:
-    from app.infrastructure.connections.providers import build_capability_provider_factory
-    from app.interfaces.api.routers.discovery import get_sources
-
-    factory = getattr(request.app.state, "capability_provider_factory", None)
-    if factory is None:
-        factory = build_capability_provider_factory(
-            settings=getattr(request.app.state, "settings", None),
-            sources=get_sources(request),
-            llm=getattr(request.app.state, "llm", None),
-            model_injected=getattr(request.app.state, "model_provider_injected", False),
-        )
-    return factory
-
-
 async def _effective_response(
     cap: ConnectionCapability,
     request: Request,
     preferences: list[ProviderPreference] | None = None,
 ) -> ConnectionCapabilityResponse:
     """Runtime facts, with no network calls or provider credentials in the response."""
-    factory = _provider_factory(request)
+    factory = provider_factory(request)
     descriptors = await factory.list(cap.service_type)
     supported = factory.supports(cap.service_type)
     configured = any(descriptor.configured for descriptor in descriptors)
@@ -240,7 +226,7 @@ async def list_providers(
     principal: Any = Depends_principal,
     uow: SqlAlchemyUnitOfWork = Depends_uow,
 ) -> list[ProviderCapabilityResponse]:
-    descriptors = await _provider_factory(request).list(service_type)
+    descriptors = await provider_factory(request).list(service_type)
     owner = str(principal.candidate_id)
     async with uow:
         assert uow.repositories is not None
@@ -271,7 +257,7 @@ async def configure_provider(
             status_code=422,
             detail="Provider restrictions are currently supported for search adapters",
         )
-    descriptor = await _provider_factory(request).describe(service_type, provider_id)
+    descriptor = await provider_factory(request).describe(service_type, provider_id)
     if not descriptor.supported:
         raise HTTPException(status_code=404, detail="Provider is not registered")
     scopes = None if body.allowed_scopes is None else frozenset(body.allowed_scopes)

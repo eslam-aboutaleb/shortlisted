@@ -60,7 +60,7 @@ class HostedClient:
         )
 
     async def list_tools(self) -> list[dict[str, Any]]:
-        return [tool.descriptor() for tool in self.dispatcher().visible_tools()]
+        return [tool.descriptor() for tool in await self.dispatcher().visible_tools()]
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         result: dict[str, Any] = await self.dispatcher().call(name, arguments)

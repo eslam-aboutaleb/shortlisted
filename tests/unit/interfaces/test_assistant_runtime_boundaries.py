@@ -112,3 +112,30 @@ async def test_disconnect_while_model_is_in_flight_prevents_its_next_tool_call()
     text, receipts = await run_turn(llm=model, history=[], execute=execute, can_continue=enabled)
     execute.assert_not_awaited()
     assert "disconnected before" in text and receipts == []
+
+
+async def test_model_sees_only_current_tools_and_revocation_before_dispatch_is_blocked():
+    available = {"list_jobs", "get_search_preferences"}
+    execute = AsyncMock()
+    schemas = []
+
+    async def allowed(name):
+        return name in available
+
+    async def model_call(request, schema):
+        schemas.append(schema)
+        assert "search_jobs" not in request.messages[0].content
+        available.remove("list_jobs")
+        return SimpleNamespace(parsed={"tool": "list_jobs", "arguments_json": "{}"})
+
+    model = SimpleNamespace(complete_structured=AsyncMock(side_effect=model_call))
+    _, receipts = await run_turn(
+        llm=model, history=[], execute=execute, is_available=allowed, max_steps=1
+    )
+    assert schemas[0]["properties"]["tool"]["enum"] == [
+        "finish",
+        "list_jobs",
+        "get_search_preferences",
+    ]
+    assert len(receipts) == 1 and receipts[0].status == "BLOCKED"
+    execute.assert_not_awaited()

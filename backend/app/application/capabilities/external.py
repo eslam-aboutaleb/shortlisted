@@ -451,15 +451,20 @@ class ExternalDispatcher:
     granted_scopes: ScopeProvider
     handlers: dict[str, ToolHandler] = field(default_factory=dict)
 
-    def visible_tools(self) -> list[ExternalTool]:
-        held = set(self.granted_scopes())
-        return [t for t in CATALOG if t.required_scope is None or t.required_scope in held]
+    is_available: Callable[[str], Awaitable[bool]] | None = None
 
-    def capabilities(self) -> dict[str, Any]:
+    async def visible_tools(self) -> list[ExternalTool]:
+        held = set(self.granted_scopes())
+        scoped = [t for t in CATALOG if t.required_scope is None or t.required_scope in held]
+        if self.is_available is None:
+            return scoped
+        return [tool for tool in scoped if await self.is_available(tool.name)]
+
+    async def capabilities(self) -> dict[str, Any]:
         return {
             "catalog_version": SCHEMA_VERSION,
             "scopes": sorted(set(self.granted_scopes())),
-            "tools": [t.name for t in self.visible_tools()],
+            "tools": [t.name for t in await self.visible_tools()],
         }
 
     async def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -491,14 +496,17 @@ class ExternalDispatcher:
         tool = TOOLS_BY_NAME.get(name)
         # A hidden tool is indistinguishable from an unknown one. Visibility is
         # recomputed here so a scope removed after discovery is honoured.
-        if tool is None or tool not in self.visible_tools():
+        held = set(self.granted_scopes())
+        if tool is None or (tool.required_scope is not None and tool.required_scope not in held):
+            raise ToolError(ErrorCode.NOT_FOUND, "Unknown tool.")
+        if self.is_available is not None and not await self.is_available(name):
             raise ToolError(ErrorCode.NOT_FOUND, "Unknown tool.")
         if any(Draft202012Validator(tool.input_schema).iter_errors(arguments)):
             raise ToolError(
                 ErrorCode.INVALID_ARGUMENTS, "Arguments do not match the tool input schema."
             )
         if name == "get_capabilities":
-            return self.capabilities()
+            return await self.capabilities()
         handler = self.handlers.get(name)
         if handler is None:
             raise ToolError(ErrorCode.UNAVAILABLE, "Tool is not enabled.")

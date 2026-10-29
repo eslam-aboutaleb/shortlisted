@@ -37,6 +37,7 @@ from app.domain.common.ids import ApplicationId, JobId, ResumeId
 from app.infrastructure.db.engine import get_session_factory
 from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.interfaces.api.provider_registry import provider_availability
 from app.interfaces.api.routers.deps import Depends_principal
 
 router = APIRouter(prefix="/mcp/v1", tags=["mcp"])
@@ -108,7 +109,11 @@ def _build_dispatcher(
         else _job_handlers(request=request, principal=principal, authority=authority)
     )
     return ExternalDispatcher(
-        granted_scopes=granted_scopes or (lambda: _scopes(request)), handlers=handlers
+        granted_scopes=granted_scopes or (lambda: _scopes(request)),
+        handlers=handlers,
+        is_available=provider_availability(
+            request, str(principal.candidate_id), lambda: _uow(request)
+        ).can_use_tool,
     )
 
 
@@ -311,7 +316,7 @@ def _job_handlers(
 async def list_tools(request: Request, principal: Any = Depends_principal) -> dict[str, Any]:
     _require_enabled(request)
     dispatcher = _build_dispatcher(request, principal)
-    return {"tools": [tool.descriptor() for tool in dispatcher.visible_tools()]}
+    return {"tools": [tool.descriptor() for tool in await dispatcher.visible_tools()]}
 
 
 @router.post("/tools/{name}", summary="Run one registered tool")
