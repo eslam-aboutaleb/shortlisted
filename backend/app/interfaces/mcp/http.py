@@ -17,6 +17,7 @@ from app.application.capabilities.external import ToolError
 from app.application.capabilities.grants import ClientGrant, TokenIdentity
 from app.domain.common.ids import CandidateId
 from app.domain.ports import Principal
+from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
 from app.infrastructure.auth.mcp_oidc import OidcTokenVerifier
 from app.infrastructure.db.repositories.sql.mcp_limits import SqlMcpLimits
 from app.interfaces.api.routers.mcp_facade import _build_dispatcher, _scopes
@@ -170,6 +171,13 @@ async def hosted_lifespan(api: FastAPI) -> AsyncIterator[None]:
     async with AsyncExitStack() as stack:
         config = api.state.settings.mcp_server
         if config.hosted_enabled:
+            account_auth = getattr(api.state, "auth", None)
+            if account_auth is None or (
+                isinstance(account_auth, LocalSingleUserAuth) and not account_auth.is_token_required
+            ):
+                raise ValueError(
+                    "Hosted MCP requires authenticated account access for client linking"
+                )
             if api.state.settings.environment == "production" and config.oidc_allow_loopback:
                 raise ValueError("Production MCP OAuth requires HTTPS")
             if not config.allowed_hosts:
