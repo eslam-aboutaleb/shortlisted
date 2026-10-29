@@ -517,7 +517,7 @@ class TestLocalStorageSatisfiesTheContract(ResumeStorageContractTests):
         """
         await self._put()
         index = self.root / "v1.owners.json"
-        owners = json.loads(index.read_text(encoding="utf-8"))
+        owners = {}
         owners["../../.ssh/id_rsa"] = str(self.owner)
         index.write_text(json.dumps(owners), encoding="utf-8")
         with pytest.raises(PermanentError, match="invalid storage object id"):
@@ -549,24 +549,52 @@ class TestLocalStorageSatisfiesTheContract(ResumeStorageContractTests):
         assert stat.S_IMODE(self.root.stat().st_mode) == 0o700
         assert stat.S_IMODE(self._blob().stat().st_mode) == 0o600
 
-    async def test_identical_bytes_from_two_candidates_share_one_blob_and_one_owner(self) -> None:
-        """Content addressing is not per candidate, and the suite says so.
-
-        Two candidates who upload identical bytes get one blob, and the
-        ownership index records the most recent uploader - so the earlier one
-        is locked out of their own document. This is inert for the single
-        candidate of v1 and is pinned here so a multi-candidate change is a
-        decision rather than an accident.
-        """
+    async def test_identical_bytes_from_two_candidates_preserve_both_owned_documents(self) -> None:
         mine = await self._put()
         theirs = await self._put(owner=self.other_candidate)
-        assert theirs.object_id == mine.object_id
-        assert len(list(self.root.glob("*.blob"))) == 1
+        assert theirs.object_id != mine.object_id
+        assert len(list(self.root.glob("*.blob"))) == 2
+        assert await self.storage.get(mine.object_id, owner=self.owner) == CV_BYTES
         assert await self.storage.get(theirs.object_id, owner=self.other_candidate) == CV_BYTES
         with pytest.raises(BlockedError):
             await self.storage.get(theirs.object_id, owner=self.owner)
+        await self.storage.delete(theirs.object_id, owner=self.other_candidate)
+        assert await self.storage.get(mine.object_id, owner=self.owner) == CV_BYTES
+
+    async def test_legacy_object_ids_and_ownership_index_remain_readable(self) -> None:
+        object_id = "resume-legacy-content-id"
+        envelope = self.storage.cipher.encrypt(
+            CV_BYTES.decode("latin-1"), context=f"object:{object_id}"
+        )
+        (self.root / f"{object_id}.blob").write_text(envelope, encoding="ascii")
+        (self.root / "v1.owners.json").write_text(json.dumps({object_id: str(self.owner)}))
+        assert await self.storage.get(object_id, owner=self.owner) == CV_BYTES
+        with pytest.raises(BlockedError):
+            await self.storage.get(object_id, owner=self.other_candidate)
 
     async def test_a_written_document_leaves_no_temporary_file_behind(self) -> None:
         """Write-then-rename: a crash must not leave a half-written blob."""
         await self._put()
         assert list(self.root.glob("*.tmp")) == []
+
+
+async def test_parallel_candidate_uploads_keep_all_ownership_records(tmp_path):
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+
+    root = tmp_path / "shared"
+
+    def upload(index):
+        owner = CandidateId(f"parallel-{index}")
+        storage = LocalStorage(root=root, cipher=_cipher(TEST_MASTER_KEY))
+        stored = asyncio.run(
+            storage.put(CV_BYTES, content_type="application/pdf", owner=owner, prefix="cv")
+        )
+        return owner, stored.object_id
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        records = list(pool.map(upload, range(20)))
+    reopened = LocalStorage(root=root, cipher=_cipher(TEST_MASTER_KEY))
+    assert len({identity for _, identity in records}) == 20
+    for owner, identity in records:
+        assert await reopened.get(identity, owner=owner) == CV_BYTES
