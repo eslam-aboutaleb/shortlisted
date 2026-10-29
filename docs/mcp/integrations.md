@@ -43,7 +43,7 @@ Supply `JOB_AGENT_MCP_API_TOKEN` using the client's secret configuration/environ
 
 ## Hosted Streamable HTTP and an existing OIDC provider
 
-Expose the existing API through HTTPS at a stable public origin. Register the desired MCP client with the existing authorization server using its normal authorization-code/PKCE setup. Configure that provider to issue **access** JWTs for the exact MCP resource, with the claims listed in the contracts. OIDC discovery and JWKS must be available at the configured issuer origin. This app does not issue OAuth tokens or provision an identity provider.
+Use the existing accounts authentication provider, or configure a strong local account API token before enabling hosted MCP. Startup refuses hosted exposure with the unprotected local-development account. Keep the account API private to its authenticated UI/operator; exposing only the MCP and discovery routes at the public proxy is also supported. Expose the existing API through HTTPS at a stable public origin. Register the desired MCP client with the existing authorization server using its normal authorization-code/PKCE setup. Configure that provider to issue **access** JWTs for the exact MCP resource, with the claims listed in the contracts. OIDC discovery and JWKS must be available at the configured issuer origin. This app does not issue OAuth tokens or provision an identity provider.
 
 ```bash
 export APP_MCP_SERVER__ENABLED=true
