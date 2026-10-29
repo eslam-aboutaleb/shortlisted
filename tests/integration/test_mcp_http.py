@@ -113,6 +113,30 @@ async def test_http_signed_clients_link_explicitly_and_revoke_before_effects(set
                 )
                 assert linked_other.status_code == 200
 
+            async with httpx.AsyncClient(base_url=url) as http:
+                case_insensitive = await http.post(
+                    "/mcp",
+                    headers={
+                        "Authorization": "bearer " + credential,
+                        "Accept": "application/json, text/event-stream",
+                    },
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2025-11-25",
+                            "capabilities": {},
+                            "clientInfo": {"name": "case-insensitive-auth", "version": "1"},
+                        },
+                    },
+                )
+                assert case_insensitive.status_code == 200
+                assert (
+                    case_insensitive.json()["result"]["serverInfo"]["name"]
+                    == "job-hunting-assistant"
+                )
+
             async def sdk_call(access, *, write=False, backend_url=url):
                 async with (
                     httpx.AsyncClient(headers={"Authorization": "Bearer " + access}) as http,

@@ -1,5 +1,6 @@
 """SQL durable commands use the web API's existing browser owner and execution engine."""
 
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
@@ -205,6 +206,21 @@ def test_cancellation_during_fill_is_acknowledged_only_after_session_closes(harn
         "fill_application",
         {"application_id": application, "idempotency_key": "cancel-during-fill"},
     )
+    original_save = consumer.store.save
+    lost_cleanup_writes = []
+
+    async def save_with_one_cleanup_race(record, *, expected_revision):
+        if (record.result or {}).get("stopped") and not lost_cleanup_writes:
+            lost_cleanup_writes.append(record.id)
+            current = await consumer.store.get(record.principal, record.id)
+            await original_save(
+                replace(current, result={**(current.result or {}), "concurrent_receipt": True}),
+                expected_revision=current.revision,
+            )
+            return False
+        return await original_save(record, expected_revision=expected_revision)
+
+    monkeypatch.setattr(consumer.store, "save", save_with_one_cleanup_race)
     original = harness.adapter.fill_field
 
     async def fill_then_cancel(page, field, answer):
@@ -219,7 +235,28 @@ def test_cancellation_during_fill_is_acknowledged_only_after_session_closes(harn
         polled = _call(harness, "get_operation", {"operation_id": accepted["operation_id"]})["data"]
         assert polled["state"] == "cancelled", polled
         assert polled["result"]["opened_browser"] is False
+        assert lost_cleanup_writes and polled["result"]["concurrent_receipt"] is True
         assert len(harness.adapter.filled) == 1 and harness.opened[0].closed
         assert harness.adapter.submit_calls == 0
     finally:
+        harness.client.portal.call(consumer.engine.dispose)
+
+
+def test_another_execution_owner_requires_explicit_recovery_without_closing_its_browser(harness):
+    application = harness.prepare(mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4()))[
+        "application_id"
+    ]
+    consumer = _consumer(harness)
+    try:
+        harness.client.portal.call(
+            consumer.lease.acquire, application, str(harness.candidate), "other-worker"
+        )
+        polled, _ = _command(harness, consumer, "fill_application", application)
+        assert polled["state"] == "needs_user_action", polled
+        assert harness.adapter.filled == [] and harness.adapter.submit_calls == 0
+        assert not harness.opened[0].closed
+    finally:
+        harness.client.portal.call(
+            consumer.lease.release, application, str(harness.candidate), "other-worker"
+        )
         harness.client.portal.call(consumer.engine.dispose)

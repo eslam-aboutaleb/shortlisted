@@ -96,7 +96,15 @@ class ManagedBrowserCommands:
                     ErrorCode.USER_ACTION_REQUIRED,
                     "Hand browser control back in the web UI before continuing.",
                 )
-            if not await self.acquire(str(application_id), str(owner)):
+            try:
+                acquired = await self.acquire(str(application_id), str(owner))
+                await require_service(work, str(owner), ServiceType.BROWSER)
+            except (NeedsUserActionError, BlockedError) as exc:
+                raise ToolError(
+                    ErrorCode.USER_ACTION_REQUIRED,
+                    "Review browser ownership and account permissions in the web UI.",
+                ) from exc
+            if not acquired:
                 raise ToolError(
                     ErrorCode.USER_ACTION_REQUIRED, "Recover the browser owner in the web UI."
                 )
@@ -109,7 +117,6 @@ class ManagedBrowserCommands:
                 }
             )
             await context.check_cancelled()
-            await require_service(work, str(owner), ServiceType.BROWSER)
             if context.record.tool == "pause_application":
                 await context.check_cancelled()
                 await entry.run.session.promote_to_headed()
