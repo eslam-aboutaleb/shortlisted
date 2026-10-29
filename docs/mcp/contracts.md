@@ -1,137 +1,86 @@
-# MCP server contracts (Release A: local read access)
+# MCP server contracts
 
-Status: implemented for the local stdio read slice. Plan: [tasks/plan.md](../../tasks/plan.md).
+Implementation checklist: [tasks/todo.md](../../tasks/todo.md). Operator and client setup: [integrations.md](integrations.md).
 
-## Protocol baseline (task 1 decision)
+## Protocol and compatibility
 
-| Item        | Value                                                                |
-| ----------- | -------------------------------------------------------------------- |
-| SDK         | official `mcp==1.30.0` (pinned in `backend/pyproject.toml`)          |
-| Server API  | `mcp.server.lowlevel.Server` (dynamic, scope-filtered tool list)     |
-| Transport   | stdio only. Streamable HTTP is a later release                       |
-| Verified by | `tests/integration/test_mcp_stdio.py` (real subprocess + SDK client) |
+The inbound server uses the official **Python MCP SDK 1.30.0** and its low-level `Server`. Retain the patched 1.x API; upgrading the existing outbound MCP integration or adopting a new protocol revision requires its own compatibility check. Resources, prompts, sampling, elicitation and experimental protocol tasks are not required. Durable operations are ordinary tools, independent of transport sessions.
 
-**Decision: retain patched 1.30.0 and the existing 1.x client/server API.** It fixes the advisories in the inherited 1.26.0 pin without changing the outbound MCP integration. Installed protocol support and observed Python/TypeScript clients are recorded below. Re-evaluate SDK migration before hosted HTTP/OAuth exposure.
+| Client                | Runtime tested locally        | Transport                           | Protocol                                       | Observed checks                                                                                                    |
+| --------------------- | ----------------------------- | ----------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Python SDK 1.30.0     | Python 3.12.12                | stdio                               | 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25 | initialize, authorized catalog, bounded owned reads                                                                |
+| TypeScript SDK 1.32.2 | Node 26.11.1; CI uses Node 22 | stdio                               | 2025-11-25                                     | independent subprocess, owned/foreign reads                                                                        |
+| Python SDK 1.30.0     | Python 3.12.12                | stdio and stateless Streamable HTTP | 2025-11-25                                     | reconnecting search → inspect → real PDF tailoring → prepare → review                                              |
+| TypeScript SDK 1.32.2 | Node 26.11.1; CI uses Node 22 | stdio and stateless Streamable HTTP | 2025-11-25                                     | same tool-only workflow, independent implementation                                                                |
+| TypeScript SDK 1.32.2 | Node 26.11.1; CI uses Node 22 | HTTP + local OIDC issuer fixture    | 2025-11-25                                     | protected-resource/authorization discovery, authorization code, S256 PKCE, resource indicator, signed access token |
 
-## Launch
+No assistant product or live identity-provider deployment is certified by these fixtures. Any MCP client can use the standard stdio contract; hosted clients also need OAuth support compatible with the configured provider. Client registration, consent and refresh behavior belong to that provider. Hosted tokens currently require signed RS256/ES256 JWT access tokens with `sub`, `client_id` (or `azp`), resource `aud`, `iss`, `iat`, `exp` and a space-delimited `scope`. Opaque access tokens and vendor-specific claim layouts are not accepted.
 
-```bash
-# 1. Enable the inbound facade on the backend (disabled by default)
-export APP_MCP_SERVER__ENABLED=true
-export APP_MCP_SERVER__SCOPES='["jobs:read"]'   # add "profile:read", "applications:read" to opt in
+## Catalog and authority
 
-# Start the existing API with these settings, then configure the client launcher.
-make dev-api
+Every tool schema rejects unknown fields and caller-supplied candidate identity. Discovery filters by granted scopes; every call validates again. Annotations describe behavior and never grant permissions. No approval, submission, arbitrary URL execution, arbitrary browser command or administrative tool exists.
 
-# In the client launch configuration (a separate process):
-uv run --project backend python -m app.interfaces.mcp
-```
+| Scope                  | Tools                                                                | Behavior                                                                                                  |
+| ---------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| none                   | `get_capabilities`                                                   | visible catalog and granted scopes                                                                        |
+| `jobs:read`            | `list_jobs`, `get_job`                                               | owned shared reads, bounded untrusted description                                                         |
+| `profile:read`         | `get_profile`, `get_search_preferences`                              | approved evidenced fact IDs/categories and search preferences; no CV/contact text                         |
+| `applications:read`    | `list_applications`, `inspect_application`, `get_application_review` | owned status, current document/answer references and configured review URL                                |
+| `campaigns:read`       | `list_campaigns`, `inspect_campaign`                                 | paged summaries or one saved criteria snapshot                                                            |
+| `operations:read`      | `get_operation`                                                      | owned durable state and saved result                                                                      |
+| `operations:cancel`    | `cancel_operation`                                                   | cooperative cancellation with separate requested/stopped facts                                            |
+| `discovery:write`      | `search_jobs`, `verify_job`                                          | durable bounded source work; saved exclusions and source authorization apply                              |
+| `campaigns:write`      | `create_campaign`                                                    | durable saved snapshot; no submission authority                                                           |
+| `resumes:write`        | `rate_resume`, `tailor_resume`                                       | owned identifiers, evidence validation, model budget and versioned artifacts                              |
+| `applications:prepare` | `prepare_application`                                                | a new PREPARE_ONLY record and human review handoff; no employer browser                                   |
+| `browser:write`        | `fill_application`, `pause_application`, `resume_application`        | optional existing API-owned FILL_ONLY session; human UI handles credentials, missing answers and recovery |
 
-Launcher environment (trusted user config; never tool arguments):
+Network/cost-bearing commands require a bounded `idempotency_key`. Search criteria arrays, query text and IDs have explicit schema limits. Job/application/profile lists accept 1–50 items; campaign summaries accept 1–20. Cursors bind the candidate and query/filter context. Campaign ordering uses stable IDs, independently of the web UI's latest-50 list.
 
-| Variable                    | Meaning                                                     |
-| --------------------------- | ----------------------------------------------------------- |
-| `JOB_AGENT_MCP_BACKEND_URL` | Backend base URL, default `http://127.0.0.1:8000`           |
-| `JOB_AGENT_MCP_API_TOKEN`   | Value of `APP_AUTH__API_TOKEN`, if the backend requires one |
-
-Stdout carries protocol messages only; logs go to stderr.
-
-Example client config (no secrets committed):
-
-```json
-{
-    "mcpServers": {
-        "job-hunting-assistant": {
-            "command": "uv",
-            "args": [
-                "run",
-                "--project",
-                "backend",
-                "python",
-                "-m",
-                "app.interfaces.mcp"
-            ],
-            "env": { "JOB_AGENT_MCP_API_TOKEN": "<set locally>" }
-        }
-    }
-}
-```
-
-## Tools
-
-| Tool                     | Scope               | Behaviour                                                                                 |
-| ------------------------ | ------------------- | ----------------------------------------------------------------------------------------- |
-| `get_capabilities`       | none                | Granted scopes and visible tool names                                                     |
-| `list_jobs`              | `jobs:read`         | Bounded page (`limit` 1-50), opaque `cursor`, optional `search`                           |
-| `get_job`                | `jobs:read`         | One owned job; description capped at 8000 chars and marked untrusted                      |
-| `get_search_preferences` | `profile:read`      | Saved search filters and exclusions                                                       |
-| `get_profile`            | `profile:read`      | Approved evidence-backed fact IDs/categories; scoped cursor and 1–50 limit; no free text |
-| `list_applications`      | `applications:read` | Bounded page, opaque `cursor`                                                             |
-| `inspect_application`    | `applications:read` | Owned status and bounded job labels/times; optional absolute UI review URL                                            |
-
-All tools are read-only. There are no mutation, approval, or submission tools. Inputs reject unknown fields, and identity is never an argument.
-
-## Result envelope
+## Result contract
 
 ```json
 {
     "schema_version": "1.0",
-    "status": "succeeded|failed",
-    "data": {},
-    "operation_id": null,
+    "status": "accepted",
+    "data": { "operation_id": "opaque-owned-id", "state": "queued" },
+    "operation_id": "opaque-owned-id",
     "warnings": [],
     "error": null
 }
 ```
 
-Results are delivered as `structuredContent` plus an equivalent JSON text block. Tool failures set `isError: true`.
+`status` is `succeeded`, `accepted` or `failed`; operation state is separate. SDK responses include identical JSON in structured content and text. `isError` is true only for failed tool calls. Stable error codes cover invalid arguments, not found, forbidden, policy blocked, unavailable, user action, conflict and uncertain outcomes. Provider exceptions are not returned. Error correlation IDs contain no credential or provider payload.
 
-Error codes: `invalid_arguments`, `forbidden`, `not_found`, `unavailable`, `rate_limited`, `conflict`, `policy_blocked`, `user_action_required`, `uncertain_outcome`, `internal_error`. Each carries `retryable` and a `correlation_id`; messages never include provider errors, tokens, or CV text. A hidden or ungranted tool is reported as `not_found`.
+Results are bounded to **128 KiB encoded UTF-8**. Oversized responses fail safely rather than silently dropping facts. The local API client streams at most 1 MiB, accepts only catalog tool paths, refuses redirects, and accepts only HTTPS or loopback HTTP backend origins without embedded credentials/query/fragment. Profile SQL selects approved fact references without selecting free text. Posting content is size-capped and marked untrusted; it never changes grants or authorizes tools. LinkedIn remains a manual handoff; no session-cookie scraping was added.
 
-## Annotations
+## Durable execution
 
-`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint` are set per tool. They describe behaviour only and never authorize it: scope is re-checked on every call.
+Migrations 0026–0027 store operation identity, immutable command snapshots, key reservations and worker leases. One PostgreSQL transaction accepts principal/tool/key/input-hash identity and queued work. Twenty duplicate starts retain one identity. Internal authority snapshots are excluded from the client payload hash, so token refresh does not break replay; replay retains the original accepted authority.
 
-## Backend facade
+Celery's opt-in discovery queue polls search, verification, campaign, resume and preparation commands. `SKIP LOCKED` claims prevent concurrent delivery. There are at most ten queued/running operations per candidate; replays and polling remain available at capacity. Stable search run keys, artifact/application IDs and checkpoints preserve prior effects. A worker lease is 600 seconds and handler budget is 540 seconds. Expired running work becomes `uncertain`, never automatically replayed. Uncertain and active identities never expire into a second attempt. Confirmed terminal keys can renew after 24 hours while prior results remain readable.
 
-`GET /api/mcp/v1/tools` and `POST /api/mcp/v1/tools/{name}` on the existing API (existing auth). The facade serves only registered catalog tools, reads grants from settings on each request, and returns 404 while disabled. Settings: `APP_MCP_SERVER__ENABLED`, `__READ_ENABLED`, `__SCOPES`, `__UI_BASE_URL`.
+Operation states: `queued`, `running`, `needs_user_action`, `ready_for_review`, `succeeded`, `failed`, `cancelled`, `uncertain`. Revision compare-and-set fences stale writers and cancellation races. A completed effect is retained on cancellation. Queued work stops immediately; running work reports cancellation requested until its owner acknowledges. Prepare-only review cancellation retains the application and saved artifacts. Provider outcome ambiguity requires reconciliation, not a generic retry.
 
-## Verified implementation and remaining work
+Search results flag `already_seen` from saved history and `already_applied` only from a confirmed submission receipt. Evidence unavailable or unknown stays unknown. Resume rating returns coverage and requirement references, not CV quotations. Tailoring validates against source evidence, renders a new version, preserves the original, and returns an owned artifact reference. Review rechecks current ownership and document existence. Prepare-only questions are explicitly uninspected; persisted answer text alone does not establish grounding.
 
-Job list/detail and application list/detail use application services shared with REST and the internal assistant where those operations exist. PostgreSQL tests verify ownership, cursor resumption, changed-filter refusal and secret exclusion. The profile query selects only approved evidence references/categories with a SQL limit. Preferences reuse the existing application settings use case.
+## Hosted security and lifecycle
 
-Local scopes are deployment settings for the existing authenticated candidate, rechecked on every call. Per-client grants, hosted OAuth/OIDC and HTTP transport remain pending. The external dispatcher is distinct from the legacy internal capability registry; its annotations do not grant authority. Browser-assistant product setup, remote identity and durable discovery/preparation workflows are unverified and remain unchecked in the task plan.
+Migrations 0028–0029 store explicit account/client grants and atomic per-candidate request windows. Tokens are checked against the configured issuer's OIDC discovery and JWKS, exact resource audience, expiry and fixed asymmetric algorithms. Discovery/JWKS fetches have time/size limits, no redirects or environment proxies, and a 60-second cache. JWKS must share the configured issuer origin. Rotation with an unknown key may require up to 60 seconds; metadata endpoints must expose overlapping keys during rotation.
 
-The launcher accepts only names in the registered catalog before constructing a backend HTTP path. Unregistered names, including path traversal strings and submission attempts, make zero authenticated backend requests. Job description/requirements/skills are returned in a bounded `untrusted_content` object; source URL credential query keys and userinfo are omitted.
+The authenticated account explicitly links a proven token's issuer/subject/client identity. Another account cannot take that link. Effective scopes intersect token, persisted grant and deployment scopes. Each HTTP request and worker/provider boundary rechecks relevant authority. Accepted work stores grant ID, scope/expiry references and resource, never the bearer token. Expired/revoked authority refuses further effects. Upstream provider credentials, local API tokens and hosted OAuth tokens are separate; no token passthrough occurs.
 
-Job listing uses one transport-neutral owned read service from REST, the internal assistant and MCP. PostgreSQL tests verify identical REST/assistant results, complete MCP pagination, foreign-record exclusion, REST resumption of MCP cursors, and refusal when filters change. Existing salary-filter and fit-score API tests remain green (35 focused checks; 2 shared SQL contracts).
+The official SDK stateless HTTP manager runs at `/mcp` in the existing API lifespan with a 256 KiB request limit, exact configured Host/Origin allowlists, auth challenges and graceful shutdown. Request quotas default to 120/minute per candidate and are shared across API replicas. A disabled endpoint returns 404. HTTP session state conveys no operation ownership.
 
-Operation identity is persisted in migration 0026 using PostgreSQL key uniqueness, row locks for renewal and revision-based writes. In-memory and SQL tests cover replay, changed-payload conflicts, restart, cancellation races and retention. Active and uncertain operations retain identity beyond the key window; uncertain outcomes require reconciliation and are not marked retryable. Confirmed terminal keys may renew without deleting prior results. This storage is not yet connected to durable queue dispatch or exposed mutation tools. Migration upgrade, repeated upgrade, downgrade to 0025 and re-upgrade pass locally.
+Browser commands are consumed only in the API, never by Celery. They share the existing run registry, per-application guard, SQL execution lease, stop policy, planner and fill engine with the web UI. They require a previously opened FILL_ONLY run; PREPARE_ONLY and REVIEW_AND_SUBMIT are refused. Filling always uses dry-run semantics. Login/MFA/CAPTCHA and missing answers hand off to the owned web UI. Resume uses the held signed pause; no token, credential, answer or OTP is accepted as an MCP argument. Missing/restarted ownership requires explicit recovery. Cancellation is bound to the held browser session and reports stopped after confirmed closure.
 
-Application listing and inspection share application services across transports. MCP projects only bounded public status/title/company/timestamps and an optional configured absolute review URL; it excludes submission tokens, provider error text and confirmation evidence. A PostgreSQL contract verifies owned pagination and REST cursor resumption, foreign/missing denial and secret exclusion. Existing application/assistant checks: 125 pass; malformed review origins are omitted. The web UI already supports `/applications/{id}` review routes.
+Migration 0030 appends safe operation receipts in the same transaction as state changes. Receipts contain operation/candidate identifiers, bounded tool, state/event and time; they omit payloads. Metrics use catalog tool/state labels only: outcomes, handler duration and queue wait. No candidate, subject, client, URL or job ID is a metric label. Independent switches and drain/reconciliation procedures are in the runbook.
 
-`get_profile` returns approved, evidenced fact IDs and categories only. Titles, descriptions, contact fields, raw CV and evidence text are not selected by the SQL query. Its 1–50 item pages bind cursors to the candidate and filter approvals/evidence before limiting. A PostgreSQL test covers two pages, withheld/unevidenced/foreign facts, absent profile and cross-candidate cursor refusal.
+## Upstream design review
 
+Official SDK examples were studied as design references; no upstream implementation was copied. Python SDK v1.30.0 uses MIT; the pinned TypeScript SDK 1.32.2 package uses MIT. Both public repositories exceed the requested 1,000-star threshold at inspection. Licensing must be rechecked before copying source or upgrading packages.
 
-## Verified local clients and protocol baseline
-
-| Client | Runtime observed locally | Transport | Negotiated revisions | Verified flow |
-| --- | --- | --- | --- | --- |
-| Python `mcp==1.30.0` | Python 3.12.12 | stdio | 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25 | initialize, scoped catalog, harmless capability call |
-| TypeScript `@modelcontextprotocol/sdk==1.32.2` | Node 26.11.1 | stdio | 2025-11-25 | catalog, list/detail reads, malformed-input refusal, submission refusal |
-
-The two implementations use the real launcher and authenticated fixture facade. All ten stdio checks pass locally. This verifies MCP contracts independent of an assistant provider; no individual assistant product or hosted OAuth flow is certified yet. CI installs the separately locked TypeScript client before backend tests (Node 22); that runtime still requires the PR's CI result. Setup: `npm ci --prefix tests/mcp_clients --ignore-scripts`, then the existing `make test-mcp` target or the stdio pytest module.
-
-Official SDK examples reviewed at tag `v1.30.0`:
-
-- [Authentication/resource server](https://github.com/modelcontextprotocol/python-sdk/tree/v1.30.0/examples/servers/simple-auth): separate authorization and protected resource servers; validated resource audience, token expiry and scopes. Our hosted implementation must additionally bind candidates and revocable client grants, require resource validation, and avoid echoing provider exceptions.
-- [Stateless Streamable HTTP](https://github.com/modelcontextprotocol/python-sdk/tree/v1.30.0/examples/servers/simple-streamablehttp-stateless): one SDK session manager in the application lifespan, stateless request handling and explicit shutdown. Wildcard example CORS will not be adopted for hosted exposure.
-- [Pagination](https://github.com/modelcontextprotocol/python-sdk/tree/v1.30.0/examples/servers/simple-pagination): catalog pagination differs from application data cursors. The current seven-tool scoped catalog fits one page; job/application/profile cursors bind their owned data query rather than inheriting the example's offsets.
-
-These are design references; no upstream implementation source was copied. The Python SDK repository has 24,699 stars and the TypeScript SDK repository has 13,673 (checked 2026-10-28). The reviewed Python tag and installed TypeScript package 1.32.2 carry MIT licenses; the current TypeScript repository documents an Apache-2.0/MIT licensing transition in its LICENSE. Both meet the requested 1,000-star threshold. The separate client fixture adds no production frontend dependency.
-
-The dispatcher caps returned data at 128 KiB of UTF-8 JSON, refusing oversized output without returning a partial payload. Free text has separate field limits; the launcher additionally bounds the full HTTP response at 1 MiB.
-
-Migration 0027 stores a JSON snapshot of command arguments atomically with operation identity and adds indexed worker leases. Concurrent claims use SKIP LOCKED and are restricted to a supplied internal handler allowlist. Expired running leases become uncertain, preventing duplicate effect execution; late worker revisions cannot overwrite recovery. Twenty-seven operation checks pass, including restart/claim concurrency. Celery polling, real workflow handlers and effect checkpoints remain pending. Disable new acceptance and drain/reconcile queued/running work before downgrading 0027, because downgrade removes stored commands and leases.
-
-Checkpoint A is also verified against real PostgreSQL through the real stdio launcher using both independent clients: each lists the owned job, inspects it and refuses a foreign candidate ID. This goes beyond the harmless fake-handler protocol fixture. The current full unit/contract gate passes 3,914 checks, with 4 skips and 8 expected failures.
+- [Python SDK authentication/resource-server example](https://github.com/modelcontextprotocol/python-sdk/tree/v1.30.0/examples/servers/simple-auth): separate authorization server and resource server, resource audience and scopes. Our adapter additionally requires explicit revocable candidate/client grants and bounded metadata fetching.
+- [Python SDK stateless HTTP example](https://github.com/modelcontextprotocol/python-sdk/blob/v1.30.0/examples/servers/simple-streamablehttp-stateless/mcp_simple_streamablehttp_stateless/server.py): manager lifespan and JSON responses. Our transport additionally applies linked identity, feature gates, quotas and shared service dispatch.
+- [Python SDK pagination example](https://github.com/modelcontextprotocol/python-sdk/tree/v1.30.0/examples/servers/simple-pagination): protocol catalog pagination differs from candidate-scoped application data cursors.
+- [MCP authorization specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization), [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728), [PyJWT validation API](https://pyjwt.readthedocs.io/en/stable/api.html): protected resource discovery and resource-bound signature/claim verification.

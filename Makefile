@@ -114,8 +114,8 @@ typecheck: ## mypy --strict, tsc --noEmit
 	@cd $(FRONTEND) && pnpm typecheck
 
 .PHONY: test-mcp
-test-mcp: ## Offline MCP checks (dispatcher + real stdio subprocess); no providers, no DB
-	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml -m "" ../tests/unit/application/test_external_capabilities.py ../tests/unit/application/test_operations.py ../tests/integration/test_mcp_stdio.py
+test-mcp: ## Offline MCP contracts, OIDC verification and real stdio SDK clients; no DB
+	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml -m "" ../tests/unit/application/test_external_capabilities.py ../tests/unit/application/test_operations.py ../tests/integration/test_mcp_stdio.py ../tests/unit/infrastructure/test_mcp_oidc.py ../tests/unit/application/test_mcp_backend_boundary.py
 
 .PHONY: contracts
 contracts: ## Architecture import contracts (domain must stay framework-free)
@@ -213,3 +213,7 @@ fake-ats: ## Run the local fake ATS server (e2e target)
 clean: ## Remove build/test artifacts
 	@rm -rf $(BACKEND)/.pytest_cache $(BACKEND)/.mypy_cache $(BACKEND)/.ruff_cache $(BACKEND)/htmlcov
 	@rm -rf $(FRONTEND)/node_modules/.vite $(FRONTEND)/playwright-report $(FRONTEND)/test-results
+
+.PHONY: test-mcp-integration
+test-mcp-integration: ## MCP SQL/SDK/OAuth/review workflows; needs migrated test DB and Chromium
+	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml -m "" ../tests/integration/test_mcp_*.py ../tests/integration/test_capability_operations_sql.py
