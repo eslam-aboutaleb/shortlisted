@@ -129,3 +129,44 @@ def test_no_adapter_cannot_become_connected(client: TestClient) -> None:
     assert cap["supported"] is False
     assert cap["authorized"] is False
     assert cap["reason"] == "NO_ADAPTER"
+
+
+def test_proxy_model_gateway_is_configured_without_a_local_provider_key(client, settings):
+    from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
+
+    client.app.state.settings = settings.model_copy(
+        update={
+            "llm": settings.llm.model_copy(update={"gateway_mode": "proxy", "api_key": ""}),
+        }
+    )
+    client.app.state.llm = FakeLLMProvider()
+    cap = next(
+        row for row in client.get("/api/connections").json() if row["service_type"] == "models"
+    )
+    assert cap["configured"] is True
+    assert cap["authorized"] is True
+    assert cap["operational"] is False
+    assert cap["scopes"] == []
+
+
+def test_configuration_failure_is_sanitized_and_not_reported_as_missing_setup(client):
+    from app.application.connections.providers import CapabilityProviderFactory
+    from app.domain.connections.capability import ServiceType
+
+    async def failing():
+        raise RuntimeError("private provider credential")
+
+    factory = CapabilityProviderFactory()
+    factory.register(
+        ServiceType.SEARCH,
+        "fixture",
+        builder=object,
+        configured=failing,
+        scopes=frozenset({"search"}),
+    )
+    client.app.state.capability_provider_factory = factory
+    response = client.post("/api/connections/search/configure", json={"enabled": True})
+    assert response.status_code == 200
+    assert response.json()["reason"] == "PROVIDER_UNHEALTHY"
+    assert response.json()["authorized"] is False
+    assert "private provider credential" not in response.text

@@ -6,6 +6,7 @@ from typing import cast
 
 from app.domain.connections.capability import (
     ConnectionCapability,
+    ProviderPreference,
     ServiceType,
 )
 from app.domain.ports import ToolConnectionRepository
@@ -105,3 +106,42 @@ class InMemoryToolConnectionRepository(MemoryRepository, ToolConnectionRepositor
             if not (r.get("service_type") == st_val and r.get("candidate_id") == candidate_id)
         ]
         return len(self._session.committed.get(self.table, [])) < initial_len
+
+    async def get_provider(
+        self, service_type: ServiceType, provider_id: str, *, candidate_id: str
+    ) -> ProviderPreference | None:
+        preferences = await self.list_providers(service_type, candidate_id=candidate_id)
+        return next((p for p in preferences if p.provider_id == provider_id), None)
+
+    async def list_providers(
+        self, service_type: ServiceType, *, candidate_id: str
+    ) -> list[ProviderPreference]:
+        rows = self._session.committed_rows("provider_connections") + self._session.pending.get(
+            "provider_connections", []
+        )
+        latest: dict[str, ProviderPreference] = {}
+        for row in rows:
+            if row["candidate_id"] == candidate_id and row["service_type"] == service_type:
+                preference = cast(ProviderPreference, row["record"])
+                latest[preference.provider_id] = preference
+        return list(latest.values())
+
+    async def configure_provider(
+        self, preference: ProviderPreference, *, candidate_id: str, expected_revision: int
+    ) -> bool:
+        from dataclasses import replace
+
+        current = await self.get_provider(
+            preference.service_type, preference.provider_id, candidate_id=candidate_id
+        )
+        if (current.revision if current else 0) != expected_revision:
+            return False
+        self._session.stage(
+            "provider_connections",
+            {
+                "candidate_id": candidate_id,
+                "service_type": preference.service_type,
+                "record": replace(preference, revision=expected_revision + 1),
+            },
+        )
+        return True

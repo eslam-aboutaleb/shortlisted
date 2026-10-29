@@ -178,6 +178,7 @@ def create_app(
         openapi_url="/openapi.json" if docs_enabled else None,
     )
 
+    app.state.model_provider_injected = llm_provider is not None
     app.state.settings = resolved
     app.state.redactor = redactor
     app.state.event_bus = event_bus or InProcessEventBus()

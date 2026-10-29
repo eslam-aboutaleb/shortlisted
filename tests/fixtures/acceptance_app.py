@@ -23,6 +23,7 @@ from app.interfaces.api.app import create_app
 
 
 class FixtureSource:
+    test_only = True
     name = "acceptance_fixture"
     requires_credentials = False
 
