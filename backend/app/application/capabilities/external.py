@@ -307,8 +307,11 @@ CATALOG += (
     command_tool(
         "list_campaigns",
         "campaigns:read",
-        "List owned saved search snapshots.",
-        {},
+        "List bounded owned campaign summaries; inspect a campaign for its saved snapshot.",
+        {
+            "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+            "cursor": {"type": "string", "maxLength": 2048},
+        },
         [],
         read_only=True,
     ),

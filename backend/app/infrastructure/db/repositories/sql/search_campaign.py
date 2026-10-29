@@ -83,6 +83,15 @@ class SqlSearchCampaignRepository:
         ).scalars()
         return [_domain(row) for row in rows]
 
+    async def page_for_candidate(
+        self, candidate_id: CandidateId, *, after_id: str | None, limit: int
+    ) -> list[SearchCampaign]:
+        query = select(Model).where(Model.candidate_id == str(candidate_id))
+        if after_id is not None:
+            query = query.where(Model.id > uuid.UUID(after_id))
+        rows = await self.session.scalars(query.order_by(Model.id).limit(limit))
+        return [_domain(row) for row in rows]
+
     async def save(self, campaign: SearchCampaign, *, expected_revision: int) -> bool:
         result = await self.session.execute(
             update(Model)
