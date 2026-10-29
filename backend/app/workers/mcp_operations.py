@@ -33,6 +33,7 @@ from app.infrastructure.db.repositories.sql.capability_operations import SqlOper
 from app.infrastructure.db.repositories.sql.mcp_grants import SqlGrantStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.events.bus import InProcessEventBus
+from app.infrastructure.observability.mcp import observe_operation
 from app.infrastructure.queue.celery_app import celery_app
 from app.workers.names import MCP_OPERATIONS_TASK
 from app.workers.runtime import UnavailableFXRateProvider
@@ -60,6 +61,8 @@ async def require_authority(
         and not config.preparation_enabled
     ):
         raise ToolError(ErrorCode.POLICY_BLOCKED, "Preparation operations are disabled.")
+    if tool.required_scope == "browser:write" and not config.browser_enabled:
+        raise ToolError(ErrorCode.POLICY_BLOCKED, "Browser assistance is disabled.")
     authority = record.arguments.get("_mcp_authority", {})
     kind = authority.get("kind", "local")
     if kind == "local":
@@ -189,7 +192,9 @@ async def execute(
                 uow_factory, tuple(source.name for source in registry.job_sources())
             ).handlers(),
         }
-        runner = OperationRunner(store, handlers, authorize=authorize, principal=principal)
+        runner = OperationRunner(
+            store, handlers, authorize=authorize, principal=principal, observe=observe_operation
+        )
         processed = 0
         while processed < 5 and await runner.run_once():
             processed += 1

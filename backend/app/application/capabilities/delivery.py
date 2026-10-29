@@ -3,6 +3,7 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Any, Protocol
 
 from app.application.capabilities.external import ErrorCode, ToolError
@@ -80,9 +81,11 @@ class OperationRunner:
         *,
         principal: str | None = None,
         authorize: AuthorityCheck | None = None,
+        observe: Callable[[OperationRecord, OperationState, float], None] | None = None,
     ) -> None:
         self.store, self.handlers, self.principal = store, handlers, principal
         self.authorize = authorize
+        self.observe = observe
 
     async def run_once(self) -> bool:
         import asyncio
@@ -96,6 +99,7 @@ class OperationRunner:
         )
         if record is None:
             return False
+        began = monotonic()
         context = OperationContext(self.store, record, self.authorize)
         state = OperationState.SUCCEEDED
         try:
@@ -135,4 +139,7 @@ class OperationRunner:
             if exc.code is not ErrorCode.CONFLICT:
                 raise
             # A lease recovery or cancellation writer won. Keep its durable state.
+        if self.observe is not None:
+            final = await context.service.get(record.principal, record.id)
+            self.observe(record, final.state, monotonic() - began)
         return True

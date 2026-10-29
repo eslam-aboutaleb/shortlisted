@@ -807,6 +807,7 @@ class McpServerSettings(_Group):
     #: Release A: scoped read tools. Switching it off hides and refuses them.
     read_enabled: bool = True
     discovery_enabled: bool = False
+    accept_new_commands: bool = True
     preparation_enabled: bool = False
     browser_enabled: bool = False
     worker_enabled: bool = False
