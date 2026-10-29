@@ -115,7 +115,7 @@ typecheck: ## mypy --strict, tsc --noEmit
 
 .PHONY: test-mcp
 test-mcp: ## Offline MCP contracts, OIDC verification and real stdio SDK clients; no DB
-	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml -m "" ../tests/unit/application/test_external_capabilities.py ../tests/unit/application/test_operations.py ../tests/integration/test_mcp_stdio.py ../tests/unit/infrastructure/test_mcp_oidc.py ../tests/unit/application/test_mcp_backend_boundary.py
+	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml -m "" ../tests/unit/application/test_external_capabilities.py ../tests/unit/application/test_operations.py ../tests/integration/test_mcp_stdio.py ../tests/unit/infrastructure/test_mcp_oidc.py ../tests/unit/application/test_mcp_backend_boundary.py ../tests/unit/interfaces/test_mcp_hosted_startup.py
 
 .PHONY: contracts
 contracts: ## Architecture import contracts (domain must stay framework-free)

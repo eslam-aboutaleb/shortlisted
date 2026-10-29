@@ -283,8 +283,7 @@ def test_the_stored_blob_is_encrypted_at_rest(
     assert at_rest != CV_BYTES
     # The envelope format, and a round trip under the recorded owner.
     assert at_rest.startswith(b"v1.")
-    content_hash = hashlib.sha256(CV_BYTES).hexdigest()
-    object_id = f"resume-{content_hash[:32]}"
+    object_id = blobs[0].stem
     storage = LocalStorage(root=storage_root, cipher=cipher)
     recovered = asyncio.run(storage.get(object_id, owner=DEFAULT_CANDIDATE_ID))
     assert recovered == CV_BYTES
@@ -587,8 +586,9 @@ def test_deleting_a_resume_removes_it_and_its_blob(client: TestClient, storage_r
         files={"file": ("cv.txt", CV_BYTES, "text/plain")},
     )
     resume_id = uploaded.json()["id"]
-    object_id = f"resume-{hashlib.sha256(CV_BYTES).hexdigest()[:32]}"
-    blob = storage_root / f"{object_id}.blob"
+    blobs = list(storage_root.glob("*.blob"))
+    assert len(blobs) == 1
+    blob = blobs[0]
     assert blob.exists()
 
     response = client.delete(f"/api/resumes/{resume_id}")
