@@ -132,9 +132,11 @@ class ApiBrowserConsumer:
             await entry.run.session.close()
             registry.remove(identity)
             await self.lease.release(str(identity), record.principal, self.owner_id)
-            current = await self.store.get(record.principal, record.id)
-            if current is not None:
-                await self.store.save(
+            for _ in range(5):
+                current = await self.store.get(record.principal, record.id)
+                if current is None:
+                    return False
+                saved = await self.store.save(
                     replace(
                         current,
                         result={**(current.result or {}), "opened_browser": False, "stopped": True},
@@ -142,7 +144,9 @@ class ApiBrowserConsumer:
                     ),
                     expected_revision=current.revision,
                 )
-            return True
+                if saved:
+                    return True
+            return False
 
     async def _cancel_requested(self) -> None:
         for record in await self.store.browser_cancellations():
