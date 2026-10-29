@@ -11,8 +11,19 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.application.connections.diagnostics import BrowserProbeResult, FunctionalBrowserProbe
-from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
-from app.domain.connections.capability import ConnectionCapability, ConnectionStatus, ServiceType
+from app.application.connections.effective import (
+    EffectiveCapabilityResolver,
+    guard_sources,
+    resolve_connection,
+    restrict_provider,
+)
+from app.application.connections.providers import CapabilityProviderFactory, ProviderReadiness
+from app.domain.connections.capability import (
+    ConnectionCapability,
+    ConnectionStatus,
+    ProviderPreference,
+    ServiceType,
+)
 from app.domain.ports import DocumentParser, JobQuery, Storage
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.routers.deps import Depends_principal
@@ -23,6 +34,8 @@ from app.interfaces.api.schemas.connections import (
     ConnectionConfigureRequest,
     ConnectionTestResponse,
     ParserFunctionalTestRequest,
+    ProviderCapabilityResponse,
+    ProviderConfigureRequest,
 )
 
 router = APIRouter(prefix="/connections", tags=["connections"])
@@ -59,10 +72,7 @@ def _to_response(cap: ConnectionCapability) -> ConnectionCapabilityResponse:
     )
 
 
-async def _effective_response(
-    cap: ConnectionCapability, request: Request
-) -> ConnectionCapabilityResponse:
-    """Runtime facts, with no network calls or provider credentials in the response."""
+def _provider_factory(request: Request) -> CapabilityProviderFactory:
     from app.infrastructure.connections.providers import build_capability_provider_factory
     from app.interfaces.api.routers.discovery import get_sources
 
@@ -74,6 +84,16 @@ async def _effective_response(
             llm=getattr(request.app.state, "llm", None),
             model_injected=getattr(request.app.state, "model_provider_injected", False),
         )
+    return factory
+
+
+async def _effective_response(
+    cap: ConnectionCapability,
+    request: Request,
+    preferences: list[ProviderPreference] | None = None,
+) -> ConnectionCapabilityResponse:
+    """Runtime facts, with no network calls or provider credentials in the response."""
+    factory = _provider_factory(request)
     descriptors = await factory.list(cap.service_type)
     supported = factory.supports(cap.service_type)
     configured = any(descriptor.configured for descriptor in descriptors)
@@ -91,12 +111,26 @@ async def _effective_response(
         if cap.error_message
         else None
     )
-    healthy = None if cap.last_tested_at is None else not bool(cap.error_message)
+    by_provider = {p.provider_id: p for p in preferences or []}
+    provider_decisions = [
+        restrict_provider(
+            resolve_connection(cap, configured=d.configured),
+            by_provider.get(d.provider_id),
+            "search" if cap.service_type == ServiceType.SEARCH else None,
+        )
+        for d in descriptors
+    ]
+    authorized = any(d.authorized for d in provider_decisions)
+    if cap.enabled and configured and not authorized:
+        reason = next((d.reason for d in provider_decisions if d.reason), reason)
+    unhealthy = any(d.reason == "PROVIDER_UNHEALTHY" for d in descriptors) and not configured
+    healthy = (
+        False if unhealthy else None if cap.last_tested_at is None else not bool(cap.error_message)
+    )
     # A basic liveness test can never verify form filling, submission or parsing
     # a candidate's CV. Only the bounded real search query attests to search.
     operational = bool(
-        cap.enabled
-        and configured
+        authorized
         and healthy
         and cap.service_type == ServiceType.SEARCH
         and cap.metadata.get("probe_type") == "functional"
@@ -104,10 +138,10 @@ async def _effective_response(
     status = (
         ConnectionStatus.DISCONNECTED
         if not cap.enabled
+        else ConnectionStatus.DEGRADED
+        if unhealthy or cap.error_message
         else ConnectionStatus.NOT_CONFIGURED
         if not configured
-        else ConnectionStatus.DEGRADED
-        if cap.error_message
         else ConnectionStatus.CONNECTED
         if operational
         else ConnectionStatus.AVAILABLE
@@ -118,7 +152,7 @@ async def _effective_response(
             "supported": supported,
             "configured": configured,
             "healthy": healthy,
-            "authorized": bool(cap.enabled and configured and supported),
+            "authorized": authorized,
             "operational": operational,
             "reason": reason,
             "providers": providers,
@@ -161,8 +195,114 @@ async def list_connections(
                 cap = _default(service)
                 facts = await _effective_response(replace(cap, enabled=True), request)
                 cap = replace(cap, enabled=facts.configured)
-            result.append(await _effective_response(cap, request))
+            preferences = await uow.repositories.tool_connections.list_providers(
+                service, candidate_id=str(principal.candidate_id)
+            )
+            result.append(await _effective_response(cap, request, preferences))
         return result
+
+
+def _provider_response(
+    readiness: ProviderReadiness,
+    cap: ConnectionCapability | None,
+    preference: ProviderPreference | None,
+) -> ProviderCapabilityResponse:
+    decision = restrict_provider(
+        resolve_connection(cap, configured=readiness.configured), preference, None
+    )
+    allowed = (
+        readiness.scopes
+        if preference is None or preference.allowed_scopes is None
+        else readiness.scopes & preference.allowed_scopes
+    )
+    return ProviderCapabilityResponse(
+        service_type=readiness.service,
+        provider_id=readiness.provider_id,
+        supported=readiness.supported,
+        configured=readiness.configured,
+        enabled=decision.enabled,
+        authorized=decision.authorized and bool(allowed),
+        reason=(
+            decision.reason or readiness.reason or ("SCOPE_RESTRICTED" if not allowed else None)
+        ),
+        declared_scopes=sorted(readiness.scopes),
+        allowed_scopes=sorted(allowed) if decision.authorized else [],
+        revision=preference.revision if preference else 0,
+        test_only=readiness.test_only,
+        configuration_mode=readiness.configuration_mode,
+    )
+
+
+@router.get("/{service_type}/providers", response_model=list[ProviderCapabilityResponse])
+async def list_providers(
+    service_type: ServiceType,
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+) -> list[ProviderCapabilityResponse]:
+    descriptors = await _provider_factory(request).list(service_type)
+    owner = str(principal.candidate_id)
+    async with uow:
+        assert uow.repositories is not None
+        cap = await uow.repositories.tool_connections.get(service_type, candidate_id=owner)
+        preferences = {
+            p.provider_id: p
+            for p in await uow.repositories.tool_connections.list_providers(
+                service_type, candidate_id=owner
+            )
+        }
+    return [_provider_response(d, cap, preferences.get(d.provider_id)) for d in descriptors]
+
+
+@router.post(
+    "/{service_type}/providers/{provider_id}/configure", response_model=ProviderCapabilityResponse
+)
+async def configure_provider(
+    service_type: ServiceType,
+    provider_id: str,
+    *,
+    body: ProviderConfigureRequest,
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+) -> ProviderCapabilityResponse:
+    if service_type != ServiceType.SEARCH:
+        raise HTTPException(
+            status_code=422,
+            detail="Provider restrictions are currently supported for search adapters",
+        )
+    descriptor = await _provider_factory(request).describe(service_type, provider_id)
+    if not descriptor.supported:
+        raise HTTPException(status_code=404, detail="Provider is not registered")
+    scopes = None if body.allowed_scopes is None else frozenset(body.allowed_scopes)
+    if scopes is not None and not scopes <= descriptor.scopes:
+        raise HTTPException(
+            status_code=422, detail="Scopes can only restrict the provider's declared permissions"
+        )
+    owner = str(principal.candidate_id)
+    preference = ProviderPreference(
+        service_type, provider_id, body.enabled, scopes, body.expected_revision + 1
+    )
+    async with uow:
+        assert uow.repositories is not None
+        if "allowed_scopes" not in body.model_fields_set:
+            existing = await uow.repositories.tool_connections.get_provider(
+                service_type, provider_id, candidate_id=owner
+            )
+            preference = replace(
+                preference, allowed_scopes=existing.allowed_scopes if existing else None
+            )
+        if not await uow.repositories.tool_connections.configure_provider(
+            preference,
+            candidate_id=owner,
+            expected_revision=body.expected_revision,
+        ):
+            raise HTTPException(
+                status_code=409, detail="Provider settings changed; refresh before saving"
+            )
+        cap = await uow.repositories.tool_connections.get(service_type, candidate_id=owner)
+        await uow.commit()
+    return _provider_response(descriptor, cap, preference)
 
 
 @router.post("/{service_type}/configure", response_model=ConnectionCapabilityResponse)
@@ -203,7 +343,10 @@ async def configure_connection(
         cap.error_message = None
         result = await uow.repositories.tool_connections.upsert(cap, candidate_id=owner)
         await uow.commit()
-        return await _effective_response(result, request)
+        preferences = await uow.repositories.tool_connections.list_providers(
+            service_type, candidate_id=owner
+        )
+        return await _effective_response(result, request, preferences)
 
 
 class ProbeUnavailableError(Exception):
@@ -336,7 +479,10 @@ async def disconnect_connection(
         )
         result = await uow.repositories.tool_connections.upsert(cap, candidate_id=owner)
         await uow.commit()
-        return await _effective_response(result, request)
+        preferences = await uow.repositories.tool_connections.list_providers(
+            service_type, candidate_id=owner
+        )
+        return await _effective_response(result, request, preferences)
 
 
 @router.get("/compatibility", response_model=list[CompatibilityMatrixEntrySchema])

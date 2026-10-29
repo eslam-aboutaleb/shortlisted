@@ -1097,6 +1097,20 @@ class AssistantMessage(_Base):
     )
 
 
+class ProviderConnection(Base):
+    """Per-account restrictions on a deployment-owned provider; no secrets."""
+
+    __tablename__ = "provider_connections"
+    __table_args__ = (CheckConstraint("revision > 0", name="ck_provider_connection_revision"),)
+
+    candidate_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    service_type: Mapped[str] = mapped_column(Text, primary_key=True)
+    provider_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    allowed_scopes: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class ToolConnection(_Stamped):
     """Connected capability / service credentials and health status."""
 

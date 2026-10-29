@@ -43,7 +43,7 @@ from app.domain.common.ids import (
 from app.domain.common.money import Money, MoneyLike
 from app.domain.common.pagination import Cursor, Page
 from app.domain.common.text_norm import JobStatus, Seniority
-from app.domain.connections.capability import ConnectionCapability, ServiceType
+from app.domain.connections.capability import ConnectionCapability, ProviderPreference, ServiceType
 from app.domain.job_search.campaign import SearchCampaign
 from app.domain.job_search.preferences import RemoteScope
 
@@ -1352,6 +1352,16 @@ class AssistantThreadRepository(Protocol):
 
 class ToolConnectionRepository(Protocol):
     """Persistence for external tool capabilities and credentials (Plan 43 / Issue #2)."""
+
+    async def get_provider(
+        self, service_type: ServiceType, provider_id: str, *, candidate_id: str
+    ) -> ProviderPreference | None: ...
+    async def list_providers(
+        self, service_type: ServiceType, *, candidate_id: str
+    ) -> list[ProviderPreference]: ...
+    async def configure_provider(
+        self, preference: ProviderPreference, *, candidate_id: str, expected_revision: int
+    ) -> bool: ...
 
     async def get(
         self, service_type: ServiceType, *, candidate_id: str = "local-candidate"

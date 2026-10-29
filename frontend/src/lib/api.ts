@@ -1209,6 +1209,23 @@ export const api = {
   // Connections Center (Plan 43 / Issue #2)
   listAgentCapabilities: () => request<AgentCapability[]>("/assistant/capabilities"),
   listConnections: () => request<ConnectionCapability[]>("/connections"),
+  listSearchProviders: () =>
+    request<ProviderCapability[]>("/connections/search/providers"),
+  configureSearchProvider: (
+    providerId: string,
+    body: {
+      enabled: boolean;
+      expected_revision: number;
+      allowed_scopes?: string[] | null;
+    },
+  ) =>
+    request<ProviderCapability>(
+      `/connections/search/providers/${encodeURIComponent(providerId)}/configure`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
   configureConnection: (
     serviceType: string,
     body: {
@@ -2025,7 +2042,26 @@ export interface AssistantThread {
   metadata: Record<string, unknown>;
 }
 
+export interface ProviderCapability {
+  service_type: string;
+  provider_id: string;
+  supported: boolean;
+  configured: boolean;
+  enabled: boolean;
+  authorized: boolean;
+  reason: string | null;
+  declared_scopes: string[];
+  allowed_scopes: string[];
+  revision: number;
+  test_only: boolean;
+  configuration_mode: string;
+  healthy: boolean | null;
+  operational: boolean;
+}
+
 export interface ConnectionCapability {
+  configuration_mode?: string;
+  test_only?: boolean;
   supported?: boolean;
   configured?: boolean;
   healthy?: boolean | null;
