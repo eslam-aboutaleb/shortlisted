@@ -70,6 +70,10 @@ jobs:
         working-directory: frontend
         run: pnpm install --frozen-lockfile
 
+      - name: Install independent MCP client
+        working-directory: .
+        run: npm ci --prefix tests/mcp_clients --ignore-scripts --no-fund
+
       # The toolchain gate runs in CI exactly as it does on a clean shell.
       - name: Verify toolchain
         run: bash ../scripts/bootstrap.sh --check
@@ -87,6 +91,10 @@ jobs:
       # A broken contract means the domain layer reached for a framework.
       - name: Architecture contracts
         run: .venv/bin/lint-imports
+
+      - name: Offline MCP transport and authorization contracts
+        working-directory: .
+        run: make test-mcp
 
       # The same gate a local commit runs, so a hook that passes locally and
       # fails here (or the reverse) is a bug in the hook, not a surprise.

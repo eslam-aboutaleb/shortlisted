@@ -1071,6 +1071,10 @@ class JobRepository(Protocol):
 class ApplicationRepository(Protocol):
     """Persistence for applications."""
 
+    async def has_confirmed_submission(
+        self, *, candidate_id: CandidateId, job_id: JobId
+    ) -> bool: ...
+
     async def get(
         self, application_id: ApplicationId, *, candidate_id: CandidateId
     ) -> ApplicationRecord | None: ...
@@ -1322,6 +1326,9 @@ class SearchCampaignRepository(Protocol):
         self, campaign_id: str, *, candidate_id: CandidateId
     ) -> SearchCampaign | None: ...
     async def list_for_candidate(self, candidate_id: CandidateId) -> list[SearchCampaign]: ...
+    async def page_for_candidate(
+        self, candidate_id: CandidateId, *, after_id: str | None, limit: int
+    ) -> list[SearchCampaign]: ...
     async def save(self, campaign: SearchCampaign, *, expected_revision: int) -> bool: ...
 
 

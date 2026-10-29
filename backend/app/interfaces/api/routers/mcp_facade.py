@@ -1,0 +1,322 @@
+"""Authenticated facade for the local MCP launcher (Release A: scoped reads).
+
+This is not a route proxy: only operations registered in the external catalog
+can run, grants are re-read from settings on every request, and failures are
+reduced to stable error codes. Disabled by default; a disabled facade answers
+404 so its existence is not advertised.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.application.answers.records import restored_review_origin
+from app.application.application.read import get_owned_application, read_owned_applications
+from app.application.capabilities.campaigns import list_external_campaigns, public_campaign
+from app.application.capabilities.external import (
+    ErrorCode,
+    ExternalDispatcher,
+    ToolError,
+    ToolHandler,
+)
+from app.application.capabilities.operations import OperationService
+from app.application.capabilities.reads import (
+    get_external_job,
+    get_external_profile,
+    list_external_jobs,
+    public_application,
+)
+from app.application.job.campaign_management import inspect_owned_campaign
+from app.application.settings.use_cases import get_settings
+from app.domain.common.errors import PermanentError
+from app.domain.common.ids import ApplicationId, JobId, ResumeId
+from app.infrastructure.db.engine import get_session_factory
+from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
+from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.interfaces.api.routers.deps import Depends_principal
+
+router = APIRouter(prefix="/mcp/v1", tags=["mcp"])
+
+
+def get_uow() -> SqlAlchemyUnitOfWork:
+    return SqlAlchemyUnitOfWork()
+
+
+def get_operation_store() -> SqlOperationStore:
+    return SqlOperationStore(get_session_factory())
+
+
+def _operation_store(request: Request) -> SqlOperationStore:
+    factory = request.app.dependency_overrides.get(get_operation_store, get_operation_store)
+    store: SqlOperationStore = factory()
+    return store
+
+
+def _operations(request: Request) -> OperationService:
+    return OperationService(_operation_store(request))
+
+
+def _uow(request: Request) -> SqlAlchemyUnitOfWork:
+    factory: Callable[[], SqlAlchemyUnitOfWork] = request.app.dependency_overrides.get(
+        get_uow, get_uow
+    )
+    return factory()
+
+
+class ToolCall(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+def _scopes(request: Request) -> list[str]:
+    config = request.app.state.settings.mcp_server
+    if not config.enabled:
+        return []
+    return [
+        scope
+        for scope in config.scopes
+        if (config.read_enabled or not scope.endswith(":read"))
+        and (config.discovery_enabled or scope not in {"discovery:write", "campaigns:write"})
+        and (config.preparation_enabled or scope not in {"resumes:write", "applications:prepare"})
+        and (config.browser_enabled or scope != "browser:write")
+    ]
+
+
+def _require_enabled(request: Request) -> None:
+    if not request.app.state.settings.mcp_server.enabled:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+def _build_dispatcher(
+    request: Request,
+    principal: Any,
+    *,
+    granted_scopes: Callable[[], list[str]] | None = None,
+    authority: dict[str, Any] | None = None,
+) -> ExternalDispatcher:
+    override: dict[str, ToolHandler] | None = getattr(
+        request.app.state, "mcp_handlers_override", None
+    )
+    handlers = (
+        override
+        if override is not None
+        else _job_handlers(request=request, principal=principal, authority=authority)
+    )
+    return ExternalDispatcher(
+        granted_scopes=granted_scopes or (lambda: _scopes(request)), handlers=handlers
+    )
+
+
+def _job_handlers(
+    *, request: Request, principal: Any, authority: dict[str, Any] | None = None
+) -> dict[str, ToolHandler]:
+    async def list_jobs(args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return await list_external_jobs(
+                uow=_uow(request),
+                candidate_id=principal.candidate_id,
+                search=str(args.get("search") or "") or None,
+                cursor=args.get("cursor"),
+                limit=int(args.get("limit", 20)),
+            )
+        except PermanentError as exc:
+            raise ToolError(
+                ErrorCode.INVALID_ARGUMENTS, "The cursor or filters are invalid."
+            ) from exc
+
+    async def get_job(args: dict[str, Any]) -> dict[str, Any]:
+        return await get_external_job(
+            uow=_uow(request),
+            candidate_id=principal.candidate_id,
+            job_id=JobId(str(args["job_id"])),
+        )
+
+    async def get_search_preferences(_: dict[str, Any]) -> dict[str, Any]:
+        async with _uow(request) as uow:
+            result = await get_settings(uow=uow, candidate_id=principal.candidate_id)
+        return {"preferences": result.preferences.to_dict()}
+
+    async def get_profile(args: dict[str, Any]) -> dict[str, Any]:
+        return await get_external_profile(
+            uow=_uow(request),
+            candidate_id=principal.candidate_id,
+            limit=int(args.get("limit", 25)),
+            cursor=args.get("cursor"),
+        )
+
+    async def list_applications(args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            page = await read_owned_applications(
+                candidate_id=principal.candidate_id,
+                uow=_uow(request),
+                cursor=args.get("cursor"),
+                limit=int(args.get("limit", 20)),
+            )
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, "The cursor is invalid.") from exc
+        return {
+            "applications": [
+                public_application(
+                    record, ui_base_url=request.app.state.settings.mcp_server.ui_base_url
+                )
+                for record in page.items
+            ],
+            "next_cursor": page.next_cursor,
+            "has_more": page.has_more,
+        }
+
+    async def inspect_application(args: dict[str, Any]) -> dict[str, Any]:
+        async with _uow(request) as uow:
+            assert uow.repositories is not None
+            record = await get_owned_application(
+                repository=uow.repositories.applications,
+                candidate_id=principal.candidate_id,
+                application_id=ApplicationId(str(args["application_id"])),
+            )
+        if record is None:
+            raise ToolError(ErrorCode.NOT_FOUND, "No such application.")
+        return public_application(
+            record, ui_base_url=request.app.state.settings.mcp_server.ui_base_url
+        )
+
+    async def list_campaigns(args: dict[str, Any]) -> dict[str, Any]:
+        return await list_external_campaigns(
+            uow=_uow(request),
+            owner=principal.candidate_id,
+            limit=int(args.get("limit", 10)),
+            cursor=args.get("cursor"),
+        )
+
+    async def inspect_campaign(args: dict[str, Any]) -> dict[str, Any]:
+        return public_campaign(
+            await inspect_owned_campaign(
+                uow=_uow(request),
+                candidate_id=principal.candidate_id,
+                campaign_id=str(args["campaign_id"]),
+            )
+        )
+
+    async def create_campaign(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("create_campaign", args)
+
+    async def rate_resume(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("rate_resume", args)
+
+    async def tailor_resume(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("tailor_resume", args)
+
+    async def prepare_application(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("prepare_application", args)
+
+    async def get_application_review(args: dict[str, Any]) -> dict[str, Any]:
+        data = await inspect_application(args)
+        saved = await _operation_store(request).find_for_application(
+            str(principal.candidate_id), str(args["application_id"])
+        )
+        async with _uow(request) as uow:
+            assert uow.repositories is not None
+            rows = await uow.repositories.answers.list_for_application(
+                candidate_id=principal.candidate_id,
+                application_id=ApplicationId(str(args["application_id"])),
+            )
+            resume_id = (saved.result or {}).get("resume_id") if saved is not None else None
+            document = (
+                await uow.repositories.resumes.get(
+                    ResumeId(resume_id), candidate_id=principal.candidate_id
+                )
+                if resume_id
+                else None
+            )
+        return {
+            **data,
+            "requires_human_review": True,
+            "documents": [{"resume_id": str(document.id), "kind": document.kind.value}]
+            if document
+            else [],
+            "answers": [
+                {
+                    "field_id": row.field_id,
+                    "origin": restored_review_origin(row.origin),
+                    "needs_user_input": row.needs_user_input,
+                }
+                for row in rows[:100]
+            ],
+            "form_inspected": False if saved is not None else None,
+            "submission_authorized": False,
+        }
+
+    async def get_operation(args: dict[str, Any]) -> dict[str, Any]:
+        return (
+            await _operations(request).get(str(principal.candidate_id), str(args["operation_id"]))
+        ).view()
+
+    async def cancel_operation(args: dict[str, Any]) -> dict[str, Any]:
+        return await _operations(request).cancel(
+            str(principal.candidate_id), str(args["operation_id"])
+        )
+
+    async def queue_command(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if not request.app.state.settings.mcp_server.accept_new_commands:
+            raise ToolError(
+                ErrorCode.UNAVAILABLE, "New commands are paused while accepted work drains."
+            )
+        if name in {"search_jobs", "create_campaign"} and not str(args.get("query", "")).strip():
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, "A search query is required.")
+        arguments = {key: value for key, value in args.items() if key != "idempotency_key"}
+        arguments["_mcp_authority"] = authority or {"kind": "local"}
+        record, replayed = await _operations(request).start(
+            str(principal.candidate_id),
+            name,
+            str(args["idempotency_key"]),
+            arguments,
+        )
+        return {**record.view(), "replayed": replayed, "accepted": True}
+
+    async def search_jobs(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("search_jobs", args)
+
+    async def verify_job(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("verify_job", args)
+
+    return {
+        "fill_application": lambda args: queue_command("fill_application", args),
+        "pause_application": lambda args: queue_command("pause_application", args),
+        "resume_application": lambda args: queue_command("resume_application", args),
+        "list_jobs": list_jobs,
+        "get_operation": get_operation,
+        "prepare_application": prepare_application,
+        "get_application_review": get_application_review,
+        "rate_resume": rate_resume,
+        "tailor_resume": tailor_resume,
+        "create_campaign": create_campaign,
+        "list_campaigns": list_campaigns,
+        "inspect_campaign": inspect_campaign,
+        "cancel_operation": cancel_operation,
+        "search_jobs": search_jobs,
+        "verify_job": verify_job,
+        "get_job": get_job,
+        "get_search_preferences": get_search_preferences,
+        "get_profile": get_profile,
+        "list_applications": list_applications,
+        "inspect_application": inspect_application,
+    }
+
+
+@router.get("/tools", summary="Tools visible to this connection")
+async def list_tools(request: Request, principal: Any = Depends_principal) -> dict[str, Any]:
+    _require_enabled(request)
+    dispatcher = _build_dispatcher(request, principal)
+    return {"tools": [tool.descriptor() for tool in dispatcher.visible_tools()]}
+
+
+@router.post("/tools/{name}", summary="Run one registered tool")
+async def call_tool(
+    name: str, body: ToolCall, request: Request, principal: Any = Depends_principal
+) -> dict[str, Any]:
+    _require_enabled(request)
+    return await _build_dispatcher(request, principal).call(name, body.arguments)

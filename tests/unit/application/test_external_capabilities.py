@@ -1,0 +1,163 @@
+"""Unit tests for the external catalog and its scope-checked dispatcher."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from app.application.capabilities.external import (
+    CATALOG,
+    ErrorCode,
+    ExternalDispatcher,
+    ToolError,
+    truncate_text,
+)
+
+
+async def _jobs(_: dict[str, Any]) -> dict[str, Any]:
+    return {"jobs": []}
+
+
+def _dispatcher(scopes: list[str]) -> ExternalDispatcher:
+    return ExternalDispatcher(granted_scopes=lambda: scopes, handlers={"list_jobs": _jobs})
+
+
+def test_catalog_never_grants_approval_or_submission() -> None:
+    assert all(not tool.annotations.destructive for tool in CATALOG)
+    assert next(t for t in CATALOG if t.name == "search_jobs").annotations.open_world
+    names = {tool.name for tool in CATALOG}
+    assert not names & {"approve_application", "submit_application"}
+
+
+def test_schemas_reject_unexpected_fields_and_identity_arguments() -> None:
+    for tool in CATALOG:
+        assert tool.input_schema["additionalProperties"] is False
+        assert "candidate_id" not in tool.input_schema["properties"]
+
+
+def test_discovery_is_filtered_by_scope() -> None:
+    assert [t.name for t in _dispatcher([]).visible_tools()] == ["get_capabilities"]
+    assert {t.name for t in _dispatcher(["jobs:read"]).visible_tools()} == {
+        "get_capabilities",
+        "list_jobs",
+        "get_job",
+    }
+
+
+async def test_hidden_tool_is_refused_like_an_unknown_tool() -> None:
+    hidden = await _dispatcher([]).call("list_jobs", {})
+    unknown = await _dispatcher([]).call("nope", {})
+    assert hidden["error"]["code"] == unknown["error"]["code"] == ErrorCode.NOT_FOUND
+
+
+async def test_scope_removed_between_discovery_and_call_is_honoured() -> None:
+    held = ["jobs:read"]
+    dispatcher = ExternalDispatcher(granted_scopes=lambda: held, handlers={"list_jobs": _jobs})
+    assert any(t.name == "list_jobs" for t in dispatcher.visible_tools())
+    held.clear()
+    assert (await dispatcher.call("list_jobs", {}))["error"]["code"] == ErrorCode.NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"limit": 0}, {"limit": 51}, {"extra": 1}, {"candidate_id": "x"}, {"search": "x" * 201}],
+)
+async def test_invalid_arguments_are_rejected(arguments: dict[str, Any]) -> None:
+    result = await _dispatcher(["jobs:read"]).call("list_jobs", arguments)
+    assert result["status"] == "failed"
+    assert result["error"]["code"] == ErrorCode.INVALID_ARGUMENTS
+
+
+async def test_success_uses_the_common_envelope() -> None:
+    result = await _dispatcher(["jobs:read"]).call("list_jobs", {"limit": 5})
+    assert result == {
+        "schema_version": "1.0",
+        "status": "succeeded",
+        "data": {"jobs": []},
+        "operation_id": None,
+        "warnings": [],
+        "error": None,
+    }
+
+
+async def test_unexpected_exceptions_do_not_leak_details() -> None:
+    async def boom(_: dict[str, Any]) -> Any:
+        raise RuntimeError("postgres://user:hunter2@db/secret CV text")
+
+    dispatcher = ExternalDispatcher(
+        granted_scopes=lambda: ["jobs:read"], handlers={"list_jobs": boom}
+    )
+    result = await dispatcher.call("list_jobs", {})
+    assert result["error"]["code"] == ErrorCode.INTERNAL
+    assert "hunter2" not in str(result)
+    assert result["error"]["correlation_id"]
+
+
+async def test_tool_errors_carry_stable_codes_and_retryability() -> None:
+    async def unavailable(_: dict[str, Any]) -> Any:
+        raise ToolError(ErrorCode.UNAVAILABLE, "try later")
+
+    dispatcher = ExternalDispatcher(
+        granted_scopes=lambda: ["jobs:read"], handlers={"list_jobs": unavailable}
+    )
+    error = (await dispatcher.call("list_jobs", {}))["error"]
+    assert (error["code"], error["retryable"]) == ("unavailable", True)
+
+
+async def test_missing_handler_reports_unavailable() -> None:
+    dispatcher = ExternalDispatcher(granted_scopes=lambda: ["jobs:read"])
+    assert (await dispatcher.call("get_job", {"job_id": "j"}))["error"]["code"] == "unavailable"
+
+
+def test_truncate_text_is_bounded() -> None:
+    assert truncate_text("abcdef", 3) == ("abc", True)
+    assert truncate_text(None) == ("", False)
+
+
+def test_each_scope_exposes_only_its_own_tools() -> None:
+    def names(scopes: list[str]) -> set[str]:
+        return {t.name for t in _dispatcher(scopes).visible_tools()} - {"get_capabilities"}
+
+    assert names(["profile:read"]) == {"get_search_preferences", "get_profile"}
+    assert names(["applications:read"]) == {
+        "list_applications",
+        "inspect_application",
+        "get_application_review",
+    }
+    assert names(
+        [
+            "jobs:read",
+            "profile:read",
+            "applications:read",
+            "operations:read",
+            "operations:cancel",
+            "discovery:write",
+            "campaigns:read",
+            "campaigns:write",
+            "resumes:write",
+            "applications:prepare",
+            "browser:write",
+        ]
+    ) == {t.name for t in CATALOG} - {"get_capabilities"}
+
+
+async def test_application_tools_require_their_scope_on_every_call() -> None:
+    dispatcher = _dispatcher(["jobs:read"])
+    for name, args in (("inspect_application", {"application_id": "a"}), ("get_profile", {})):
+        assert (await dispatcher.call(name, args))["error"]["code"] == ErrorCode.NOT_FOUND
+
+
+async def test_result_limit_counts_utf8_bytes_and_never_returns_partial_data():
+    from app.application.capabilities.external import MAX_RESULT_BYTES
+
+    async def oversized(_):
+        return {"private": "界" * (MAX_RESULT_BYTES // 2)}
+
+    dispatcher = ExternalDispatcher(
+        granted_scopes=lambda: ["jobs:read"], handlers={"list_jobs": oversized}
+    )
+    result = await dispatcher.call("list_jobs", {})
+    assert result["status"] == "failed" and result["data"] is None
+    assert result["error"]["code"] == "policy_blocked"
+    assert "界" not in str(result)

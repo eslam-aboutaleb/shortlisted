@@ -2,11 +2,17 @@
 
 from urllib.parse import urlsplit
 
+from app.application.job.eligibility import listing_remote_evidence
 from app.application.job.filters import CompanyExclusionFilter
+from app.application.job.records import job_to_record
+from app.application.settings.use_cases import get_settings
 from app.domain.automation.policy import PolicyRecord
+from app.domain.common.clock import SystemClock
 from app.domain.common.errors import NeedsUserActionError
+from app.domain.common.ids import CandidateId
 from app.domain.job.job import Job
 from app.domain.job_search.preferences import SearchPreferences
+from app.domain.ports import UnitOfWork
 
 
 def enforce_listing_availability(job: Job) -> None:
@@ -43,3 +49,27 @@ def enforce_exclusions(
                 raise NeedsUserActionError(
                     "This employer domain is excluded by your current policy"
                 )
+
+
+async def enforce_saved_exclusions(
+    job: Job,
+    *,
+    candidate_id: CandidateId,
+    uow: UnitOfWork,
+) -> None:
+    assert uow.repositories is not None
+    saved = await get_settings(uow=uow, candidate_id=candidate_id)
+    policy = await uow.repositories.automation_policies.get_active(candidate_id)
+    enforce_exclusions(job, preferences=saved.preferences, policy=policy)
+    if saved.preferences.eligibility_country:
+        now = SystemClock().now()
+        residence = listing_remote_evidence(
+            job_to_record(job, candidate_id=candidate_id, discovered_at=now),
+            country=saved.preferences.eligibility_country,
+            now=now,
+        )
+        if not saved.preferences.eligibility_policy.accepts(residence):
+            raise NeedsUserActionError(
+                "Current residence policy blocks this listing; refresh and review its evidence",
+                details={"remote_eligibility": residence.to_dict()},
+            )

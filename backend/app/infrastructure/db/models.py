@@ -1216,3 +1216,84 @@ class LLMBudgetEntry(Base):
     state: Mapped[str] = mapped_column(Text)
     reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CapabilityOperation(Base):
+    """Transport-neutral accepted work; old identities remain readable after key renewal."""
+
+    __tablename__ = "capability_operations"
+    __table_args__ = (
+        CheckConstraint("revision >= 0", name="revision_nonnegative"),
+        CheckConstraint(
+            "state IN ('queued','running','needs_user_action','ready_for_review',"
+            "'succeeded','failed','cancelled','uncertain')",
+            name="valid_state",
+        ),
+        Index("ix_capability_operations_principal_created_at", "principal", "created_at"),
+        Index("ix_capability_operations_state_created_id", "state", "created_at", "id"),
+        Index("ix_capability_operations_state_lease", "state", "lease_expires_at"),
+    )
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    principal: Mapped[str] = mapped_column(Text, nullable=False)
+    tool: Mapped[str] = mapped_column(Text, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(Text, nullable=False)
+    input_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    state: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    arguments: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CapabilityOperationKey(Base):
+    """One current operation for each principal/tool/key, locked during renewal."""
+
+    __tablename__ = "capability_operation_keys"
+    __table_args__ = (ForeignKeyConstraint(["operation_id"], ["capability_operations.id"]),)
+    principal: Mapped[str] = mapped_column(Text, primary_key=True)
+    tool: Mapped[str] = mapped_column(Text, primary_key=True)
+    idempotency_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    operation_id: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class McpClientGrant(Base):
+    """One explicit account link per OIDC subject and OAuth client."""
+
+    __tablename__ = "mcp_client_grants"
+    __table_args__ = (
+        UniqueConstraint("issuer", "subject", "client_id", name="uq_mcp_grant_identity"),
+    )
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+    issuer: Mapped[str] = mapped_column(Text, nullable=False)
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    client_id: Mapped[str] = mapped_column(Text, nullable=False)
+    scopes: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class McpRequestWindow(Base):
+    """A bounded counter per linked candidate, shared by API replicas."""
+
+    __tablename__ = "mcp_request_windows"
+    candidate_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    window: Mapped[int] = mapped_column(Integer, nullable=False)
+    requests: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class McpOperationAudit(Base):
+    """Mutation receipts contain identifiers and state only, never input/output payloads."""
+
+    __tablename__ = "mcp_operation_audit"
+    __table_args__ = (Index("ix_mcp_audit_operation_created", "operation_id", "created_at"),)
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    operation_id: Mapped[str] = mapped_column(Text, nullable=False)
+    principal: Mapped[str] = mapped_column(Text, nullable=False)
+    tool: Mapped[str] = mapped_column(Text, nullable=False)
+    event: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
