@@ -854,9 +854,9 @@ async def start_search(
         )
     from app.interfaces.api.provider_registry import provider_availability
 
-    decision = await provider_availability(request, str(candidate_id), task_uow).for_tool(
-        "search_jobs"
-    )
+    decision = await provider_availability(
+        request, str(candidate_id), task_uow, sources=sources
+    ).for_tool("search_jobs")
     if not decision.authorized:
         raise CapabilityUnavailableError(
             decision.reason or "POLICY_BLOCK",
