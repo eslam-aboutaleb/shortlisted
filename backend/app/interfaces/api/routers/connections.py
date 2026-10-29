@@ -6,7 +6,6 @@ import asyncio
 import time
 from dataclasses import replace
 from datetime import UTC, datetime
-from importlib.util import find_spec
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -64,34 +63,28 @@ async def _effective_response(
     cap: ConnectionCapability, request: Request
 ) -> ConnectionCapabilityResponse:
     """Runtime facts, with no network calls or provider credentials in the response."""
+    from app.infrastructure.connections.providers import build_capability_provider_factory
     from app.interfaces.api.routers.discovery import get_sources
 
-    providers: list[str] = []
-    supported = False
-    configured = False
-    if cap.service_type == ServiceType.SEARCH:
-        providers = sorted({source.name for source in get_sources(request)})
-        supported = True
-        checks = await asyncio.gather(
-            *(source.is_configured() for source in get_sources(request)), return_exceptions=True
+    factory = getattr(request.app.state, "capability_provider_factory", None)
+    if factory is None:
+        factory = build_capability_provider_factory(
+            settings=getattr(request.app.state, "settings", None),
+            sources=get_sources(request),
+            llm=getattr(request.app.state, "llm", None),
+            model_injected=getattr(request.app.state, "model_provider_injected", False),
         )
-        configured = any(result is True for result in checks)
-    elif cap.service_type == ServiceType.CV_PARSER:
-        supported = configured = find_spec("pypdf") is not None
-        providers = ["pypdf"] if configured else []
-    elif cap.service_type == ServiceType.BROWSER:
-        supported = configured = find_spec("playwright") is not None
-        providers = ["playwright"] if configured else []
-    elif cap.service_type == ServiceType.MODELS:
-        supported = True
-        settings = getattr(request.app.state, "settings", None)
-        configured = bool(settings and settings.llm.api_key.strip())
-        providers = ["configured model gateway"] if configured else []
+    descriptors = await factory.list(cap.service_type)
+    supported = factory.supports(cap.service_type)
+    configured = any(descriptor.configured for descriptor in descriptors)
+    providers = sorted({descriptor.provider_id.split(":", 1)[0] for descriptor in descriptors})
     reason = (
         "NO_ADAPTER"
         if not supported
         else "USER_DISABLED"
         if not cap.enabled
+        else "PROVIDER_UNHEALTHY"
+        if not configured and any(d.reason == "PROVIDER_UNHEALTHY" for d in descriptors)
         else "CONFIGURATION_REQUIRED"
         if not configured
         else "PROVIDER_UNHEALTHY"
@@ -129,6 +122,8 @@ async def _effective_response(
             "operational": operational,
             "reason": reason,
             "providers": providers,
+            "configuration_mode": "restart_required",
+            "test_only": any(descriptor.test_only for descriptor in descriptors),
             # Never return arbitrary legacy provider metadata or uncorroborated scopes.
             "metadata": {
                 k: v

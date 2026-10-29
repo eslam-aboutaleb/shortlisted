@@ -1,11 +1,13 @@
 """Deployment-owned provider construction; candidate permission is resolved separately."""
 
 import asyncio
+import hashlib
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from app.domain.connections.capability import ServiceType
+from app.domain.ports import JobSource
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +39,8 @@ class CapabilityProviderFactory:
     enablement and restrictions remain fresh database decisions.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, supported_services: frozenset[ServiceType] = frozenset()) -> None:
+        self._supported = set(supported_services)
         self._providers: dict[tuple[ServiceType, str], _Registration] = {}
 
     def register(
@@ -55,7 +58,11 @@ class CapabilityProviderFactory:
         key = (service, provider_id)
         if key in self._providers:
             raise ValueError("Provider is already registered; rebuild the runtime to replace it")
+        self._supported.add(service)
         self._providers[key] = _Registration(builder, configured, scopes, test_only)
+
+    def supports(self, service: ServiceType) -> bool:
+        return service in self._supported
 
     async def describe(self, service: ServiceType, provider_id: str) -> ProviderReadiness:
         registered = self._providers.get((service, provider_id))
@@ -85,3 +92,9 @@ class CapabilityProviderFactory:
         if not readiness.configured:
             raise LookupError(readiness.reason)
         return self._providers[(service, provider_id)].builder()
+
+
+def source_provider_id(source: JobSource) -> str:
+    name = re.sub(r"[^A-Za-z0-9_-]", "-", source.name)[:64] or "source"
+    identity = str(getattr(source, "identity", "") or "")
+    return f"{name}:{hashlib.sha256(identity.encode()).hexdigest()[:16]}"

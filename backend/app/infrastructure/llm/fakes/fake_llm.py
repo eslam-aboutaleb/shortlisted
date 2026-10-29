@@ -70,6 +70,8 @@ class FakeLLMProvider:
     * ``script([...])`` - ordered responses, for multi-step runs.
     """
 
+    test_only = True
+
     def __init__(
         self,
         *,
