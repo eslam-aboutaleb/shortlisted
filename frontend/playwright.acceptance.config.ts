@@ -44,7 +44,7 @@ export default defineConfig({
         APP_DATABASE__SYNC_URL:
           process.env.E2E_DATABASE_SYNC_URL ??
           `postgresql+psycopg://jobagent:jobagent@127.0.0.1:${databasePort}/jobagent`,
-        APP_SECURITY__MASTER_KEY: "acceptance-only-master-key-not-a-secret",
+        APP_SECURITY__MASTER_KEY: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
         ACCEPTANCE_ATS_URL: "http://127.0.0.1:18931/",
       },
     },

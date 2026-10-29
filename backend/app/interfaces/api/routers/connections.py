@@ -11,16 +11,19 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from app.application.connections.diagnostics import BrowserProbeResult, FunctionalBrowserProbe
 from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
 from app.domain.connections.capability import ConnectionCapability, ConnectionStatus, ServiceType
-from app.domain.ports import JobQuery
+from app.domain.ports import DocumentParser, JobQuery, Storage
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.routers.deps import Depends_principal
+from app.interfaces.api.routers.resumes import get_parser, get_storage
 from app.interfaces.api.schemas.connections import (
     CompatibilityMatrixEntrySchema,
     ConnectionCapabilityResponse,
     ConnectionConfigureRequest,
     ConnectionTestResponse,
+    ParserFunctionalTestRequest,
 )
 
 router = APIRouter(prefix="/connections", tags=["connections"])
@@ -31,6 +34,8 @@ def get_uow() -> SqlAlchemyUnitOfWork:
 
 
 Depends_uow = Depends(get_uow)
+Depends_storage = Depends(get_storage)
+Depends_parser = Depends(get_parser)
 
 
 def _default(service: ServiceType) -> ConnectionCapability:
@@ -128,7 +133,15 @@ async def _effective_response(
             "metadata": {
                 k: v
                 for k, v in cap.metadata.items()
-                if k in {"probe_type", "probe_scope", "observed_at"}
+                if k
+                in {
+                    "probe_type",
+                    "probe_scope",
+                    "observed_at",
+                    "provenance",
+                    "provider",
+                    "test_only",
+                }
             },
             "scopes": ["search"] if operational else [],
         }
@@ -353,3 +366,173 @@ async def get_compatibility_matrix(
         )
         for entry in DEFAULT_COMPATIBILITY_MATRIX
     ]
+
+
+@router.post("/cv_parser/functional-test", response_model=ConnectionTestResponse)
+async def functional_parser_test(
+    body: ParserFunctionalTestRequest,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+    storage: Storage = Depends_storage,
+    parser: DocumentParser = Depends_parser,
+) -> ConnectionTestResponse:
+    from app.application.connections.diagnostics import check_selected_cv
+    from app.application.resume.conflict import ResumeNotFoundError
+    from app.domain.common.errors import BlockedError
+    from app.domain.common.ids import ResumeId
+
+    owner = str(principal.candidate_id)
+    start = time.perf_counter()
+    async with uow:
+        try:
+            success = await asyncio.wait_for(
+                check_selected_cv(
+                    owner=principal.candidate_id,
+                    resume_id=ResumeId(str(body.resume_id)),
+                    expected_fields=body.expected_fields,
+                    uow=uow,
+                    storage=storage,
+                    parser=parser,
+                ),
+                timeout=15,
+            )
+        except ResumeNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="CV not found") from exc
+        except BlockedError:
+            raise
+        except Exception:
+            success = False
+    return await _record_functional_probe(
+        uow=uow,
+        owner=owner,
+        service=ServiceType.CV_PARSER,
+        success=success,
+        message=(
+            "Selected CV was parsed and all supplied fields were corroborated."
+            if success
+            else "Selected CV could not corroborate all supplied fields. Check the file and retry."
+        ),
+        provider=type(parser).__name__,
+        scope="selected_cv_parse",
+        provenance="candidate_selected_document",
+        started=start,
+    )
+
+
+async def _record_functional_probe(
+    *,
+    uow: SqlAlchemyUnitOfWork,
+    owner: str,
+    service: ServiceType,
+    success: bool,
+    message: str,
+    provider: str,
+    scope: str,
+    provenance: str,
+    started: float,
+    test_only: bool = False,
+    counts: BrowserProbeResult | None = None,
+) -> ConnectionTestResponse:
+    from app.application.connections.effective import require_service
+
+    observed_at = datetime.now(UTC)
+    status = ConnectionStatus.AVAILABLE if success else ConnectionStatus.DEGRADED
+    metadata = {
+        "probe_type": "functional",
+        "probe_scope": scope,
+        "observed_at": observed_at.isoformat(),
+        "provider": provider,
+        "provenance": provenance,
+        "test_only": test_only,
+    }
+    async with uow:
+        assert uow.repositories is not None
+        await require_service(uow, owner, service)
+        stored = await uow.repositories.tool_connections.get(service, candidate_id=owner)
+        cap = replace(
+            stored or _default(service),
+            enabled=True,
+            status=status,
+            last_tested_at=observed_at,
+            error_message=None if success else message,
+            metadata=metadata,
+        )
+        await uow.repositories.tool_connections.upsert(cap, candidate_id=owner)
+        await uow.commit()
+    return ConnectionTestResponse(
+        service_type=service,
+        status=status,
+        success=success,
+        latency_ms=round((time.perf_counter() - started) * 1000, 2),
+        message=message,
+        probe_type="functional",
+        provenance=provenance,
+        scope=scope,
+        provider=provider,
+        observed_at=observed_at,
+        test_only=test_only,
+        inspected_fields=counts.inspected_fields if counts else None,
+        filled_fields=counts.filled_fields if counts else None,
+        submission_attempts=counts.submission_attempts if counts else None,
+        external_requests=counts.external_requests if counts else None,
+    )
+
+
+def get_functional_browser_probe(request: Request) -> FunctionalBrowserProbe:
+    from app.infrastructure.browser.functional_probe import NativeBrowserFunctionalProbe
+
+    return NativeBrowserFunctionalProbe(request.app.state.settings.browser)
+
+
+Depends_browser_probe = Depends(get_functional_browser_probe)
+
+
+@router.post("/browser/functional-test", response_model=ConnectionTestResponse)
+async def functional_browser_test(
+    request: Request,
+    principal: Any = Depends_principal,
+    uow: SqlAlchemyUnitOfWork = Depends_uow,
+    probe: FunctionalBrowserProbe = Depends_browser_probe,
+) -> ConnectionTestResponse:
+    from app.domain.common.errors import BlockedError
+    from app.interfaces.api.capabilities import connection_authorizer
+
+    authorize = connection_authorizer(request, principal.candidate_id, ServiceType.BROWSER, get_uow)
+    await authorize()
+    start = time.perf_counter()
+    counts = None
+    try:
+        counts = await asyncio.wait_for(probe.run(authorize=authorize), timeout=15)
+    except BlockedError:
+        raise
+    except Exception:
+        # No exception text, page data or guessed zero counts enter the record.
+        counts = None
+    await authorize()
+    success = bool(
+        counts is not None
+        and counts.success
+        and counts.inspected_fields >= counts.filled_fields > 0
+        and counts.submission_attempts == 0
+        and counts.external_requests == 0
+    )
+    return await _record_functional_probe(
+        uow=uow,
+        owner=str(principal.candidate_id),
+        service=ServiceType.BROWSER,
+        success=success,
+        message=(
+            "Local fixture form was inspected and filled without submission or external requests."
+            if success
+            else (
+                "Local fixture form inspection/fill test failed. "
+                "Live employer operations remain unverified."
+            )
+        ),
+        provider="playwright_generic_fixture",
+        scope="fixture_form_fill",
+        provenance="local_ats_fixture",
+        started=start,
+        test_only=True,
+        counts=counts,
+    )

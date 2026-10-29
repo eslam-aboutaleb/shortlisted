@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { SelectedCvProbe } from "./SelectedCvProbe";
 import { AtsCapabilitiesPanel } from "./AtsCapabilitiesPanel";
 import { PageHeader } from "@/components/layout/AppShell";
 import { LoadingState } from "@/components/ui/page-states";
@@ -243,10 +244,13 @@ export function ConnectionsPage() {
     }
   }
 
-  async function handleTest(serviceType: string) {
+  async function handleTest(
+    serviceType: string,
+    runTest?: () => Promise<ConnectionTestResult>,
+  ) {
     setTestingService(serviceType);
     try {
-      const result = await api.testConnection(serviceType);
+      const result = await (runTest ? runTest() : api.testConnection(serviceType));
       setTestResults((prev) => ({ ...prev, [serviceType]: result }));
       const updatedCaps = await api.listConnections();
       setCapabilities(updatedCaps);
@@ -318,9 +322,11 @@ export function ConnectionsPage() {
             ? "Setup required"
             : cap.status === "degraded"
               ? "Degraded"
-              : cap.operational === true
-                ? "Verified search"
-                : "Workflow unverified";
+              : cap.metadata.test_only === true
+                ? "Test provider"
+                : cap.operational === true
+                  ? "Verified search"
+                  : "Workflow unverified";
     return <Badge variant="secondary">{label}</Badge>;
   }
 
@@ -455,10 +461,50 @@ export function ConnectionsPage() {
                                 : (cap.error_message ?? cap.reason)}
                         </p>
                       )}
+                      {typeof cap.metadata.probe_type === "string" && (
+                        <p className="text-xs text-muted-foreground">
+                          Last test: {cap.metadata.probe_type}
+                          {cap.metadata.provenance === "candidate_selected_document"
+                            ? " · Selected document only"
+                            : ""}
+                          {typeof cap.metadata.provider === "string"
+                            ? ` · ${cap.metadata.provider}`
+                            : ""}
+                        </p>
+                      )}
                       {cap.last_tested_at && (
                         <p className="text-xs text-muted-foreground">
                           Last diagnostic: {new Date(cap.last_tested_at).toLocaleString()}
                         </p>
+                      )}
+                      {cap.service_type === "browser" && cap.supported && (
+                        <div className="space-y-2 border-t border-border pt-3">
+                          <p className="text-xs text-muted-foreground">
+                            Inspect and fill a local fixture form using synthetic values.
+                            This test never submits a form or verifies live employer
+                            support.
+                          </p>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={
+                              testingService === "browser" ||
+                              !cap.enabled ||
+                              cap.configured === false
+                            }
+                            onClick={() => handleTest("browser", api.testBrowserFixture)}
+                          >
+                            Test fixture form
+                          </Button>
+                        </div>
+                      )}
+                      {cap.service_type === "cv_parser" && cap.supported && (
+                        <SelectedCvProbe
+                          disabled={!cap.enabled || cap.configured === false}
+                          onComplete={async () =>
+                            setCapabilities(await api.listConnections())
+                          }
+                        />
                       )}
                       {testResult && (
                         <div
@@ -471,6 +517,16 @@ export function ConnectionsPage() {
                           {testResult.success ? <CheckCircleIcon /> : <AlertCircleIcon />}
                           <div>
                             <div>{testResult.message}</div>
+                            {testResult.test_only && (
+                              <p>Fixture only · No employer permissions granted</p>
+                            )}
+                            {testResult.filled_fields != null && (
+                              <p>
+                                Filled fields: {testResult.filled_fields} · Submission
+                                attempts: {testResult.submission_attempts} · External
+                                requests: {testResult.external_requests}
+                              </p>
+                            )}
                             <div className="font-mono text-[10px] mt-0.5">
                               Latency: {testResult.latency_ms}ms
                             </div>
