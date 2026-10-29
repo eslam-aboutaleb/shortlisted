@@ -190,3 +190,152 @@ async def test_queued_worker_engine_observes_browser_revocation(settings, monkey
             sessions.open.assert_not_called()
     finally:
         await engine.dispose()
+
+
+async def test_provider_restrictions_are_account_scoped_across_api_assistant_and_worker(settings):
+    from app.application.connections.providers import source_provider_id
+
+    engine = build_engine(settings)
+    owner, other = CandidateId(str(uuid4())), CandidateId(str(uuid4()))
+    sources = (FakeSource([]), FakeSource([]))
+    sources[1].name = "second"
+    registry = SourceRegistry()
+    for source in sources:
+        registry.register_job_source(source)
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(connections.router, prefix="/api")
+    app.include_router(discovery.router, prefix="/api")
+    app.state.sources = registry
+    app.state.settings = settings
+    app.state.event_bus = InProcessEventBus()
+    app.state.discovery_runs = discovery._RunRegistry()
+    app.state.fx_provider = FakeFXRateProvider()
+
+    def factory():
+        return SqlAlchemyUnitOfWork(engine=engine)
+
+    current = Principal(owner, is_local=True)
+    app.dependency_overrides[get_principal] = lambda: current
+    app.dependency_overrides[connections.get_uow] = factory
+    app.dependency_overrides[discovery.get_uow] = factory
+    app.dependency_overrides[discovery.get_task_uow] = lambda: factory
+    handle = guard_sources(sources, EffectiveCapabilityResolver(factory, str(owner)))[0]
+    provider_id = source_provider_id(sources[0])
+    path = f"/api/connections/search/providers/{provider_id}/configure"
+    try:
+        async with factory() as uow:
+            for candidate in (owner, other):
+                await uow.repositories.settings.update(candidate, _prefs(), expected_version=0)
+            await uow.commit()
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://test"
+        ) as client:
+            initial = await client.get("/api/connections/search/providers")
+            assert initial.status_code == 200
+            assert len(initial.json()) == 2
+            assert all(p["authorized"] and p["revision"] == 0 for p in initial.json())
+            assert all(p["healthy"] is None and not p["operational"] for p in initial.json())
+            denied_scope = await client.post(
+                path, json={"enabled": True, "expected_revision": 0, "allowed_scopes": ["submit"]}
+            )
+            assert denied_scope.status_code == 422
+            disabled = await client.post(path, json={"enabled": False, "expected_revision": 0})
+            assert disabled.status_code == 200
+            assert disabled.json()["reason"] == "PROVIDER_DISABLED"
+            assert disabled.json()["revision"] == 1
+            stale = await client.post(path, json={"enabled": True, "expected_revision": 0})
+            assert stale.status_code == 409
+            response = await client.post("/api/search", json={"idempotency_key": str(uuid4())})
+            assert response.status_code == 202
+            await app.state.discovery_runs.get(owner, response.json()["run_key"]).task
+            tools = AssistantTools(Request({"type": "http", "app": app}), current, factory)
+            result = await tools.execute("search_jobs", {"query": "engineer"})
+            assert result["status"] != "blocked"
+            deps = DiscoveryDeps(
+                uow_factory=factory,
+                run_writer=lambda _: None,
+                sources=sources,
+                fx_provider=FakeFXRateProvider(),
+                events=InProcessEventBus(),
+                settings=settings,
+                clock=SystemClock(),
+                ids=UuidGenerator(),
+            )
+            await discover(
+                DiscoveryRequest(owner, str(uuid4()), _prefs().to_dict()), deps, run_id=str(uuid4())
+            )
+            with pytest.raises(BlockedError, match="PROVIDER_DISABLED"):
+                await handle.search(JobQuery(keywords=("engineer",)))
+            assert not sources[0].search_calls
+            assert sources[1].search_calls
+            current = Principal(other, is_local=True)
+            other_list = (await client.get("/api/connections/search/providers")).json()
+            assert all(p["authorized"] and p["revision"] == 0 for p in other_list)
+            await guard_sources(sources, EffectiveCapabilityResolver(factory, str(other)))[
+                0
+            ].search(JobQuery(keywords=("engineer",)))
+            assert sources[0].search_calls
+            current = Principal(owner, is_local=True)
+            restricted = await client.post(
+                path,
+                json={"enabled": True, "expected_revision": 1, "allowed_scopes": ["inspect_job"]},
+            )
+            assert restricted.status_code == 200
+            assert restricted.json()["allowed_scopes"] == ["inspect_job"]
+            with pytest.raises(BlockedError, match="SCOPE_RESTRICTED"):
+                await handle.search(JobQuery(keywords=("engineer",)))
+            disabled_again = await client.post(
+                path, json={"enabled": False, "expected_revision": 2}
+            )
+            assert disabled_again.status_code == 200
+            restored = await client.post(path, json={"enabled": True, "expected_revision": 3})
+            assert restored.status_code == 200
+            assert restored.json()["allowed_scopes"] == ["inspect_job"]
+            await client.post("/api/connections/search/disconnect")
+            assert all(
+                not p["authorized"]
+                for p in (await client.get("/api/connections/search/providers")).json()
+            )
+    finally:
+        await app.state.discovery_runs.close_all()
+        await engine.dispose()
+
+
+async def test_provider_settings_compare_and_swap_prevents_concurrent_lost_updates(settings):
+    import asyncio
+
+    from app.domain.connections.capability import ProviderPreference
+
+    engine = build_engine(settings)
+    owner = str(uuid4())
+    preference = ProviderPreference(ServiceType.SEARCH, "fixture:board")
+
+    async def save(expected_revision, enabled):
+        from dataclasses import replace
+
+        async with SqlAlchemyUnitOfWork(engine=engine) as uow:
+            changed = await uow.repositories.tool_connections.configure_provider(
+                replace(preference, enabled=enabled),
+                candidate_id=owner,
+                expected_revision=expected_revision,
+            )
+            await uow.commit()
+            return changed
+
+    try:
+        assert sorted(await asyncio.gather(save(0, True), save(0, False))) == [False, True]
+        assert sorted(await asyncio.gather(save(1, True), save(1, False))) == [False, True]
+        async with SqlAlchemyUnitOfWork(engine=engine) as uow:
+            current = await uow.repositories.tool_connections.get_provider(
+                ServiceType.SEARCH, "fixture:board", candidate_id=owner
+            )
+            assert current.revision == 2
+            assert (
+                await uow.repositories.tool_connections.get_provider(
+                    ServiceType.SEARCH, "fixture:board", candidate_id=str(uuid4())
+                )
+                is None
+            )
+    finally:
+        await engine.dispose()

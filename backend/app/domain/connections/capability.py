@@ -50,6 +50,17 @@ class ConnectionCapability:
 
 
 @dataclass(frozen=True, slots=True)
+class ProviderPreference:
+    """Account restrictions only; null scopes inherit the deployment's permissions."""
+
+    service_type: ServiceType
+    provider_id: str
+    enabled: bool = True
+    allowed_scopes: frozenset[str] | None = None
+    revision: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class CompatibilityMatrixEntry:
     """Published operational capability for a supported job portal or ATS."""
 
