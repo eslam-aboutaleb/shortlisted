@@ -38,6 +38,17 @@ class InMemorySearchCampaignRepository(MemoryRepository):
         ]
         return sorted(campaigns, key=lambda item: (item.updated_at, item.id), reverse=True)[:50]
 
+    async def page_for_candidate(
+        self, candidate_id: CandidateId, *, after_id: str | None, limit: int
+    ) -> list[SearchCampaign]:
+        records = [
+            cast(SearchCampaign, row["record"])
+            for row in self._rows()
+            if row["candidate_id"] == str(candidate_id)
+            and (after_id is None or row["id"] > after_id)
+        ]
+        return sorted(records, key=lambda record: record.id)[:limit]
+
     async def save(self, campaign: SearchCampaign, *, expected_revision: int) -> bool:
         for row in self._rows():
             if row["id"] == campaign.id and row["candidate_id"] == str(campaign.candidate_id):

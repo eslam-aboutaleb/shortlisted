@@ -34,6 +34,22 @@ class InMemoryCareerFactRepository(MemoryRepository):
         rows = await self._all(**match)
         return [_to_domain(row) for row in rows]
 
+    async def list_approved_references(
+        self, *, candidate_id: CandidateId, after: FactId | None, limit: int
+    ) -> list[tuple[FactId, FactCategory]]:
+        rows = await self._all(candidate_id=str(candidate_id))
+        usable = sorted(
+            (
+                row
+                for row in rows
+                if row.get("allowed_for_application")
+                and row.get("evidence")
+                and (after is None or row["id"] > str(after))
+            ),
+            key=lambda row: row["id"],
+        )
+        return [(FactId(row["id"]), FactCategory(row["category"])) for row in usable[:limit]]
+
     async def delete_for_resume(self, *, candidate_id: CandidateId, resume_id: ResumeId) -> int:
         """Replace-on-reupload: facts derived from the old parse are dropped."""
         rows = self._session.committed.get(self.table, [])

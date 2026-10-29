@@ -30,7 +30,6 @@ itself without a new file.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Annotated, Any
 
@@ -68,9 +67,6 @@ from app.domain.ports import Storage, UnitOfWork
 from app.domain.resume.resume import ResumeKind
 from app.infrastructure.crypto.document_parser import SUPPORTED_CONTENT_TYPES
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
-from app.infrastructure.resume.ats_validation import (
-    validate_ats_artifact,
-)
 from app.infrastructure.resume.rendering import PlaywrightResumeRenderer
 from app.interfaces.api.middleware.errors import (
     PROBLEM_TYPE,
@@ -136,17 +132,9 @@ def _enqueue_extraction(
 
 def get_storage(request: Request) -> Storage:
     """FastAPI dependency: encrypted local storage."""
-    from app.infrastructure.crypto.cipher import (
-        AesGcmCipher,
-        EnvMasterKeyProvider,
-    )
-    from app.infrastructure.storage.local import LocalStorage
+    from app.infrastructure.resume.services import build_resume_storage
 
-    settings = request.app.state.settings
-    return LocalStorage(
-        root=settings.storage.local_root,
-        cipher=AesGcmCipher(EnvMasterKeyProvider(settings.security.master_key)),
-    )
+    return build_resume_storage(request.app.state.settings)
 
 
 def get_parser() -> Any:
@@ -180,19 +168,13 @@ def get_ats_validator() -> AtsArtifactValidator:
     the async port, running pdfminer in a worker
     thread so a re-parse never blocks the loop.
     """
-    return _AtsValidationAdapter()
+    from app.infrastructure.resume.services import AtsValidationAdapter
+
+    return AtsValidationAdapter()
 
 
 Depends_renderer = Depends(get_renderer)
 Depends_ats_validator = Depends(get_ats_validator)
-
-
-class _AtsValidationAdapter:
-    """The infrastructure validator, as the port type."""
-
-    async def validate(self, pdf_bytes: bytes, *, filename: str) -> dict[str, Any]:
-        report = await asyncio.to_thread(validate_ats_artifact, pdf_bytes, filename=filename)
-        return report.as_dict()
 
 
 class UploadResponse(BaseModel):

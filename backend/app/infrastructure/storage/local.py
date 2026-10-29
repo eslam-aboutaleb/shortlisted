@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import shutil
+import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -84,13 +86,12 @@ class LocalStorage(Storage):
         content_hash = hashlib.sha256(data).hexdigest()
         # The id is derived from the content, so re-uploading the same CV
         # returns the same object instead of a duplicate.
-        object_id = f"{slugify(prefix, max_length=32)}-{content_hash[:32]}"
+        owner_hash = hashlib.sha256(str(owner).encode()).hexdigest()[:16]
+        object_id = f"{slugify(prefix, max_length=32)}-{owner_hash}-{content_hash[:32]}"
         envelope = self.cipher.encrypt(data.decode("latin-1"), context=f"object:{object_id}")
         path = self._path_for(object_id)
         # Write-then-rename so a crash cannot leave a half-written blob.
-        temp = path.with_suffix(".tmp")
-        temp.write_text(envelope, encoding="ascii")
-        temp.replace(path)
+        self._atomic_write(path, envelope)
         _restrict(path)
 
         self._record_owner(object_id, owner)
@@ -135,8 +136,6 @@ class LocalStorage(Storage):
         path = self._owner_path()
         if not path.exists():
             return {}
-        import json
-
         try:
             owners: dict[str, str] = json.loads(path.read_text(encoding="utf-8"))
         except (ValueError, OSError) as exc:
@@ -146,18 +145,38 @@ class LocalStorage(Storage):
             ) from exc
         return owners
 
-    def _record_owner(self, object_id: str, owner: CandidateId) -> None:
-        import json
-
-        owners = self._read_owners()
-        owners[object_id] = str(owner)
-        path = self._owner_path()
-        path.write_text(json.dumps(owners, indent=2, sort_keys=True), encoding="utf-8")
+    def _atomic_write(self, path: Path, text: str) -> None:
+        # Independent writers never share a temporary filename, including
+        # identical uploads from different API processes.
+        temp: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="ascii", dir=self.root, suffix=".tmp", delete=False
+            ) as handle:
+                temp = Path(handle.name)
+                handle.write(text)
+            temp.replace(path)
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
         _restrict(path)
 
+    def _record_owner(self, object_id: str, owner: CandidateId) -> None:
+        # New objects have immutable per-object ownership; there is no shared
+        # read/modify/write index whose concurrent writers could lose an owner.
+        path = self._path_for(object_id).with_suffix(".owner.json")
+        self._atomic_write(path, json.dumps(str(owner)))
+
     def _require_owner(self, object_id: str, owner: CandidateId) -> None:
-        owners = self._read_owners()
-        recorded = owners.get(object_id)
+        path = self._path_for(object_id).with_suffix(".owner.json")
+        if path.exists():
+            try:
+                recorded = json.loads(path.read_text(encoding="ascii"))
+            except (ValueError, OSError) as exc:
+                raise TransientError("The storage ownership record is unreadable.") from exc
+        else:
+            # Existing content-addressed objects retain their original IDs.
+            recorded = self._read_owners().get(object_id)
         if recorded is None:
             raise PermanentError(
                 f"object {object_id!r} has no recorded owner", details={"object_id": object_id}
