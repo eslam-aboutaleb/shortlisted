@@ -292,3 +292,21 @@ ESLint/TypeScript, Ruff lint/formatting (720 files), mypy (375 source files), an
 all three import contracts passed. Logs: `/tmp/rest-service-revocation-*` and
 `/tmp/rest-browser-revocation-*`. Model transports were injected fakes; no live
 applications or paid model calls were made by these checks.
+
+
+## #22 continuation: selected-CV functional diagnostics
+
+The basic generated-PDF check remains health-only. Connections now offers an explicit selected-CV test using the same injected parser and encrypted storage as uploads. It reparses the owned original bytes, checks their SHA-256 against the stored document and corroborates up to eight user-supplied text fields. Foreign/missing documents return the same 404; a disabled parser makes no storage calls. SQL revocation during parsing cannot restore enablement or publish stale success.
+
+Only probe type, scope, provider, observation time and provenance enter the connection record; CV text and supplied field values are not persisted there or sent to a model. A successful selected-document test grants no ATS permissions and does not certify arbitrary CVs. The UI exposes success/degraded results and retained provenance. The acceptance fixture now uses a valid public 32-byte encryption key so the real storage boundary is exercised.
+
+Verification: six new parser API regression tests plus eight existing Connections tests pass; one real-SQL in-flight revocation test passes; all eleven real API/SQL Chromium acceptance journeys pass, with success/degraded screenshots at desktop/tablet/phone sizes and zero accessibility violations. Backend unit/contract suite: 3,843 passed, 4 skipped, 8 expected failures. Frontend: 635 tests passed; lint, types, build, Ruff, mypy and all three architecture contracts pass.
+
+This completes the selected-CV diagnostic slice only. Issue #22 remains open for provider-factory integration, provider-level scope controls, browser functional diagnostics and the remaining cross-entry-point acceptance matrix. No database migration or new dependency is introduced; rollback restores the previous Connections UI and removes the functional-test endpoint.
+
+
+## #22 continuation: local browser functional diagnostic
+
+The Browser card now separates the blank-page health check from an explicit fixture-form test. The functional adapter uses the production browser manager and generic ATS inspector/filler with synthetic values in an isolated temporary profile; every network request is aborted and no submit action is invoked. It verifies field readback, submission-attempt count and request count. Authorization is rechecked before launching, at fill boundaries and before recording results. The UI labels successful fixture observations as a Test provider and grants no live ATS scope. Failed or contradictory measurements remain degraded; an exception records no invented zero counts or provider exception text.
+
+Verification: 22 Connections API tests pass, including ownership, revocation, measurement consistency and error redaction. Three native Chromium diagnostic tests and the SQL in-flight parser-revocation test pass. All 12 real API/SQL Chromium acceptance journeys pass, including a deliberately broken form fixture, retained degraded state and responsive screenshots with zero axe violations. Backend unit/contract suite: 3,851 passed, 4 skipped, 8 expected failures. Frontend lint, types, all 635 tests and production build pass. Ruff and mypy pass. The provider factory and provider-level scope work in #22 remains open; neither diagnostic grants production submission authority.
