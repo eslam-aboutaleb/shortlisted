@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.application.answers.records import restored_review_origin
 from app.application.application.read import get_owned_application, read_owned_applications
-from app.application.capabilities.campaigns import public_campaign
+from app.application.capabilities.campaigns import list_external_campaigns, public_campaign
 from app.application.capabilities.external import (
     ErrorCode,
     ExternalDispatcher,
@@ -30,7 +30,7 @@ from app.application.capabilities.reads import (
     list_external_jobs,
     public_application,
 )
-from app.application.job.campaign_management import inspect_owned_campaign, list_owned_campaigns
+from app.application.job.campaign_management import inspect_owned_campaign
 from app.application.settings.use_cases import get_settings
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import ApplicationId, JobId, ResumeId
@@ -184,16 +184,13 @@ def _job_handlers(
             record, ui_base_url=request.app.state.settings.mcp_server.ui_base_url
         )
 
-    async def list_campaigns(_: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "campaigns": [
-                public_campaign(record)
-                for record in await list_owned_campaigns(
-                    uow=_uow(request),
-                    candidate_id=principal.candidate_id,
-                )
-            ]
-        }
+    async def list_campaigns(args: dict[str, Any]) -> dict[str, Any]:
+        return await list_external_campaigns(
+            uow=_uow(request),
+            owner=principal.candidate_id,
+            limit=int(args.get("limit", 10)),
+            cursor=args.get("cursor"),
+        )
 
     async def inspect_campaign(args: dict[str, Any]) -> dict[str, Any]:
         return public_campaign(

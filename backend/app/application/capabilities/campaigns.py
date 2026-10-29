@@ -2,11 +2,15 @@
 
 from collections.abc import Callable
 from typing import Any
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.application.capabilities.delivery import OperationContext, OperationHandler
+from app.application.capabilities.external import ErrorCode, ToolError
 from app.application.job.campaign_management import create_owned_campaign
+from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId
+from app.domain.common.pagination import Cursor
+from app.domain.common.text_norm import stable_hash
 from app.domain.job_search.campaign import SearchCampaign
 from app.domain.ports import UnitOfWork
 
@@ -24,6 +28,52 @@ def public_campaign(record: SearchCampaign) -> dict[str, Any]:
         "eligibility_country": record.eligibility_country,
         "last_run_key": record.last_run_key,
         "submission_authorized": False,
+    }
+
+
+async def list_external_campaigns(
+    *, uow: UnitOfWork, owner: CandidateId, limit: int = 10, cursor: str | None = None
+) -> dict[str, Any]:
+    binding = stable_hash("mcp-campaigns", str(owner))[:24]
+    after = None
+    try:
+        if cursor:
+            prefix, separator, after = Cursor.decode(cursor).entity_id.partition("@")
+            if not separator or prefix != binding:
+                raise ValueError("Wrong cursor scope")
+            UUID(after)
+        if not 1 <= limit <= 20:
+            raise ValueError("Invalid page size")
+    except (ValueError, PermanentError) as exc:
+        raise ToolError(
+            ErrorCode.INVALID_ARGUMENTS, "The campaign cursor or page size is invalid."
+        ) from exc
+    async with uow:
+        records = await uow.repositories.search_campaigns.page_for_candidate(
+            owner,
+            after_id=after,
+            limit=limit + 1,
+        )
+    more = len(records) > limit
+    items = records[:limit]
+    fields = {
+        "id",
+        "name",
+        "query",
+        "status",
+        "revision",
+        "preferences_version",
+        "submission_authorized",
+    }
+    return {
+        "campaigns": [
+            {key: value for key, value in public_campaign(record).items() if key in fields}
+            for record in items
+        ],
+        "has_more": more,
+        "next_cursor": Cursor(items[-1].created_at, f"{binding}@{items[-1].id}").encode()
+        if more
+        else None,
     }
 
 
