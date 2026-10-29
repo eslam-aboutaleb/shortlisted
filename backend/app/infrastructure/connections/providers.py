@@ -32,6 +32,7 @@ def build_capability_provider_factory(
             builder=existing_source,
             configured=source.is_configured,
             scopes=frozenset({"search", "inspect_job"}),
+            test_only=bool(getattr(source, "test_only", False)),
         )
 
     async def model_configured() -> bool:

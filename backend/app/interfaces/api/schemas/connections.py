@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.domain.connections.capability import ConnectionStatus, ServiceType
 
@@ -70,3 +70,30 @@ class CompatibilityMatrixEntrySchema(BaseModel):
     file_upload: bool
     status_tracking: bool
     notes: str
+
+
+class ProviderConfigureRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    expected_revision: int = Field(ge=0)
+    allowed_scopes: list[Annotated[str, StringConstraints(min_length=1, max_length=64)]] | None = (
+        Field(default=None, max_length=32)
+    )
+
+
+class ProviderCapabilityResponse(BaseModel):
+    service_type: ServiceType
+    provider_id: str
+    supported: bool
+    configured: bool
+    enabled: bool
+    authorized: bool
+    reason: str | None
+    declared_scopes: list[str]
+    allowed_scopes: list[str]
+    revision: int
+    test_only: bool
+    configuration_mode: str
+    healthy: bool | None = None
+    operational: bool = False

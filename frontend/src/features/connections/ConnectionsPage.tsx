@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { SearchProviderControls } from "./SearchProviderControls";
 import { SelectedCvProbe } from "./SelectedCvProbe";
 import { AtsCapabilitiesPanel } from "./AtsCapabilitiesPanel";
 import { PageHeader } from "@/components/layout/AppShell";
@@ -318,15 +319,17 @@ export function ConnectionsPage() {
         ? "Setup unavailable"
         : !cap.enabled
           ? "Disabled"
-          : cap.configured === false
-            ? "Setup required"
-            : cap.status === "degraded"
-              ? "Degraded"
-              : cap.metadata.test_only === true
-                ? "Test provider"
-                : cap.operational === true
-                  ? "Verified search"
-                  : "Workflow unverified";
+          : cap.status === "degraded"
+            ? "Degraded"
+            : cap.configured === false
+              ? "Setup required"
+              : cap.reason === "PROVIDER_DISABLED" || cap.reason === "SCOPE_RESTRICTED"
+                ? "Search restricted"
+                : cap.test_only === true || cap.metadata.test_only === true
+                  ? "Test provider"
+                  : cap.operational === true
+                    ? "Verified search"
+                    : "Workflow unverified";
     return <Badge variant="secondary">{label}</Badge>;
   }
 
@@ -346,7 +349,9 @@ export function ConnectionsPage() {
       <p className="text-sm text-muted-foreground">
         Enable or disable configured services for your account. Basic diagnostics check
         local health; they do not verify employer form filling or submission. Provider
-        credentials are configured by the server administrator.
+        credentials are configured by the server administrator. Deployment provider
+        changes require a server restart; your enablement and scope restrictions apply
+        immediately.
       </p>
 
       {/* Protocol & Runtime Architecture Summary */}
@@ -445,6 +450,13 @@ export function ConnectionsPage() {
                         </div>
                       </div>
 
+                      {cap.service_type === "search" && cap.enabled ? (
+                        <SearchProviderControls
+                          onChanged={async () =>
+                            setCapabilities(await api.listConnections())
+                          }
+                        />
+                      ) : null}
                       {cap.providers?.length ? (
                         <p className="text-xs text-muted-foreground">
                           Providers: {cap.providers.join(", ")}
@@ -458,7 +470,11 @@ export function ConnectionsPage() {
                               ? "No executable adapter is installed for this service."
                               : cap.reason === "USER_DISABLED"
                                 ? "Disabled for your account."
-                                : (cap.error_message ?? cap.reason)}
+                                : cap.reason === "PROVIDER_DISABLED"
+                                  ? "Your search providers are disabled. Enable a provider to search."
+                                  : cap.reason === "SCOPE_RESTRICTED"
+                                    ? "Search is restricted by your provider action settings."
+                                    : (cap.error_message ?? cap.reason)}
                         </p>
                       )}
                       {typeof cap.metadata.probe_type === "string" && (
