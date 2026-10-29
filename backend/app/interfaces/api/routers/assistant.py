@@ -19,6 +19,7 @@ from app.domain.assistant.thread import (
 from app.domain.capabilities import ExecutionContext
 from app.domain.connections.capability import ServiceType
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.interfaces.api.provider_registry import provider_availability
 from app.interfaces.api.routers.deps import Depends_principal
 from app.interfaces.api.schemas.assistant import (
     AssistantMessageCreate,
@@ -95,14 +96,27 @@ def _to_thread_response(th: AssistantThread) -> AssistantThreadResponse:
 
 
 @router.get("/capabilities")
-async def list_capabilities(principal: Any = Depends_principal) -> list[dict[str, Any]]:
+async def list_capabilities(
+    request: Request, principal: Any = Depends_principal
+) -> list[dict[str, Any]]:
     from app.application.assistant.runtime import TOOLS
 
-    _ = principal
+    availability = provider_availability(
+        request, _candidate(principal), request.app.dependency_overrides.get(get_uow, get_uow)
+    )
+    inventory = []
+    for name, description in TOOLS.items():
+        decision = await availability.for_tool(name)
+        inventory.append(
+            {
+                "name": name,
+                "description": description,
+                "state": "available" if decision.authorized else "unavailable",
+                "reason": decision.reason,
+            }
+        )
     return [
-        {"name": name, "description": description, "state": "available"}
-        for name, description in TOOLS.items()
-    ] + [
+        *inventory,
         {
             "name": "submit_application",
             "description": "Review, approve, and submit using the application review flow.",
@@ -357,6 +371,9 @@ async def post_message(  # noqa: PLR0915
             context=ExecutionContext(candidate_id=cand_id),
             persist_receipt=persist_receipt,
             can_continue=model_enabled,
+            is_available=provider_availability(
+                request, cand_id, request.app.dependency_overrides.get(get_uow, get_uow)
+            ).can_use_tool,
         )
     except Exception as exc:
         logger.error("Assistant turn failed (%s)", type(exc).__name__)

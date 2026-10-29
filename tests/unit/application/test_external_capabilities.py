@@ -36,9 +36,9 @@ def test_schemas_reject_unexpected_fields_and_identity_arguments() -> None:
         assert "candidate_id" not in tool.input_schema["properties"]
 
 
-def test_discovery_is_filtered_by_scope() -> None:
-    assert [t.name for t in _dispatcher([]).visible_tools()] == ["get_capabilities"]
-    assert {t.name for t in _dispatcher(["jobs:read"]).visible_tools()} == {
+async def test_discovery_is_filtered_by_scope() -> None:
+    assert [t.name for t in await _dispatcher([]).visible_tools()] == ["get_capabilities"]
+    assert {t.name for t in await _dispatcher(["jobs:read"]).visible_tools()} == {
         "get_capabilities",
         "list_jobs",
         "get_job",
@@ -54,7 +54,7 @@ async def test_hidden_tool_is_refused_like_an_unknown_tool() -> None:
 async def test_scope_removed_between_discovery_and_call_is_honoured() -> None:
     held = ["jobs:read"]
     dispatcher = ExternalDispatcher(granted_scopes=lambda: held, handlers={"list_jobs": _jobs})
-    assert any(t.name == "list_jobs" for t in dispatcher.visible_tools())
+    assert any(t.name == "list_jobs" for t in await dispatcher.visible_tools())
     held.clear()
     assert (await dispatcher.call("list_jobs", {}))["error"]["code"] == ErrorCode.NOT_FOUND
 
@@ -115,17 +115,17 @@ def test_truncate_text_is_bounded() -> None:
     assert truncate_text(None) == ("", False)
 
 
-def test_each_scope_exposes_only_its_own_tools() -> None:
-    def names(scopes: list[str]) -> set[str]:
-        return {t.name for t in _dispatcher(scopes).visible_tools()} - {"get_capabilities"}
+async def test_each_scope_exposes_only_its_own_tools() -> None:
+    async def names(scopes: list[str]) -> set[str]:
+        return {t.name for t in await _dispatcher(scopes).visible_tools()} - {"get_capabilities"}
 
-    assert names(["profile:read"]) == {"get_search_preferences", "get_profile"}
-    assert names(["applications:read"]) == {
+    assert await names(["profile:read"]) == {"get_search_preferences", "get_profile"}
+    assert await names(["applications:read"]) == {
         "list_applications",
         "inspect_application",
         "get_application_review",
     }
-    assert names(
+    assert await names(
         [
             "jobs:read",
             "profile:read",
@@ -161,3 +161,24 @@ async def test_result_limit_counts_utf8_bytes_and_never_returns_partial_data():
     assert result["status"] == "failed" and result["data"] is None
     assert result["error"]["code"] == "policy_blocked"
     assert "界" not in str(result)
+
+
+async def test_provider_revocation_filters_discovery_and_refuses_previously_visible_calls():
+    from unittest.mock import AsyncMock
+
+    available = {"get_capabilities", "list_jobs"}
+    handler = AsyncMock(return_value={"jobs": []})
+
+    async def allowed(name):
+        return name in available
+
+    dispatcher = ExternalDispatcher(
+        granted_scopes=lambda: ["jobs:read"],
+        handlers={"list_jobs": handler},
+        is_available=allowed,
+    )
+    assert {tool.name for tool in await dispatcher.visible_tools()} == available
+    available.remove("list_jobs")
+    assert (await dispatcher.call("list_jobs", {}))["error"]["code"] == "not_found"
+    assert (await dispatcher.call("get_capabilities", {}))["data"]["tools"] == ["get_capabilities"]
+    handler.assert_not_awaited()

@@ -61,6 +61,12 @@ async def test_http_signed_clients_link_explicitly_and_revoke_before_effects(set
             )
         }
     )
+    from tests.unit.application.job.test_discovery import FakeSource
+
+    from app.infrastructure.sources.registry import SourceRegistry
+
+    app.state.sources = SourceRegistry()
+    app.state.sources.register_job_source(FakeSource([]))
     app.state.mcp_token_verifier = verifier
     app.state.mcp_transport = install_hosted_mcp(app)
     app.include_router(mcp_grants.router, prefix="/api")
