@@ -1,7 +1,13 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-const transport = new StdioClientTransport({
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+const transport = process.env.MCP_HTTP_URL
+    ? new StreamableHTTPClientTransport(new URL(process.env.MCP_HTTP_URL), {
+          requestInit: { headers: { Authorization: `Bearer ${process.env.MCP_ACCESS_TOKEN}` } },
+      })
+    : new StdioClientTransport({
     command: process.argv[2],
     args: ["-m", "app.interfaces.mcp"],
     cwd: process.argv[3],

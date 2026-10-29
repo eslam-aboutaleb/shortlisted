@@ -187,3 +187,27 @@ async def test_uncertain_effect_is_not_a_retryable_failure():
     from app.application.capabilities.external import failure
 
     assert failure(ErrorCode.UNCERTAIN_OUTCOME, "Reconcile first.")["error"]["retryable"] is False
+
+
+async def test_refreshing_trusted_oauth_authority_does_not_change_client_replay_identity():
+    service = OperationService(InMemoryOperationStore())
+    first, _ = await service.start(
+        "alice",
+        "search_jobs",
+        "k",
+        {
+            "query": "Python",
+            "_mcp_authority": {"kind": "oauth", "token_expires_at": "first"},
+        },
+    )
+    replay, repeated = await service.start(
+        "alice",
+        "search_jobs",
+        "k",
+        {
+            "query": "Python",
+            "_mcp_authority": {"kind": "oauth", "token_expires_at": "later"},
+        },
+    )
+    assert repeated and replay.id == first.id
+    assert replay.arguments == first.arguments  # Accepted work retains its original authority.

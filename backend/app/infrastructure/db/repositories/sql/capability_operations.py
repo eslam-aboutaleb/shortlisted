@@ -3,10 +3,11 @@
 from dataclasses import asdict
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.application.capabilities.external import ErrorCode, ToolError
 from app.application.capabilities.operations import OperationRecord, OperationState, can_renew
 from app.infrastructure.db.models import CapabilityOperation as Model
 from app.infrastructure.db.models import CapabilityOperationKey as Key
@@ -32,11 +33,19 @@ def _record(row: Model) -> OperationRecord:
 
 
 class SqlOperationStore:
-    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(self, sessions: async_sessionmaker[AsyncSession], *, max_active: int = 10) -> None:
         self._sessions = sessions
+        self.max_active = max_active
 
     async def reserve(self, record: OperationRecord, now: datetime) -> tuple[OperationRecord, bool]:
         async with self._sessions.begin() as session:
+            # Bound accepted work across API replicas. Replays remain available
+            # when the queue is full; the same lock also serializes key renewal.
+            await session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:principal, 991))"),
+                {"principal": record.principal},
+            )
+            await self._require_capacity(session, record, now)
             await session.execute(insert(Model).values(**asdict(record)))
             identity = {
                 "principal": record.principal,
@@ -66,6 +75,36 @@ class SqlOperationStore:
                 return record, True
             await session.execute(delete(Model).where(Model.id == record.id))
             return existing, False
+
+    async def _require_capacity(
+        self, session: AsyncSession, record: OperationRecord, now: datetime
+    ) -> None:
+        active = await session.scalar(
+            select(func.count())
+            .select_from(Model)
+            .where(
+                Model.principal == record.principal,
+                Model.state.in_(["queued", "running"]),
+            )
+        )
+        if (active or 0) < self.max_active:
+            return
+        existing = await session.scalar(
+            select(Model)
+            .join(Key, Key.operation_id == Model.id)
+            .where(
+                Key.principal == record.principal,
+                Key.tool == record.tool,
+                Key.idempotency_key == record.idempotency_key,
+            )
+        )
+        if existing is not None and not (
+            existing.expires_at <= now and can_renew(_record(existing))
+        ):
+            return
+        raise ToolError(
+            ErrorCode.UNAVAILABLE, "The accepted-work limit was reached; poll existing work first."
+        )
 
     async def get(self, principal: str, operation_id: str) -> OperationRecord | None:
         async with self._sessions() as session:
