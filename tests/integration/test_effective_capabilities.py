@@ -339,3 +339,85 @@ async def test_provider_settings_compare_and_swap_prevents_concurrent_lost_updat
             )
     finally:
         await engine.dispose()
+
+
+async def test_tool_discovery_reads_provider_restrictions_for_each_account(settings):
+    from app.application.connections.providers import source_provider_id
+    from app.config.settings import McpServerSettings
+    from app.interfaces.api.routers import assistant, mcp_facade
+
+    engine = build_engine(settings)
+    owner, other = CandidateId(str(uuid4())), CandidateId(str(uuid4()))
+    source = FakeSource([])
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.state.sources = SourceRegistry()
+    app.state.sources.register_job_source(source)
+    app.state.settings = settings.model_copy(
+        update={
+            "mcp_server": McpServerSettings(
+                enabled=True,
+                discovery_enabled=True,
+                preparation_enabled=True,
+                scopes=[
+                    "jobs:read",
+                    "discovery:write",
+                    "operations:cancel",
+                    "operations:read",
+                    "applications:prepare",
+                ],
+            )
+        }
+    )
+    for router in (connections.router, assistant.router, mcp_facade.router):
+        app.include_router(router, prefix="/api")
+
+    def factory():
+        return SqlAlchemyUnitOfWork(engine=engine)
+
+    current = Principal(owner, is_local=True)
+    app.dependency_overrides[get_principal] = lambda: current
+    for dependency in (connections.get_uow, assistant.get_uow, mcp_facade.get_uow):
+        app.dependency_overrides[dependency] = factory
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://test"
+        ) as client:
+            initial = (await client.get("/api/mcp/v1/tools")).json()["tools"]
+            assert {"search_jobs", "verify_job", "list_jobs"} <= {t["name"] for t in initial}
+            path = f"/api/connections/search/providers/{source_provider_id(source)}/configure"
+            assert (
+                await client.post(
+                    path,
+                    json={
+                        "enabled": True,
+                        "expected_revision": 0,
+                        "allowed_scopes": ["inspect_job"],
+                    },
+                )
+            ).status_code == 200
+            filtered = {t["name"] for t in (await client.get("/api/mcp/v1/tools")).json()["tools"]}
+            assert "search_jobs" not in filtered and "verify_job" in filtered
+            assert "cancel_operation" in filtered and "list_jobs" in filtered
+            caps = {t["name"]: t for t in (await client.get("/api/assistant/capabilities")).json()}
+            assert caps["search_jobs"]["state"] == "unavailable"
+            assert caps["search_jobs"]["reason"] == "SCOPE_RESTRICTED"
+            assert caps["verify_job"]["state"] == "available"
+            denied = await client.post(
+                "/api/mcp/v1/tools/search_jobs",
+                json={"arguments": {"query": "Engineer", "idempotency_key": "denied"}},
+            )
+            assert denied.json()["error"]["code"] == "not_found"
+            assert not source.search_calls
+            current = Principal(other, is_local=True)
+            other_tools = {
+                t["name"] for t in (await client.get("/api/mcp/v1/tools")).json()["tools"]
+            }
+            assert "search_jobs" in other_tools
+            current = Principal(owner, is_local=True)
+            await client.post("/api/connections/search/disconnect")
+            disabled = {t["name"] for t in (await client.get("/api/mcp/v1/tools")).json()["tools"]}
+            assert not {"search_jobs", "verify_job"} & disabled
+            assert {"cancel_operation", "get_operation", "list_jobs"} <= disabled
+    finally:
+        await engine.dispose()
