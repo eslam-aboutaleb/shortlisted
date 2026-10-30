@@ -154,6 +154,12 @@ async def test_tool_only_clients_reconnect_search_tailor_and_prepare(
             )
         }
     )
+    from app.infrastructure.sources.registry import SourceRegistry
+
+    app.state.sources = SourceRegistry()
+    app.state.sources.register_job_source(source)
+    app.state.llm = llm
+    app.state.model_provider_injected = True
     app.include_router(mcp_facade.router, prefix="/api")
     app.dependency_overrides[get_principal] = lambda: Principal(owner, is_local=True)
     app.dependency_overrides[mcp_facade.get_uow] = factory
