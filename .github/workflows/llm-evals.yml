@@ -23,7 +23,7 @@ jobs:
       EVAL_DATABASE_URL: ${{ secrets.EVAL_DATABASE_URL }}
       APP_DATABASE__URL: ${{ secrets.EVAL_DATABASE_URL }}
       APP_ENVIRONMENT: ci
-      APP_SECURITY__MASTER_KEY: test-only-live-eval-master-key
+      APP_SECURITY__MASTER_KEY: dGVzdC1vbmx5LWxpdmUtZXZhbC1tYXN0ZXIta2V5MzI=
       APP_LLM__MODELS__EXTRACTION: openai/gpt-4o-mini
       APP_LLM__MODELS__CLASSIFICATION: openai/gpt-4o-mini
       APP_LLM__MODELS__EMBEDDINGS: openai/text-embedding-3-small

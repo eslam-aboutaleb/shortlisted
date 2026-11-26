@@ -59,6 +59,7 @@ DEFAULT_KEY_VERSION = 1
 #: number to that generation's base64 key, and lists the ones still readable.
 #: The OS keyring holds previous generations under `<account>-v<version>` for
 #: the same purpose. Neither is required: unset means one key, version one.
+_KEY_ENV = "APP_SECURITY__MASTER_KEY"
 _KEY_VERSION_ENV = "APP_SECURITY__MASTER_KEY_VERSION"
 _KEY_HISTORY_ENV = "APP_SECURITY__MASTER_KEY_HISTORY"
 
@@ -136,7 +137,10 @@ class EnvMasterKeyProvider:
 
     def get_key(self) -> MasterKey:
         return MasterKey(
-            key=self._decode(self._encoded, label=_KEY_VERSION_ENV),
+            # The value being decoded is the master key itself; naming the
+            # version variable here would send the operator to fix the wrong
+            # setting.
+            key=self._decode(self._encoded, label=_KEY_ENV),
             key_version=self._version,
             source="environment",
         )

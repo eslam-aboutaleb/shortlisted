@@ -14,7 +14,7 @@ concurrency:
 env:
   # A test run must never reach a live provider or inherit a real master key.
   APP_ENVIRONMENT: ci
-  APP_SECURITY__MASTER_KEY: dGVzdC1vbmx5LW1hc3Rlci1rZXktbm90LWEtc2VjcmV0ISE=
+  APP_SECURITY__MASTER_KEY: dGVzdC1vbmx5LW1hc3Rlci1rZXktMzItYnl0ZXMhISE=
   APP_LLM__MODELS__EXTRACTION: openai/gpt-4o-mini
   APP_LLM__MODELS__CLASSIFICATION: openai/gpt-4o-mini
   APP_LLM__MODELS__EMBEDDINGS: openai/text-embedding-3-small

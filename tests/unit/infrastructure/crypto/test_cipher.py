@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import base64
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -337,3 +338,60 @@ class TestMasterKeyIntegrity:
             key=KEY, key_version=5, source="environment"
         )
         assert provider.get_key_for_version(4) is None
+
+
+class TestMasterKeyConfigurationErrors:
+    """A bad key must name the variable the operator has to fix.
+
+    The active key lives in `APP_SECURITY__MASTER_KEY`; blaming the version
+    variable sends the operator to correct a setting that was never wrong.
+    """
+
+    def test_an_undecodable_master_key_names_the_master_key_variable(self) -> None:
+        provider = EnvMasterKeyProvider("not-base64!!")
+
+        with pytest.raises(ConfigurationError) as caught:
+            provider.get_key()
+
+        assert "APP_SECURITY__MASTER_KEY" in str(caught.value)
+        assert "MASTER_KEY_VERSION" not in str(caught.value)
+
+    def test_a_wrong_length_master_key_names_the_master_key_variable(self) -> None:
+        # The 35-byte value ci.yml shipped before this regression test.
+        provider = EnvMasterKeyProvider("dGVzdC1vbmx5LW1hc3Rlci1rZXktbm90LWEtc2VjcmV0ISE=")
+
+        with pytest.raises(ConfigurationError) as caught:
+            provider.get_key()
+
+        assert "APP_SECURITY__MASTER_KEY" in str(caught.value)
+        assert "35" in str(caught.value)
+        assert "MASTER_KEY_VERSION" not in str(caught.value)
+
+
+class TestCheckedInTestKeys:
+    """Every checked-in `APP_SECURITY__MASTER_KEY` must decode to 32 bytes.
+
+    These values are documentation by example: a wrong-length one fails every
+    encrypted write with a 500 the first time a real flow touches the cipher,
+    which is how the 35-byte CI key was found.
+    """
+
+    def test_workflow_and_compose_keys_decode_to_32_bytes(self) -> None:
+        root = Path(__file__).resolve().parents[4]
+        files = [
+            root / ".github" / "workflows" / "ci.yml",
+            root / ".github" / "workflows" / "llm-evals.yml",
+            root / "docker-compose.acceptance.yml",
+        ]
+        for path in files:
+            for line in path.read_text().splitlines():
+                stripped = line.strip()
+                if not stripped.startswith("APP_SECURITY__MASTER_KEY:"):
+                    continue
+                value = stripped.split(":", 1)[1].strip().strip('"').strip("'")
+                if not value or value.startswith("${"):
+                    continue
+                decoded = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+                assert len(decoded) == 32, (
+                    f"{path.name} APP_SECURITY__MASTER_KEY decodes to {len(decoded)} bytes, not 32"
+                )
