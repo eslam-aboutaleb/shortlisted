@@ -25,6 +25,7 @@ from app.application.capabilities.external import (
     ToolError,
     ToolHandler,
 )
+from app.application.capabilities.importing import import_job
 from app.application.capabilities.operations import OperationService
 from app.application.capabilities.reads import (
     get_external_job,
@@ -32,14 +33,14 @@ from app.application.capabilities.reads import (
     list_external_jobs,
     public_application,
 )
-from app.application.capabilities.importing import import_job
 from app.application.capabilities.screening import DEFAULT_MIN_COVERAGE, screen_jobs
 from app.application.job.campaign_management import inspect_owned_campaign
 from app.application.resume.rating import prepare_host_rating, record_host_rating
 from app.application.settings.use_cases import get_settings
 from app.domain.common.clock import SystemClock
-from app.domain.common.errors import PermanentError
+from app.domain.common.errors import PermanentError, TransientError
 from app.domain.common.ids import ApplicationId, CandidateId, JobId, ResumeId
+from app.domain.ports import JobSource
 from app.infrastructure.db.engine import get_session_factory
 from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -202,11 +203,9 @@ def _import_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandl
             try:
                 raw = await source.get_job(url)
             finally:
-                await source.close()  # type: ignore[attr-defined]
+                await source.close()
             async with _uow(request) as uow:
-                return await import_job(
-                    uow=uow, candidate_id=principal.candidate_id, raw=raw
-                )
+                return await import_job(uow=uow, candidate_id=principal.candidate_id, raw=raw)
         except PermanentError as exc:
             raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
         except TransientError as exc:
