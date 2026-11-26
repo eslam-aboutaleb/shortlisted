@@ -170,6 +170,15 @@ async def extract_profile(
         candidate_id=candidate_id, resume_id=resume_id
     )
     await uow.repositories.candidate_profiles.upsert(extraction.profile)
+    # A success clears the failure the previous run recorded on the
+    # resume, in the same transaction as the facts it produced: the
+    # record must never say the last run failed when it did not.
+    await uow.repositories.resumes.record_extraction_error(
+        resume_id,
+        candidate_id=candidate_id,
+        error=None,
+        failed_at=None,
+    )
     if user_id is not None:
         # The accounts store writes the owner link: the profile's identity is
         # its `candidate_id`, and the account that created it lives on the row

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,7 @@ from _persistent_uow import PersistentUnitOfWork
 from fastapi.testclient import TestClient
 
 from app.config.settings import Settings
-from app.domain.common.ids import DEFAULT_CANDIDATE_ID
+from app.domain.common.ids import DEFAULT_CANDIDATE_ID, ResumeId
 from app.infrastructure.crypto.cipher import AesGcmCipher, EnvMasterKeyProvider
 from app.infrastructure.crypto.document_parser import CompositeDocumentParser
 from app.infrastructure.db.repositories.in_memory._base import MemorySession
@@ -308,6 +309,63 @@ def test_duplicate_upload_returns_the_same_resume(client: TestClient) -> None:
     assert second.json()["already_stored"] is True
     # The originally registered filename is returned, not the new one.
     assert second.json()["filename"] == "cv.txt"
+
+
+# --- the extraction record ------------------------------------------------------------
+
+
+def test_an_extraction_failure_is_listed_and_a_retry_clears_it(
+    settings: Settings, storage_root: Path, cipher: AesGcmCipher
+) -> None:
+    """The resume summary carries the last extraction failure.
+
+    The wizard polls for the profile an extraction run produces; the
+    summary's `extraction_error` is how it learns the run died instead
+    of waiting out its timeout. Asking for a new run supersedes the
+    record of the last one.
+    """
+    storage = LocalStorage(root=storage_root, cipher=cipher)
+    app = create_app(settings)
+    shared_session = MemorySession()
+    app.dependency_overrides[resumes.get_uow] = lambda: PersistentUnitOfWork(shared_session)
+    app.dependency_overrides[resumes.get_storage] = lambda: storage
+    app.dependency_overrides[resumes.get_parser] = lambda: CompositeDocumentParser()
+    client = TestClient(app)
+
+    upload = client.post(
+        "/api/resumes",
+        files={"file": ("cv.txt", CV_BYTES, "text/plain")},
+    )
+    assert upload.status_code == 201
+    resume_id = upload.json()["id"]
+    assert upload.json()["id"]
+
+    async def record_failure() -> None:
+        # Written the way the worker writes it after a failed run.
+        async with PersistentUnitOfWork(shared_session) as uow:
+            await uow.repositories.resumes.record_extraction_error(
+                ResumeId(resume_id),
+                candidate_id=DEFAULT_CANDIDATE_ID,
+                error="provider timed out",
+                failed_at=datetime(2026, 11, 26, 12, 0, tzinfo=UTC),
+            )
+            await uow.commit()
+
+    asyncio.run(record_failure())
+
+    listed = client.get("/api/resumes")
+    assert listed.status_code == 200
+    (item,) = [entry for entry in listed.json() if entry["id"] == resume_id]
+    assert item["extraction_error"] == "provider timed out"
+    assert item["extraction_failed_at"] is not None
+
+    retry = client.post(f"/api/resumes/{resume_id}/extract-profile")
+    assert retry.status_code == 202
+
+    relisted = client.get("/api/resumes")
+    (item,) = [entry for entry in relisted.json() if entry["id"] == resume_id]
+    assert item["extraction_error"] is None
+    assert item["extraction_failed_at"] is None
 
 
 # --- trace ids ---------------------------------------------------------------------

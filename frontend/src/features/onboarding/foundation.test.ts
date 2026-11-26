@@ -11,7 +11,14 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { clearDraft, hasDraft, loadDraft, saveDraft } from "./draft";
 import { generateRoleAliases, indicativeUsdPreview, parseWholeNumber } from "./seed";
-import { validateStep } from "./validation";
+import {
+  validateAdvancedFilters,
+  validateAll,
+  validateLimits,
+  validateLocations,
+  validateSalary,
+  validateStep,
+} from "./validation";
 import { DEFAULT_DRAFT, type OnboardingDraft, type WizardStep } from "./types";
 
 function draftWith(patch: Partial<OnboardingDraft>): OnboardingDraft {
@@ -54,29 +61,33 @@ describe("validation", () => {
     expect(errors.roleAliases).toBeDefined();
   });
 
-  it("requires a location unless the scope is global", () => {
-    const errors = validateStep(3, draftWith({ remoteScope: "country", locations: [] }));
-    expect(errors.locations).toBeDefined();
-  });
-
-  it("allows no locations with a global scope", () => {
-    const errors = validateStep(3, draftWith({ remoteScope: "global", locations: [] }));
-    expect(errors).toEqual({});
+  // Locations are optional (no locations = the search runs everywhere),
+  // so absence is never an error; only a blank entry is.
+  it("allows no locations with any scope", () => {
+    expect(
+      validateLocations(draftWith({ remoteScope: "country", locations: [] })),
+    ).toEqual({});
+    expect(
+      validateLocations(draftWith({ remoteScope: "global", locations: [] })),
+    ).toEqual({});
+    expect(
+      validateLocations(draftWith({ remoteScope: "unknown", locations: [] })),
+    ).toEqual({});
   });
 
   it("rejects a blank location", () => {
-    const errors = validateStep(3, draftWith({ locations: ["Cairo", ""] }));
+    const errors = validateLocations(draftWith({ locations: ["Cairo", ""] }));
     expect(errors["location-1"]).toBeDefined();
   });
 
-  it("requires at least one salary expectation on step 4", () => {
-    const errors = validateStep(4, DEFAULT_DRAFT);
-    expect(errors.salary).toBeDefined();
+  // Salary is optional (no floor keeps postings that never stated a
+  // pay), so skipping it is valid; a half-typed amount is not.
+  it("accepts no salary expectation", () => {
+    expect(validateSalary(DEFAULT_DRAFT)).toEqual({});
   });
 
   it("rejects a non-numeric salary amount", () => {
-    const errors = validateStep(
-      4,
+    const errors = validateSalary(
       draftWith({
         salaryEgp: { amount: "30,000", period: "MONTH" },
       }),
@@ -85,8 +96,7 @@ describe("validation", () => {
   });
 
   it("accepts a whole-number salary in either currency", () => {
-    const errors = validateStep(
-      4,
+    const errors = validateSalary(
       draftWith({
         salaryEgp: { amount: "30000", period: "MONTH" },
       }),
@@ -94,29 +104,44 @@ describe("validation", () => {
     expect(errors).toEqual({});
   });
 
-  it("rejects a limit above its maximum on step 5", () => {
-    const errors = validateStep(
-      5,
+  it("rejects a limit above its maximum", () => {
+    const errors = validateLimits(
       draftWith({ limits: { ...DEFAULT_DRAFT.limits, discover: "501" } }),
     );
     expect(errors["limit-discover"]).toBe("At most 500.");
   });
 
   it("rejects a non-integer limit", () => {
-    const errors = validateStep(
-      5,
+    const errors = validateLimits(
       draftWith({ limits: { ...DEFAULT_DRAFT.limits, submit: "five" } }),
     );
     expect(errors["limit-submit"]).toBeDefined();
   });
 
   it("accepts in-range limits", () => {
-    const errors = validateStep(5, DEFAULT_DRAFT);
-    expect(errors).toEqual({});
+    expect(validateLimits(DEFAULT_DRAFT)).toEqual({});
+  });
+
+  it("defaults the submit cap to zero: review-only until raised", () => {
+    // The fast path never auto-submits; raising the cap is deliberate.
+    expect(validateLimits(DEFAULT_DRAFT)).toEqual({});
+    expect(DEFAULT_DRAFT.limits.submit).toBe("0");
+  });
+
+  it("validateAll refuses what any section refuses", () => {
+    expect(
+      validateAll(draftWith({ locations: ["Cairo", ""] }))["location-1"],
+    ).toBeDefined();
+    expect(
+      validateAll(draftWith({ salaryEgp: { amount: "abc", period: "MONTH" } }))[
+        "salary-egp"
+      ],
+    ).toBeDefined();
+    expect(validateAdvancedFilters(DEFAULT_DRAFT)).toEqual({});
   });
 
   it("validates every step without throwing", () => {
-    for (const step of [1, 2, 3, 4, 5] as WizardStep[]) {
+    for (const step of [1, 2] as WizardStep[]) {
       expect(() => validateStep(step, DEFAULT_DRAFT)).not.toThrow();
     }
   });

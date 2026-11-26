@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import delete, select, true, update
@@ -182,6 +183,11 @@ class SqlResumeRepository:
         the whole replacement can still be rolled back with the
         storage-object reference accounting that accompanies it.
 
+        The extraction record is cleared as part of the replacement:
+        it described a run over bytes that no longer exist, and a
+        failure kept past them would be reported against a file that
+        never failed.
+
         A missing row is a `PermanentError` rather than a silent no-op:
         replacing another candidate's resume - or one that was deleted
         in the meantime - cannot succeed, and the caller must hear so.
@@ -207,7 +213,47 @@ class SqlResumeRepository:
         row.text_extracted = document.text
         row.is_scanned = document.is_scanned
         row.page_count = document.page_count
+        # The extraction record described a run over the old bytes; new
+        # bytes start with nothing to say until their own run finishes.
+        row.extraction_error = None
+        row.extraction_failed_at = None
         return resume_to_domain(row)
+
+    async def record_extraction_error(
+        self,
+        resume_id: ResumeId,
+        *,
+        candidate_id: CandidateId,
+        error: str | None,
+        failed_at: datetime | None,
+    ) -> None:
+        """Write, or clear, the last extraction failure of one resume.
+
+        Kept apart from `update`: that method is the file-replacement
+        path and deliberately touches only file-derived columns, while
+        this one is the extraction path's record of how its last run
+        ended. A `None` error clears the record after a success.
+
+        A missing row is a `PermanentError`, as in `update`: recording
+        a failure against another candidate's resume - or one deleted
+        mid-run - cannot succeed, and the caller must hear so.
+        """
+        updated_id = (
+            await self._session.execute(
+                update(ResumeModel)
+                .where(
+                    ResumeModel.id == uuid.UUID(str(resume_id)),
+                    ResumeModel.candidate_id == str(candidate_id),
+                )
+                .values(extraction_error=error, extraction_failed_at=failed_at)
+                .returning(ResumeModel.id)
+            )
+        ).scalar_one_or_none()
+        if updated_id is None:
+            raise PermanentError(
+                f"no resume {resume_id!r} for this candidate",
+                details={"resume_id": str(resume_id)},
+            )
 
     async def delete(self, resume_id: ResumeId, *, candidate_id: CandidateId) -> bool:
         """Drop one of the candidate's resumes, and report whether a row went.

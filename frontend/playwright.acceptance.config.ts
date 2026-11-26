@@ -49,6 +49,30 @@ export default defineConfig({
       },
     },
     {
+      // The task worker: CV extraction is published to the `profiles`
+      // queue and only a consumer turns an upload into a profile. It
+      // has no HTTP port of its own, so it declares no `url`: probing
+      // the API's health endpoint here would collide with the API's
+      // own entry, which already owns that URL. Celery's broker retry
+      // covers the startup race, and the broker holds the task until
+      // the worker is up to claim it.
+      command: `"${python}" -m celery -A tests.fixtures.acceptance_worker:celery_app worker -Q applications,profiles --concurrency=1 --loglevel=warning`,
+      cwd: root,
+      env: {
+        ...models,
+        PYTHONPATH: `${resolve(root, "backend")}:${root}`,
+        APP_ENVIRONMENT: "test",
+        APP_DATABASE__URL:
+          process.env.E2E_DATABASE_URL ??
+          `postgresql+asyncpg://jobagent:jobagent@127.0.0.1:${databasePort}/jobagent`,
+        APP_DATABASE__SYNC_URL:
+          process.env.E2E_DATABASE_SYNC_URL ??
+          `postgresql+psycopg://jobagent:jobagent@127.0.0.1:${databasePort}/jobagent`,
+        APP_SECURITY__MASTER_KEY: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        ACCEPTANCE_ATS_URL: "http://127.0.0.1:18931/",
+      },
+    },
+    {
       command: "pnpm dev --port 15178 --strictPort",
       cwd: frontend,
       url: "http://127.0.0.1:15178/",

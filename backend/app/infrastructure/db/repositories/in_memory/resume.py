@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from app.domain.candidate.career import ResumeDocument
@@ -135,7 +136,34 @@ class InMemoryResumeRepository(MemoryRepository):
         row["text"] = document.text
         row["is_scanned"] = document.is_scanned
         row["page_count"] = document.page_count
+        # The extraction record described the old bytes; new bytes
+        # start with nothing to say until their own run finishes.
+        row["extraction_error"] = None
+        row["extraction_failed_at"] = None
         return _to_domain(row)
+
+    async def record_extraction_error(
+        self,
+        resume_id: ResumeId,
+        *,
+        candidate_id: CandidateId,
+        error: str | None,
+        failed_at: datetime | None,
+    ) -> None:
+        """Write, or clear, the last extraction failure of one resume.
+
+        The same contract as the SQL store: a missing row raises
+        rather than recording nothing, and a `None` error clears the
+        record after a successful extraction.
+        """
+        row = await self._find(id=str(resume_id), candidate_id=str(candidate_id))
+        if row is None:
+            raise PermanentError(
+                f"no resume {resume_id!r} for this candidate",
+                details={"resume_id": str(resume_id)},
+            )
+        row["extraction_error"] = error
+        row["extraction_failed_at"] = failed_at
 
     async def delete(self, resume_id: ResumeId, *, candidate_id: CandidateId) -> bool:
         """Remove one of the candidate's resumes, and report whether a row went.
@@ -184,6 +212,8 @@ def _to_row(document: ResumeDocument) -> dict[str, Any]:
         "is_original": document.is_original,
         "is_scanned": document.is_scanned,
         "page_count": document.page_count,
+        "extraction_error": document.extraction_error,
+        "extraction_failed_at": document.extraction_failed_at,
     }
 
 
@@ -205,6 +235,8 @@ def _to_domain(row: dict[str, Any]) -> ResumeDocument:
         is_scanned=row["is_scanned"],
         page_count=row.get("page_count"),
         uploaded_at=datetime.now(UTC),
+        extraction_error=row.get("extraction_error"),
+        extraction_failed_at=row.get("extraction_failed_at"),
     )
 
 

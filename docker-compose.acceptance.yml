@@ -60,7 +60,11 @@ services:
         condition: service_healthy
   worker:
     <<: *backend
-    command: [celery, -A, tests.fixtures.acceptance_worker:celery_app, worker, -Q, applications, --concurrency=1, --loglevel=info]
+    # applications: ATS runs. profiles: CV extraction, which the
+    # onboarding journeys wait on after an upload. The queue list is
+    # quoted: this is a YAML flow sequence, so an unquoted comma would
+    # split it into two arguments.
+    command: [celery, -A, tests.fixtures.acceptance_worker:celery_app, worker, -Q, "applications,profiles", --concurrency=1, --loglevel=info]
     depends_on:
       migrate:
         condition: service_completed_successfully

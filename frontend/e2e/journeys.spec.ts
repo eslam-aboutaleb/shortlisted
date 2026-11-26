@@ -2,10 +2,11 @@
  * Critical E2E journeys (eng. spec §59), MSW-backed.
  *
  * Journey 1 (new user) runs end-to-end today: the
- * onboarding wizard is built (steps 1-5), and the
- * journey drives it against the MSW contracts -
- * upload, extraction, configuration, and the
- * settings round-trip on completion.
+ * onboarding wizard is the minimal first-value path
+ * (CV, then the search definition), and the journey
+ * drives it against the MSW contracts - upload,
+ * extraction, the free-text role, and the settings
+ * round-trip on completion.
  *
  * Stateful HTTP fixtures assert browser UX contracts. The real engine,
  * PostgreSQL authorization races and fake-employer effects are also exercised
@@ -243,82 +244,42 @@ test.describe("critical journeys", () => {
     // The extracted profile is shown for review.
     await expect(page.getByText("Eslam Aboutaleb")).toBeVisible();
 
-    // 3. Configure the search: target roles.
+    // 3. The second and last essential action: describe the
+    //    work. The free-text description becomes the target
+    //    role; the structured editor is the optional correction.
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(
-      page.getByRole("heading", { level: 2, name: "What roles are you targeting?" }),
+      page.getByRole("heading", { level: 2, name: "Describe the work you want" }),
     ).toBeVisible();
-    await page.getByLabel("Target role").fill("Frontend Engineer");
-    await page.getByRole("button", { name: "Add role" }).click();
-    await expect(page.getByTestId("role-list")).toBeVisible();
-    await expect(page.getByLabel("Role 1")).toHaveValue("Frontend Engineer");
+    await page.getByLabel("Desired work").fill("remote AI engineer");
+    await page.getByRole("button", { name: "Use this description" }).click();
 
-    // 4. Locations and remote type.
-    await page.getByRole("button", { name: "Continue" }).click();
-    await expect(
-      page.getByRole("heading", { level: 2, name: "Where will you work?" }),
-    ).toBeVisible();
-    await page.getByLabel("Location").fill("Cairo");
-    await page.getByRole("button", { name: "Add location" }).click();
-    await expect(page.getByTestId("location-list")).toBeVisible();
-    await page.getByLabel("Global").check();
+    // 4. The honest preflight confirms the role and the source,
+    //    with locations and salary behind the optional expander.
+    const preflight = page.getByTestId("preflight-panel");
+    await expect(preflight).toContainText("Target role set.");
+    await expect(preflight).toContainText("A search source is operational.");
+    await expect(preflight).toContainText(/prepared for your review only/i);
 
-    // 5. Salary expectations.
-    await page.getByRole("button", { name: "Continue" }).click();
-    await expect(page.getByRole("heading", { level: 2, name: /salary/i })).toBeVisible();
-    await page.getByLabel("Minimum salary in EGP").fill("40000");
-    await page.getByLabel("Minimum salary in USD").fill("20000");
-
-    // 6. Limits (defaults are valid).
-    await page.getByRole("button", { name: "Continue" }).click();
-    await expect(
-      page.getByRole("heading", { level: 2, name: /applications/i }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Continue" }).click();
-
-    // 7. Excluded companies (both lists optional, so
-    //    nothing is added here).
-    await expect(
-      page.getByRole("heading", { level: 2, name: /companies to exclude/i }),
-    ).toBeVisible();
-    await page.getByLabel("Excluded company").fill("Noisy Agency");
-    await page.getByRole("button", { name: "Add excluded company" }).click();
-    await expect(page.getByLabel("Excluded company 1")).toHaveValue("Noisy Agency");
-    await page.getByRole("button", { name: "Continue" }).click();
-
-    // 8. Advanced filters: one technology and the
-    //    permissive default on everything else.
-    await expect(
-      page.getByRole("heading", { level: 2, name: /filters to add/i }),
-    ).toBeVisible();
-    await page.getByLabel("Required technology").fill("Python");
-    await page.getByRole("button", { name: "Add technology" }).click();
-    await expect(page.getByRole("list", { name: "Required technologies" })).toContainText(
-      "Python",
-    );
-    await page.getByRole("button", { name: "Continue" }).click();
-
-    // 9. Review, then start the search: the wizard
-    //    reads the stored settings, merges its fields
-    //    in, writes them back, and queues a run.
-    await expect(
-      page.getByRole("heading", { level: 2, name: /review your preferences/i }),
-    ).toBeVisible();
-    // The review reads the draft back, so every answer made above is
-    // on screen before anything is written.
-    await expect(page.getByText("Frontend Engineer")).toBeVisible();
-    await expect(page.getByText("Noisy Agency")).toBeVisible();
-    await expect(page.getByText("Python")).toBeVisible();
+    // 5. Start the search: the wizard reads the stored settings,
+    //    merges its fields in, writes them back, and queues a run.
     await page.getByRole("button", { name: "Start job search" }).click();
 
-    // 10. Completion: the preferences are saved, the run is
-    //     queued, and the user is told what happens next.
+    // 6. Completion: the preferences are saved, the run is
+    //    queued, and the constraints the run started with are
+    //    named once, with one-click edit links.
     await expect(
       page.getByRole("heading", { level: 1, name: "Onboarding complete" }),
     ).toBeVisible();
     await expect(page.getByText(/your search preferences are saved/i)).toBeVisible();
+    await expect(
+      page.getByRole("heading", { level: 2, name: "Review search constraints" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/applications are prepared for review only/i),
+    ).toBeVisible();
 
-    // 8. The dashboard is the landing point. (Discovery
+    // 7. The dashboard is the landing point. (Discovery
     //    itself - "start discovery, see jobs" - is the
     //    F2 dashboard; until it lands the journey ends
     //    at the dashboard shell.)
@@ -333,17 +294,18 @@ test.describe("critical journeys", () => {
   }) => {
     await enableMocking(page);
     await page.goto("/onboarding/2");
-    await page.getByLabel("Target role").fill("Backend Engineer");
-    await page.getByRole("button", { name: "Add role" }).click();
+    await page.getByLabel("Desired work").fill("Backend Engineer");
+    await page.getByRole("button", { name: "Use this description" }).click();
+    await expect(page.getByTestId("preflight-panel")).toContainText("Target role set.");
 
     // A reload restores the draft from sessionStorage:
     // the role survives the reload.
     await page.reload();
-    await expect(page.getByLabel("Role 1")).toHaveValue("Backend Engineer");
+    await expect(page.getByTestId("preflight-panel")).toContainText("Target role set.");
 
     // The restore notice is announced on the first
     // step, with a way to start over.
-    await page.getByRole("link", { name: "CV upload" }).click();
+    await page.getByRole("link", { name: "Your CV" }).click();
     await expect(page.getByText(/resumed from where you left off/i)).toBeVisible();
     await expect(page.getByRole("button", { name: "Start over" })).toBeVisible();
   });

@@ -298,6 +298,13 @@ class ResumeDocument:
     is_scanned: bool = False
     page_count: int | None = None
     uploaded_at: datetime | None = None
+    #: Why the last profile-extraction run for this document failed,
+    #: `None` when it has not. The worker writes it; a successful
+    #: extraction clears it. A poll that only watches for the profile
+    #: would otherwise wait out its timeout on a failure that was
+    #: already known server-side.
+    extraction_error: str | None = None
+    extraction_failed_at: datetime | None = None
 
     def __post_init__(self) -> None:
         if self.is_scanned and not self.text.strip():

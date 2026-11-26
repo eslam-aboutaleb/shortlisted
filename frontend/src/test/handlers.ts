@@ -973,6 +973,32 @@ export const handlers = [
     return new HttpResponse(null, { status: 204 });
   }),
 
+  // The onboarding preflight's source check: one operational
+  // provider, the answer a deployment with a configured source
+  // gives. The connections suite's own fixtures cover the empty
+  // and disabled states; this one keeps the wizard's preflight
+  // deterministic.
+  http.get("/api/connections/search/providers", () =>
+    HttpResponse.json([
+      {
+        service_type: "search",
+        provider_id: "remoteok",
+        supported: true,
+        configured: true,
+        enabled: true,
+        authorized: true,
+        reason: null,
+        declared_scopes: ["search"],
+        allowed_scopes: ["search"],
+        revision: 1,
+        test_only: false,
+        configuration_mode: "none",
+        healthy: true,
+        operational: true,
+      },
+    ]),
+  ),
+
   http.get("/api/profile", () => HttpResponse.json(PROFILE)),
   http.get("/api/profile/facts", () => HttpResponse.json([])),
 
