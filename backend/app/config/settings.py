@@ -750,6 +750,14 @@ class ArbeitnowConfig(BoardFeedConfig):
     """The board-wide Arbeitnow feed. The switch above is all it takes."""
 
 
+class RemoteOkConfig(BoardFeedConfig):
+    """The board-wide Remote OK feed. The switch above is all it takes.
+
+    Remote OK's API terms require crediting Remote OK and linking back to
+    its posting page; the adapter keeps both the page URL and the notice.
+    """
+
+
 class MCPConfig(_Group):
     """An external MCP job-search server this deployment connects (opt-in).
 
@@ -793,6 +801,7 @@ class SourcesSettings(_Group):
     bamboohr: BambooHRConfig = Field(default_factory=BambooHRConfig)
     teamtailor: TeamtailorConfig = Field(default_factory=TeamtailorConfig)
     arbeitnow: ArbeitnowConfig = Field(default_factory=ArbeitnowConfig)
+    remoteok: RemoteOkConfig = Field(default_factory=RemoteOkConfig)
     greenhouse: GreenhouseConfig = Field(default_factory=GreenhouseConfig)
     ashby: AshbyConfig = Field(default_factory=AshbyConfig)
     mcp: MCPConfig = Field(default_factory=MCPConfig)
@@ -819,6 +828,7 @@ class ComplianceSettings(_Group):
         "teamtailor",
         "remotive",
         "arbeitnow",
+        "remoteok",
         "mcp",
     )
 
