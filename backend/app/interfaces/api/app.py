@@ -29,7 +29,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
-from fastapi import APIRouter, FastAPI
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.application.application.runs import RunRegistry
@@ -297,7 +297,6 @@ def _include_routers(app: FastAPI) -> None:
     app.include_router(history.snapshot_router, prefix=API_PREFIX)
     app.include_router(history.search_router, prefix=API_PREFIX)
     app.include_router(sse.router, prefix=API_PREFIX)
-    app.include_router(_build_scaffold_router(), prefix=API_PREFIX)
 
 
 def _register_cors(
@@ -355,70 +354,6 @@ def _register_metrics(app: FastAPI, settings: Settings) -> None:
 
         payload, content_type = render_metrics()
         return Response(content=payload, media_type=content_type)
-
-
-def _build_scaffold_router() -> APIRouter:
-    """Every spec §73 endpoint, returning 501 until its phase lands.
-
-    Declared up front so the OpenAPI document is the real contract from day one
-    and the frontend's generated client compiles against a stable surface.
-
-    A path leaves this tuple when a real router replaces it. `/api/jobs`,
-    `/api/discovery/*`, `/api/dashboard/summary` and
-    `/api/analytics/funnel` left it with the dashboard and analytics phase, and
-    `/api/applications` with the application phase; each is served by its real
-    router, which is included above and therefore matches first.
-
-    `/api/profile` `PUT`, and `/api/profile/facts/{fact_id}` `PATCH`/`DELETE`,
-    left it when the profile router began serving them, and
-    `/api/analytics/responses` when the analytics router began serving both
-    analytics paths. `/api/answer-bank` and `/api/answer-bank/{answer_id}`
-    left it with the answer bank and unanswered-question triage phase, whose
-    router also serves the two `/api/answer-bank/triage` routes. A path is removed
-    from this tuple rather than left to be shadowed: the OpenAPI document is the
-    contract, and a scaffold that is merely outranked by a real route is still a
-    501 in the spec a client generates from.
-    """
-    router = APIRouter(tags=["scaffold"])
-    specs: tuple[tuple[str, tuple[str, ...], str], ...] = (
-        ("/profile/facts", ("POST",), "Career facts"),
-        ("/resumes", ("GET",), "Uploaded resumes"),
-        ("/resumes/{resume_id}/versions", ("GET", "POST"), "Tailored resume versions"),
-        ("/resumes/{resume_id}/pdf", ("POST",), "Render a tailored resume to PDF"),
-        ("/sources", ("GET", "POST"), "Job sources"),
-        ("/sources/{source_name}/compliance", ("GET", "POST"), "Compliance decision and override"),
-    )
-
-    def not_implemented(path: str, method: str) -> Callable[..., Any]:
-        async def _handler() -> Any:
-            from fastapi import status as http_status
-            from fastapi.responses import JSONResponse
-
-            from app.interfaces.api.middleware.errors import problem
-
-            return JSONResponse(
-                status_code=http_status.HTTP_501_NOT_IMPLEMENTED,
-                content=problem(
-                    status_code=http_status.HTTP_501_NOT_IMPLEMENTED,
-                    title="Not implemented",
-                    detail=f"{method} {path} is declared but not yet implemented.",
-                    code="not_implemented",
-                ),
-                media_type="application/problem+json",
-            )
-
-        return _handler
-
-    for path, methods, summary in specs:
-        for method in methods:
-            router.add_api_route(
-                path,
-                not_implemented(path, method),
-                methods=[method],
-                summary=summary,
-                name=f"{method.lower()}_{path.replace('/', '_').strip('_')}",
-            )
-    return router
 
 
 def _make_shutdown(settings: Settings, app: FastAPI | None = None) -> Callable[[], Awaitable[None]]:

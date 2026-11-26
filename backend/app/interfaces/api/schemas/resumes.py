@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ResumeResponse(BaseModel):
@@ -25,3 +28,19 @@ class ResumeResponse(BaseModel):
 
 
 __all__ = ["ResumeResponse"]
+
+
+class ResumeHistoryItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    resume_id: str
+    entry_type: Literal["document", "tailoring_version"]
+    kind: str
+    label: str
+    parent_resume_id: str | None
+    parent_version_id: str | None
+    created_at: datetime | None
+    selectable: bool
+    artifact_available: bool
+    version_number: int | None

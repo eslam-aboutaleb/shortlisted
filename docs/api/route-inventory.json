@@ -1,0 +1,746 @@
+[
+  {
+    "path": "/api/agentic/runs",
+    "method": "POST",
+    "operation_id": "run_agent_api_agentic_runs_post",
+    "handler": "app.interfaces.api.routers.agentic.run_agent"
+  },
+  {
+    "path": "/api/analytics/funnel",
+    "method": "GET",
+    "operation_id": "funnel_api_analytics_funnel_get",
+    "handler": "app.interfaces.api.routers.analytics.funnel"
+  },
+  {
+    "path": "/api/analytics/responses",
+    "method": "GET",
+    "operation_id": "responses_api_analytics_responses_get",
+    "handler": "app.interfaces.api.routers.analytics.responses"
+  },
+  {
+    "path": "/api/answer-bank",
+    "method": "GET",
+    "operation_id": "list_answers_api_answer_bank_get",
+    "handler": "app.interfaces.api.routers.answer_bank.list_answers"
+  },
+  {
+    "path": "/api/answer-bank",
+    "method": "POST",
+    "operation_id": "create_answer_api_answer_bank_post",
+    "handler": "app.interfaces.api.routers.answer_bank.create_answer"
+  },
+  {
+    "path": "/api/answer-bank/triage",
+    "method": "GET",
+    "operation_id": "list_triage_api_answer_bank_triage_get",
+    "handler": "app.interfaces.api.routers.answer_bank.list_triage"
+  },
+  {
+    "path": "/api/answer-bank/triage/{entry_id}/bank",
+    "method": "POST",
+    "operation_id": "bank_triage_entry_api_answer_bank_triage__entry_id__bank_post",
+    "handler": "app.interfaces.api.routers.answer_bank.bank_triage_entry"
+  },
+  {
+    "path": "/api/answer-bank/{answer_id}",
+    "method": "DELETE",
+    "operation_id": "delete_answer_api_answer_bank__answer_id__delete",
+    "handler": "app.interfaces.api.routers.answer_bank.delete_answer"
+  },
+  {
+    "path": "/api/answer-bank/{answer_id}",
+    "method": "PATCH",
+    "operation_id": "update_answer_api_answer_bank__answer_id__patch",
+    "handler": "app.interfaces.api.routers.answer_bank.update_answer"
+  },
+  {
+    "path": "/api/applications",
+    "method": "GET",
+    "operation_id": "list_applications_api_applications_get",
+    "handler": "app.interfaces.api.routers.applications.list_applications"
+  },
+  {
+    "path": "/api/applications/prepare",
+    "method": "POST",
+    "operation_id": "prepare_application_api_applications_prepare_post",
+    "handler": "app.interfaces.api.routers.applications.prepare_application"
+  },
+  {
+    "path": "/api/applications/screenshots/{token}",
+    "method": "GET",
+    "operation_id": "download_screenshot_api_applications_screenshots__token__get",
+    "handler": "app.interfaces.api.routers.applications.download_screenshot"
+  },
+  {
+    "path": "/api/applications/{application_id}",
+    "method": "GET",
+    "operation_id": "get_application_api_applications__application_id__get",
+    "handler": "app.interfaces.api.routers.applications.get_application"
+  },
+  {
+    "path": "/api/applications/{application_id}/answers",
+    "method": "GET",
+    "operation_id": "list_answers_api_applications__application_id__answers_get",
+    "handler": "app.interfaces.api.routers.applications.list_answers"
+  },
+  {
+    "path": "/api/applications/{application_id}/answers",
+    "method": "PUT",
+    "operation_id": "put_answers_api_applications__application_id__answers_put",
+    "handler": "app.interfaces.api.routers.applications.put_answers"
+  },
+  {
+    "path": "/api/applications/{application_id}/answers/{answer_id}",
+    "method": "PATCH",
+    "operation_id": "patch_answer_api_applications__application_id__answers__answer_id__patch",
+    "handler": "app.interfaces.api.routers.applications.patch_answer"
+  },
+  {
+    "path": "/api/applications/{application_id}/approve",
+    "method": "POST",
+    "operation_id": "approve_application_api_applications__application_id__approve_post",
+    "handler": "app.interfaces.api.routers.applications.approve_application"
+  },
+  {
+    "path": "/api/applications/{application_id}/browser/lease",
+    "method": "GET",
+    "operation_id": "get_browser_lease_api_applications__application_id__browser_lease_get",
+    "handler": "app.interfaces.api.routers.browser_lease.get_browser_lease"
+  },
+  {
+    "path": "/api/applications/{application_id}/browser/lease/handback",
+    "method": "POST",
+    "operation_id": "handback_browser_lease_api_applications__application_id__browser_lease_handback_post",
+    "handler": "app.interfaces.api.routers.browser_lease.handback_browser_lease"
+  },
+  {
+    "path": "/api/applications/{application_id}/browser/lease/takeover",
+    "method": "POST",
+    "operation_id": "takeover_browser_lease_api_applications__application_id__browser_lease_takeover_post",
+    "handler": "app.interfaces.api.routers.browser_lease.takeover_browser_lease"
+  },
+  {
+    "path": "/api/applications/{application_id}/confirm-submission",
+    "method": "POST",
+    "operation_id": "confirm_submission_api_applications__application_id__confirm_submission_post",
+    "handler": "app.interfaces.api.routers.applications.confirm_submission"
+  },
+  {
+    "path": "/api/applications/{application_id}/confirmation",
+    "method": "GET",
+    "operation_id": "get_confirmation_api_applications__application_id__confirmation_get",
+    "handler": "app.interfaces.api.routers.applications.get_confirmation"
+  },
+  {
+    "path": "/api/applications/{application_id}/fail",
+    "method": "POST",
+    "operation_id": "fail_application_api_applications__application_id__fail_post",
+    "handler": "app.interfaces.api.routers.applications.fail_application"
+  },
+  {
+    "path": "/api/applications/{application_id}/next-tool",
+    "method": "GET",
+    "operation_id": "next_application_tool_api_applications__application_id__next_tool_get",
+    "handler": "app.interfaces.api.routers.applications.next_application_tool"
+  },
+  {
+    "path": "/api/applications/{application_id}/pause",
+    "method": "POST",
+    "operation_id": "pause_application_api_applications__application_id__pause_post",
+    "handler": "app.interfaces.api.routers.applications.pause_application"
+  },
+  {
+    "path": "/api/applications/{application_id}/resume",
+    "method": "POST",
+    "operation_id": "resume_application_api_applications__application_id__resume_post",
+    "handler": "app.interfaces.api.routers.applications.resume_application"
+  },
+  {
+    "path": "/api/applications/{application_id}/retry",
+    "method": "POST",
+    "operation_id": "retry_application_api_applications__application_id__retry_post",
+    "handler": "app.interfaces.api.routers.applications.retry_application"
+  },
+  {
+    "path": "/api/applications/{application_id}/screenshot",
+    "method": "GET",
+    "operation_id": "get_screenshot_api_applications__application_id__screenshot_get",
+    "handler": "app.interfaces.api.routers.applications.get_screenshot"
+  },
+  {
+    "path": "/api/applications/{application_id}/skip",
+    "method": "POST",
+    "operation_id": "skip_application_api_applications__application_id__skip_post",
+    "handler": "app.interfaces.api.routers.applications.skip_application"
+  },
+  {
+    "path": "/api/applications/{application_id}/snapshot",
+    "method": "GET",
+    "operation_id": "application_snapshot_api_applications__application_id__snapshot_get",
+    "handler": "app.interfaces.api.routers.history.application_snapshot"
+  },
+  {
+    "path": "/api/applications/{application_id}/start",
+    "method": "POST",
+    "operation_id": "start_application_api_applications__application_id__start_post",
+    "handler": "app.interfaces.api.routers.applications.start_application"
+  },
+  {
+    "path": "/api/applications/{application_id}/submission-preview",
+    "method": "GET",
+    "operation_id": "get_submission_preview_api_applications__application_id__submission_preview_get",
+    "handler": "app.interfaces.api.routers.applications.get_submission_preview"
+  },
+  {
+    "path": "/api/applications/{application_id}/submit",
+    "method": "POST",
+    "operation_id": "submit_application_api_applications__application_id__submit_post",
+    "handler": "app.interfaces.api.routers.applications.submit_application"
+  },
+  {
+    "path": "/api/assistant/capabilities",
+    "method": "GET",
+    "operation_id": "list_capabilities_api_assistant_capabilities_get",
+    "handler": "app.interfaces.api.routers.assistant.list_capabilities"
+  },
+  {
+    "path": "/api/assistant/threads",
+    "method": "DELETE",
+    "operation_id": "delete_all_history_api_assistant_threads_delete",
+    "handler": "app.interfaces.api.routers.assistant.delete_all_history"
+  },
+  {
+    "path": "/api/assistant/threads",
+    "method": "GET",
+    "operation_id": "list_threads_api_assistant_threads_get",
+    "handler": "app.interfaces.api.routers.assistant.list_threads"
+  },
+  {
+    "path": "/api/assistant/threads",
+    "method": "POST",
+    "operation_id": "create_thread_api_assistant_threads_post",
+    "handler": "app.interfaces.api.routers.assistant.create_thread"
+  },
+  {
+    "path": "/api/assistant/threads/{thread_id}",
+    "method": "DELETE",
+    "operation_id": "delete_thread_api_assistant_threads__thread_id__delete",
+    "handler": "app.interfaces.api.routers.assistant.delete_thread"
+  },
+  {
+    "path": "/api/assistant/threads/{thread_id}",
+    "method": "GET",
+    "operation_id": "get_thread_api_assistant_threads__thread_id__get",
+    "handler": "app.interfaces.api.routers.assistant.get_thread"
+  },
+  {
+    "path": "/api/assistant/threads/{thread_id}",
+    "method": "PATCH",
+    "operation_id": "update_thread_api_assistant_threads__thread_id__patch",
+    "handler": "app.interfaces.api.routers.assistant.update_thread"
+  },
+  {
+    "path": "/api/assistant/threads/{thread_id}/messages",
+    "method": "GET",
+    "operation_id": "list_messages_api_assistant_threads__thread_id__messages_get",
+    "handler": "app.interfaces.api.routers.assistant.list_messages"
+  },
+  {
+    "path": "/api/assistant/threads/{thread_id}/messages",
+    "method": "POST",
+    "operation_id": "post_message_api_assistant_threads__thread_id__messages_post",
+    "handler": "app.interfaces.api.routers.assistant.post_message"
+  },
+  {
+    "path": "/api/ats/capabilities",
+    "method": "GET",
+    "operation_id": "get_capabilities_api_ats_capabilities_get",
+    "handler": "app.interfaces.api.routers.ats_capabilities.get_capabilities"
+  },
+  {
+    "path": "/api/auth/login",
+    "method": "POST",
+    "operation_id": "login_api_auth_login_post",
+    "handler": "app.interfaces.api.routers.auth.login"
+  },
+  {
+    "path": "/api/auth/logout",
+    "method": "POST",
+    "operation_id": "logout_api_auth_logout_post",
+    "handler": "app.interfaces.api.routers.auth.logout"
+  },
+  {
+    "path": "/api/auth/register",
+    "method": "POST",
+    "operation_id": "register_api_auth_register_post",
+    "handler": "app.interfaces.api.routers.auth.register"
+  },
+  {
+    "path": "/api/auth/session",
+    "method": "GET",
+    "operation_id": "read_session_api_auth_session_get",
+    "handler": "app.interfaces.api.routers.auth.read_session"
+  },
+  {
+    "path": "/api/automation/batches",
+    "method": "GET",
+    "operation_id": "list_batches_api_automation_batches_get",
+    "handler": "app.interfaces.api.routers.automation.list_batches"
+  },
+  {
+    "path": "/api/automation/batches",
+    "method": "POST",
+    "operation_id": "start_batch_api_automation_batches_post",
+    "handler": "app.interfaces.api.routers.automation.start_batch"
+  },
+  {
+    "path": "/api/automation/batches/{batch_id}",
+    "method": "GET",
+    "operation_id": "get_batch_api_automation_batches__batch_id__get",
+    "handler": "app.interfaces.api.routers.automation.get_batch"
+  },
+  {
+    "path": "/api/automation/batches/{batch_id}/cancel",
+    "method": "POST",
+    "operation_id": "cancel_batch_api_automation_batches__batch_id__cancel_post",
+    "handler": "app.interfaces.api.routers.automation.cancel_batch"
+  },
+  {
+    "path": "/api/automation/batches/{batch_id}/items",
+    "method": "GET",
+    "operation_id": "get_batch_items_api_automation_batches__batch_id__items_get",
+    "handler": "app.interfaces.api.routers.automation.get_batch_items"
+  },
+  {
+    "path": "/api/automation/batches/{batch_id}/pause",
+    "method": "POST",
+    "operation_id": "pause_batch_api_automation_batches__batch_id__pause_post",
+    "handler": "app.interfaces.api.routers.automation.pause_batch"
+  },
+  {
+    "path": "/api/automation/batches/{batch_id}/resume",
+    "method": "POST",
+    "operation_id": "resume_batch_api_automation_batches__batch_id__resume_post",
+    "handler": "app.interfaces.api.routers.automation.resume_batch"
+  },
+  {
+    "path": "/api/automation/capabilities",
+    "method": "GET",
+    "operation_id": "automation_capabilities_api_automation_capabilities_get",
+    "handler": "app.interfaces.api.routers.automation.automation_capabilities"
+  },
+  {
+    "path": "/api/automation/policy",
+    "method": "GET",
+    "operation_id": "get_active_policy_api_automation_policy_get",
+    "handler": "app.interfaces.api.routers.automation.get_active_policy"
+  },
+  {
+    "path": "/api/automation/policy",
+    "method": "POST",
+    "operation_id": "create_or_update_policy_api_automation_policy_post",
+    "handler": "app.interfaces.api.routers.automation.create_or_update_policy"
+  },
+  {
+    "path": "/api/automation/policy/pause",
+    "method": "POST",
+    "operation_id": "pause_policy_schedule_api_automation_policy_pause_post",
+    "handler": "app.interfaces.api.routers.automation.pause_policy_schedule"
+  },
+  {
+    "path": "/api/automation/policy/preview",
+    "method": "POST",
+    "operation_id": "preview_policy_api_automation_policy_preview_post",
+    "handler": "app.interfaces.api.routers.automation.preview_policy"
+  },
+  {
+    "path": "/api/automation/policy/revoke",
+    "method": "DELETE",
+    "operation_id": "revoke_policy_api_automation_policy_revoke_delete",
+    "handler": "app.interfaces.api.routers.automation.revoke_policy"
+  },
+  {
+    "path": "/api/budgets/llm",
+    "method": "GET",
+    "operation_id": "llm_budget_api_budgets_llm_get",
+    "handler": "app.interfaces.api.routers.budgets.llm_budget"
+  },
+  {
+    "path": "/api/campaigns",
+    "method": "GET",
+    "operation_id": "list_campaigns_api_campaigns_get",
+    "handler": "app.interfaces.api.routers.campaigns.list_campaigns"
+  },
+  {
+    "path": "/api/campaigns",
+    "method": "POST",
+    "operation_id": "create_campaign_api_campaigns_post",
+    "handler": "app.interfaces.api.routers.campaigns.create_campaign"
+  },
+  {
+    "path": "/api/campaigns/{campaign_id}",
+    "method": "GET",
+    "operation_id": "inspect_campaign_api_campaigns__campaign_id__get",
+    "handler": "app.interfaces.api.routers.campaigns.inspect_campaign"
+  },
+  {
+    "path": "/api/campaigns/{campaign_id}",
+    "method": "PATCH",
+    "operation_id": "change_campaign_api_campaigns__campaign_id__patch",
+    "handler": "app.interfaces.api.routers.campaigns.change_campaign"
+  },
+  {
+    "path": "/api/connections",
+    "method": "GET",
+    "operation_id": "list_connections_api_connections_get",
+    "handler": "app.interfaces.api.routers.connections.list_connections"
+  },
+  {
+    "path": "/api/connections/",
+    "method": "GET",
+    "operation_id": "list_connections_api_connections__get",
+    "handler": "app.interfaces.api.routers.connections.list_connections"
+  },
+  {
+    "path": "/api/connections/browser/functional-test",
+    "method": "POST",
+    "operation_id": "functional_browser_test_api_connections_browser_functional_test_post",
+    "handler": "app.interfaces.api.routers.connections.functional_browser_test"
+  },
+  {
+    "path": "/api/connections/compatibility",
+    "method": "GET",
+    "operation_id": "get_compatibility_matrix_api_connections_compatibility_get",
+    "handler": "app.interfaces.api.routers.connections.get_compatibility_matrix"
+  },
+  {
+    "path": "/api/connections/cv_parser/functional-test",
+    "method": "POST",
+    "operation_id": "functional_parser_test_api_connections_cv_parser_functional_test_post",
+    "handler": "app.interfaces.api.routers.connections.functional_parser_test"
+  },
+  {
+    "path": "/api/connections/{service_type}/configure",
+    "method": "POST",
+    "operation_id": "configure_connection_api_connections__service_type__configure_post",
+    "handler": "app.interfaces.api.routers.connections.configure_connection"
+  },
+  {
+    "path": "/api/connections/{service_type}/disconnect",
+    "method": "POST",
+    "operation_id": "disconnect_connection_api_connections__service_type__disconnect_post",
+    "handler": "app.interfaces.api.routers.connections.disconnect_connection"
+  },
+  {
+    "path": "/api/connections/{service_type}/providers",
+    "method": "GET",
+    "operation_id": "list_providers_api_connections__service_type__providers_get",
+    "handler": "app.interfaces.api.routers.connections.list_providers"
+  },
+  {
+    "path": "/api/connections/{service_type}/providers/{provider_id}/configure",
+    "method": "POST",
+    "operation_id": "configure_provider_api_connections__service_type__providers__provider_id__configure_post",
+    "handler": "app.interfaces.api.routers.connections.configure_provider"
+  },
+  {
+    "path": "/api/connections/{service_type}/test",
+    "method": "POST",
+    "operation_id": "test_connection_api_connections__service_type__test_post",
+    "handler": "app.interfaces.api.routers.connections.test_connection"
+  },
+  {
+    "path": "/api/dashboard/summary",
+    "method": "GET",
+    "operation_id": "dashboard_summary_api_dashboard_summary_get",
+    "handler": "app.interfaces.api.routers.dashboard.dashboard_summary"
+  },
+  {
+    "path": "/api/discovery/run",
+    "method": "POST",
+    "operation_id": "start_search_api_discovery_run_post",
+    "handler": "app.interfaces.api.routers.discovery.start_search"
+  },
+  {
+    "path": "/api/discovery/runs",
+    "method": "GET",
+    "operation_id": "list_runs_api_discovery_runs_get",
+    "handler": "app.interfaces.api.routers.discovery.list_runs"
+  },
+  {
+    "path": "/api/events/stream",
+    "method": "GET",
+    "operation_id": "stream_api_events_stream_get",
+    "handler": "app.interfaces.api.sse.stream.stream"
+  },
+  {
+    "path": "/api/health",
+    "method": "GET",
+    "operation_id": "health_api_health_get",
+    "handler": "app.interfaces.api.routers.health.health"
+  },
+  {
+    "path": "/api/health/ready",
+    "method": "GET",
+    "operation_id": "readiness_api_health_ready_get",
+    "handler": "app.interfaces.api.routers.health.readiness"
+  },
+  {
+    "path": "/api/interviews/snapshots",
+    "method": "GET",
+    "operation_id": "search_snapshots_api_interviews_snapshots_get",
+    "handler": "app.interfaces.api.routers.history.search_snapshots"
+  },
+  {
+    "path": "/api/jobs",
+    "method": "GET",
+    "operation_id": "list_jobs_api_jobs_get",
+    "handler": "app.interfaces.api.routers.jobs.list_jobs"
+  },
+  {
+    "path": "/api/jobs/source-health",
+    "method": "GET",
+    "operation_id": "source_health_api_jobs_source_health_get",
+    "handler": "app.interfaces.api.routers.jobs.source_health"
+  },
+  {
+    "path": "/api/jobs/{job_id}",
+    "method": "GET",
+    "operation_id": "get_job_api_jobs__job_id__get",
+    "handler": "app.interfaces.api.routers.jobs.get_job"
+  },
+  {
+    "path": "/api/jobs/{job_id}/not-interested",
+    "method": "DELETE",
+    "operation_id": "restore_interested_job_api_jobs__job_id__not_interested_delete",
+    "handler": "app.interfaces.api.routers.jobs.restore_interested_job"
+  },
+  {
+    "path": "/api/jobs/{job_id}/not-interested",
+    "method": "POST",
+    "operation_id": "not_interested_job_api_jobs__job_id__not_interested_post",
+    "handler": "app.interfaces.api.routers.jobs.not_interested_job"
+  },
+  {
+    "path": "/api/jobs/{job_id}/refresh",
+    "method": "POST",
+    "operation_id": "refresh_job_api_jobs__job_id__refresh_post",
+    "handler": "app.interfaces.api.routers.jobs.refresh_job"
+  },
+  {
+    "path": "/api/jobs/{job_id}/shortlist",
+    "method": "DELETE",
+    "operation_id": "unshortlist_job_api_jobs__job_id__shortlist_delete",
+    "handler": "app.interfaces.api.routers.jobs.unshortlist_job"
+  },
+  {
+    "path": "/api/jobs/{job_id}/shortlist",
+    "method": "POST",
+    "operation_id": "shortlist_job_api_jobs__job_id__shortlist_post",
+    "handler": "app.interfaces.api.routers.jobs.shortlist_job"
+  },
+  {
+    "path": "/api/mcp/grants",
+    "method": "GET",
+    "operation_id": "list_grants_api_mcp_grants_get",
+    "handler": "app.interfaces.api.routers.mcp_grants.list_grants"
+  },
+  {
+    "path": "/api/mcp/grants",
+    "method": "POST",
+    "operation_id": "link_client_api_mcp_grants_post",
+    "handler": "app.interfaces.api.routers.mcp_grants.link_client"
+  },
+  {
+    "path": "/api/mcp/grants/{grant_id}",
+    "method": "DELETE",
+    "operation_id": "revoke_grant_api_mcp_grants__grant_id__delete",
+    "handler": "app.interfaces.api.routers.mcp_grants.revoke_grant"
+  },
+  {
+    "path": "/api/mcp/v1/tools",
+    "method": "GET",
+    "operation_id": "list_tools_api_mcp_v1_tools_get",
+    "handler": "app.interfaces.api.routers.mcp_facade.list_tools"
+  },
+  {
+    "path": "/api/mcp/v1/tools/{name}",
+    "method": "POST",
+    "operation_id": "call_tool_api_mcp_v1_tools__name__post",
+    "handler": "app.interfaces.api.routers.mcp_facade.call_tool"
+  },
+  {
+    "path": "/api/profile",
+    "method": "GET",
+    "operation_id": "get_profile_api_profile_get",
+    "handler": "app.interfaces.api.routers.profile.get_profile"
+  },
+  {
+    "path": "/api/profile",
+    "method": "PUT",
+    "operation_id": "put_profile_api_profile_put",
+    "handler": "app.interfaces.api.routers.profile.put_profile"
+  },
+  {
+    "path": "/api/profile/facts",
+    "method": "GET",
+    "operation_id": "list_facts_api_profile_facts_get",
+    "handler": "app.interfaces.api.routers.profile.list_facts"
+  },
+  {
+    "path": "/api/profile/facts",
+    "method": "POST",
+    "operation_id": "create_fact_api_profile_facts_post",
+    "handler": "app.interfaces.api.routers.profile.create_fact"
+  },
+  {
+    "path": "/api/profile/facts/{fact_id}",
+    "method": "DELETE",
+    "operation_id": "remove_fact_api_profile_facts__fact_id__delete",
+    "handler": "app.interfaces.api.routers.profile.remove_fact"
+  },
+  {
+    "path": "/api/profile/facts/{fact_id}",
+    "method": "GET",
+    "operation_id": "get_fact_api_profile_facts__fact_id__get",
+    "handler": "app.interfaces.api.routers.profile.get_fact"
+  },
+  {
+    "path": "/api/profile/facts/{fact_id}",
+    "method": "PATCH",
+    "operation_id": "patch_fact_api_profile_facts__fact_id__patch",
+    "handler": "app.interfaces.api.routers.profile.patch_fact"
+  },
+  {
+    "path": "/api/resumes",
+    "method": "GET",
+    "operation_id": "list_resumes_api_resumes_get",
+    "handler": "app.interfaces.api.routers.resumes.list_resumes"
+  },
+  {
+    "path": "/api/resumes",
+    "method": "POST",
+    "operation_id": "upload_resume_api_resumes_post",
+    "handler": "app.interfaces.api.routers.resumes.upload_resume"
+  },
+  {
+    "path": "/api/resumes/{resume_id}",
+    "method": "DELETE",
+    "operation_id": "delete_resume_document_api_resumes__resume_id__delete",
+    "handler": "app.interfaces.api.routers.resumes.delete_resume_document"
+  },
+  {
+    "path": "/api/resumes/{resume_id}",
+    "method": "PUT",
+    "operation_id": "replace_resume_document_api_resumes__resume_id__put",
+    "handler": "app.interfaces.api.routers.resumes.replace_resume_document"
+  },
+  {
+    "path": "/api/resumes/{resume_id}/extract-profile",
+    "method": "POST",
+    "operation_id": "extract_profile_from_resume_api_resumes__resume_id__extract_profile_post",
+    "handler": "app.interfaces.api.routers.resumes.extract_profile_from_resume"
+  },
+  {
+    "path": "/api/resumes/{resume_id}/file",
+    "method": "GET",
+    "operation_id": "get_resume_file_api_resumes__resume_id__file_get",
+    "handler": "app.interfaces.api.routers.resumes.get_resume_file"
+  },
+  {
+    "path": "/api/resumes/{resume_id}/jobs/{job_id}/rating",
+    "method": "POST",
+    "operation_id": "rate_resume_for_job_endpoint_api_resumes__resume_id__jobs__job_id__rating_post",
+    "handler": "app.interfaces.api.routers.resume_coach.rate_resume_for_job_endpoint"
+  },
+  {
+    "path": "/api/resumes/{resume_id}/jobs/{job_id}/tailoring",
+    "method": "POST",
+    "operation_id": "tailor_resume_for_job_endpoint_api_resumes__resume_id__jobs__job_id__tailoring_post",
+    "handler": "app.interfaces.api.routers.resume_coach.tailor_resume_for_job_endpoint"
+  },
+  {
+    "path": "/api/resumes/{resume_id}/pdf",
+    "method": "POST",
+    "operation_id": "render_pdf_api_resumes__resume_id__pdf_post",
+    "handler": "app.interfaces.api.routers.resumes.render_pdf"
+  },
+  {
+    "path": "/api/resumes/{resume_id}/versions",
+    "method": "GET",
+    "operation_id": "list_versions_api_resumes__resume_id__versions_get",
+    "handler": "app.interfaces.api.routers.resumes.list_versions"
+  },
+  {
+    "path": "/api/resumes/{resume_id}/versions",
+    "method": "POST",
+    "operation_id": "create_version_api_resumes__resume_id__versions_post",
+    "handler": "app.interfaces.api.routers.resumes.create_version"
+  },
+  {
+    "path": "/api/search",
+    "method": "POST",
+    "operation_id": "start_search_api_search_post",
+    "handler": "app.interfaces.api.routers.discovery.start_search"
+  },
+  {
+    "path": "/api/search/parse",
+    "method": "POST",
+    "operation_id": "parse_search_api_search_parse_post",
+    "handler": "app.interfaces.api.routers.discovery.parse_search"
+  },
+  {
+    "path": "/api/settings",
+    "method": "GET",
+    "operation_id": "read_settings_api_settings_get",
+    "handler": "app.interfaces.api.routers.settings.read_settings"
+  },
+  {
+    "path": "/api/settings",
+    "method": "PATCH",
+    "operation_id": "replace_settings_api_settings_patch",
+    "handler": "app.interfaces.api.routers.settings.replace_settings"
+  },
+  {
+    "path": "/api/settings",
+    "method": "PUT",
+    "operation_id": "replace_settings_api_settings_put",
+    "handler": "app.interfaces.api.routers.settings.replace_settings"
+  },
+  {
+    "path": "/api/settings/system",
+    "method": "GET",
+    "operation_id": "read_system_stop_api_settings_system_get",
+    "handler": "app.interfaces.api.routers.settings.read_system_stop"
+  },
+  {
+    "path": "/api/settings/system",
+    "method": "PATCH",
+    "operation_id": "replace_system_stop_api_settings_system_patch",
+    "handler": "app.interfaces.api.routers.settings.replace_system_stop"
+  },
+  {
+    "path": "/api/sources/linkedin/session",
+    "method": "DELETE",
+    "operation_id": "end_session_api_sources_linkedin_session_delete",
+    "handler": "app.interfaces.api.routers.linkedin_session.end_session"
+  },
+  {
+    "path": "/api/sources/linkedin/session",
+    "method": "GET",
+    "operation_id": "session_status_api_sources_linkedin_session_get",
+    "handler": "app.interfaces.api.routers.linkedin_session.session_status"
+  },
+  {
+    "path": "/api/sources/linkedin/session",
+    "method": "POST",
+    "operation_id": "begin_session_handoff_api_sources_linkedin_session_post",
+    "handler": "app.interfaces.api.routers.linkedin_session.begin_session_handoff"
+  },
+  {
+    "path": "/api/work-items",
+    "method": "GET",
+    "operation_id": "work_items_api_work_items_get",
+    "handler": "app.interfaces.api.routers.work_items.work_items"
+  }
+]
