@@ -155,3 +155,21 @@ For each new MCP SDK/client or protocol revision, rerun initialize/catalog/call,
 ## LLM-free screen
 
 `screen_jobs(resume_id, job_ids, exclude_companies?, min_coverage?)` (scope `resumes:evaluate`, because the result is derived from the CV) compares up to 50 saved jobs with the stored CV on the server, with no model. It drops excluded companies (from saved preferences plus the call) and postings where the CV mentions fewer than `min_coverage` (default 0.3) of the stated skills, and ranks the rest. Keyword overlap is a cheap filter, not a fit score: survivors still go through `get_rating_task` and `submit_rating`. With fewer than three stated keywords nothing is dropped on overlap. The CV text is not returned.
+
+## Application answers (`get_answer_task`, `submit_answers`)
+
+Scope `resumes:evaluate`. No model runs in the server, and nothing is submitted.
+
+1. `get_answer_task` takes the form's questions (id, label, kind, options) and returns
+   the stored CV text and profile facts, any banked answer per question, `pay_research`
+   queries and the rules.
+2. `submit_answers` takes one answer per question with a basis:
+   `profile` (verbatim quote of a recorded fact), `bank`, `user_stated` (the candidate's
+   own words), `market`, `job_posting` or `unknown`.
+
+Only `profile`, `bank` and `user_stated` answers go to `ready_for_form`. `market` and
+`job_posting` answers come back as `proposed_for_user_review` and need the user's yes.
+`unknown`, EEO and legal questions come back as `needs_user`: ask once, then submit the
+reply as `user_stated` so it is banked. Choice answers must be one of the options. Rate
+answers need source URLs for the company's remote pay (Egypt or India against US) and the
+market rate. The server cannot verify a market claim or that a `user_stated` quote is real.
