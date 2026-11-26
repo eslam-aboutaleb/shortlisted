@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.application.answers.records import restored_review_origin
+from app.application.application.interrupts import HmacTokenSigner
 from app.application.application.read import get_owned_application, read_owned_applications
 from app.application.capabilities.campaigns import list_external_campaigns, public_campaign
 from app.application.capabilities.external import (
@@ -32,13 +33,15 @@ from app.application.capabilities.reads import (
 )
 from app.application.job.campaign_management import inspect_owned_campaign
 from app.application.settings.use_cases import get_settings
+from app.domain.common.clock import SystemClock
 from app.domain.common.errors import PermanentError
-from app.domain.common.ids import ApplicationId, JobId, ResumeId
+from app.domain.common.ids import ApplicationId, CandidateId, JobId, ResumeId
 from app.infrastructure.db.engine import get_session_factory
 from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.provider_registry import provider_availability
 from app.interfaces.api.routers.deps import Depends_principal
+from app.interfaces.mcp import apply as apply_tools
 
 router = APIRouter(prefix="/mcp/v1", tags=["mcp"])
 
@@ -117,6 +120,57 @@ def _build_dispatcher(
         is_available=availability.can_use_tool,
         unavailable_reason=availability.unavailable_reason,
     )
+
+
+def _apply_sync_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]:
+    """The deterministic apply path's synchronous tools.
+
+    These four never queue: they read or nudge state the API process already
+    holds - persisted answers, the run registry - so their answers come back
+    in the same call. The two that drive a browser (open, submit) queue like
+    every other browser operation.
+    """
+
+    async def list_application_answers(args: dict[str, Any]) -> dict[str, Any]:
+        return await apply_tools.read_answers(
+            _uow(request),
+            candidate_id=CandidateId(str(principal.candidate_id)),
+            application_id=ApplicationId(str(args["application_id"])),
+        )
+
+    async def answer_application(args: dict[str, Any]) -> dict[str, Any]:
+        return await apply_tools.record_answers(
+            _uow(request),
+            request.app.state.run_registry,
+            candidate_id=CandidateId(str(principal.candidate_id)),
+            application_id=ApplicationId(str(args["application_id"])),
+            answers={str(key): str(value) for key, value in (args.get("answers") or {}).items()},
+        )
+
+    async def get_application_preview(args: dict[str, Any]) -> dict[str, Any]:
+        return await apply_tools.build_preview(
+            _uow(request),
+            request.app.state.run_registry,
+            HmacTokenSigner(request.app.state.settings.security.master_key.encode()),
+            SystemClock(),
+            candidate_id=CandidateId(str(principal.candidate_id)),
+            application_id=ApplicationId(str(args["application_id"])),
+            resume_id=str(args["resume_id"]) if args.get("resume_id") else None,
+        )
+
+    async def get_application_confirmation(args: dict[str, Any]) -> dict[str, Any]:
+        return await apply_tools.read_confirmation(
+            _uow(request),
+            candidate_id=CandidateId(str(principal.candidate_id)),
+            application_id=ApplicationId(str(args["application_id"])),
+        )
+
+    return {
+        "list_application_answers": list_application_answers,
+        "answer_application": answer_application,
+        "get_application_preview": get_application_preview,
+        "get_application_confirmation": get_application_confirmation,
+    }
 
 
 def _job_handlers(
@@ -267,6 +321,12 @@ def _job_handlers(
             str(principal.candidate_id), str(args["operation_id"])
         )
 
+    async def open_application(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("open_application", args)
+
+    async def submit_application(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("submit_application", args)
+
     async def queue_command(name: str, args: dict[str, Any]) -> dict[str, Any]:
         if not request.app.state.settings.mcp_server.accept_new_commands:
             raise ToolError(
@@ -294,6 +354,9 @@ def _job_handlers(
         "fill_application": lambda args: queue_command("fill_application", args),
         "pause_application": lambda args: queue_command("pause_application", args),
         "resume_application": lambda args: queue_command("resume_application", args),
+        "open_application": open_application,
+        "submit_application": submit_application,
+        **_apply_sync_handlers(request=request, principal=principal),
         "list_jobs": list_jobs,
         "get_operation": get_operation,
         "prepare_application": prepare_application,

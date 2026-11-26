@@ -994,18 +994,60 @@ async def _fill_locator(locator: Any, field: ApplicationField, answer: str) -> N
         )
 
 
-async def _fill_radio(page: Any, field: ApplicationField, answer: str) -> None:
-    """Fill a radio group: the answer names an option, and
-    the option's own label resolves its control.
+async def _radio_label(radio: Any) -> str:
+    """The accessible name of one radio input: its label, else its value."""
+    return str(
+        await radio.evaluate(
+            "el => el.labels && el.labels.length "
+            "? el.labels[0].textContent.trim() "
+            ": (el.getAttribute('aria-label') || el.value || '')"
+        )
+        or ""
+    )
 
-    An answer that is not one of the group's options is an
-    error, never a guess: checking the wrong radio sends the
-    wrong answer to an employer.
+
+async def _fill_radio(page: Any, field: ApplicationField, answer: str) -> None:
+    """Fill a radio group: the answer names an option, and the option's
+    own control inside this group is what gets checked.
+
+    Scoping matters: an option label like "Email" can also label a text
+    field on the same form, and Yes/No groups repeat their labels across
+    questions. Checking the wrong control sends the wrong answer to an
+    employer, so the search stays inside the group the extractor named,
+    and any ambiguity is refused rather than guessed.
     """
-    locator = page.get_by_label(answer)
-    if await locator.count() == 0:
+    wanted = answer.strip().lower()
+    if field.name:
+        grouped = page.locator(f'input[type="radio"][name="{field.name}"]')
+        count = await grouped.count()
+        if count:
+            matches = []
+            for index in range(count):
+                radio = grouped.nth(index)
+                label = (await _radio_label(radio)).strip().lower()
+                value = (await radio.get_attribute("value") or "").strip().lower()
+                if wanted in (label, value):
+                    matches.append(radio)
+            if len(matches) == 1:
+                await matches[0].check()
+                return
+            raise PermanentError(
+                f"{answer!r} matches {len(matches)} options of field {field.field_id!r}"
+                if matches
+                else f"{answer!r} is not an option of field {field.field_id!r}",
+                details={
+                    "field_id": field.field_id,
+                    "options": list(field.radio_options),
+                },
+            )
+    locator = page.get_by_role("radio", name=answer)
+    count = await locator.count()
+    if count != 1:
         raise PermanentError(
-            f"{answer!r} is not an option of field {field.field_id!r}",
+            f"{answer!r} matches {count} radio controls on the page; "
+            f"refusing to guess for field {field.field_id!r}"
+            if count
+            else f"{answer!r} is not an option of field {field.field_id!r}",
             details={
                 "field_id": field.field_id,
                 "options": list(field.radio_options),

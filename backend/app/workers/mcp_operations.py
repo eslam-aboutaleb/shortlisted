@@ -61,7 +61,10 @@ async def require_authority(
         and not config.preparation_enabled
     ):
         raise ToolError(ErrorCode.POLICY_BLOCKED, "Preparation operations are disabled.")
-    if tool.required_scope == "browser:write" and not config.browser_enabled:
+    if (
+        tool.required_scope == "browser:write"
+        or record.tool in {"open_application", "submit_application"}
+    ) and not config.browser_enabled:
         raise ToolError(ErrorCode.POLICY_BLOCKED, "Browser assistance is disabled.")
     authority = record.arguments.get("_mcp_authority", {})
     kind = authority.get("kind", "local")

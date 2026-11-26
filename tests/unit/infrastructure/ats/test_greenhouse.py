@@ -112,8 +112,9 @@ class TestGreenhouseExtraction:
         assert contact.section == "Preferred contact method"
 
     async def test_a_radio_group_is_filled_by_option_label(self) -> None:
+        group = 'input[type="radio"][name="contact_method"]'
         page = FakePage("<html></html>")
-        page.will_find("get_by_label", "Phone")
+        page.will_radio(group, [("Email", "email"), ("Phone", "phone")])
         adapter = GreenhouseAdapter()
         field = ApplicationField(
             field_id="contact_method",
@@ -126,7 +127,7 @@ class TestGreenhouseExtraction:
 
         await adapter.fill_field(page, field, "Phone")
 
-        assert page.actions == [("check", "get_by_label('Phone')", None)]
+        assert page.actions == [("check", f"{group}.nth(1)", None)]
 
     async def test_the_confirmation_page_is_detected(self, fake_ats: str) -> None:
         assert (

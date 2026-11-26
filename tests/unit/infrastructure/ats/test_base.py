@@ -302,23 +302,67 @@ async def test_a_checkbox_is_checked_or_unchecked_by_the_answer() -> None:
     assert [action[0] for action in page.actions] == ["check", "uncheck"]
 
 
+RADIO_GROUP = 'input[type="radio"][name="contact_method"]'
+
+
 async def test_a_radio_group_is_filled_by_option_label() -> None:
-    """A radio group is one field: the answer names an
-    option, and the option's label resolves its control."""
+    """A radio group is one field: the answer names an option, and the
+    option's own control inside the named group is what gets checked."""
     page = FakePage(FORM_HTML)
-    page.will_find("get_by_label", "Phone")
+    page.will_radio(RADIO_GROUP, [("Email", "email"), ("Phone", "phone")])
     adapter = BaseATSAdapter()
-    field = _field(kind=FieldKind.RADIO, radio_options=("Email", "Phone"))
+    field = _field(name="contact_method", kind=FieldKind.RADIO, radio_options=("Email", "Phone"))
 
     await adapter.fill_field(page, field, "Phone")
 
-    assert page.actions == [("check", "get_by_label('Phone')", None)]
+    assert page.actions == [("check", f"{RADIO_GROUP}.nth(1)", None)]
+
+
+async def test_a_radio_option_label_that_also_names_a_text_field_stays_in_its_group() -> None:
+    """An option label like "Email" can label a text field on the same
+    form; the group scope is what keeps the check off the wrong control."""
+    page = FakePage(FORM_HTML)
+    page.will_radio(RADIO_GROUP, [("Email", "email"), ("Phone", "phone")])
+    adapter = BaseATSAdapter()
+    field = _field(name="contact_method", kind=FieldKind.RADIO, radio_options=("Email", "Phone"))
+
+    await adapter.fill_field(page, field, "Email")
+
+    assert page.actions == [("check", f"{RADIO_GROUP}.nth(0)", None)]
+
+
+async def test_a_radio_answer_matching_two_options_is_refused() -> None:
+    """Two options the answer cannot tell apart is an error, never a
+    guess: checking the wrong radio sends the wrong answer."""
+    page = FakePage(FORM_HTML)
+    page.will_radio(RADIO_GROUP, [("Yes", "yes_a"), ("Yes", "yes_b")])
+    adapter = BaseATSAdapter()
+    field = _field(name="contact_method", kind=FieldKind.RADIO, radio_options=("Yes", "Yes"))
+
+    with pytest.raises(PermanentError):
+        await adapter.fill_field(page, field, "Yes")
+
+    assert page.actions == []
+
+
+async def test_an_unnamed_radio_group_falls_back_to_a_role_lookup() -> None:
+    """A group the extractor could not name resolves the option by its
+    role, so a like-labelled text field still cannot be checked."""
+    page = FakePage(FORM_HTML)
+    page.will_find("get_by_role", "radio:Phone")
+    adapter = BaseATSAdapter()
+    field = _field(name=None, kind=FieldKind.RADIO, radio_options=("Email", "Phone"))
+
+    await adapter.fill_field(page, field, "Phone")
+
+    assert page.actions == [("check", "get_by_role('radio', name='Phone')", None)]
 
 
 async def test_a_radio_answer_that_is_not_an_option_is_an_error() -> None:
     page = FakePage(FORM_HTML)
+    page.will_radio(RADIO_GROUP, [("Email", "email"), ("Phone", "phone")])
     adapter = BaseATSAdapter()
-    field = _field(kind=FieldKind.RADIO, radio_options=("Email", "Phone"))
+    field = _field(name="contact_method", kind=FieldKind.RADIO, radio_options=("Email", "Phone"))
 
     with pytest.raises(PermanentError):
         await adapter.fill_field(page, field, "Fax")
