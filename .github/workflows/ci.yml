@@ -183,10 +183,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build and smoke the complete acceptance stack
+      - name: Build the acceptance stack images
         run: |
-          docker compose -f docker-compose.acceptance.yml up -d --build
-          python3 scripts/acceptance_smoke.py
+          docker version
+          docker system df
+          docker compose -f docker-compose.acceptance.yml build --progress=plain 2>&1 | tail -120
+
+      - name: Start the acceptance stack
+        run: |
+          docker compose -f docker-compose.acceptance.yml up -d
+          docker compose -f docker-compose.acceptance.yml ps
+          docker system df
+
+      - name: Smoke the complete acceptance stack
+        run: python3 scripts/acceptance_smoke.py
 
       - name: Acceptance stack diagnostics
         if: failure()
