@@ -19,6 +19,7 @@ from app.application.job.filters import (
     ExperienceFilter,
     FilterReason,
     HardFilterChain,
+    IncludedRoleFilter,
     LocationFilter,
     SeniorityFilter,
     TechnologyFilter,
@@ -844,6 +845,48 @@ async def test_the_chain_reports_every_reason_in_spec_order() -> None:
     )
 
 
+def test_a_posting_sharing_a_role_token_survives() -> None:
+    job = _job(title="Staff AI Engineer", skills=())
+    assert IncludedRoleFilter(("AI Engineer",)).is_satisfied_by(job)
+
+
+def test_role_matching_is_token_based_not_substring() -> None:
+    # "ai" is a token in the query; it must not match inside "SCAILE".
+    job = _job(title="SCAILE Platform Manager", skills=())
+    assert not IncludedRoleFilter(("AI",)).is_satisfied_by(job)
+
+
+def test_a_posting_sharing_a_role_family_survives() -> None:
+    # "ml" and "machine learning" are the same role family.
+    job = _job(title="Machine Learning Platform Scientist", skills=())
+    assert IncludedRoleFilter(("ML",)).is_satisfied_by(job)
+
+
+def test_a_role_token_in_the_skills_survives() -> None:
+    job = _job(title="Platform Specialist", skills=("machine learning",))
+    assert IncludedRoleFilter(("AI Engineer",)).is_satisfied_by(job)
+
+
+def test_a_posting_outside_every_included_role_is_rejected() -> None:
+    job = _job(title="WordPress Theme & Plugin Developer", skills=("WordPress",))
+    spec = IncludedRoleFilter(("AI Engineer",))
+    assert not spec.is_satisfied_by(job)
+    assert spec.reason_for(job) == FilterReason.OUTSIDE_INCLUDED_ROLES
+
+
+def test_no_included_roles_means_no_constraint() -> None:
+    job = _job(title="WordPress Theme & Plugin Developer", skills=())
+    assert IncludedRoleFilter(()).is_satisfied_by(job)
+
+
+async def test_the_chain_rejects_a_posting_outside_the_included_roles() -> None:
+    prefs = _prefs()
+    job = _job(title="Channel Director EMEA", skills=("sales",))
+    kept, rejected = _apply([job], prefs)
+    assert kept == ()
+    assert rejected[0][1] == (FilterReason.OUTSIDE_INCLUDED_ROLES,)
+
+
 async def test_the_chain_partitions_its_input() -> None:
     prefs = _prefs(seniority_levels=(Seniority.SENIOR,))
     senior = _job(id=JobId("senior"), seniority=Seniority.SENIOR)
@@ -856,6 +899,6 @@ async def test_the_chain_partitions_its_input() -> None:
 async def test_the_chain_is_empty_without_preferences() -> None:
     chain = _chain()
     assert chain.specifications(_prefs()) != ()
-    # Nine spec §67 filters plus the sponsorship policy, which is
+    # Ten spec §67 filters plus the sponsorship policy, which is
     # composed last and is inert under the default `ignore`.
-    assert len(chain.specifications(_prefs())) == 10
+    assert len(chain.specifications(_prefs())) == 11
