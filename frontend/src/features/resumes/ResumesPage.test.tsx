@@ -45,12 +45,12 @@ const VARIANT: ResumeSummary = {
   page_count: 1,
 };
 
-/** The variant row, whose name field is the control under test. */
+/** The original row, the only source from which the API permits a variant. */
 async function openResumes() {
   server.use(http.get("/api/resumes", () => HttpResponse.json([ORIGINAL, VARIANT])));
   renderAt("/resumes");
   await waitForRoute("Resumes");
-  const row = (await screen.findByText("Backend focus")).closest("li")!;
+  const row = (await screen.findByText("Original CV")).closest("li")!;
   return {
     row,
     input: within(row).getByRole("textbox", { name: /new version name/i }),
@@ -121,4 +121,18 @@ describe("resumes page version controls", () => {
       /a version by that name already exists/i,
     );
   });
+});
+
+it("only offers variant creation from an original CV, matching the existing API rule", async () => {
+  server.use(http.get("/api/resumes", () => HttpResponse.json([ORIGINAL, VARIANT])));
+  renderAt("/resumes");
+  await waitForRoute("Resumes");
+  const original = (await screen.findByText("Original CV")).closest("li")!;
+  const variant = screen.getByText("Backend focus").closest("li")!;
+  expect(
+    within(original).getByRole("textbox", { name: /new version name/i }),
+  ).toBeVisible();
+  expect(
+    within(variant).queryByRole("textbox", { name: /new version name/i }),
+  ).not.toBeInTheDocument();
 });

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import logging
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import (
     APIRouter,
@@ -50,6 +51,7 @@ from app.application.candidate.ingest_cv import (
 )
 from app.application.resume.conflict import ResumeConflictError, ResumeNotFoundError
 from app.application.resume.delete_resume import delete_resume
+from app.application.resume.history import read_resume_history
 from app.application.resume.render import (
     AtsArtifactValidator,
     ResumeRenderer,
@@ -74,6 +76,7 @@ from app.interfaces.api.middleware.errors import (
     trace_id_of,
 )
 from app.interfaces.api.routers.deps import Depends_principal
+from app.interfaces.api.schemas.resumes import ResumeHistoryItemResponse
 
 router = APIRouter(prefix="/resumes", tags=["resumes"])
 
@@ -356,6 +359,31 @@ async def extract_profile_from_resume(
         user_id=principal.user_id,
     )
     return ProfileExtractionResponse(resume_id=resume_id)
+
+
+@router.get(
+    "/{resume_id}/versions",
+    response_model=list[ResumeHistoryItemResponse],
+    summary="Owned resume lineage and immutable tailoring records",
+)
+async def list_versions(
+    resume_id: UUID,
+    request: Request,
+    *,
+    principal: Any = Depends_principal,
+    uow: UnitOfWork = Depends_uow,
+    storage: Storage = Depends_storage,
+) -> Any:
+    async with uow:
+        items = await read_resume_history(
+            uow=uow,
+            storage=storage,
+            candidate_id=principal.candidate_id,
+            resume_id=ResumeId(str(resume_id)),
+        )
+    if items is None:
+        return _not_found(request, ResumeNotFoundError.for_resume(ResumeId(str(resume_id))).message)
+    return [ResumeHistoryItemResponse.model_validate(item) for item in items]
 
 
 @router.post(

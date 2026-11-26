@@ -1001,6 +1001,15 @@ export const api = {
   deleteCareerFact: (factId: string) =>
     request<unknown>(`/profile/facts/${factId}`, { method: "DELETE" }),
   listResumes: () => request<ResumeSummary[]>("/resumes"),
+  listResumeVersions: (resumeId: string) =>
+    request<ResumeHistoryItem[]>(`/resumes/${encodeURIComponent(resumeId)}/versions`),
+  createCareerFact: (body: {
+    category: CareerFact["category"];
+    title: string;
+    statement: string;
+    organization?: string;
+  }) =>
+    request<CareerFact>("/profile/facts", { method: "POST", body: JSON.stringify(body) }),
   createResumeVersion: (resumeId: string, label: string) =>
     request<ResumeSummary>(`/resumes/${resumeId}/versions`, {
       method: "POST",
@@ -2144,4 +2153,18 @@ export interface ControlLease {
   last_checkpoint_at?: string | null;
   checkpoint_verification_status: string;
   metadata: Record<string, unknown>;
+}
+
+export interface ResumeHistoryItem {
+  id: string;
+  resume_id: string;
+  entry_type: "document" | "tailoring_version";
+  kind: string;
+  label: string;
+  parent_resume_id: string | null;
+  parent_version_id: string | null;
+  created_at: string | null;
+  selectable: boolean;
+  artifact_available: boolean;
+  version_number: number | null;
 }

@@ -187,25 +187,13 @@ def test_error_bodies_include_the_trace_id(failing_app: TestClient) -> None:
 # --- scaffold ----------------------------------------------------------------
 
 
-def test_scaffold_routes_exist_and_return_501(api: TestClient) -> None:
-    # `/api/applications` is deliberately absent: it now has a real router,
-    # covered by test_applications_api.py. `/api/jobs` and
-    # `/api/dashboard/summary` did the same, which test_jobs_api.py and
-    # test_dashboard_api.py cover. `/api/answer-bank` and
-    # `/api/answer-bank/{answer_id}` did too, with plan 27's router: its
-    # GET/POST `/api/answer-bank`, PATCH/DELETE `/api/answer-bank/{answer_id}`
-    # and the two `/api/answer-bank/triage` routes are served for real and
-    # covered end to end in test_answer_bank_api.py. The profile router
-    # serves `GET /api/profile/facts`; the `POST` it still declares as a
-    # scaffold is below the path loop's reach, so the loop asserts the GET
-    # scaffold the resumes prefix still carries.
-    for path in ("/api/resumes/resume_id/versions",):
-        response = api.get(path)
-        assert response.status_code == 501, path
-        body = response.json()
-        # A stable, machine-readable body: the frontend compiles against it.
-        assert body["code"] == "not_implemented"
-        assert body["status"] == 501
+def test_source_administration_is_not_advertised_as_a_live_api(api: TestClient) -> None:
+    schema = api.get("/openapi.json").json()
+    assert "/api/sources" not in schema["paths"]
+    assert "/api/sources/{source_name}/compliance" not in schema["paths"]
+    assert api.get("/api/sources").status_code == 404
+    assert api.post("/api/sources", json={"name": "unapproved"}).status_code == 404
+    assert api.post("/api/sources/fixture/compliance", json={"allow": True}).status_code == 404
 
 
 def test_plan_06_endpoints_are_no_longer_scaffolds(api: TestClient) -> None:

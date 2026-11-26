@@ -254,21 +254,24 @@ describe("resumes page", () => {
     // The kind is stated in words, not left to the label to imply.
     expect(within(original).getByText("Your original upload")).toBeInTheDocument();
     expect(within(original).getByText(/1 KB/)).toBeInTheDocument();
-    // The original is stated as immutable rather than editable.
+    // Deriving a variant preserves the original; the existing API accepts
+    // only original uploads as the source of that derivation.
     expect(within(original).getByText(/immutable/i)).toBeInTheDocument();
-    expect(within(original).queryByRole("textbox")).toBeNull();
+    expect(
+      within(original).getByRole("textbox", { name: /new version name/i }),
+    ).toBeInTheDocument();
 
     const variant = screen.getByText("Backend focus").closest("li")!;
-    expect(within(variant).getByRole("textbox")).toBeInTheDocument();
+    expect(within(variant).queryByRole("textbox")).toBeNull();
   });
 
   it("creates a named version of a resume", async () => {
-    const calls: Array<{ label: string }> = [];
+    const calls: Array<{ id: string; label: string }> = [];
     server.use(
       http.get("/api/resumes", () => HttpResponse.json(RESUMES)),
-      http.post("/api/resumes/:id/versions", async ({ request }) => {
+      http.post("/api/resumes/:id/versions", async ({ request, params }) => {
         const body = (await request.json()) as { label: string };
-        calls.push({ label: body.label });
+        calls.push({ id: String(params.id), label: body.label });
         return HttpResponse.json({ ...RESUMES[1]!, label: body.label });
       }),
     );
@@ -276,14 +279,16 @@ describe("resumes page", () => {
     renderAt("/resumes");
     await waitForRoute("Resumes");
 
-    const variant = (await screen.findByText("Backend focus")).closest("li")!;
-    const input = within(variant).getByRole("textbox", {
+    const original = (await screen.findByText("Original CV")).closest("li")!;
+    const input = within(original).getByRole("textbox", {
       name: /new version name/i,
     });
     await user.type(input, "Payments focus");
-    await user.click(within(variant).getByRole("button", { name: /create version/i }));
+    await user.click(within(original).getByRole("button", { name: /create version/i }));
 
-    await waitFor(() => expect(calls).toEqual([{ label: "Payments focus" }]));
+    await waitFor(() =>
+      expect(calls).toEqual([{ id: RESUMES[0]!.id, label: "Payments focus" }]),
+    );
   });
 
   it("refuses an unnamed version instead of creating a blank one", async () => {
@@ -299,10 +304,10 @@ describe("resumes page", () => {
     renderAt("/resumes");
     await waitForRoute("Resumes");
 
-    const variant = (await screen.findByText("Backend focus")).closest("li")!;
-    await user.click(within(variant).getByRole("button", { name: /create version/i }));
+    const original = (await screen.findByText("Original CV")).closest("li")!;
+    await user.click(within(original).getByRole("button", { name: /create version/i }));
 
-    expect(await within(variant).findByRole("alert")).toHaveTextContent(
+    expect(await within(original).findByRole("alert")).toHaveTextContent(
       /name the version/i,
     );
     expect(calls).toEqual([]);
