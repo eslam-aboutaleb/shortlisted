@@ -126,7 +126,7 @@ async def test_screen_jobs_runs_through_the_dispatcher_without_returning_the_cv(
         app=SimpleNamespace(dependency_overrides={get_uow: factory}, state=SimpleNamespace())
     )
     dispatcher = ExternalDispatcher(
-        granted_scopes=lambda: ["jobs:read"],
+        granted_scopes=lambda: ["resumes:evaluate"],
         handlers=_rating_handlers(
             request=request,  # type: ignore[arg-type]
             principal=SimpleNamespace(candidate_id=owner),

@@ -54,7 +54,6 @@ async def test_discovery_is_filtered_by_scope() -> None:
         "get_capabilities",
         "list_jobs",
         "get_job",
-        "screen_jobs",
     }
 
 
@@ -134,8 +133,8 @@ async def test_each_scope_exposes_only_its_own_tools() -> None:
 
     assert await names(["profile:read"]) == {"get_search_preferences", "get_profile"}
     # Returning the CV text is its own grant, not a side effect of resumes:write.
-    assert "screen_jobs" in await names(["jobs:read"])
-    assert await names(["resumes:evaluate"]) == {"get_rating_task", "submit_rating"}
+    assert "screen_jobs" not in await names(["jobs:read"])
+    assert await names(["resumes:evaluate"]) == {"get_rating_task", "submit_rating", "screen_jobs"}
     assert "get_rating_task" not in await names(["resumes:write"])
     assert await names(["applications:read"]) == {
         "list_applications",
