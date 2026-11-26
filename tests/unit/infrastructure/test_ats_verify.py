@@ -38,7 +38,9 @@ from app.infrastructure.resume.ats_verify import (
 )
 from app.infrastructure.resume.rendering import (
     _fix_date_fields,
+    render_resume_html,
     render_resume_pdf_verified,
+    verify_text_round_trip,
 )
 
 pytestmark = pytest.mark.unit
@@ -636,3 +638,32 @@ class TestRenderResumePdfVerified:
         blocks = (ContentBlock(id="exp", text="Senior Engineer"),)
         with pytest.raises(ValueError):
             await render_resume_pdf_verified(blocks, max_iterations=0)
+
+
+class TestTextRoundTrip:
+    def test_identical_text_matches_regardless_of_layout(self) -> None:
+        blocks = (
+            ContentBlock(id="exp", heading="Experience", text="- Built production-grade software"),
+        )
+        report = verify_text_round_trip(
+            blocks, "Resume\nExperience\n \u2022 Built production-\ngrade software", title="Resume"
+        )
+        assert report.matches
+        assert report.missing == () and report.unexpected == ()
+
+    def test_a_garbled_word_is_reported_on_both_sides(self) -> None:
+        blocks = (ContentBlock(id="exp", text="Built production software"),)
+        report = verify_text_round_trip(blocks, "Built producMon soJware", title="Resume")
+        assert not report.matches
+        assert report.missing == ("production", "software")
+        assert report.unexpected == ("producmon", "sojware")
+        assert report.missing_count == 2
+
+    def test_a_dropped_word_is_reported(self) -> None:
+        blocks = (ContentBlock(id="exp", text="Built the service"),)
+        report = verify_text_round_trip(blocks, "Built service", title="Resume")
+        assert report.missing == ("the",)
+
+    def test_the_template_turns_ligatures_off(self) -> None:
+        html = render_resume_html((ContentBlock(id="exp", text="Software"),))
+        assert "font-variant-ligatures: none" in html
