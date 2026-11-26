@@ -76,6 +76,11 @@ from types import TracebackType
 from typing import Any, Final, Protocol
 from urllib.parse import urlparse
 
+from app.application.application.autopilot import (
+    AutopilotEventLog,
+    AutopilotPolicy,
+    assert_autopilot_allows_submission,
+)
 from app.application.application.execute import (
     APPLICATION_STATUS_CHANGED,
     FillOutcome,
@@ -121,7 +126,7 @@ _EEO_DISPOSITIONS: Final[frozenset[str]] = frozenset({APPROVED, SKIPPED})
 _PROTECTED_CATEGORIES: Final[frozenset[QuestionCategory]] = frozenset(
     {QuestionCategory.SALARY, QuestionCategory.EEO, QuestionCategory.LEGAL}
 )
-_APPROVAL_SOURCES: Final[frozenset[str]] = frozenset({"review"})
+_APPROVAL_SOURCES: Final[frozenset[str]] = frozenset({"review", "autopilot"})
 
 
 class ApprovalDecision:
@@ -316,6 +321,8 @@ class SubmitApplicationUseCase:
         clock: Clock,
         check_policy: Callable[[SubmissionRequest], Awaitable[None]],
         stop: StopPolicy | None = None,
+        autopilot: AutopilotPolicy | None = None,
+        autopilot_log: AutopilotEventLog | None = None,
     ) -> None:
         self._repository = repository
         self._machine = state_machine
@@ -323,6 +330,8 @@ class SubmitApplicationUseCase:
         self._clock = clock
         self._stop = stop
         self._check_policy = check_policy
+        self._autopilot = autopilot
+        self._autopilot_log = autopilot_log
 
     async def execute(self, request: SubmissionRequest) -> SubmissionOutcome:
         """Submit the application the request names, or refuse it."""
@@ -374,6 +383,50 @@ class SubmitApplicationUseCase:
         async with _guard_of(request):
             return await self._submit_once(request)
 
+    async def _autopilot_gate(
+        self, request: SubmissionRequest
+    ) -> tuple[AutopilotPolicy, AutopilotEventLog]:
+        """The autonomous mode's bounds, re-read at the click and receipted.
+
+        A refusal is audited with its reason and then raised outside the
+        failure-evidence path, because a guard doing its job is not a
+        submission that failed.
+        """
+        policy = self._autopilot or AutopilotPolicy.from_settings(_settings())
+        log = self._autopilot_log
+        if log is None:
+            raise PermanentError(
+                "autopilot submission needs its audit log",
+                details={"application_id": str(request.application_id)},
+            )
+        try:
+            await assert_autopilot_allows_submission(
+                policy=policy,
+                log=log,
+                candidate_id=request.candidate_id,
+                at=self._clock.now(),
+            )
+        except PermanentError as refused:
+            await log.record(
+                candidate_id=request.candidate_id,
+                application_id=request.application_id,
+                job_id=request.job_id,
+                event="refused",
+                dry_run=policy.dry_run,
+                at=self._clock.now(),
+                detail={"reason": str(refused)},
+            )
+            raise
+        await log.record(
+            candidate_id=request.candidate_id,
+            application_id=request.application_id,
+            job_id=request.job_id,
+            event="submit_attempted",
+            dry_run=policy.dry_run,
+            at=self._clock.now(),
+        )
+        return policy, log
+
     async def _submit_once(self, request: SubmissionRequest) -> SubmissionOutcome:
         """The submission itself, with the guard held around it.
 
@@ -407,6 +460,10 @@ class SubmitApplicationUseCase:
                 submitted=True,
                 duplicate=True,
             )
+        autopilot_policy: AutopilotPolicy | None = None
+        autopilot_log: AutopilotEventLog | None = None
+        if request.mode is OperationMode.AUTOPILOT:
+            autopilot_policy, autopilot_log = await self._autopilot_gate(request)
         try:
             planned_hash = request.outcome.plan.listing_content_hash
             if planned_hash is not None and planned_hash != stable_hash(request.job.description):
@@ -437,6 +494,31 @@ class SubmitApplicationUseCase:
             await self._record_failure(request, error, record.status, [])
             raise
 
+        if (
+            request.mode is OperationMode.AUTOPILOT
+            and autopilot_policy is not None
+            and autopilot_policy.dry_run
+        ):
+            # A dry run proves the whole path except the click: it fills,
+            # it passes every check a live run passes, and then it leaves
+            # the vendor untouched and the row exactly where review left
+            # it. The receipt is the only thing it writes.
+            assert autopilot_log is not None
+            await autopilot_log.record(
+                candidate_id=request.candidate_id,
+                application_id=request.application_id,
+                job_id=request.job_id,
+                event="dry_run_completed",
+                dry_run=True,
+                at=self._clock.now(),
+            )
+            return SubmissionOutcome(
+                application_id=request.application_id,
+                candidate_id=request.candidate_id,
+                job_id=request.job_id,
+                status=record.status,
+                submitted=False,
+            )
         events: list[DomainEvent] = []
         # Annotated, not inferred: the `SUBMITTABLE_STATES` membership test
         # in `execute` narrows `status` to the literal members of that set,
@@ -464,8 +546,17 @@ class SubmitApplicationUseCase:
     # -- the checklist ---------------------------------------------------
 
     def _approval(self, request: SubmissionRequest) -> ApprovalDecision:
-        """The candidate's decision, or a refusal naming what is missing."""
+        """The candidate's decision, or a refusal naming what is missing.
+
+        `AUTOPILOT` is the one mode that arrives without a fresh
+        decision: its authorization is the standing opt-in, already
+        re-checked against the live policy in `_submit_once` - this
+        method never waives that check, it only records which kind of
+        authorization the submit carried.
+        """
         approval = request.approval
+        if approval is None and request.mode is OperationMode.AUTOPILOT:
+            return ApprovalDecision(approved=True, source="autopilot")
         if approval is None or not approval.approved:
             raise NeedsUserActionError(
                 "submission needs an explicit approval from the candidate",
@@ -677,9 +768,10 @@ class SubmitApplicationUseCase:
             )
         page = run.driver.page
         await self._check_policy(request)
-        if request.authorize is None:
+        if request.authorize is None and request.mode is not OperationMode.AUTOPILOT:
             raise NeedsUserActionError("A final-preview submission authorization is required.")
-        await request.authorize(request)
+        if request.authorize is not None:
+            await request.authorize(request)
         try:
             clicked = await run.adapter.submit(page)
         except Exception:
@@ -712,6 +804,16 @@ class SubmitApplicationUseCase:
                 duplicate=True,
                 confirmation=confirmation,
                 events=tuple(events),
+            )
+        if request.mode is OperationMode.AUTOPILOT and self._autopilot_log is not None:
+            await self._autopilot_log.record(
+                candidate_id=request.candidate_id,
+                application_id=request.application_id,
+                job_id=request.job_id,
+                event="submitted",
+                dry_run=False,
+                at=self._clock.now(),
+                detail={"confirmation_url": confirmation.url},
             )
         events.append(
             self._status_event(
