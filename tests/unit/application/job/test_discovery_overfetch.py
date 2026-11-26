@@ -31,6 +31,7 @@ from typing import Any
 
 import httpx
 import pytest
+from tests.fixtures.fakes import FakeJobSource
 
 from app.application.job.discovery import (
     DISCOVER_DEFICIT,
@@ -66,34 +67,10 @@ RUN_KEY = "run-2026-01-15"
 # ---------------------------------------------------------------------------
 
 
-class FakeSource:
-    """A job source that records the queries it was sent."""
+class FakeSource(FakeJobSource):
+    """The zero-auth source, by name: discovery groups jobs per source name."""
 
     name = "fake_zero_auth"
-
-    def __init__(self, jobs: list[RawJob] | None = None) -> None:
-        self._jobs = jobs or []
-        self.search_calls: list[JobQuery] = []
-
-    @property
-    def requires_credentials(self) -> bool:
-        return False
-
-    async def is_configured(self) -> bool:
-        return True
-
-    async def search(self, query: JobQuery) -> list[RawJob]:
-        self.search_calls.append(query)
-        return list(self._jobs)
-
-    async def get_job(self, job_url: str) -> RawJob:
-        raise AssertionError("get_job is not part of the discovery path")
-
-    async def supports_application(self) -> bool:
-        return False
-
-    async def close(self) -> None:
-        return None
 
 
 class MeteredFakeSource(FakeSource):
