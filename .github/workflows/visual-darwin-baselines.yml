@@ -1,0 +1,59 @@
+# Regenerate the macOS visual baselines.
+#
+# The visual suite pins a baseline per platform (linux for CI, darwin for
+# local development on a Mac), and a baseline is only truthful when the
+# renderer that will check it produced it: a screenshot regenerated on the
+# wrong OS differs by a handful of anti-aliasing pixels and fails every
+# later run. There is no Mac in the regular CI, so regenerating the darwin
+# baselines is this manual workflow: run it, download the artifact, commit
+# the PNGs it contains. It never self-commits, because a baseline change is
+# a review decision (see e2e/visual.spec.ts: "an unexplained baseline
+# change is a defect").
+name: visual-darwin-baselines
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regenerate:
+    name: Regenerate darwin visual baselines
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.8.1
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install chromium
+
+      - name: Regenerate the darwin baselines
+        run: pnpm exec playwright test e2e/visual.spec.ts --project=mocked --update-snapshots
+        env:
+          E2E_API_PORT: "8010"
+          E2E_FAKE_ATS_PORT: "8931"
+
+      - name: Upload the regenerated baselines
+        uses: actions/upload-artifact@v4
+        with:
+          name: darwin-baselines
+          path: frontend/e2e/baselines/darwin
+          if-no-files-found: error

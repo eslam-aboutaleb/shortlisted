@@ -566,7 +566,25 @@ export function formatStatus(status: string): string {
 }
 
 /** "https://boards.example.test" -> "example.test". */
+/** Known source kinds and the name a candidate recognises for them. */
+const SOURCE_NAMES: Record<string, string> = {
+  greenhouse: "Greenhouse",
+  lever: "Lever",
+  ashby: "Ashby",
+  bamboohr: "BambooHR",
+  teamtailor: "Teamtailor",
+  remotive: "Remotive",
+  arbeitnow: "Arbeitnow",
+  remoteok: "Remote OK",
+  linkedin: "LinkedIn",
+  serpapi_google_jobs: "Google Jobs",
+  mcp: "MCP",
+  generic: "Web",
+};
+
 export function formatSource(source: string): string {
+  const known = SOURCE_NAMES[source];
+  if (known !== undefined) return known;
   const withoutScheme = source.replace(/^https?:\/\//, "");
   return withoutScheme.split("/")[0] || source;
 }

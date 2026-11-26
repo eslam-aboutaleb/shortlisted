@@ -325,11 +325,25 @@ export function SettingsPage() {
                 value={draft.eligibility_country ?? ""}
                 maxLength={2}
                 placeholder="EG"
+                aria-invalid={errors["eligibility-country"] ? true : undefined}
+                aria-describedby={
+                  errors["eligibility-country"]
+                    ? "settings-eligibility-country-error"
+                    : undefined
+                }
                 onChange={(event) => {
                   const value = event.target.value.trim().toUpperCase();
                   update({ eligibility_country: value === "" ? null : value });
                 }}
               />
+              {errors["eligibility-country"] ? (
+                <p
+                  id="settings-eligibility-country-error"
+                  className="mt-1 text-sm text-status-danger-label"
+                >
+                  {errors["eligibility-country"]}
+                </p>
+              ) : null}
               <p className="mt-1 text-xs text-muted-foreground">
                 Remote postings that exclude this country are dropped. Leave empty to skip
                 the residence check.
@@ -1116,6 +1130,14 @@ export function validate(draft: SettingsResponse): Record<string, string> {
   if (!Number.isInteger(draft.min_experience_years) || draft.min_experience_years < 0) {
     errors["min-experience"] =
       "Minimum years of experience must be a whole number of 0 or more.";
+  }
+  // Two letters or nothing: the backend accepts a full ISO alpha-2 code
+  // or null, and a partial code is a field error, not a surprise 422.
+  if (
+    draft.eligibility_country != null &&
+    !/^[A-Z]{2}$/.test(draft.eligibility_country)
+  ) {
+    errors["eligibility-country"] = "A country code is exactly two letters (e.g. EG).";
   }
   // A multiplier, not a budget: it may carry a fraction, it may not go
   // below 1 (that would ask for fewer postings than the discover cap
