@@ -35,9 +35,7 @@ def _gmail_message(message_id: str, sender: str, body: str) -> dict:
                 {"mimeType": "text/html", "body": {"data": ""}},
                 {
                     "mimeType": "text/plain",
-                    "body": {
-                        "data": base64.urlsafe_b64encode(body.encode()).decode().rstrip("=")
-                    },
+                    "body": {"data": base64.urlsafe_b64encode(body.encode()).decode().rstrip("=")},
                 },
             ],
         },
@@ -49,9 +47,7 @@ def _api(messages: list[dict]) -> httpx.MockTransport:
         assert request.headers["Authorization"] == "Bearer test-token"
         if request.url.path.endswith("/messages"):
             assert "from:greenhouse.io" in str(request.url.params["q"])
-            return httpx.Response(
-                200, json={"messages": [{"id": m["id"]} for m in messages]}
-            )
+            return httpx.Response(200, json={"messages": [{"id": m["id"]} for m in messages]})
         message_id = request.url.path.rsplit("/", 1)[-1]
         match = next(m for m in messages if m["id"] == message_id)
         return httpx.Response(200, json=match)
@@ -64,9 +60,7 @@ async def _token() -> str:
 
 
 async def test_a_matching_message_yields_its_code() -> None:
-    messages = [
-        _gmail_message("m1", "no-reply@greenhouse.io", "Your verification code is 482913.")
-    ]
+    messages = [_gmail_message("m1", "no-reply@greenhouse.io", "Your verification code is 482913.")]
     client = httpx.AsyncClient(transport=_api(messages))
     reader = GmailVerificationReader(token_provider=_token, client=client)
     found = await reader.fetch_code(sender_domain="greenhouse.io", not_before=NOW)

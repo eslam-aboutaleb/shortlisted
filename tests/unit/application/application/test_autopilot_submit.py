@@ -30,6 +30,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from tests.fixtures.submission_policy import allow_fixture_submission
+
 from app.application.application.autopilot import (
     AutopilotPolicy,
     assert_autopilot_allows_submission,
@@ -74,8 +76,6 @@ from app.infrastructure.db.repositories.in_memory.application import (
     InMemoryApplicationRepository,
 )
 
-from tests.fixtures.submission_policy import allow_fixture_submission
-
 pytestmark = pytest.mark.unit
 
 CANDIDATE = CandidateId("candidate-autopilot")
@@ -116,9 +116,7 @@ class InMemoryAutopilotLog:
             }
         )
 
-    async def count_today(
-        self, *, candidate_id: CandidateId, event: str, at: datetime
-    ) -> int:
+    async def count_today(self, *, candidate_id: CandidateId, event: str, at: datetime) -> int:
         start = at.replace(hour=0, minute=0, second=0, microsecond=0)
         return sum(
             1
@@ -332,9 +330,7 @@ async def _ready(
     )
 
 
-def _policy(
-    *, enabled: bool = True, cap: int = 10, dry_run: bool = False
-) -> AutopilotPolicy:
+def _policy(*, enabled: bool = True, cap: int = 10, dry_run: bool = False) -> AutopilotPolicy:
     return AutopilotPolicy(enabled=enabled, daily_cap=cap, dry_run=dry_run)
 
 
@@ -361,9 +357,7 @@ async def test_the_cap_counts_only_confirmed_submissions_and_stops_at_the_limit(
             dry_run=False,
             at=NOW - timedelta(hours=1),
         )
-    case, adapter, _session, request, repository = await _ready(
-        policy=_policy(cap=3), log=log
-    )
+    case, adapter, _session, request, repository = await _ready(policy=_policy(cap=3), log=log)
     with pytest.raises(PermanentError, match="daily submission cap"):
         await case.execute(request)
     assert adapter.submit_calls == 0
@@ -388,9 +382,7 @@ async def test_a_refusal_and_a_dry_run_spend_nothing_from_the_cap():
         at=NOW - timedelta(hours=1),
     )
     policy = _policy(cap=1)
-    await assert_autopilot_allows_submission(
-        policy=policy, log=log, candidate_id=CANDIDATE, at=NOW
-    )
+    await assert_autopilot_allows_submission(policy=policy, log=log, candidate_id=CANDIDATE, at=NOW)
 
 
 async def test_a_dry_run_passes_every_check_and_then_leaves_everything_untouched():
@@ -411,9 +403,7 @@ async def test_a_dry_run_passes_every_check_and_then_leaves_everything_untouched
 
 async def test_a_live_autopilot_submit_clicks_without_a_fresh_approval():
     log = InMemoryAutopilotLog()
-    case, adapter, _session, request, _repository = await _ready(
-        policy=_policy(), log=log
-    )
+    case, adapter, _session, request, _repository = await _ready(policy=_policy(), log=log)
     outcome = await case.execute(request)
     assert outcome.submitted is True
     assert outcome.status is ApplicationStatus.SUBMITTED
