@@ -900,6 +900,69 @@ class BaseATSAdapter:
                 return True
         return False
 
+    # -- account creation --------------------------------------------------
+
+    async def signup_form(self, page: Any) -> ApplicationForm | None:
+        """The page's plain email signup form, or None when there is none.
+
+        "Plain" is the whole design: an email input, at most one password
+        input, and nothing else required. OAuth buttons, phone fields,
+        CAPTCHA-laden flows and anything that wants a document are not
+        plain, and a form that is not plain is a wall, not a form.
+        """
+        soup = BeautifulSoup(await page.content(), "html.parser")
+        form = soup.find("form")
+        if form is None:
+            return None
+        emails = form.find_all("input", attrs={"type": "email"})
+        passwords = form.find_all("input", attrs={"type": "password"})
+        if len(emails) != 1 or len(passwords) > 1:
+            return None
+        fields: list[ApplicationField] = []
+        for tag in form.find_all(["input", "select", "textarea"]):
+            kind = (_attr(tag, "type") or "text").lower()
+            if kind in {"hidden", "submit", "button", "checkbox"}:
+                continue
+            label, _ = _label_for(tag, soup)
+            required = tag.has_attr("required")
+            if required and kind not in {"email", "password"}:
+                return None
+            fields.append(
+                ApplicationField(
+                    field_id=_attr(tag, "id") or _attr(tag, "name") or f"field-{len(fields)}",
+                    label=label or kind,
+                    kind=FieldKind.TEXT,
+                    required=required,
+                    input_type=kind,
+                )
+            )
+        scope = form
+        button = next(
+            (b.get_text(" ", strip=True) for b in _buttons(scope) if b.get_text(" ", strip=True)),
+            "",
+        )
+        return ApplicationForm(fields=tuple(fields), submit_label=button, has_file_input=False)
+
+    async def signup(self, page: Any, *, email: str, password: str) -> bool:
+        """Fill and submit the plain signup form. False when there is none.
+
+        The caller's credentials come from wherever the candidate keeps
+        them; the adapter's job is only to type them into the two fields
+        a plain form has and click its button.
+        """
+        form = await self.signup_form(page)
+        if form is None:
+            return False
+        for field in form.fields:
+            answer = email if field.input_type == "email" else password
+            await self.fill_field(page, field, answer)
+        if form.submit_label:
+            locator = page.get_by_role("button", name=form.submit_label)
+            if await locator.count() > 0:
+                await locator.click()
+                return True
+        return False
+
     async def confirmation_text(self, page: Any) -> str:
         """The confirmation message the page shows, or ''."""
         soup = BeautifulSoup(await page.content(), "html.parser")
