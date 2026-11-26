@@ -136,6 +136,19 @@ _SUBMIT_RE = re.compile(r"\b(submit|send|apply|complete|finish)\b", re.I)
 #: One-time-code inputs, with or without the autocomplete hint.
 _CODE_RE = re.compile(r"\b(code|otp|verification)\b", re.I)
 
+#: "We sent you a link" wording: no code input, the email itself is the step.
+_EMAIL_LINK_RE = re.compile(
+    r"\b(verify|confirm)\b.{0,40}\b(e-?mail|inbox)\b|\blink\b.{0,20}\b(e-?mail|inbox)\b",
+    re.I | re.S,
+)
+#: Money is never part of an application. Card fields end the run.
+_CARD_AUTOCOMPLETE = frozenset({"cc-number", "cc-exp", "cc-exp-month", "cc-exp-year", "cc-csc"})
+#: A passport or licence upload is a step a human takes on purpose, or not at all.
+_ID_DOC_RE = re.compile(
+    r"\b(passport|national\s+id|identity\s+(card|document)|driver'?s?\s+licen[cs]e|id\s+card)\b",
+    re.I,
+)
+
 #: Confirmation pages: the heading says the application arrived,
 #: or thanks the candidate.
 _CONFIRMATION_RE = re.compile(
@@ -553,6 +566,28 @@ def _is_confirmation_page(html: str) -> bool:
     return bool(_CONFIRMATION_RE.search(body)) and not _controls(scope)
 
 
+def _detect_wall(soup: Any) -> InterruptReason | None:
+    """The non-credential wall this page forces, or None to proceed.
+
+    Read after the credential checks: a page with card fields is not a
+    form to fill, a passport upload is not a resume field, and "check
+    your inbox" is not a login. Each wall names itself so the resume
+    prompt can say exactly what is waiting.
+    """
+    for tag in soup.find_all("input"):
+        autocomplete = (_attr(tag, "autocomplete") or "").lower()
+        if autocomplete in _CARD_AUTOCOMPLETE:
+            return InterruptReason.PAYMENT_REQUIRED
+    for tag in soup.find_all("input", attrs={"type": "file"}):
+        label, _ = _label_for(tag, soup)
+        if _ID_DOC_RE.search(label):
+            return InterruptReason.ID_UPLOAD_REQUIRED
+    text = soup.get_text(" ", strip=True)
+    if _EMAIL_LINK_RE.search(text) and soup.find("input", attrs={"type": "password"}) is None:
+        return InterruptReason.EMAIL_VERIFICATION_REQUIRED
+    return None
+
+
 class BaseATSAdapter:
     """Shared adapter behaviour. Subclasses declare vendor specifics.
 
@@ -618,7 +653,7 @@ class BaseATSAdapter:
             label, _ = _label_for(tag, soup)
             if _CODE_RE.search(label):
                 return InterruptReason.OTP_REQUIRED
-        return None
+        return _detect_wall(soup)
 
     async def detect_captcha(self, page: Any) -> bool:
         """True when the page embeds a CAPTCHA widget."""
