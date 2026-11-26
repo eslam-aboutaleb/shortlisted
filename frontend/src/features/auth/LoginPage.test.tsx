@@ -16,7 +16,7 @@
  */
 
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
@@ -50,8 +50,13 @@ afterEach(() => {
   server.resetHandlers();
   // The token and the session are module state, so one test's sign-in would
   // otherwise be the next test's starting point.
-  clearToken();
-  setSession(ANONYMOUS);
+  // The shell is still mounted here (cleanup runs in the setup file's
+  // afterEach, after this one), so the store reset notifies a live
+  // subscriber: wrap it in act like any other state update.
+  act(() => {
+    clearToken();
+    setSession(ANONYMOUS);
+  });
 });
 
 function renderAt(path: string) {
@@ -99,6 +104,18 @@ async function fillAndSubmit(email: string, password: string) {
     await user.type(screen.getByLabelText(/^password$/i), password);
   }
   await user.click(screen.getByRole("button", { name: /sign in/i }));
+  // The sign-in answers over the mocked API on real I/O turns after the
+  // click, and the session store notifies the moment it answers. Keep one
+  // act scope open across that whole settle - polling by hand, because
+  // waitFor may not nest inside act - so the store update and the
+  // navigation it triggers render as part of the test, not after it.
+  await act(async () => {
+    for (let i = 0; i < 10; i += 1) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    }
+  });
   return user;
 }
 
@@ -251,11 +268,21 @@ describe("sign in — where it lands", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
 
     await fillAndSubmit("candidate@example.com", "hunter2");
+    await act(async () => {
+      await router.latestLocationPromise;
+    });
 
     // Back where they were going, not on the dashboard.
     expect(
       await screen.findByRole("heading", { level: 1, name: "Jobs" }),
     ).toBeInTheDocument();
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      }
+    });
     await waitFor(() => expect(router.state.location.pathname).toBe("/jobs"));
     expect(sent).toEqual([{ email: "candidate@example.com", password: "hunter2" }]);
     // The token survived the navigation and rode the first request the
@@ -273,6 +300,9 @@ describe("sign in — where it lands", () => {
     await fillAndSubmit("candidate@example.com", "hunter2");
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    await act(async () => {
+      await router.latestLocationPromise;
+    });
     expect(
       await screen.findByRole("heading", { level: 1, name: "Dashboard" }),
     ).toBeInTheDocument();
