@@ -288,6 +288,9 @@ def _include_routers(app: FastAPI) -> None:
     app.include_router(assistant.router, prefix=API_PREFIX)
     app.include_router(campaigns.router, prefix=API_PREFIX)
     app.include_router(connections.router, prefix=API_PREFIX)
+    from app.interfaces.api.routers import linkedin_session
+
+    app.include_router(linkedin_session.router, prefix=API_PREFIX)
     app.include_router(browser_lease.router, prefix=API_PREFIX)
     # Spec §35: the record of what was sent. Two routers because one path hangs
     # off `/applications/{id}` and the other is its own search surface.

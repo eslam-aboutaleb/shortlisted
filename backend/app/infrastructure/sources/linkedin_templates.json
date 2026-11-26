@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "host": "www.linkedin.com",
+  "feed_path": "/feed/",
+  "authwall_markers": ["/authwall", "/login", "/checkpoint"],
+  "search": {
+    "path": "/voyager/api/search/dash/clusters",
+    "query_template": "(origin:JOB_SEARCH_PAGE_JOB_FILTER,keywords:{keywords},selectedFilters:(timePostedRange:List({time_range}){workplace_filter}),spellCorrectionEnabled:true)",
+    "time_range": "r3600",
+    "remote_workplace_filter": ",workplaceType:List(2)",
+    "page_count": 25,
+    "container_keys": ["included", "elements"],
+    "card_type_marker": "jobPosting",
+    "id_patterns": [
+      "urn:li:jobPosting:(\\d+)",
+      "urn:li:fsd_jobPosting:(\\d+)",
+      "[?&]currentJobId=(\\d+)",
+      "/jobs/view/(\\d+)"
+    ],
+    "required_card_fields": ["title"],
+    "company_fields": ["primarySubtitle", "secondarySubtitle", "companyName"],
+    "location_fields": ["secondarySubtitle", "formattedLocation"],
+    "url_fields": ["navigationUrl", "jobPostingUrl", "entityUrn"]
+  },
+  "detail": {
+    "path_template": "/voyager/api/jobs/jobPostings/{job_id}",
+    "required_fields": ["title", "description"],
+    "description_fields": ["description"],
+    "company_fields": ["companyDetails", "companyName"]
+  }
+}

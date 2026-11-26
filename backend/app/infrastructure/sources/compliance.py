@@ -46,12 +46,21 @@ class SourceCompliance:
 
 
 class LinkedInPolicy:
-    """LinkedIn is never scraped and never automated (spec §11).
+    """LinkedIn is never scraped and never automated without an opt-in (spec §11).
 
-    The only permitted integrations are user-pasted job URLs,
+    The default permitted integrations are user-pasted job URLs,
     imported job alerts and manual browser handoff. There is
-    deliberately no search path: a source that cannot search
-    cannot scrape at scale.
+    deliberately no default search path: a source that cannot
+    search cannot scrape at scale.
+
+    `SEARCH` opens only when the operator supplies their own
+    LinkedIn credentials in the source config — supplying them is
+    the informed, recorded decision that accepts what an automated
+    signed-in session carries: it violates LinkedIn's User
+    Agreement, the private API it reads can change without notice,
+    and the account behind it can be restricted or banned. The
+    opt-in widens search alone: applications through LinkedIn stay
+    manual whatever is set.
     """
 
     NAME = "linkedin"
@@ -59,15 +68,18 @@ class LinkedInPolicy:
     FORBIDDEN = ("scraping", "browser_automation", "search")
 
     @classmethod
-    def allows(cls, mode: SourceMode) -> bool:
-        return mode in cls.MODES
+    def allows(cls, mode: SourceMode, *, automation_opt_in: bool = False) -> bool:
+        if mode in cls.MODES:
+            return True
+        return mode is SourceMode.SEARCH and automation_opt_in
 
 
 class CompliancePolicy:
     """The registration gate, driven by the settings allow-list."""
 
-    def __init__(self, settings: ComplianceSettings) -> None:
+    def __init__(self, settings: ComplianceSettings, *, linkedin_search: bool = False) -> None:
         self._allowed = frozenset(settings.allowed_sources)
+        self._linkedin_opt_in = linkedin_search
 
     def compliance_for(self, name: str, *, identity: str = "") -> SourceCompliance:
         """The compliance metadata for one source registration.
@@ -78,12 +90,16 @@ class CompliancePolicy:
         listed stays refused for every board it ever names.
         """
         if name == LinkedInPolicy.NAME:
+            modes = LinkedInPolicy.MODES + ((SourceMode.SEARCH,) if self._linkedin_opt_in else ())
             return SourceCompliance(
                 name=name,
                 allowed=name in self._allowed,
-                modes=LinkedInPolicy.MODES,
+                modes=modes,
                 notes=(
-                    "user-pasted URLs, job alerts and manual handoff "
+                    "search enabled by the operator's explicit automation "
+                    "opt-in; account risk accepted"
+                    if self._linkedin_opt_in
+                    else "user-pasted URLs, job alerts and manual handoff "
                     "only; no scraping, no browser automation"
                 ),
                 identity=identity,
@@ -104,7 +120,9 @@ class CompliancePolicy:
         """
         if name not in self._allowed:
             return False
-        return name != LinkedInPolicy.NAME or LinkedInPolicy.allows(mode)
+        return name != LinkedInPolicy.NAME or LinkedInPolicy.allows(
+            mode, automation_opt_in=self._linkedin_opt_in
+        )
 
     def require_registrable(
         self,

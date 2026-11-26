@@ -377,3 +377,79 @@ def test_the_worker_runtime_is_left_where_it_was() -> None:
     build_runtime(configured)
 
     assert worker_runtime._runtime is before
+
+
+# ---------------------------------------------------------------------------
+# The LinkedIn opt-in: off means absent, on means one SEARCH registration
+# ---------------------------------------------------------------------------
+
+
+def test_the_linkedin_source_is_off_until_credentials_are_supplied() -> None:
+    """No credentials, no source: nothing LinkedIn is built, let alone watched."""
+    from app.infrastructure.composition import build_linkedin_source, linkedin_credentials
+
+    settings = _settings()
+
+    assert linkedin_credentials(settings) is None
+    assert build_linkedin_source(settings) is None
+    assert build_configured_sources(settings) == ()
+
+
+def test_a_sources_toggle_alone_is_not_the_opt_in(tmp_path: Any) -> None:
+    """Pacing knobs under `sources.linkedin` tune a source that does not
+    exist until credentials say so: configuration is not consent."""
+    from app.infrastructure.composition import build_linkedin_source
+
+    settings = _settings(sources={"linkedin": {"profile_dir": str(tmp_path)}})
+
+    assert build_linkedin_source(settings) is None
+
+
+def test_the_kill_switch_keeps_a_credentialed_source_off(tmp_path: Any) -> None:
+    """`enabled = false` keeps credentials on disk but builds no source."""
+    from app.infrastructure.composition import build_linkedin_source, linkedin_credentials
+
+    settings = _settings(
+        sources={
+            "linkedin": {
+                "profile_dir": str(tmp_path),
+                "email": "me@example.com",
+                "password": "secret",
+                "enabled": False,
+            }
+        },
+    )
+
+    assert linkedin_credentials(settings) is None
+    assert build_linkedin_source(settings) is None
+
+
+def test_supplying_credentials_registers_one_linkedin_source_for_search(
+    tmp_path: Any,
+) -> None:
+    """Supplying credentials is the opt-in: the source is built and the
+    spec §11 gate admits it for SEARCH - the one mode that decision opens."""
+    from app.infrastructure.composition import (
+        build_linkedin_source,
+        build_source_registry,
+        linkedin_credentials,
+    )
+
+    settings = _settings(
+        sources={
+            "linkedin": {
+                "profile_dir": str(tmp_path),
+                "email": "me@example.com",
+                "password": "secret",
+            }
+        },
+    )
+
+    assert linkedin_credentials(settings) == ("me@example.com", "secret")
+    source = build_linkedin_source(settings)
+    assert source is not None
+    assert source.name == "linkedin"
+
+    registry = build_source_registry(settings, job_sources=[source])
+    assert registry.get_job_source("linkedin") is source
+    assert ("linkedin", "") in _registrations(registry.job_sources())
