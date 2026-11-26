@@ -438,10 +438,11 @@ test.describe("accessibility", () => {
       page.getByRole("link", { name: /finish setting up|edit search setup/i }),
     ).toBeFocused();
 
-    // Then the header's action: where the settings live.
-    await page.keyboard.press("Tab");
-    await expect(page.getByRole("link", { name: /search settings/i })).toBeFocused();
-
+    // The mocked deployment is the default single-user one: nobody is
+    // signed in, so the header renders no per-screen action at all (Sign
+    // out only exists for an authenticated session, and the attention
+    // indicator only when a work item is open). Focus leaves the sidebar
+    // straight for the page's own content.
     // If the first-run panel is visible on the dashboard, it sits above the search box.
     const firstRun = page.getByRole("region", { name: /finish setting up your search/i });
     if (await firstRun.isVisible()) {

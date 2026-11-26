@@ -496,7 +496,7 @@ describe("application review screen", () => {
       name: /submit application/i,
     });
     expect(submit).toBeDisabled();
-    expect(screen.getByRole("alert")).toHaveTextContent(/not ready to submit/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/also needed before submit/i);
 
     // Clicking a disabled button must not reach the network: the
     // recorded array is the proof, not the absence of an error.

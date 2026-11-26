@@ -63,6 +63,26 @@ export interface JobCardProps {
   readonly onToggleSelect?: (jobId: string) => void;
 }
 
+/**
+ * The one- or two-letter tile that stands in for a company logo.
+ *
+ * The API does not store employer logos, so the card draws the tile
+ * every job board reaches for instead (Wellfound, Teal): the company's
+ * initials in a quiet accent square. It is decorative — the company's
+ * name is written out immediately beside it — so assistive technology
+ * skips it, and a posting whose employer is not named draws no tile at
+ * all rather than a tile with a guessed glyph.
+ */
+function companyMonogram(company: string): string | null {
+  const initials = company
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0]!.toUpperCase())
+    .join("");
+  return initials === "" ? null : initials;
+}
+
 export function JobCard({
   job,
   onPrepare,
@@ -85,12 +105,13 @@ export function JobCard({
   const analysed = job.strengths.length > 0 || job.gaps.length > 0;
   const linkedInApplication = isLinkedInApplication(job);
   const decision = job.not_interested ?? null;
+  const monogram = companyMonogram(job.company);
 
   return (
     <article
       aria-labelledby={`job-${job.id}-title`}
       aria-describedby={decision === null ? undefined : `job-${job.id}-not-interested`}
-      className={`rounded-lg border bg-raised p-4 shadow-sm transition-shadow hover:shadow-md sm:p-5 ${
+      className={`rounded-lg border bg-raised p-4 shadow-sm transition duration-150 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-md sm:p-5 ${
         selected ? "border-primary ring-1 ring-primary" : "border-border-subtle"
       }`}
     >
@@ -105,6 +126,14 @@ export function JobCard({
               className="mt-1 h-4 w-4 rounded border-border text-primary focus:ring-primary"
             />
           )}
+          {monogram !== null ? (
+            <span
+              aria-hidden="true"
+              className="mt-0.5 flex h-10 w-10 shrink-0 select-none items-center justify-center rounded-lg bg-accent-subtle text-sm font-semibold text-accent"
+            >
+              {monogram}
+            </span>
+          ) : null}
           <div className="min-w-0">
             <h3 id={`job-${job.id}-title`} className="text-base font-semibold">
               <Link
@@ -123,7 +152,7 @@ export function JobCard({
           {decision === null ? null : (
             <StatusBadge status="neutral">Not interested</StatusBadge>
           )}
-          <span className="rounded-md border border-border-subtle bg-canvas px-2 py-1 text-sm font-semibold">
+          <span className="rounded-md bg-accent-subtle px-2 py-1 text-sm font-semibold text-accent tabular-nums">
             {fitScoreLabel(job.fit_score)}
           </span>
         </div>

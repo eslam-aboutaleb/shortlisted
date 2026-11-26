@@ -48,6 +48,7 @@ import { JobSearchBar } from "@/features/jobs/JobSearchBar";
 import { readSystemStop, type SystemStopState } from "@/features/settings/system-stop";
 
 import { greetingAt } from "./greeting";
+import { CapabilityNotice } from "./CapabilityNotice";
 import { FirstRunPanel, SetupHint } from "./FirstRunPanel";
 import { AttentionArea, AttentionLoading, AttentionRefusal } from "./AttentionArea";
 
@@ -71,7 +72,7 @@ export function DashboardPage({ now = new Date() }: DashboardPageProps = {}) {
     <>
       <PageHeader
         title="Dashboard"
-        description="Search for a job, then watch it move from discovered to submitted."
+        description={`${greetingAt(now)}. Search for a job, then watch it move from discovered to submitted.`}
       />
       <ReadinessNotice />
 
@@ -84,6 +85,7 @@ export function DashboardPage({ now = new Date() }: DashboardPageProps = {}) {
         who has.
       */}
       <FirstRunPanel />
+      <CapabilityNotice />
 
       {/*
         The search is the page's first action, not a button in the corner of
@@ -96,53 +98,6 @@ export function DashboardPage({ now = new Date() }: DashboardPageProps = {}) {
           isSearching={startSearch.isPending}
         />
       </div>
-
-      <p className="mb-4 text-sm text-secondary">{greetingAt(now)}.</p>
-
-      <section
-        aria-label="How your job search works"
-        className="mb-8 grid gap-4 lg:grid-cols-2"
-      >
-        <div className="rounded-2xl border border-border bg-raised p-5 shadow-sm sm:p-6">
-          <p className="text-xs font-semibold uppercase tracking-wide text-accent">
-            Monitor
-          </p>
-          <h2 className="mt-2 text-lg font-semibold">Find new roles on a schedule</h2>
-          <p className="mt-2 text-sm leading-6 text-secondary">
-            Start a search here, or run the background worker and scheduler for recurring
-            discovery. The schedule is set by your deployment; it defaults to every 30
-            minutes.
-          </p>
-          <Link
-            to="/settings"
-            className="mt-4 inline-flex text-sm font-medium text-primary underline-offset-4 hover:underline"
-          >
-            Review search preferences{" "}
-            <span aria-hidden="true" className="ml-1">
-              →
-            </span>
-          </Link>
-        </div>
-        <div className="rounded-2xl border border-border bg-raised p-5 shadow-sm sm:p-6">
-          <p className="text-xs font-semibold uppercase tracking-wide text-accent">
-            Apply
-          </p>
-          <h2 className="mt-2 text-lg font-semibold">Choose how much help you want</h2>
-          <p className="mt-2 text-sm leading-6 text-secondary">
-            Prepare an application for review, or let the agent fill the form and bring it
-            back to you. You review every answer and explicitly approve each submission.
-          </p>
-          <Link
-            to="/jobs"
-            className="mt-4 inline-flex text-sm font-medium text-primary underline-offset-4 hover:underline"
-          >
-            Browse matching jobs{" "}
-            <span aria-hidden="true" className="ml-1">
-              →
-            </span>
-          </Link>
-        </div>
-      </section>
 
       {summary.isPending ? <LoadingState label="Loading dashboard" /> : null}
       {summary.error ? <ErrorState error={summary.error} /> : null}
@@ -253,7 +208,7 @@ function SearchActivity() {
           {runs.data.items.slice(0, SHOWN_RUNS).map((run) => (
             <li
               key={run.run_id}
-              className="rounded-xl border border-border bg-raised p-4"
+              className="rounded-xl border border-border bg-raised p-4 transition duration-150 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-md"
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -350,19 +305,38 @@ function formatTimestamp(value: string): string {
  * name ("Needs your input, 1") instead of reading five numbers with no
  * idea which is which.
  */
+const CARD_RAIL: Record<DashboardCardView["key"], string> = {
+  new_matches: "bg-status-neutral",
+  shortlisted: "bg-status-info",
+  ready_to_apply: "bg-status-ready",
+  applied: "bg-status-success",
+  needs_your_input: "bg-status-action",
+};
+
 function DashboardCard({ card }: { card: DashboardCardView }) {
   return (
     <div
       role="group"
       aria-label={card.label}
-      className="flex h-full flex-col rounded-lg border border-border-subtle bg-raised p-5 shadow-sm"
+      className="relative flex h-full flex-col overflow-hidden rounded-lg border border-border-subtle bg-raised p-5 pt-6 shadow-sm transition duration-150 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-md"
     >
+      {/*
+        The rail repeats the stage's status colour across the card's top
+        edge, the way a kanban column's header tints its column (Huntr,
+        Teal). It is decorative reinforcement, not the carrier of the
+        meaning: the label and the number already say which stage this
+        is, so a reader who cannot see the rail loses nothing.
+      */}
+      <span
+        aria-hidden="true"
+        className={`absolute inset-x-0 top-0 h-1 ${CARD_RAIL[card.key]}`}
+      />
       <p className="text-sm font-medium text-secondary">{card.label}</p>
-      <p className="mt-2 text-3xl font-semibold tracking-tight text-primary">
+      <p className="mt-2 text-3xl font-semibold tracking-tight text-primary tabular-nums">
         {card.value}
       </p>
       <p className="mt-2 text-xs text-muted-safe">{card.description}</p>
-      <p className="mt-2 text-xs text-secondary">
+      <p className="mt-auto pt-2 text-xs text-secondary">
         {card.statuses.length > 0
           ? `Counts: ${card.statuses.map(sentenceCase).join(", ")}`
           : "Counts not stated by the API"}
