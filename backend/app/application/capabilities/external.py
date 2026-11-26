@@ -384,11 +384,12 @@ CATALOG += (
     ),
     command_tool(
         "screen_jobs",
-        "jobs:read",
+        "resumes:evaluate",
         (
             "LLM-free screen of saved jobs against the stored CV: drops excluded companies and "
             "postings whose stated skills the CV barely mentions, ranks the rest. Keyword "
-            "overlap, not a fit score. The CV text is never returned."
+            "overlap, not a fit score. The CV text is never returned, but the result is derived "
+            "from it, so it needs the resumes:evaluate grant."
         ),
         {
             "resume_id": ID_SCHEMA,
