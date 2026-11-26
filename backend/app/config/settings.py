@@ -582,6 +582,10 @@ class AutopilotSettings(_Group):
       for mail from the ATS sender domain in the minutes after a
       signup or verification prompt. Mail content is never stored;
       only the extracted code lands in the audit log.
+    * ``gmail_client_id`` / ``gmail_client_secret`` / ``gmail_refresh_token``
+      are the candidate's own OAuth credential, from the one consent
+      screen they ran in their browser. All three are required for the
+      reader to be wired; an empty one is the same as the feature off.
     """
 
     enabled: bool = False
@@ -589,6 +593,9 @@ class AutopilotSettings(_Group):
     dry_run: bool = True
     gmail_verification_enabled: bool = False
     gmail_address: str = ""
+    gmail_client_id: str = ""
+    gmail_client_secret: str = ""
+    gmail_refresh_token: str = ""
     verification_code_ttl_seconds: int = Field(default=300, ge=60, le=3600)
 
 

@@ -44,7 +44,9 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Final, Protocol, runtime_checkable
 from urllib.parse import urlparse
 
+from app.application.application.autopilot import AutopilotEventLog
 from app.application.application.complexity import ATSSignals, ComplexityEstimate
+from app.application.application.email_verification import VerificationMailbox
 from app.application.application.interrupts import (
     ExecutionCheckpoint,
     ExecutionPhase,
@@ -474,6 +476,10 @@ class _ExecutionEngine:
         credentials: CredentialStore | None = None,
         unmatched: UnmatchedQuestionStore | None = None,
         authorize_browser: Callable[[], Awaitable[None]] | None = None,
+        mailbox: VerificationMailbox | None = None,
+        autopilot_log: AutopilotEventLog | None = None,
+        mailbox_poll_seconds: float = 45.0,
+        mailbox_poll_interval_seconds: float = 5.0,
     ) -> None:
         self._planner = planner
         self._sessions = sessions
@@ -490,6 +496,10 @@ class _ExecutionEngine:
         #: the same way - only the queueing is off, which is how a
         #: deployment that has not migrated yet behaves.
         self._unmatched = unmatched
+        self._mailbox = mailbox
+        self._autopilot_log = autopilot_log
+        self._mailbox_poll_seconds = mailbox_poll_seconds
+        self._mailbox_poll_interval = mailbox_poll_interval_seconds
         self._authorize_browser = authorize_browser
 
     async def _require_browser(self) -> None:
@@ -558,6 +568,14 @@ class _ExecutionEngine:
             await self._require_browser()
             form = await adapter.extract_form(driver.page, step_index=checkpoint.step_index)
             pause = await self._interrupt(walk, form, checkpoint)
+            if pause is not None:
+                resolved = await self._try_mailbox_verification(walk, pause, checkpoint)
+                if resolved is not None:
+                    # The wall is answered; read the page it revealed
+                    # rather than trusting that the answer worked.
+                    checkpoint = resolved
+                    form = await adapter.extract_form(driver.page, step_index=checkpoint.step_index)
+                    pause = await self._interrupt(walk, form, checkpoint)
             plan = await self._plan_or_empty(request, form, pause)
             state.plans.append(plan)
             return StartOutcome(
@@ -662,7 +680,17 @@ class _ExecutionEngine:
         form = await walk.adapter.extract_form(walk.driver.page, step_index=checkpoint.step_index)
         pause = await self._interrupt(walk, form, checkpoint)
         if pause is not None:
-            return checkpoint, await self._paused(walk, pause, checkpoint)
+            resolved = await self._try_mailbox_verification(walk, pause, checkpoint)
+            if resolved is not None:
+                # The wall is answered; read the page it revealed rather
+                # than trusting that the answer worked.
+                checkpoint = resolved
+                form = await walk.adapter.extract_form(
+                    walk.driver.page, step_index=checkpoint.step_index
+                )
+                pause = await self._interrupt(walk, form, checkpoint)
+            if pause is not None:
+                return checkpoint, await self._paused(walk, pause, checkpoint)
         plan = await self._plan(walk.request, form)
         walk.state.plans.append(plan)
         answered = _candidate_answers(walk.request)
@@ -858,6 +886,96 @@ class _ExecutionEngine:
             context=self._context(walk, checkpoint.step_index),
             ids=self._ids,
             signer=self._signer,
+        )
+
+    async def _try_mailbox_verification(
+        self, walk: _Walk, pause: Pause, checkpoint: ExecutionCheckpoint
+    ) -> ExecutionCheckpoint | None:
+        """Answer a verification wall from the mailbox, or None to pause.
+
+        Only `AUTOPILOT` runs may use the mailbox, only when one is wired,
+        and only for the two walls email can answer. Everything the mailbox
+        says is treated as untrusted input by the reader; here the further
+        rule is that a missing or ambiguous answer is a pause, never a
+        guess. What the run used lands in the audit log - the code itself,
+        never the mail around it.
+        """
+        if self._mailbox is None or walk.request.mode is not OperationMode.AUTOPILOT:
+            return None
+        if pause.reason is InterruptReason.OTP_REQUIRED and pause.otp is not None:
+            return await self._answer_otp_from_mailbox(walk, pause, checkpoint)
+        if pause.reason is InterruptReason.EMAIL_VERIFICATION_REQUIRED:
+            return await self._follow_verification_link(walk, checkpoint)
+        return None
+
+    async def _answer_otp_from_mailbox(
+        self, walk: _Walk, pause: Pause, checkpoint: ExecutionCheckpoint
+    ) -> ExecutionCheckpoint | None:
+        """Type the mailbox's code into the wall and submit it, or pause."""
+        assert pause.otp is not None
+        code = await self._poll_for_code(walk, checkpoint)
+        if code is None:
+            return None
+        await self._require_browser()
+        await walk.session.fill_field(pause.otp.field_id, code)
+        await self._require_browser()
+        if not await walk.adapter.navigate_next(walk.driver.page):
+            return None
+        await self._audit_mailbox_use(walk, "verification_code_used", {"code": code})
+        return checkpoint.advanced(
+            step_index=checkpoint.step_index + 1,
+            url=walk.url,
+            phase=ExecutionPhase.NAVIGATED,
+        )
+
+    async def _follow_verification_link(
+        self, walk: _Walk, checkpoint: ExecutionCheckpoint
+    ) -> ExecutionCheckpoint | None:
+        """Open the one unambiguous on-domain link, or pause."""
+        assert self._mailbox is not None
+        links = await self._mailbox.fetch_links(
+            sender_domain=_sender_domain_of(walk), not_before=checkpoint.occurred_at
+        )
+        if len(links) != 1:
+            return None
+        await self._require_browser()
+        await walk.session.navigate(links[0])
+        await self._audit_mailbox_use(walk, "verification_link_followed", {"url": links[0]})
+        return checkpoint.advanced(
+            step_index=checkpoint.step_index + 1,
+            url=walk.url,
+            phase=ExecutionPhase.NAVIGATED,
+        )
+
+    async def _poll_for_code(self, walk: _Walk, checkpoint: ExecutionCheckpoint) -> str | None:
+        """The mailbox's one unambiguous code, polled briefly for the mail to land."""
+        assert self._mailbox is not None
+        import asyncio
+
+        sender_domain = _sender_domain_of(walk)
+        deadline = self._clock.now().timestamp() + self._mailbox_poll_seconds
+        while True:
+            found = await self._mailbox.fetch_code(
+                sender_domain=sender_domain, not_before=checkpoint.occurred_at
+            )
+            if found is not None:
+                return found.code
+            if self._clock.now().timestamp() >= deadline:
+                return None
+            await asyncio.sleep(self._mailbox_poll_interval)
+
+    async def _audit_mailbox_use(self, walk: _Walk, event: str, detail: dict[str, object]) -> None:
+        """The receipt for the mailbox answer the run just acted on."""
+        if self._autopilot_log is None:
+            return
+        await self._autopilot_log.record(
+            candidate_id=walk.request.candidate_id,
+            application_id=walk.request.application_id,
+            job_id=walk.request.job_id,
+            event=event,
+            dry_run=walk.request.dry_run,
+            at=self._clock.now(),
+            detail=detail,
         )
 
     async def _paused(
@@ -1310,6 +1428,10 @@ def build_execution_engine(
     credentials: CredentialStore | None = None,
     unmatched: UnmatchedQuestionStore | None = None,
     authorize_browser: Callable[[], Awaitable[None]] | None = None,
+    mailbox: VerificationMailbox | None = None,
+    autopilot_log: AutopilotEventLog | None = None,
+    mailbox_poll_seconds: float = 45.0,
+    mailbox_poll_interval_seconds: float = 5.0,
 ) -> _ExecutionEngine:
     """Wire the engine both use cases share.
 
@@ -1336,12 +1458,21 @@ def build_execution_engine(
         credentials=credentials,
         unmatched=unmatched,
         authorize_browser=authorize_browser,
+        mailbox=mailbox,
+        autopilot_log=autopilot_log,
+        mailbox_poll_seconds=mailbox_poll_seconds,
+        mailbox_poll_interval_seconds=mailbox_poll_interval_seconds,
     )
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _sender_domain_of(walk: _Walk) -> str:
+    """The ATS's own domain: the only sender whose mail the run may read."""
+    return (urlparse(walk.request.url).hostname or "").lower().rstrip(".")
 
 
 def _carried_checkpoint(run: StartedRun | None, pause: Pause | None) -> ExecutionCheckpoint | None:
