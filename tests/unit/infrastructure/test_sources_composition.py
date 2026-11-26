@@ -22,6 +22,7 @@ from app.infrastructure.composition import (
     build_remotive_source,
     build_source_registry,
     build_teamtailor_sources,
+    build_workable_sources,
 )
 
 pytestmark = pytest.mark.unit
@@ -313,3 +314,17 @@ async def test_the_new_sources_register_through_the_allow_list(
         "remotive",
         "arbeitnow",
     }
+
+
+async def test_build_workable_sources_builds_one_per_account(
+    settings: Settings,
+) -> None:
+    sources = build_workable_sources(settings, accounts=["gramian", " ", "gramian", "other"])
+
+    assert [source.name for source in sources] == ["workable", "workable"]
+
+
+async def test_build_workable_sources_with_no_accounts_builds_nothing(
+    settings: Settings,
+) -> None:
+    assert build_workable_sources(settings, accounts=[]) == ()
