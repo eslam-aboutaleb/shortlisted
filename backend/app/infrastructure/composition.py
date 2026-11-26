@@ -92,6 +92,7 @@ from app.infrastructure.sources.ashby import AshbySource
 from app.infrastructure.sources.bamboohr import BambooHRSource
 from app.infrastructure.sources.compliance import CompliancePolicy, SourceMode
 from app.infrastructure.sources.lever import LeverSource
+from app.infrastructure.sources.linkedin import LinkedInBrowser, LinkedInSource
 from app.infrastructure.sources.mcp import MCPSource
 from app.infrastructure.sources.registry import SourceRegistry
 from app.infrastructure.sources.remoteok import RemoteOkSource
@@ -151,7 +152,12 @@ def build_source_registry(
     discovery pipeline uses and the one policy is strictest about.
     """
     registry = SourceRegistry(
-        compliance=compliance if compliance is not None else CompliancePolicy(settings.compliance)
+        compliance=compliance
+        if compliance is not None
+        else CompliancePolicy(
+            settings.compliance,
+            linkedin_search=linkedin_credentials(settings) is not None,
+        )
     )
     for source in job_sources:
         mode = (modes or {}).get(source.name, SourceMode.SEARCH)
@@ -291,6 +297,61 @@ def build_mcp_source(
     )
 
 
+def linkedin_credentials(settings: Settings) -> tuple[str, str] | None:
+    """The operator's own LinkedIn credentials, when they supplied any.
+
+    Their presence is the source's entire opt-in: no credentials, no
+    source, no LinkedIn traffic. `enabled` is the kill-switch for a
+    deployment that keeps credentials on disk but wants the source off.
+    """
+    config = settings.sources.linkedin
+    if not config.enabled or not config.email.strip():
+        return None
+    password = config.password.get_secret_value()
+    if not password:
+        return None
+    return config.email.strip(), password
+
+
+def build_linkedin_source(
+    settings: Settings, *, browser_factory: Any = None
+) -> LinkedInSource | None:
+    """The LinkedIn source, or None when no credentials were supplied.
+
+    Credentials-driven, not flag-driven: the moment the operator puts
+    their own LinkedIn credentials in settings the source is built and
+    runs directly. That supply is the informed opt-in the spec §11
+    policy records; without it no source is built, no browser profile
+    is touched and no LinkedIn host is reachable. Registration still
+    has to pass the policy in `build_source_registry`.
+    """
+    credentials = linkedin_credentials(settings)
+    if credentials is None:
+        return None
+    return LinkedInSource(
+        config=settings.sources.linkedin,
+        opt_in=True,
+        email=credentials[0],
+        password=credentials[1],
+        browser_settings=settings.browser,
+        browser_factory=browser_factory,
+    )
+
+
+def build_linkedin_browser(settings: Settings, *, headless: bool) -> LinkedInBrowser:
+    """The persistent-profile browser the LinkedIn session handoff uses.
+
+    Called by the session endpoint to open the headed window a person
+    signs in through. Credentials are never stored or asked for: the
+    profile directory holds whatever LinkedIn itself sets.
+    """
+    return LinkedInBrowser(
+        settings.browser,
+        profile_dir=settings.sources.linkedin.profile_dir,
+        headless=headless,
+    )
+
+
 def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
     """The job sources this deployment's configuration asks for.
 
@@ -359,6 +420,9 @@ def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
     mcp = build_mcp_source(settings)
     if mcp is not None:
         sources.append(mcp)
+    linkedin = build_linkedin_source(settings)
+    if linkedin is not None:
+        sources.append(linkedin)
     return tuple(sources)
 
 
@@ -853,6 +917,8 @@ __all__ = [
     "build_greenhouse_sources",
     "build_job_scorer",
     "build_lever_sources",
+    "build_linkedin_browser",
+    "build_linkedin_source",
     "build_mcp_source",
     "build_remoteok_source",
     "build_remotive_source",
@@ -860,4 +926,5 @@ __all__ = [
     "build_source_registry",
     "build_teamtailor_sources",
     "close_sources",
+    "linkedin_credentials",
 ]

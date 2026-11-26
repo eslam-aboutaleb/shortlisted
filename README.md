@@ -106,7 +106,21 @@ visible browser; passwords are not read from profile fields or sent to the
 language model. The candidate reviews and submits each application. LinkedIn
 Easy Apply is a manual handoff: LinkedIn prohibits third-party browser
 automation, so the app opens the posting for the candidate and blocks browser
-automation on LinkedIn domains, including redirects.
+automation on LinkedIn domains, including redirects. One narrow exception
+exists, and it turns on the moment you supply your own LinkedIn credentials
+(`APP_SOURCES__LINKEDIN__EMAIL` / `APP_SOURCES__LINKEDIN__PASSWORD`): an
+automated LinkedIn *search* source that signs in and runs directly. Supplying
+credentials is the explicit opt-in, and it is your decision with your account:
+it violates LinkedIn's User Agreement, the private API it reads can change
+without notice, and the signed-in account can be restricted or banned — use a
+separate account, never your primary one. The source is deliberately slow (one
+search at most every 30 minutes), stops calling LinkedIn entirely on a 403/429
+and never retries one, never retries credentials LinkedIn rejected until they
+change, hands checkpoints and 2FA to a manual headed-browser sign-in
+(`POST /api/sources/linkedin/session`), and validates every response against
+externalised templates before trusting it. The opt-in widens *search* alone:
+applying through LinkedIn stays manual, and the egress block on LinkedIn hosts
+still holds for every application run.
 
 When the browser cannot verify a vendor's confirmation, the application is
 left `SUBMISSION_UNCERTAIN` rather than called either way. Two edges lead out
@@ -268,7 +282,11 @@ Compliance boundaries for job discovery are enforced in code: per-domain
 `robots.txt` decisions surfaced in the UI, conservative rate limits, and no
 login/session reuse, stealth plugins, proxy rotation, or CAPTCHA/MFA bypass.
 An override is possible but writes an audit row attributing the ToS decision to
-you.
+you. The LinkedIn automation opt-in described above is the one exception to
+"no login/session reuse", and it is exactly that — an explicit operator
+opt-in, documented where it is set (the `ComplianceSettings` field carries
+the risk note) and in the app's Settings page, scoped to a single source and
+to nothing else.
 
 Prometheus carries that decision as a _bounded_ label: the two compliance
 counters (`jobagent_compliance_decisions_total`,

@@ -131,6 +131,10 @@ class EgressPolicy:
 
     allowed_hosts: set[str] = field(default_factory=set)
     allowed_loopback_ports: frozenset[int] = frozenset()
+    # True only on the opt-in LinkedIn source's own runs (spec §11): the
+    # network-boundary deny below exists so no ATS run can ever drift into
+    # LinkedIn automation, and opting the source in must not widen that.
+    allow_linkedin: bool = False
 
     @classmethod
     def for_run(
@@ -139,12 +143,14 @@ class EgressPolicy:
         target_host: str,
         extra_hosts: set[str] | None = None,
         settings: BrowserSettings | None = None,
+        allow_linkedin: bool = False,
     ) -> EgressPolicy:
         """Build the policy for one application run.
 
         `target_host` is the ATS host the plan validated. `extra_hosts` is the
         set of CDNs that host actually declared, collected during planning -
-        not a wildcard.
+        not a wildcard. `allow_linkedin` is the LinkedIn source's alone;
+        application runs never pass it.
         """
         hosts = {target_host.lower()}
         if extra_hosts:
@@ -155,13 +161,18 @@ class EgressPolicy:
             ports = frozenset(int(value) for value in settings.allowed_local_ports)
         else:
             ports = frozenset()
-        return cls(allowed_hosts=hosts, allowed_loopback_ports=ports)
+        return cls(
+            allowed_hosts=hosts,
+            allowed_loopback_ports=ports,
+            allow_linkedin=allow_linkedin,
+        )
 
     def with_hosts(self, *hosts: str) -> EgressPolicy:
         """Return a copy with additional hosts allowed."""
         return EgressPolicy(
             allowed_hosts={*self.allowed_hosts, *(h.lower() for h in hosts)},
             allowed_loopback_ports=self.allowed_loopback_ports,
+            allow_linkedin=self.allow_linkedin,
         )
 
     # -- the decision ------------------------------------------------------
@@ -194,9 +205,12 @@ class EgressPolicy:
         # LinkedIn's own current policy prohibits third-party browser
         # automation. Enforce this at the network boundary as well as at the
         # application entry point so redirects, frames and subresources can
-        # never turn a supported ATS run into LinkedIn automation.
-        if host in {"linkedin.com", "linkedin.cn"} or host.endswith(
-            (".linkedin.com", ".linkedin.cn")
+        # never turn a supported ATS run into LinkedIn automation. The one
+        # allowed caller is the opt-in LinkedIn source's own run, whose
+        # policy carries the flag the operator's decision granted.
+        if not self.allow_linkedin and (
+            host in {"linkedin.com", "linkedin.cn"}
+            or host.endswith((".linkedin.com", ".linkedin.cn"))
         ):
             return EgressDecision(
                 False,

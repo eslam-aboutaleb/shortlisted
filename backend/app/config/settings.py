@@ -21,6 +21,7 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     Field,
+    SecretStr,
     ValidationError,
     field_validator,
     model_validator,
@@ -758,6 +759,37 @@ class RemoteOkConfig(BoardFeedConfig):
     """
 
 
+class LinkedInSourceConfig(_Group):
+    """The LinkedIn source's credentials, pacing and profile (spec §11).
+
+    Registration is credentials-driven: the source exists the moment
+    the operator supplies their own LinkedIn credentials here, and it
+    runs directly. Supplying them IS the explicit opt-in, recorded
+    against the operator, who accepts what an automated signed-in
+    session carries: it violates LinkedIn's User Agreement, the
+    private API it reads can change without notice, and the account
+    behind it can be restricted or banned — so it should be a
+    separate account, never a primary one. Without credentials no
+    source is built, no browser profile is touched and no LinkedIn
+    host is reachable. `enabled` is the kill-switch for a deployment
+    that wants the credentials kept on disk but the source off.
+
+    The defaults are deliberately slow: a personal account behind
+    this source is the thing at risk, and a job that surfaces an
+    hour late is still a job. A checkpoint or 2FA challenge falls
+    back to a manual headed-browser sign-in on the source's own
+    persistent profile (`POST /api/sources/linkedin/session`).
+    """
+
+    enabled: bool = True
+    email: str = ""
+    password: SecretStr = SecretStr("")
+    min_interval_minutes: int = Field(default=30, ge=15, le=1440)
+    max_window_pages: int = Field(default=8, ge=1, le=20)
+    max_detail_fetches: int = Field(default=40, ge=1, le=200)
+    profile_dir: Path = Path("var/browser/linkedin-profile")
+
+
 class MCPConfig(_Group):
     """An external MCP job-search server this deployment connects (opt-in).
 
@@ -805,6 +837,7 @@ class SourcesSettings(_Group):
     greenhouse: GreenhouseConfig = Field(default_factory=GreenhouseConfig)
     ashby: AshbyConfig = Field(default_factory=AshbyConfig)
     mcp: MCPConfig = Field(default_factory=MCPConfig)
+    linkedin: LinkedInSourceConfig = Field(default_factory=LinkedInSourceConfig)
 
 
 class ComplianceSettings(_Group):
@@ -814,7 +847,14 @@ class ComplianceSettings(_Group):
     be registered at all. LinkedIn is listed, but its policy
     (`infrastructure/sources/compliance.py`) restricts it to
     user-pasted URLs, job alerts and manual handoff — never
-    search, scraping or browser automation.
+    search, scraping or browser automation — unless the operator
+    supplies their own LinkedIn credentials in the source config.
+    Supplying them is the informed, recorded opt-in: an automated,
+    signed-in LinkedIn session violates LinkedIn's User Agreement,
+    the private API it reads can change without notice, and the
+    account behind it can be restricted or banned. A deployment
+    that supplies none loses nothing — pasted URLs, job alerts and
+    manual handoff keep working.
     """
 
     allowed_sources: tuple[str, ...] = (
