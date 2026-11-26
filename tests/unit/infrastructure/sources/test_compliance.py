@@ -145,3 +145,37 @@ def test_the_allow_list_is_configurable() -> None:
     policy = CompliancePolicy(ComplianceSettings(allowed_sources=("only-this",)))
     assert policy.can_register("only-this")
     assert not policy.can_register("greenhouse")
+
+
+# ---------------------------------------------------------------------------
+# The credentials-driven automation opt-in (spec §11)
+# ---------------------------------------------------------------------------
+
+
+def test_the_opt_in_opens_search_for_linkedin_alone() -> None:
+    policy = CompliancePolicy(ComplianceSettings(), linkedin_search=True)
+    policy.require_registrable("linkedin", mode=SourceMode.SEARCH)
+    record = policy.compliance_for("linkedin")
+    assert SourceMode.SEARCH in record.modes
+    assert SourceMode.PASTED_URL in record.modes
+    # Applying through LinkedIn is not a source mode at all, so the opt-in
+    # cannot widen into it: the modes are search plus the three manual ones.
+    assert set(record.modes) == {
+        SourceMode.SEARCH,
+        SourceMode.PASTED_URL,
+        SourceMode.JOB_ALERT,
+        SourceMode.MANUAL,
+    }
+
+
+def test_the_opt_in_changes_nothing_for_other_sources_or_other_modes() -> None:
+    policy = CompliancePolicy(ComplianceSettings(), linkedin_search=True)
+    # The allow-list still governs everything else.
+    with pytest.raises(BlockedError):
+        policy.require_registrable("evil-scraper")
+    # And the default remains refusal: the flag defaults to off.
+    default = CompliancePolicy(ComplianceSettings())
+    with pytest.raises(BlockedError):
+        default.require_registrable("linkedin", mode=SourceMode.SEARCH)
+    assert not LinkedInPolicy.allows(SourceMode.SEARCH)
+    assert LinkedInPolicy.allows(SourceMode.SEARCH, automation_opt_in=True)

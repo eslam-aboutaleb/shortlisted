@@ -81,6 +81,7 @@ class BrowserManager:
         self._context: Any | None = None
         self._page: Any | None = None
         self._is_headless = settings.headless
+        self._persistent = False
         self._blocked: list[tuple[str, str, bool]] = []
         self._info: BrowserSessionInfo | None = None
 
@@ -126,12 +127,19 @@ class BrowserManager:
         *,
         target_host: str,
         storage_state: dict[str, Any] | None = None,
+        persistent: bool = False,
     ) -> None:
         """Start Playwright and open a context on a dedicated profile.
 
         `storage_state` is an in-memory handoff used when an interrupted
         headless run is promoted to a visible window. It is never written to
         disk or logged.
+
+        `persistent` binds the context to the profile directory itself, so
+        cookies and site state survive the process. It is for the one caller
+        that needs a session to outlive a run - the opt-in LinkedIn source's
+        manual sign-in handoff - and it changes nothing else: same plain
+        Chromium, same egress guard, same refusal to lie about itself.
         """
         if self.is_open:
             raise TransientError("browser is already open")
@@ -143,18 +151,33 @@ class BrowserManager:
 
         self._playwright = await async_playwright().start()
         try:
-            self._browser = await self._playwright.chromium.launch(
-                headless=self._is_headless,
-                args=list(_CHROMIUM_ARGS),
-                slow_mo=self._settings.slow_mo_ms,
-            )
-            context_options: dict[str, Any] = {
-                "accept_downloads": False,  # downloads disabled: an upload must be explicit
-                "viewport": {"width": 1440, "height": 900},
-            }
-            if storage_state is not None:
-                context_options["storage_state"] = storage_state
-            self._context = await self._browser.new_context(**context_options)
+            if persistent:
+                # A persistent context is its own browser: there is no
+                # `new_context` step and no in-memory `storage_state` handoff,
+                # because the profile directory *is* the session.
+                self._context = await self._playwright.chromium.launch_persistent_context(
+                    user_data_dir=str(profile_dir),
+                    headless=self._is_headless,
+                    args=list(_CHROMIUM_ARGS),
+                    slow_mo=self._settings.slow_mo_ms,
+                    accept_downloads=False,
+                    viewport={"width": 1440, "height": 900},
+                )
+                self._browser = None
+            else:
+                self._browser = await self._playwright.chromium.launch(
+                    headless=self._is_headless,
+                    args=list(_CHROMIUM_ARGS),
+                    slow_mo=self._settings.slow_mo_ms,
+                )
+                context_options: dict[str, Any] = {
+                    "accept_downloads": False,  # downloads disabled: an upload must be explicit
+                    "viewport": {"width": 1440, "height": 900},
+                }
+                if storage_state is not None:
+                    context_options["storage_state"] = storage_state
+                self._context = await self._browser.new_context(**context_options)
+            self._persistent = persistent
             self._context.set_default_timeout(self._settings.default_action_timeout_ms)
             self._context.set_default_navigation_timeout(self._settings.navigation_timeout_ms)
             # The guard is installed before any page exists, so the very first
@@ -263,11 +286,17 @@ class BrowserManager:
         # Capture the browser's temporary session state in memory before
         # reopening it, or a login/consent pause would lose its cookies and
         # local storage at exactly the moment the candidate needs to act.
-        storage_state = await self.context.storage_state()
+        # A persistent context keeps its session in the profile directory, so
+        # there is no in-memory state to carry across the reopen.
+        storage_state = None if self._persistent else await self.context.storage_state()
         await self.close()
         self._is_headless = False
         self._session_id = info.session_id
-        await self.launch(target_host=info.target_host, storage_state=storage_state)
+        await self.launch(
+            target_host=info.target_host,
+            storage_state=storage_state,
+            persistent=self._persistent,
+        )
         if current_url and current_url != "about:blank":
             await self.navigate(current_url)
 

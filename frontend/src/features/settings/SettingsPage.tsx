@@ -635,6 +635,39 @@ export function SettingsPage() {
             </div>
           </section>
 
+          <section aria-labelledby="settings-linkedin-heading" className="mt-6">
+            <h2 id="settings-linkedin-heading" className="text-base font-semibold">
+              LinkedIn source
+            </h2>
+            <p className="mb-2 text-sm text-secondary">
+              LinkedIn's User Agreement prohibits third-party scraping and browser
+              automation. This app never touches LinkedIn on its own: job URLs you paste,
+              job alerts you import, and applications you complete yourself are the only
+              integrations, and the browser layer refuses LinkedIn hosts on every
+              application run.
+            </p>
+            <p className="mb-2 text-sm text-secondary">
+              If you run this app for yourself, you can turn on an automated LinkedIn
+              search source by setting <code>APP_SOURCES__LINKEDIN__EMAIL</code> and{" "}
+              <code>APP_SOURCES__LINKEDIN__PASSWORD</code> in the server's environment and
+              restarting. Setting them is the opt-in: the source signs in and runs
+              directly. That decision is yours and it is recorded against you: it violates
+              LinkedIn's User Agreement, the private API it reads can change without
+              notice, and the signed-in account can be restricted or banned. Use a
+              separate account, never your primary one. The source is deliberately slow
+              (one search at most every 30 minutes), stops calling LinkedIn entirely on a
+              403/429 and never retries one, and never retries credentials LinkedIn
+              rejected until you change them. A checkpoint or 2FA challenge hands off to a
+              manual sign-in window (<code>POST /api/sources/linkedin/session</code>).
+              Every response is validated against externalised templates before it is
+              trusted.
+            </p>
+            <p className="text-sm text-secondary">
+              Applications through LinkedIn stay manual even with the source on, and the
+              egress block on LinkedIn hosts still holds for every application run.
+            </p>
+          </section>
+
           <StickyActionBar className="-mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8">
             <div className="flex items-center gap-3">
               <button
