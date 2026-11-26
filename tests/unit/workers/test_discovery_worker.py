@@ -30,6 +30,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from tests.fixtures.fakes import FakeJobSource
 
 from app.config.settings import load_settings
 from app.domain.common.clock import FrozenClock, SequentialGenerator
@@ -228,36 +229,7 @@ class RecordingBus:
         self.published.append(event)
 
 
-class FakeSource:
-    """A source returning a fixed payload, and counting its searches."""
-
-    name = "fake"
-
-    def __init__(self, jobs: Sequence[RawJob] | None = None) -> None:
-        self._jobs = list(jobs or [])
-        self.searches: list[JobQuery] = []
-        self.fetched: list[str] = []
-
-    @property
-    def requires_credentials(self) -> bool:
-        return False
-
-    async def is_configured(self) -> bool:
-        return True
-
-    async def search(self, query: JobQuery) -> list[RawJob]:
-        self.searches.append(query)
-        return list(self._jobs)
-
-    async def get_job(self, job_url: str) -> RawJob:
-        self.fetched.append(job_url)
-        return self._jobs[0]
-
-    async def supports_application(self) -> bool:
-        return False
-
-    async def close(self) -> None:
-        return None
+FakeSource = FakeJobSource
 
 
 class FakeFX:
@@ -514,12 +486,12 @@ async def test_a_replay_of_a_recorded_run_key_searches_nothing() -> None:
     deps = _deps(uow, runs, sources=(source,))
 
     await execute(DiscoveryRequest(candidate_id=CANDIDATE, run_key="run-4"), deps, attempt=1)
-    first_searches = len(source.searches)
+    first_searches = len(source.search_calls)
     replay = await execute(
         DiscoveryRequest(candidate_id=CANDIDATE, run_key="run-4"), deps, attempt=1
     )
 
-    assert len(source.searches) == first_searches
+    assert len(source.search_calls) == first_searches
     assert replay.replayed is True
 
 
@@ -687,7 +659,7 @@ def test_celery_really_re_delivers_a_transient_failure_until_it_succeeds(
     outcome = discovery_module.run_discovery.apply(args=(payload,))
 
     assert outcome.state == "SUCCESS", "the third delivery succeeded"
-    assert len(source.searches) == 3, "eager mode must re-enter the task once per retry"
+    assert len(source.search_calls) == 3, "eager mode must re-enter the task once per retry"
     assert bus.publishes >= 3, "each of the failing deliveries died publishing; the last did not"
     assert bus.published, "the delivery that worked also published what it found"
     failures = [
@@ -719,7 +691,7 @@ async def test_enrichment_refetches_through_the_source_and_normalizes_with_the_p
 
     uow = FakeUnitOfWork()
     runs = InMemoryWorkflowRunStore(FrozenClock(NOW))
-    source = FakeSource([_raw()])
+    source = FakeSource([_raw()], allow_get_job=True)
     deps = EnrichmentDeps(
         uow_factory=uow,
         run_writer=_RunWriterFactory(runs),

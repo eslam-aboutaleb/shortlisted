@@ -17,6 +17,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from tests.fixtures.fakes import FakeJobSource
 
 from app.application.job.discovery import (
     DEFAULT_RETRY_BASE_SECONDS,
@@ -87,40 +88,7 @@ RUN_KEY = "run-2026-01-15"
 # ---------------------------------------------------------------------------
 
 
-class FakeSource:
-    """A job source returning a fixed payload."""
-
-    name = "fake"
-
-    def __init__(
-        self,
-        jobs: list[RawJob] | None = None,
-        *,
-        configured: bool = True,
-    ) -> None:
-        self._jobs = jobs or []
-        self._configured = configured
-        self.search_calls: list[JobQuery] = []
-
-    @property
-    def requires_credentials(self) -> bool:
-        return False
-
-    async def is_configured(self) -> bool:
-        return self._configured
-
-    async def search(self, query: JobQuery) -> list[RawJob]:
-        self.search_calls.append(query)
-        return list(self._jobs)
-
-    async def get_job(self, job_url: str) -> RawJob:
-        raise AssertionError("get_job is not part of the discovery path")
-
-    async def supports_application(self) -> bool:
-        return False
-
-    async def close(self) -> None:
-        return None
+FakeSource = FakeJobSource
 
 
 class BlockedSource(FakeSource):

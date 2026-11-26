@@ -20,6 +20,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from tests.fixtures.fakes import FakeJobSource
 
 from app.application.job.discovery import DiscoverJobsUseCase, DiscoverySummary
 from app.domain.common.clock import FrozenClock, SequentialGenerator
@@ -37,7 +38,6 @@ from app.domain.job_search.preferences import SearchLimits, SearchPreferences
 from app.domain.ports import (
     DomainEvent,
     FXRate,
-    JobQuery,
     JobRecord,
     RawJob,
 )
@@ -86,34 +86,7 @@ class FakeLivenessProbe:
         return {url: self._answers.get(url, True) for url in job_urls}
 
 
-class FakeSource:
-    """A job source returning a fixed payload."""
-
-    name = "fake"
-
-    def __init__(self, jobs: list[RawJob] | None = None) -> None:
-        self._jobs = jobs or []
-        self.search_calls: list[JobQuery] = []
-
-    @property
-    def requires_credentials(self) -> bool:
-        return False
-
-    async def is_configured(self) -> bool:
-        return True
-
-    async def search(self, query: JobQuery) -> list[RawJob]:
-        self.search_calls.append(query)
-        return list(self._jobs)
-
-    async def get_job(self, job_url: str) -> RawJob:
-        raise AssertionError("get_job is not part of the discovery path")
-
-    async def supports_application(self) -> bool:
-        return False
-
-    async def close(self) -> None:
-        return None
+FakeSource = FakeJobSource
 
 
 class FakeEventBus:
