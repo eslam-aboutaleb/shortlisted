@@ -35,6 +35,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-state
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ApiProblem, api, type ResumeSummary } from "@/lib/api";
 
+import { ResumeHistoryDialog } from "./ResumeHistoryDialog";
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
 
 const RESOURCE_STALE_MS = 30_000;
@@ -143,6 +144,8 @@ function ResumeRow({
   const [file, setFile] = useState<File | null>(null);
   const [replaceError, setReplaceError] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
+
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const fileInputId = `replace-file-${resume.id}`;
   const fileHintId = `replace-file-${resume.id}-hint`;
@@ -316,7 +319,15 @@ function ResumeRow({
     <li className="rounded-lg border border-border-subtle p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <p className="font-medium">{resume.label}</p>
+          <button
+            type="button"
+            className="block text-left font-medium hover:underline"
+            aria-haspopup="dialog"
+            aria-label={`View version history for ${resume.label}`}
+            onClick={() => setHistoryOpen(true)}
+          >
+            {resume.label}
+          </button>
           <p className="text-xs text-secondary">
             {resume.filename} · {formatBytes(resume.size_bytes)}
             {resume.page_count !== null ? ` · ${resume.page_count} pages` : ""}
@@ -378,7 +389,8 @@ function ResumeRow({
           facts already here, and they never add a claim. Replacing or deleting this file
           is your own action.
         </p>
-      ) : (
+      ) : null}
+      {original ? (
         <form
           className="mt-3 flex flex-wrap items-end gap-2"
           onSubmit={(event) => {
@@ -419,13 +431,19 @@ function ResumeRow({
             Create version
           </button>
         </form>
-      )}
+      ) : null}
       {error !== null ? (
         <p id={errorId} role="alert" className="mt-2 text-sm text-status-danger">
           {error}
         </p>
       ) : null}
 
+      <ResumeHistoryDialog
+        resumeId={resume.id}
+        label={resume.label}
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+      />
       <Dialog
         open={replaceOpen}
         // The file and the refusal are cleared on the way out, so a

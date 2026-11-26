@@ -25,10 +25,12 @@ engine's output trustworthy.
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import JSONResponse
 
+from app.application.candidate.create_fact import ManualFact, create_manual_fact
 from app.application.candidate.update_profile import (
     FactEdits,
     ProfileEdits,
@@ -47,6 +49,7 @@ from app.interfaces.api.schemas.profile import (
     CareerFactResponse,
     EvidenceSpanResponse,
     FactEditPayload,
+    ManualFactPayload,
     ProfileEditPayload,
 )
 
@@ -99,7 +102,7 @@ async def get_profile(
 @router.get(
     "/profile/facts",
     response_model=list[CareerFactResponse],
-    summary="The candidate's verified career facts",
+    summary="The candidate's career facts and review permissions",
 )
 async def list_facts(
     *,
@@ -193,6 +196,25 @@ async def put_profile(
     if updated is None:
         return _not_found(request, "profile", _NO_PROFILE)
     return _profile_response(updated)
+
+
+@router.post(
+    "/profile/facts",
+    response_model=CareerFactResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Record a candidate-authored fact for review",
+)
+async def create_fact(
+    payload: ManualFactPayload, *, principal: Any = Depends_principal, uow: UnitOfWork = Depends_uow
+) -> CareerFactResponse:
+    async with uow:
+        fact = await create_manual_fact(
+            uow=uow,
+            candidate_id=principal.candidate_id,
+            fact_id=FactId(str(uuid4())),
+            authored=ManualFact(**payload.model_dump()),
+        )
+    return _fact_response(fact)
 
 
 @router.patch(

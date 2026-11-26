@@ -15,8 +15,9 @@ strict model would reject the client's own echo of this contract.
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.domain.candidate.career import EvidenceKind, FactCategory, FactOrigin
 
@@ -33,7 +34,7 @@ class EvidenceSpanResponse(BaseModel):
 
 
 class CareerFactResponse(BaseModel):
-    """One verified career fact, with its provenance."""
+    """One career fact with provenance and application-use permission."""
 
     id: str
     category: FactCategory
@@ -118,3 +119,18 @@ __all__ = [
     "FactEditPayload",
     "ProfileEditPayload",
 ]
+
+
+class ManualFactPayload(BaseModel):
+    """Authored statement only. Evidence identity, provenance and permission are server-owned."""
+
+    model_config = ConfigDict(extra="forbid")
+    category: FactCategory
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
+    statement: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)
+    ]
+    organization: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
+        | None
+    ) = None

@@ -117,7 +117,7 @@ class EvidenceSpan:
 
 @dataclass(frozen=True, slots=True)
 class CareerFact:
-    """One verified thing about the candidate."""
+    """A candidate claim with provenance and explicit application-use permission."""
 
     id: FactId
     candidate_id: CandidateId
@@ -346,6 +346,11 @@ class CareerKnowledgeBase:
     facts: tuple[CareerFact, ...] = ()
     education: tuple[EducationRecord, ...] = ()
     profile: CandidateProfile | None = None
+
+    def __post_init__(self) -> None:
+        # Review exclusions are permissions, not ranking hints. Retain the
+        # records in repositories/UI, but never offer them as answer evidence.
+        object.__setattr__(self, "facts", tuple(f for f in self.facts if f.allowed_for_application))
 
     def __len__(self) -> int:
         return len(self.facts)

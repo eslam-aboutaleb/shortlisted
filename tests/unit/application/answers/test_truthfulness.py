@@ -286,3 +286,17 @@ class TestReportShape:
         claim = Claim(text="used FastAPI", evidence_ids=("fact-1",))
         assert claim.text == "used FastAPI"
         assert claim.evidence_ids == ("fact-1",)
+
+
+def test_unreviewed_facts_are_excluded_from_application_evidence():
+    from dataclasses import replace
+
+    fact = replace(
+        _fact("review-fact", "Python", "I build Python services."), allowed_for_application=False
+    )
+    knowledge = CareerKnowledgeBase(candidate_id=_CANDIDATE, facts=(fact,))
+    assert knowledge.facts == ()
+    assert knowledge.answerable(fact.title) == ()
+    assert knowledge.citations_for(fact.title) == ()
+    reviewed = replace(fact, allowed_for_application=True)
+    assert CareerKnowledgeBase(candidate_id=_CANDIDATE, facts=(reviewed,)).facts == (reviewed,)

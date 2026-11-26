@@ -124,6 +124,12 @@ async def list_capabilities(
             "handoff": "/applications",
         },
         {
+            "name": "source_administration",
+            "description": "Source and compliance changes require server administration.",
+            "state": "unavailable",
+            "reason": "NOT_SUPPORTED",
+        },
+        {
             "name": "voice",
             "description": "Voice input has no configured adapter.",
             "state": "unavailable",

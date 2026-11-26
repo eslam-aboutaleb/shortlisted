@@ -1,9 +1,9 @@
 /**
  * E2E: every route loads, the shell is accessible, and nothing leaks.
  *
- * These run against the real API and the real dev server, not mocks. Phase 1
- * routes legitimately return 501, so the assertions are about the shell's
- * behaviour around them: real states, honest errors, working navigation.
+ * These run against the real API and the real dev server, not mocks. The
+ * assertions are about the shell's behaviour around the live surface: real
+ * states, honest errors, working navigation.
  */
 
 import { expect, test } from "@playwright/test";
@@ -188,17 +188,14 @@ test.describe("api surface", () => {
     });
   });
 
-  test("a scaffold route returns 501 with a stable problem body", async ({ request }) => {
-    // `/api/jobs` is deliberately not here: that scaffold was replaced
-    // by a real router, and the test below asserts it is gone.
-    // `/api/answer-bank` joined them with plan 27's answer-bank router,
-    // which serves it for real; the resumes prefix carries the last
-    // declared-but-unbuilt GET.
-    const response = await request.get(`${API_BASE}/api/resumes/resume_id/versions`);
-    expect(response.status()).toBe(501);
-    const body = (await response.json()) as { code: string; type: string };
-    expect(body.code).toBe("not_implemented");
-    expect(body.type).toContain("not_implemented");
+  test("source administration is not advertised as a live api", async ({ request }) => {
+    // The scaffold router is gone: a path with no real router is absent,
+    // not a 501 promise. Source administration is deliberately one of those
+    // absences — sources are operator-configured, never API-managed.
+    for (const path of ["/api/sources", "/api/sources/fixture/compliance"]) {
+      const response = await request.get(`${API_BASE}${path}`);
+      expect(response.status(), path).toBe(404);
+    }
   });
 
   test("a replaced scaffold is served, not shadowed by a 501", async ({ request }) => {
