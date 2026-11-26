@@ -17,7 +17,6 @@ every mode member, so the two cannot drift apart.
 from __future__ import annotations
 
 import pytest
-
 from app.application.application.planner import (
     SUBMITTING_MODES,
     ApplicationPlan,
@@ -72,13 +71,14 @@ def _permits_submission(mode: OperationMode) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def test_all_four_operation_modes_of_spec_43_are_implemented() -> None:
-    """The ladder §43 defines, with no member invented or missing."""
+def test_all_five_operation_modes_are_implemented() -> None:
+    """The ladder §43 defines, plus the opt-in top rung, with none invented."""
     assert {mode.value for mode in OperationMode} == {
         "SEARCH_ONLY",
         "PREPARE_ONLY",
         "FILL_ONLY",
         "REVIEW_AND_SUBMIT",
+        "AUTOPILOT",
     }
 
 
@@ -93,6 +93,7 @@ def test_the_modes_are_ordered_by_how_much_they_may_do() -> None:
         "PREPARE_ONLY",
         "FILL_ONLY",
         "REVIEW_AND_SUBMIT",
+        "AUTOPILOT",
     ]
 
 
@@ -124,10 +125,21 @@ def test_review_and_submit_passes_the_submission_gate() -> None:
     assert assert_mode_allows_submission(OperationMode.REVIEW_AND_SUBMIT) is None
 
 
-def test_only_review_and_submit_is_a_submitting_mode() -> None:
-    assert frozenset({OperationMode.REVIEW_AND_SUBMIT}) == SUBMITTING_MODES
+def test_only_review_and_submit_and_autopilot_are_submitting_modes() -> None:
+    # AUTOPILOT's addition was the deliberate widening the allow-list
+    # demands: the mode carries its own guardrails in the submission
+    # controller (opt-in config, daily cap, audit log, dry-run).
+    assert (
+        frozenset({OperationMode.REVIEW_AND_SUBMIT, OperationMode.AUTOPILOT})
+        == SUBMITTING_MODES
+    )
     assert not mode_allows_submission(OperationMode.PREPARE_ONLY)
     assert mode_allows_submission(OperationMode.REVIEW_AND_SUBMIT)
+    assert mode_allows_submission(OperationMode.AUTOPILOT)
+
+
+def test_autopilot_passes_the_submission_gate() -> None:
+    assert assert_mode_allows_submission(OperationMode.AUTOPILOT) is None
 
 
 @pytest.mark.parametrize(
