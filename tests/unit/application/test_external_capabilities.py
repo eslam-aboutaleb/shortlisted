@@ -179,6 +179,33 @@ async def test_provider_revocation_filters_discovery_and_refuses_previously_visi
     )
     assert {tool.name for tool in await dispatcher.visible_tools()} == available
     available.remove("list_jobs")
-    assert (await dispatcher.call("list_jobs", {}))["error"]["code"] == "not_found"
+    # The caller still holds the scope, so the tool's existence is no secret:
+    # the call fails as unavailable, never as an unknown tool.
+    result = await dispatcher.call("list_jobs", {})
+    assert result["error"]["code"] == "unavailable"
+    assert result["error"]["message"] == "Tool is currently unavailable."
     assert (await dispatcher.call("get_capabilities", {}))["data"]["tools"] == ["get_capabilities"]
     handler.assert_not_awaited()
+
+
+async def test_an_unavailable_scoped_tool_explains_why_when_a_reason_is_wired():
+    from unittest.mock import AsyncMock
+
+    async def allowed(name):
+        return name == "get_capabilities"
+
+    async def reason(name):
+        return "its provider is not configured (for example, no model API key is set)"
+
+    dispatcher = ExternalDispatcher(
+        granted_scopes=lambda: ["jobs:read"],
+        handlers={"list_jobs": AsyncMock(return_value={"jobs": []})},
+        is_available=allowed,
+        unavailable_reason=reason,
+    )
+    result = await dispatcher.call("list_jobs", {})
+    assert result["error"]["code"] == "unavailable"
+    assert "no model API key" in result["error"]["message"]
+    # A scope the caller does not hold is still indistinguishable from unknown.
+    scoped_out = await _dispatcher([]).call("list_jobs", {})
+    assert scoped_out["error"]["code"] == ErrorCode.NOT_FOUND

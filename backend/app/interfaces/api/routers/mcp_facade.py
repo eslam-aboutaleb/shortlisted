@@ -108,12 +108,14 @@ def _build_dispatcher(
         if override is not None
         else _job_handlers(request=request, principal=principal, authority=authority)
     )
+    availability = provider_availability(
+        request, str(principal.candidate_id), lambda: _uow(request)
+    )
     return ExternalDispatcher(
         granted_scopes=granted_scopes or (lambda: _scopes(request)),
         handlers=handlers,
-        is_available=provider_availability(
-            request, str(principal.candidate_id), lambda: _uow(request)
-        ).can_use_tool,
+        is_available=availability.can_use_tool,
+        unavailable_reason=availability.unavailable_reason,
     )
 
 
