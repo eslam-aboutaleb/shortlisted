@@ -269,7 +269,7 @@ describe("sign in — where it lands", () => {
 
     await fillAndSubmit("candidate@example.com", "hunter2");
     await act(async () => {
-      await router.latestLocationPromise;
+      await router.load();
     });
 
     // Back where they were going, not on the dashboard.
@@ -301,7 +301,7 @@ describe("sign in — where it lands", () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/"));
     await act(async () => {
-      await router.latestLocationPromise;
+      await router.load();
     });
     expect(
       await screen.findByRole("heading", { level: 1, name: "Dashboard" }),
