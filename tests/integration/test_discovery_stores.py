@@ -72,9 +72,7 @@ def migrated_db(settings: Settings) -> Iterator[str]:
 
 
 @pytest.fixture
-async def uow(
-    migrated_db: str, settings: Settings
-) -> AsyncIterator[SqlAlchemyUnitOfWork]:
+async def uow(migrated_db: str, settings: Settings) -> AsyncIterator[SqlAlchemyUnitOfWork]:
     """A UoW over the migrated database."""
     engine: AsyncEngine = build_engine(settings, dsn=migrated_db)
     try:
@@ -88,9 +86,7 @@ def _candidate() -> CandidateId:
     return CandidateId(f"discovery-{uuid.uuid4().hex[:12]}")
 
 
-def _run(
-    candidate: CandidateId | None = None, run_key: str | None = None
-) -> dict[str, Any]:
+def _run(candidate: CandidateId | None = None, run_key: str | None = None) -> dict[str, Any]:
     """A run mapping with a unique `run_key`."""
     return {
         "candidate_id": str(candidate if candidate is not None else _candidate()),
@@ -141,9 +137,7 @@ def _job(fingerprint: str, *, title: str = "Senior Engineer") -> Job:
     )
 
 
-async def _matrix_rows(
-    uow: SqlAlchemyUnitOfWork, candidate: CandidateId
-) -> list[dict[str, Any]]:
+async def _matrix_rows(uow: SqlAlchemyUnitOfWork, candidate: CandidateId) -> list[dict[str, Any]]:
     """The candidate's matrix rows as plain data.
 
     The attributes are read inside the transaction: a UoW that
@@ -180,9 +174,7 @@ async def _matrix_rows(
         ]
 
 
-async def _job_rows(
-    uow: SqlAlchemyUnitOfWork, candidate: CandidateId
-) -> list[dict[str, Any]]:
+async def _job_rows(uow: SqlAlchemyUnitOfWork, candidate: CandidateId) -> list[dict[str, Any]]:
     """The candidate's jobs as plain data (see `_matrix_rows`)."""
     async with uow:
         rows = (
@@ -260,9 +252,7 @@ async def test_find_last_run_returns_the_newest_window_end(
         await uow.repositories.search_runs.insert_run(run=newer)
         await uow.commit()
     async with uow:
-        stored = await uow.repositories.search_runs.find_last_run(
-            candidate_id=candidate
-        )
+        stored = await uow.repositories.search_runs.find_last_run(candidate_id=candidate)
     assert stored is not None
     assert stored["run_key"] == newer["run_key"]
 
@@ -282,9 +272,7 @@ async def test_find_last_run_sees_only_the_candidate(
         await uow.commit()
     async with uow:
         stored = await uow.repositories.search_runs.find_last_run(candidate_id=mine)
-        theirs_stored = await uow.repositories.search_runs.find_last_run(
-            candidate_id=theirs
-        )
+        theirs_stored = await uow.repositories.search_runs.find_last_run(candidate_id=theirs)
     assert stored is not None
     assert stored["run_key"] == mine_run["run_key"]
     assert theirs_stored is not None
@@ -295,9 +283,7 @@ async def test_find_last_run_returns_none_without_one(
     uow: SqlAlchemyUnitOfWork,
 ) -> None:
     async with uow:
-        stored = await uow.repositories.search_runs.find_last_run(
-            candidate_id=_candidate()
-        )
+        stored = await uow.repositories.search_runs.find_last_run(candidate_id=_candidate())
     assert stored is None
 
 
@@ -560,9 +546,7 @@ async def test_save_discovered_next_to_its_own_analysis(
 
     async with uow:
         row = (
-            await uow.session.execute(
-                select(JobMatchModel).where(JobMatchModel.job_id == job_id)
-            )
+            await uow.session.execute(select(JobMatchModel).where(JobMatchModel.job_id == job_id))
         ).scalar_one_or_none()
         assert row is None
         uow.session.add(
@@ -589,11 +573,7 @@ async def test_save_discovered_next_to_its_own_analysis(
     async with uow:
         target_id = uuid.UUID(str(again[0].id))
         jobs = (
-            (
-                await uow.session.execute(
-                    select(JobModel).where(JobModel.id == target_id)
-                )
-            )
+            (await uow.session.execute(select(JobModel).where(JobModel.id == target_id)))
             .scalars()
             .all()
         )

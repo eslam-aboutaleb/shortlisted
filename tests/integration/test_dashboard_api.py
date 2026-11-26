@@ -230,9 +230,7 @@ def _api(settings: Settings, candidate: CandidateId) -> Iterator[TestClient]:
         lifespan=_lifespan,
     )
     app.router.routes = [
-        route
-        for route in app.router.routes
-        if getattr(route, "path", "") not in OWNED_PATHS
+        route for route in app.router.routes if getattr(route, "path", "") not in OWNED_PATHS
     ]
     app.include_router(dashboard_router.router, prefix=API_PREFIX)
 
@@ -275,9 +273,7 @@ def populated(
     normalized = _job(candidate, title="Normalized Role", status=JobStatus.NORMALIZED)
     enriched = _job(candidate, title="Enriched Role", status=JobStatus.ENRICHED)
     scored = _job(candidate, title="Scored Role", status=JobStatus.SCORED)
-    shortlisted = _job(
-        candidate, title="Shortlisted Role", status=JobStatus.SHORTLISTED
-    )
+    shortlisted = _job(candidate, title="Shortlisted Role", status=JobStatus.SHORTLISTED)
     rejected = _job(candidate, title="Rejected Role", status=JobStatus.REJECTED)
     applied = _job(candidate, title="Applied Role", status=JobStatus.APPLIED)
 
@@ -362,9 +358,7 @@ def populated(
 # ---------------------------------------------------------------------------
 
 
-def test_the_summary_counts_every_card(
-    api: TestClient, populated: dict[str, Any]
-) -> None:
+def test_the_summary_counts_every_card(api: TestClient, populated: dict[str, Any]) -> None:
     response = api.get("/api/dashboard/summary")
     assert response.status_code == 200, response.text
     body = response.json()
@@ -473,9 +467,7 @@ def test_recommendations_are_top_ranked_by_the_stored_weighted_score(
 ) -> None:
     body = api.get("/api/dashboard/summary").json()
     ranked = [(row["job_id"], row["weighted_score"]) for row in body["recommendations"]]
-    assert [score for _, score in ranked] == sorted(
-        (score for _, score in ranked), reverse=True
-    )
+    assert [score for _, score in ranked] == sorted((score for _, score in ranked), reverse=True)
     assert str(populated["fresh"][0].id) in dict(ranked)
 
 
@@ -498,9 +490,7 @@ def test_a_posting_without_a_stored_analysis_is_never_recommended(
     assert body["recommendations"] == []
 
 
-def test_recommendations_honour_a_smaller_limit(
-    api: TestClient, populated: dict[str, Any]
-) -> None:
+def test_recommendations_honour_a_smaller_limit(api: TestClient, populated: dict[str, Any]) -> None:
     body = api.get("/api/dashboard/summary?limit=2").json()
     assert len(body["recommendations"]) == 2
 
@@ -559,9 +549,7 @@ def test_another_candidate_never_appears_in_the_summary(
 ) -> None:
     other = CandidateId(f"dash-other-{uuid.uuid4().hex[:12]}")
     theirs = _job(other, title="Someone Else's Role")
-    theirs_shortlisted = _job(
-        other, title="Theirs Shortlisted", status=JobStatus.SHORTLISTED
-    )
+    theirs_shortlisted = _job(other, title="Theirs Shortlisted", status=JobStatus.SHORTLISTED)
     _store(
         settings,
         jobs=(theirs, theirs_shortlisted),
@@ -609,9 +597,7 @@ def test_another_candidate_never_appears_in_the_summary(
         assert str(theirs_shortlisted.id) not in response.text
 
 
-def test_the_summary_requires_authentication(
-    settings: Settings, candidate: CandidateId
-) -> None:
+def test_the_summary_requires_authentication(settings: Settings, candidate: CandidateId) -> None:
     with _api(settings, candidate) as api:
         api.app.state.auth = _RefuseEverything()
         response = api.get("/api/dashboard/summary")

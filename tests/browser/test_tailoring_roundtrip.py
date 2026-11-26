@@ -151,9 +151,7 @@ class _RealAtsValidator:
     async def validate(self, pdf_bytes: bytes, *, filename: str) -> dict[str, object]:
         import asyncio
 
-        report = await asyncio.to_thread(
-            validate_ats_artifact, pdf_bytes, filename=filename
-        )
+        report = await asyncio.to_thread(validate_ats_artifact, pdf_bytes, filename=filename)
         return report.as_dict()
 
 
@@ -311,9 +309,7 @@ async def test_the_full_round_trip(
     assert second_row["is_ats_safe"] is True
 
     # --- the artifact is stored, and stored encrypted ------------------
-    stored = await flow["storage"].get(
-        result.version.pdf_object_id, owner=DEFAULT_CANDIDATE_ID
-    )
+    stored = await flow["storage"].get(result.version.pdf_object_id, owner=DEFAULT_CANDIDATE_ID)
     assert stored == result.pdf_bytes
 
     # --- the rendered PDF re-parses ------------------------------------

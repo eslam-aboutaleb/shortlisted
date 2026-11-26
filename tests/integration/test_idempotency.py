@@ -90,9 +90,7 @@ _KEY_QUERY: dict[bool, str] = {
 }
 
 
-def _idempotency_rows(
-    settings: Settings, key: str | None = None
-) -> list[dict[str, Any]]:
+def _idempotency_rows(settings: Settings, key: str | None = None) -> list[dict[str, Any]]:
     """The recorded keys, read in a loop of their own."""
     from sqlalchemy import text
 
@@ -174,17 +172,14 @@ def test_only_submit_is_guarded_by_the_middleware() -> None:
         "`applications.idempotency_key` already returns the same row"
     )
     assert (
-        operation_for("/api/applications/11111111-1111-1111-1111-111111111111/submit")
-        is not None
+        operation_for("/api/applications/11111111-1111-1111-1111-111111111111/submit") is not None
     )
 
 
 def test_the_key_is_scoped_to_the_candidate_not_only_to_the_operation() -> None:
     from app.interfaces.api.middleware.idempotency import operation_for
 
-    guarded = operation_for(
-        "/api/applications/11111111-1111-1111-1111-111111111111/submit"
-    )
+    guarded = operation_for("/api/applications/11111111-1111-1111-1111-111111111111/submit")
     assert guarded is not None
     assert guarded.operation == "applications.submit"
 
@@ -471,9 +466,7 @@ def test_another_candidates_key_is_not_visible_to_this_one(client: TestClient) -
                         candidate_id="someone-else",
                         key=SUBMIT_KEY,
                         operation="applications.submit",
-                        result_ref=json.dumps(
-                            {"status_code": 200, "body": {"leaked": True}}
-                        ),
+                        result_ref=json.dumps({"status_code": 200, "body": {"leaked": True}}),
                     )
                 )
                 await uow.commit()

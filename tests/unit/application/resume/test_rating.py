@@ -54,9 +54,7 @@ def _document(text: str = _CV) -> ResumeDocument:
     )
 
 
-def _job(
-    *, requirements: tuple[str, ...], preferred: tuple[str, ...] = ()
-) -> JobRecord:
+def _job(*, requirements: tuple[str, ...], preferred: tuple[str, ...] = ()) -> JobRecord:
     return JobRecord(
         id=JobId(str(uuid.uuid4())),
         candidate_id=_CANDIDATE,
@@ -111,9 +109,7 @@ _GOOD = {
 }
 
 
-async def _record(
-    uow: InMemoryUnitOfWork, job: JobRecord, items: list[dict[str, Any]]
-) -> Any:
+async def _record(uow: InMemoryUnitOfWork, job: JobRecord, items: list[dict[str, Any]]) -> Any:
     return await record_host_rating(
         uow=uow,
         candidate_id=_CANDIDATE,
@@ -157,16 +153,12 @@ class TestHostRating:
             }
         )
         async with _seed(job) as uow:
-            with pytest.raises(
-                PermanentError, match="not present in the source resume"
-            ):
+            with pytest.raises(PermanentError, match="not present in the source resume"):
                 await _record(uow, job, items)
 
     async def test_an_unsupported_status_with_a_quote_is_rejected(self) -> None:
         job = _job(requirements=_REQS)
-        items = _assessments(
-            **{**_GOOD, "required-2": ("not_found", "Python and FastAPI")}
-        )
+        items = _assessments(**{**_GOOD, "required-2": ("not_found", "Python and FastAPI")})
         async with _seed(job) as uow:
             with pytest.raises(PermanentError, match="unsupported"):
                 await _record(uow, job, items)
@@ -181,14 +173,10 @@ class TestHostRating:
     async def test_a_repeated_or_unknown_criterion_is_rejected(self) -> None:
         job = _job(requirements=_REQS)
         async with _seed(job) as uow:
-            repeated = _assessments(**_GOOD) + _assessments(
-                **{"required-1": _GOOD["required-1"]}
-            )
+            repeated = _assessments(**_GOOD) + _assessments(**{"required-1": _GOOD["required-1"]})
             with pytest.raises(PermanentError, match="repeated"):
                 await _record(uow, job, repeated)
-            unknown = _assessments(**_GOOD) + _assessments(
-                **{"required-9": ("not_found", "")}
-            )
+            unknown = _assessments(**_GOOD) + _assessments(**{"required-9": ("not_found", "")})
             with pytest.raises(PermanentError, match="unknown"):
                 await _record(uow, job, unknown)
 

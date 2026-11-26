@@ -138,9 +138,7 @@ async def test_screen_jobs_runs_through_the_dispatcher_without_returning_the_cv(
         return SqlAlchemyUnitOfWork(engine=engine)
 
     request = SimpleNamespace(
-        app=SimpleNamespace(
-            dependency_overrides={get_uow: factory}, state=SimpleNamespace()
-        )
+        app=SimpleNamespace(dependency_overrides={get_uow: factory}, state=SimpleNamespace())
     )
     dispatcher = ExternalDispatcher(
         granted_scopes=lambda: ["resumes:evaluate"],

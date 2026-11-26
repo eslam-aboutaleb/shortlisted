@@ -46,9 +46,7 @@ def measurements():
 
 @pytest.mark.parametrize("provider", PLATFORMS)
 @pytest.mark.parametrize("scenario", SCENARIOS)
-async def test_provider_flow(
-    provider, scenario, fixture_origin, measurements, tmp_path
-):
+async def test_provider_flow(provider, scenario, fixture_origin, measurements, tmp_path):
     adapter = ADAPTERS[provider]()
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch()
@@ -56,29 +54,19 @@ async def test_provider_flow(
             page = await browser.new_page()
             await page.goto(f"{fixture_origin}/matrix/{provider}/{scenario}")
             if scenario == "login":
-                assert (
-                    await adapter.detect_auth_requirement(page)
-                    == InterruptReason.LOGIN_REQUIRED
-                )
+                assert await adapter.detect_auth_requirement(page) == InterruptReason.LOGIN_REQUIRED
             elif scenario == "otp":
-                assert (
-                    await adapter.detect_auth_requirement(page)
-                    == InterruptReason.OTP_REQUIRED
-                )
+                assert await adapter.detect_auth_requirement(page) == InterruptReason.OTP_REQUIRED
             elif scenario == "captcha":
                 assert await adapter.detect_captcha(page)
             elif scenario in {"success", "ambiguous-submit"}:
                 if scenario == "success":
                     form = await adapter.extract_form(page, step_index=0)
-                    await adapter.fill_field(
-                        page, form.fields[0], "Synthetic Applicant"
-                    )
+                    await adapter.fill_field(page, form.fields[0], "Synthetic Applicant")
                 assert await adapter.submit(page)
                 assert await adapter.detect_submission(page) == (scenario == "success")
                 async with httpx.AsyncClient() as client:
-                    received = (
-                        await client.get(f"{fixture_origin}/recorded-submissions")
-                    ).json()
+                    received = (await client.get(f"{fixture_origin}/recorded-submissions")).json()
                 assert received
             elif scenario == "multi-step":
                 form = await adapter.extract_form(page, step_index=0)
@@ -95,41 +83,25 @@ async def test_provider_flow(
                 await page.get_by_label("Resume", exact=True).set_input_files(upload)
                 assert await adapter.navigate_next(page)
                 async with httpx.AsyncClient() as client:
-                    events = (
-                        await client.get(f"{fixture_origin}/recorded-events")
-                    ).json()
-                assert "Synthetic CV fixture only" in str(
-                    events
-                ) or "U3ludGhldGlj" in str(events)
+                    events = (await client.get(f"{fixture_origin}/recorded-events")).json()
+                assert "Synthetic CV fixture only" in str(events) or "U3ludGhldGlj" in str(events)
             else:
                 form = await adapter.extract_form(page, step_index=0)
-                assert len({field.field_id for field in form.fields}) == len(
-                    form.fields
-                )
-                legal = next(
-                    field for field in form.fields if field.name == "legal_name"
-                )
-                preferred = next(
-                    field for field in form.fields if field.name == "preferred_name"
-                )
+                assert len({field.field_id for field in form.fields}) == len(form.fields)
+                legal = next(field for field in form.fields if field.name == "legal_name")
+                preferred = next(field for field in form.fields if field.name == "preferred_name")
                 assert legal.required
                 assert preferred.required is False
                 if scenario == "missing-required":
                     assert legal.current_value is None
                     assert (
-                        await page.locator("form").evaluate(
-                            "form => form.checkValidity()"
-                        )
-                        is False
+                        await page.locator("form").evaluate("form => form.checkValidity()") is False
                     )
                     assert await adapter.detect_submission(page) is False
                 else:
                     await adapter.fill_field(page, legal, "Legal Name")
                     await adapter.fill_field(page, preferred, "Preferred Name")
-                    assert (
-                        await page.locator('[name="legal_name"]').input_value()
-                        == "Legal Name"
-                    )
+                    assert await page.locator('[name="legal_name"]').input_value() == "Legal Name"
                     assert (
                         await page.locator('[name="preferred_name"]').input_value()
                         == "Preferred Name"
@@ -138,15 +110,11 @@ async def test_provider_flow(
                         portfolio = next(
                             field for field in form.fields if field.name == "portfolio"
                         )
-                        await adapter.fill_field(
-                            page, portfolio, "https://example.test/portfolio"
-                        )
+                        await adapter.fill_field(page, portfolio, "https://example.test/portfolio")
                         assert (
                             await page.locator("#dynamic").input_value()
                             == "https://example.test/portfolio"
                         )
-            measurements.append(
-                {"provider": provider, "scenario": scenario, "passed": True}
-            )
+            measurements.append({"provider": provider, "scenario": scenario, "passed": True})
         finally:
             await browser.close()

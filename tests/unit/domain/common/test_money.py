@@ -40,18 +40,10 @@ EXPECTED_MULTIPLIERS: dict[SalaryPeriod, Decimal] = {
 
 
 def test_annualize_multiplies_by_the_number_of_periods_in_a_year() -> None:
-    assert Money.of("1000", "USD").annualize(SalaryPeriod.MONTH).amount == Decimal(
-        "12000.00"
-    )
-    assert Money.of("1000", "USD").annualize(SalaryPeriod.WEEK).amount == Decimal(
-        "52000.00"
-    )
-    assert Money.of("1000", "USD").annualize(SalaryPeriod.DAY).amount == Decimal(
-        "260000.00"
-    )
-    assert Money.of("50", "USD").annualize(SalaryPeriod.HOUR).amount == Decimal(
-        "104000.00"
-    )
+    assert Money.of("1000", "USD").annualize(SalaryPeriod.MONTH).amount == Decimal("12000.00")
+    assert Money.of("1000", "USD").annualize(SalaryPeriod.WEEK).amount == Decimal("52000.00")
+    assert Money.of("1000", "USD").annualize(SalaryPeriod.DAY).amount == Decimal("260000.00")
+    assert Money.of("50", "USD").annualize(SalaryPeriod.HOUR).amount == Decimal("104000.00")
 
 
 def test_annualize_yearly_is_the_identity() -> None:
@@ -90,22 +82,16 @@ def test_annualize_agrees_with_the_salary_projection() -> None:
     )
     info = SalaryInfo.from_parsed(parsed)
     assert info.normalized.annual is not None
-    assert info.normalized.annual.min == Money.of("1000", "USD").annualize(
-        SalaryPeriod.MONTH
-    )
+    assert info.normalized.annual.min == Money.of("1000", "USD").annualize(SalaryPeriod.MONTH)
 
 
 def test_annualize_honours_injected_assumptions() -> None:
     """A deployment's own schedule is the axis, not the default one."""
-    assumptions = PeriodAssumptions(
-        working_days_per_year=240, working_hours_per_year=1920
+    assumptions = PeriodAssumptions(working_days_per_year=240, working_hours_per_year=1920)
+    assert Money.of("1000", "USD").annualize(SalaryPeriod.MONTH).amount == Decimal("12000.00")
+    assert Money.of("8", "USD").annualize(SalaryPeriod.HOUR, assumptions=assumptions).amount == (
+        Decimal("15360.00")
     )
-    assert Money.of("1000", "USD").annualize(SalaryPeriod.MONTH).amount == Decimal(
-        "12000.00"
-    )
-    assert Money.of("8", "USD").annualize(
-        SalaryPeriod.HOUR, assumptions=assumptions
-    ).amount == (Decimal("15360.00"))
     assert Money.of("1000", "USD").annualize(
         SalaryPeriod.DAY, assumptions=assumptions
     ).amount == Decimal("240000.00")
@@ -119,6 +105,4 @@ def test_annualize_unknown_period_raises_rather_than_guessing() -> None:
 
 def test_annualize_keeps_the_currency_and_rounds_half_up() -> None:
     assert Money.of("1", "EGP").annualize(SalaryPeriod.MONTH).currency == "EGP"
-    assert Money.of("0.005", "EGP").annualize(SalaryPeriod.MONTH).amount == Decimal(
-        "0.06"
-    )
+    assert Money.of("0.005", "EGP").annualize(SalaryPeriod.MONTH).amount == Decimal("0.06")

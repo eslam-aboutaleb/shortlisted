@@ -200,9 +200,7 @@ async def test_a_client_error_is_permanent() -> None:
 
 async def test_a_malformed_payload_is_permanent() -> None:
     source = _source(
-        httpx.MockTransport(
-            lambda request: httpx.Response(200, json={"result": "oops"})
-        )
+        httpx.MockTransport(lambda request: httpx.Response(200, json={"result": "oops"}))
     )
     with pytest.raises(PermanentError):
         await source.search(JobQuery(keywords=("x",)))
@@ -253,9 +251,7 @@ async def test_a_rate_limit_that_never_clears_is_transient_and_bounded() -> None
 
 
 async def test_supports_application_is_true() -> None:
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING)))
     assert await source.supports_application() is True
 
 

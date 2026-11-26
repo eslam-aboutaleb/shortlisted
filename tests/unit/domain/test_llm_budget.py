@@ -27,8 +27,6 @@ def test_caps_are_inclusive_and_never_round_down():
     with pytest.raises(BudgetExceeded):
         quote.check(Decimal("1.6000000001"), Decimal("2.00"), "run")
     assert (
-        BudgetScope(
-            "candidate", "run", "app", datetime(2026, 10, 26, tzinfo=UTC)
-        ).day.isoformat()
+        BudgetScope("candidate", "run", "app", datetime(2026, 10, 26, tzinfo=UTC)).day.isoformat()
         == "2026-10-26"
     )

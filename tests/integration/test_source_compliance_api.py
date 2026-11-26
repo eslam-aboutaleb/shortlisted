@@ -25,9 +25,7 @@ async def test_source_administration_is_unsupported_and_not_a_public_write_surfa
     app = create_app(settings=settings, sources=registry)
     owner = CandidateId(str(uuid4()))
     app.dependency_overrides[get_principal] = lambda: Principal(owner, is_local=True)
-    app.dependency_overrides[assistant.get_uow] = lambda: SqlAlchemyUnitOfWork(
-        engine=engine
-    )
+    app.dependency_overrides[assistant.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app), base_url="http://test"
@@ -44,21 +42,13 @@ async def test_source_administration_is_unsupported_and_not_a_public_write_surfa
             }
             assert not public_sources
             caps = (await client.get("/api/assistant/capabilities")).json()
-            admin = next(
-                item for item in caps if item["name"] == "source_administration"
-            )
+            admin = next(item for item in caps if item["name"] == "source_administration")
+            assert admin["state"] == "unavailable" and admin["reason"] == "NOT_SUPPORTED"
             assert (
-                admin["state"] == "unavailable" and admin["reason"] == "NOT_SUPPORTED"
-            )
-            assert (
-                await client.post(
-                    "/api/sources", json={"url": "https://unapproved.example"}
-                )
+                await client.post("/api/sources", json={"url": "https://unapproved.example"})
             ).status_code == 404
             assert (
-                await client.post(
-                    "/api/sources/fixture/compliance", json={"allow": True}
-                )
+                await client.post("/api/sources/fixture/compliance", json={"allow": True})
             ).status_code == 404
             assert not registry.job_sources()
     finally:

@@ -43,9 +43,7 @@ def prepare(batch_id: str, candidate_id: str, barrier: str) -> None:
         broker = Redis.from_url(os.environ["BASELINE_BROKER_URL"])
 
         async def processor(item):
-            result = await store_preparation(
-                item, lambda: SqlAlchemyUnitOfWork(engine=engine)
-            )
+            result = await store_preparation(item, lambda: SqlAlchemyUnitOfWork(engine=engine))
             await broker.set(barrier + ":entered", "1", ex=60)
             if not await broker.exists(barrier + ":released"):
                 await broker.blpop(barrier + ":continue", timeout=30)

@@ -147,9 +147,7 @@ def test_chat_calls_actual_source_and_persists_observation(app):
 def test_connections_are_candidate_scoped_and_unavailable_email_fails(app):
     with TestClient(app) as client:
         assert (
-            client.post(
-                "/api/connections/email/configure", json={"enabled": True}
-            ).status_code
+            client.post("/api/connections/email/configure", json={"enabled": True}).status_code
             == 200
         )
         result = client.post("/api/connections/email/test").json()
@@ -166,10 +164,7 @@ def test_connections_are_candidate_scoped_and_unavailable_email_fails(app):
             candidate_id=CandidateId("bob"), is_local=True
         )
         caps = client.get("/api/connections").json()
-        assert (
-            next(c for c in caps if c["service_type"] == ServiceType.EMAIL)["enabled"]
-            is False
-        )
+        assert next(c for c in caps if c["service_type"] == ServiceType.EMAIL)["enabled"] is False
 
 
 def test_parser_probe_executes_and_connection_state_is_real(app):

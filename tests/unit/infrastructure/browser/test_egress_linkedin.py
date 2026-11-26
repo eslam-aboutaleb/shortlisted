@@ -33,23 +33,19 @@ def test_the_source_flag_lifts_only_the_linkedin_rule() -> None:
         allow_linkedin=True,
     )
     assert policy.check("https://www.linkedin.com/feed/").allowed
-    assert policy.check(
-        "https://www.linkedin.com/voyager/api/jobs/jobPostings/1"
-    ).allowed
+    assert policy.check("https://www.linkedin.com/voyager/api/jobs/jobPostings/1").allowed
     # Every other rule still applies: an unknown host is still refused.
     assert not policy.check("https://evil.example.com/").allowed
 
 
 def test_with_hosts_preserves_the_flag() -> None:
-    policy = EgressPolicy.for_run(
-        target_host="www.linkedin.com", allow_linkedin=True
-    ).with_hosts("media.licdn.com")
+    policy = EgressPolicy.for_run(target_host="www.linkedin.com", allow_linkedin=True).with_hosts(
+        "media.licdn.com"
+    )
     assert policy.allow_linkedin
     assert policy.check("https://media.licdn.com/dms/image/x").allowed
 
-    denied = EgressPolicy.for_run(target_host="boards.greenhouse.io").with_hosts(
-        "www.linkedin.com"
-    )
+    denied = EgressPolicy.for_run(target_host="boards.greenhouse.io").with_hosts("www.linkedin.com")
     # Allowing the host is not allowing the site: the LinkedIn rule is
     # separate and still refuses without the flag.
     assert not denied.check("https://www.linkedin.com/feed/").allowed

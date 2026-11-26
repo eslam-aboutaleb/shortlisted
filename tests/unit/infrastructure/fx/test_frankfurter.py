@@ -132,8 +132,6 @@ async def test_an_unreadable_currency_list_means_no_pair_is_supported() -> None:
 
 
 def test_build_frankfurter_provider_wires_the_documented_defaults() -> None:
-    provider = build_frankfurter_provider(
-        client=_client(lambda request: httpx.Response(200))
-    )
+    provider = build_frankfurter_provider(client=_client(lambda request: httpx.Response(200)))
     assert provider.name == "frankfurter"
     assert provider.requires_credentials is False

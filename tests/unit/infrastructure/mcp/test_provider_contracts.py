@@ -87,9 +87,7 @@ async def test_portfolio_requires_explicit_selection_public_visibility_and_match
         "stargazers_count": 3,
     }
     client = SimpleNamespace(
-        call_tool=AsyncMock(
-            side_effect=[meta, {"content": "Documented queue implementation"}]
-        )
+        call_tool=AsyncMock(side_effect=[meta, {"content": "Documented queue implementation"}])
     )
     adapter = GitHubPortfolioMcpAdapter(client, allowed_repos=("candidate/project",))
     fact = await adapter.extract_project_evidence("candidate", "project")
@@ -100,9 +98,7 @@ async def test_portfolio_requires_explicit_selection_public_visibility_and_match
         "get_file_contents",
     ]
     with pytest.raises(PermanentError):
-        await GitHubPortfolioMcpAdapter(client).extract_project_evidence(
-            "candidate", "project"
-        )
+        await GitHubPortfolioMcpAdapter(client).extract_project_evidence("candidate", "project")
     for bad in [{**meta, "private": True}, {**meta, "full_name": "other/private"}, {}]:
         client.call_tool.side_effect = None
         client.call_tool.return_value = bad
@@ -191,9 +187,7 @@ async def test_official_sdk_http_negotiation_schema_discovery_and_secret_redacti
                     }
                 ]
             }
-        return httpx.Response(
-            200, json={"jsonrpc": "2.0", "id": packet["id"], "result": result}
-        )
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": packet["id"], "result": result})
 
     with respx.mock() as transport:
         transport.post("https://tools.example/mcp").mock(side_effect=respond)
@@ -212,9 +206,7 @@ async def test_mcp_dns_cannot_resolve_to_internal_services(address, monkeypatch)
     import asyncio
 
     async def private_dns(*args, **kwargs):
-        return [
-            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, 443))
-        ]
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, 443))]
 
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", private_dns)
     client = McpClient(
@@ -235,9 +227,7 @@ def test_breaker_recovery_and_unstructured_tool_results():
     breaker.record_success()
     assert breaker.failure_count == 0
     assert (
-        McpClient._parse_tool_result(
-            {"content": [{"type": "text", "text": "Readable text"}]}
-        )
+        McpClient._parse_tool_result({"content": [{"type": "text", "text": "Readable text"}]})
         == "Readable text"
     )
     assert McpClient._parse_tool_result({"content": []}) == {"content": []}
@@ -245,9 +235,7 @@ def test_breaker_recovery_and_unstructured_tool_results():
         McpClient._parse_tool_result({"isError": True})
 
 
-@pytest.mark.parametrize(
-    "location", ["https://tools.example/other", "https://other.example/mcp"]
-)
+@pytest.mark.parametrize("location", ["https://tools.example/other", "https://other.example/mcp"])
 async def test_official_sdk_never_follows_provider_redirects(location, monkeypatch):
     import asyncio
 
@@ -272,9 +260,7 @@ async def test_official_sdk_never_follows_provider_redirects(location, monkeypat
         max_read_retries=0,
     )
     with respx.mock(assert_all_called=False) as transport:
-        source = transport.post(client.endpoint).respond(
-            307, headers={"Location": location}
-        )
+        source = transport.post(client.endpoint).respond(307, headers={"Location": location})
         destination = transport.post(location).respond(200, json={})
         with pytest.raises(TransientError, match="MCP read failed"):
             await client.call_tool("search", {"query": "Python"}, is_read=True)

@@ -93,9 +93,7 @@ def test_equality_is_value_based() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "raw,clamped", [(-5, 0), (0, 0), (50, 50), (100, 100), (150, 100)]
-)
+@pytest.mark.parametrize("raw,clamped", [(-5, 0), (0, 0), (50, 50), (100, 100), (150, 100)])
 def test_fit_score_is_clamped_to_0_100(raw: int, clamped: int) -> None:
     assert FitScore(fit_score=raw).fit_score == clamped
 

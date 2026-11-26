@@ -54,8 +54,6 @@ async def test_receipts_persist_and_the_daily_count_reads_only_todays(log):
     assert await log.count_today(candidate_id=candidate, event="submitted", at=NOW) == 1
     assert await log.count_today(candidate_id=candidate, event="refused", at=NOW) == 1
     assert (
-        await log.count_today(
-            candidate_id=candidate, event="submitted", at=NOW - timedelta(days=1)
-        )
+        await log.count_today(candidate_id=candidate, event="submitted", at=NOW - timedelta(days=1))
         == 1
     )

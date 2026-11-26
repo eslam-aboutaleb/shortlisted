@@ -91,17 +91,11 @@ class TestMeteredSources:
 
 class TestCeiling:
     def test_the_widened_limit_never_exceeds_max_discover(self) -> None:
-        assert (
-            fetch_limit(MAX_DISCOVER, MAX_OVERFETCH_FACTOR, overfetch=True)
-            == MAX_DISCOVER
-        )
+        assert fetch_limit(MAX_DISCOVER, MAX_OVERFETCH_FACTOR, overfetch=True) == MAX_DISCOVER
 
     def test_the_ceiling_holds_for_any_saved_factor(self) -> None:
         for discover in (1, 10, 250, 499, 500):
-            assert (
-                fetch_limit(discover, MAX_OVERFETCH_FACTOR, overfetch=True)
-                <= MAX_DISCOVER
-            )
+            assert fetch_limit(discover, MAX_OVERFETCH_FACTOR, overfetch=True) <= MAX_DISCOVER
 
     def test_the_plain_cap_is_returned_untouched_below_the_ceiling(self) -> None:
         assert fetch_limit(MAX_DISCOVER, 1.0, overfetch=True) == MAX_DISCOVER

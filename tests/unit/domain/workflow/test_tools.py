@@ -64,9 +64,7 @@ def test_prepare_only_cannot_select_submission() -> None:
     assert decision.capability.name is ToolName.REQUEST_USER_INPUT
 
 
-def test_fill_only_at_review_has_its_own_reason_and_never_advertises_submission() -> (
-    None
-):
+def test_fill_only_at_review_has_its_own_reason_and_never_advertises_submission() -> None:
     """The mode itself is the answer, not a missing approval.
 
     The old reason ("submission requires an explicit candidate approval")
@@ -94,9 +92,7 @@ def test_a_mode_that_may_not_open_a_browser_is_not_offered_a_fill() -> None:
     a `PREPARE_ONLY` orchestrator to open a browser it may never open.
     """
     for mode in (OperationMode.PREPARE_ONLY, OperationMode.SEARCH_ONLY):
-        decision = choose_next_tool(
-            WorkflowContext(mode=mode, status=ApplicationStatus.PREPARING)
-        )
+        decision = choose_next_tool(WorkflowContext(mode=mode, status=ApplicationStatus.PREPARING))
 
         assert decision.capability.name is ToolName.REQUEST_USER_INPUT
         assert mode.value in decision.reason
@@ -104,9 +100,7 @@ def test_a_mode_that_may_not_open_a_browser_is_not_offered_a_fill() -> None:
 
 def test_a_browsing_mode_is_offered_the_fill() -> None:
     for mode in (OperationMode.FILL_ONLY, OperationMode.REVIEW_AND_SUBMIT):
-        decision = choose_next_tool(
-            WorkflowContext(mode=mode, status=ApplicationStatus.PREPARING)
-        )
+        decision = choose_next_tool(WorkflowContext(mode=mode, status=ApplicationStatus.PREPARING))
 
         assert decision.capability.name is ToolName.FILL_APPLICATION
         assert decision.capability.requires_browser
@@ -120,14 +114,10 @@ def test_submission_outcomes_answer_instead_of_raising() -> None:
     rather than raising out of a read-only route.
     """
     submitting = choose_next_tool(
-        WorkflowContext(
-            mode=OperationMode.REVIEW_AND_SUBMIT, status=ApplicationStatus.SUBMITTING
-        )
+        WorkflowContext(mode=OperationMode.REVIEW_AND_SUBMIT, status=ApplicationStatus.SUBMITTING)
     )
     submitted = choose_next_tool(
-        WorkflowContext(
-            mode=OperationMode.REVIEW_AND_SUBMIT, status=ApplicationStatus.SUBMITTED
-        )
+        WorkflowContext(mode=OperationMode.REVIEW_AND_SUBMIT, status=ApplicationStatus.SUBMITTED)
     )
 
     assert submitting.capability.name is ToolName.WAIT

@@ -26,9 +26,7 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.mark.parametrize("client", ["python", "typescript"])
-async def test_stdio_clients_inspect_real_owned_jobs_and_refuse_foreign_ids(
-    settings, client
-):
+async def test_stdio_clients_inspect_real_owned_jobs_and_refuse_foreign_ids(settings, client):
     owner, other = CandidateId(str(uuid4())), CandidateId(str(uuid4()))
     # The fixture HTTP server runs on another event loop; never share pooled connections.
     engine = create_async_engine(settings.database.url, poolclass=NullPool)
@@ -62,18 +60,10 @@ async def test_stdio_clients_inspect_real_owned_jobs_and_refuse_foreign_ids(
                 async with _connect(params) as session:
                     await session.initialize()
                     page = await session.call_tool("list_jobs", {})
-                    assert page.structuredContent["data"]["jobs"][0]["id"] == str(
-                        owned.id
-                    )
-                    result = await session.call_tool(
-                        "get_job", {"job_id": str(owned.id)}
-                    )
-                    assert (
-                        result.structuredContent["data"]["job"]["title"] == owned.title
-                    )
-                    denied = await session.call_tool(
-                        "get_job", {"job_id": str(foreign.id)}
-                    )
+                    assert page.structuredContent["data"]["jobs"][0]["id"] == str(owned.id)
+                    result = await session.call_tool("get_job", {"job_id": str(owned.id)})
+                    assert result.structuredContent["data"]["job"]["title"] == owned.title
+                    denied = await session.call_tool("get_job", {"job_id": str(foreign.id)})
                     assert denied.structuredContent["error"]["code"] == "not_found"
             else:
                 clients = BACKEND.parent / "tests" / "mcp_clients"

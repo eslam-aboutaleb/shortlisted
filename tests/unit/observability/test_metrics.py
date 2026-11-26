@@ -119,12 +119,8 @@ def test_labelling_by_a_raw_host_is_refused_rather_than_ignored() -> None:
 
 
 def test_a_decision_is_counted_under_its_bucket() -> None:
-    SOURCE_COMPLIANCE_DECISIONS.labels(
-        domain=host_bucket("jobs.example.com"), verdict="allowed"
-    )
-    SOURCE_COMPLIANCE_DECISIONS.labels(
-        domain=host_bucket("careers.example.com"), verdict="allowed"
-    )
+    SOURCE_COMPLIANCE_DECISIONS.labels(domain=host_bucket("jobs.example.com"), verdict="allowed")
+    SOURCE_COMPLIANCE_DECISIONS.labels(domain=host_bucket("careers.example.com"), verdict="allowed")
     series = [
         line
         for line in _compliance_series()

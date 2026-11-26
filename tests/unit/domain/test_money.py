@@ -54,9 +54,7 @@ def test_convert_uses_half_up_rounding() -> None:
     money = Money.of("1000", "USD")
     assert money.convert(Decimal("48.5"), "EGP").amount == Decimal("48500.00")
     # 0.005 rounds up under ROUND_HALF_UP, not to even.
-    assert Money.of("1", "USD").convert(Decimal("0.005"), "EGP").amount == Decimal(
-        "0.01"
-    )
+    assert Money.of("1", "USD").convert(Decimal("0.005"), "EGP").amount == Decimal("0.01")
 
 
 def test_convert_rejects_non_positive_rate() -> None:
@@ -74,15 +72,9 @@ def test_annualize_monthly_and_yearly() -> None:
     # already-annual figure (that reading inflated the floor 14x).
     # `tests/unit/domain/common/test_money.py` pins every cadence.
     assert monthly.annualize(SalaryPeriod.MONTH).amount == Decimal("12000.00")
-    assert Money.of("1000", "USD").annualize(SalaryPeriod.WEEK).amount == Decimal(
-        "52000.00"
-    )
-    assert Money.of("1000", "USD").annualize(SalaryPeriod.DAY).amount == Decimal(
-        "260000.00"
-    )
-    assert Money.of("50", "USD").annualize(SalaryPeriod.HOUR).amount == Decimal(
-        "104000.00"
-    )
+    assert Money.of("1000", "USD").annualize(SalaryPeriod.WEEK).amount == Decimal("52000.00")
+    assert Money.of("1000", "USD").annualize(SalaryPeriod.DAY).amount == Decimal("260000.00")
+    assert Money.of("50", "USD").annualize(SalaryPeriod.HOUR).amount == Decimal("104000.00")
 
 
 def test_annualize_unknown_period_raises_rather_than_guessing() -> None:
@@ -104,12 +96,8 @@ def test_unknown_money_default_reason() -> None:
 
 @hyp_settings(max_examples=150, deadline=None)
 @given(
-    small=st.decimals(
-        min_value=Decimal("0"), max_value=Decimal("1000"), places=2, allow_nan=False
-    ),
-    large=st.decimals(
-        min_value=Decimal("0"), max_value=Decimal("1000"), places=2, allow_nan=False
-    ),
+    small=st.decimals(min_value=Decimal("0"), max_value=Decimal("1000"), places=2, allow_nan=False),
+    large=st.decimals(min_value=Decimal("0"), max_value=Decimal("1000"), places=2, allow_nan=False),
     rate=st.decimals(
         min_value=Decimal("0.000001"),
         max_value=Decimal("1000"),
@@ -138,9 +126,7 @@ def test_conversion_is_monotonic(small: Decimal, large: Decimal, rate: Decimal) 
         allow_nan=False,
     ),
 )
-def test_conversion_never_inflates_beyond_half_a_cent(
-    amount: Decimal, rate: Decimal
-) -> None:
+def test_conversion_never_inflates_beyond_half_a_cent(amount: Decimal, rate: Decimal) -> None:
     """Rounding may add at most half a cent, and never makes a value negative."""
     converted = Money(amount=amount, currency="USD").convert(rate, "EGP").amount
     assert converted >= Decimal("0")

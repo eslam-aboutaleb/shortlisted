@@ -501,9 +501,7 @@ def harness(
         client.__enter__()
         entered.append(client)
         _configure_search(client, **preferences)
-        return Harness(
-            app=app, client=client, settings=settings, source=source, bus=bus
-        )
+        return Harness(app=app, client=client, settings=settings, source=source, bus=bus)
 
     yield _build
     for client in entered:
@@ -532,9 +530,7 @@ def _settings_allowing(settings: Settings, *names: str) -> Settings:
     mutated; and a copy is enough because only this test's composition reads it.
     """
     allowed = tuple(sorted({*settings.compliance.allowed_sources, *names}))
-    return settings.model_copy(
-        update={"compliance": ComplianceSettings(allowed_sources=allowed)}
-    )
+    return settings.model_copy(update={"compliance": ComplianceSettings(allowed_sources=allowed)})
 
 
 # ---------------------------------------------------------------------------
@@ -568,9 +564,7 @@ def test_a_search_with_no_sources_requires_setup(
     harness: Callable[..., Harness],
 ) -> None:
     built = harness(sources=build_source_registry(settings))
-    response = built.client.post(
-        "/api/search", json={"idempotency_key": Harness.key("no-sources")}
-    )
+    response = built.client.post("/api/search", json={"idempotency_key": Harness.key("no-sources")})
     assert response.status_code == 409
     assert response.json()["code"] == "CONFIGURATION_REQUIRED"
     assert "job.discovered" not in built.bus.names()
@@ -695,12 +689,8 @@ def _with_boards(settings: Settings, *tokens: str) -> Settings:
 
 def _without_greenhouse(settings: Settings) -> Settings:
     """A copy whose allow-list refuses Greenhouse, to prove default-deny."""
-    refused = tuple(
-        name for name in settings.compliance.allowed_sources if name != "greenhouse"
-    )
-    return settings.model_copy(
-        update={"compliance": ComplianceSettings(allowed_sources=refused)}
-    )
+    refused = tuple(name for name in settings.compliance.allowed_sources if name != "greenhouse")
+    return settings.model_copy(update={"compliance": ComplianceSettings(allowed_sources=refused)})
 
 
 def _worker_runtime(settings: Settings) -> Any:
@@ -856,9 +846,7 @@ def test_a_board_the_policy_forbids_is_left_unregistered(
     with caplog.at_level(logging.WARNING, logger="app.infrastructure.composition"):
         registry = build_source_registry(
             refused,
-            job_sources=build_greenhouse_sources(
-                refused, boards=refused.sources.greenhouse.boards
-            ),
+            job_sources=build_greenhouse_sources(refused, boards=refused.sources.greenhouse.boards),
         )
     assert list(registry.job_sources()) == []
     assert caplog.text.count("compliance policy refuses") == 2
@@ -1088,9 +1076,7 @@ def test_frankfurter_answers_none_for_a_pair_it_cannot_quote() -> None:
     )
 
     assert asyncio.run(provider.get_rate("USD", "EGP")) is None
-    assert asyncio.run(provider.get_rate("USD", "USD")) is None, (
-        "an identical pair is not a rate"
-    )
+    assert asyncio.run(provider.get_rate("USD", "USD")) is None, "an identical pair is not a rate"
 
 
 def test_frankfurter_never_invents_a_rate_from_an_unusable_payload() -> None:
@@ -1102,9 +1088,7 @@ def test_frankfurter_never_invents_a_rate_from_an_unusable_payload() -> None:
     different base than the one asked for is a provider defect and is refused.
     """
     no_date = _frankfurter(
-        lambda request: httpx.Response(
-            200, json={"base": "USD", "rates": {"EGP": 48.5}}
-        )
+        lambda request: httpx.Response(200, json={"base": "USD", "rates": {"EGP": 48.5}})
     )
     not_a_number = _frankfurter(
         lambda request: httpx.Response(
@@ -1131,9 +1115,7 @@ def test_frankfurter_never_invents_a_rate_from_an_unusable_payload() -> None:
 
 def test_frankfurter_classifies_failures_instead_of_quoting_through_them() -> None:
     """A 404 is "no rate"; a 5xx is retryable; a non-JSON body is not a payload."""
-    missing = _frankfurter(
-        lambda request: httpx.Response(404, json={"error": "unknown"})
-    )
+    missing = _frankfurter(lambda request: httpx.Response(404, json={"error": "unknown"}))
     broken = _frankfurter(lambda request: httpx.Response(200, text="not json"))
     server_error = _frankfurter(lambda request: httpx.Response(503, json={}))
 
@@ -1180,9 +1162,7 @@ def test_a_seeded_fx_provider_enforces_the_floor(
     matters: the run's verdict changes because the port behind it is no longer
     the one that quotes nothing. The rate is a double's, seeded, never guessed.
     """
-    fx = FakeFXRateProvider(
-        {"USD/EGP": Decimal("50")}, rate_timestamp=datetime.now(UTC)
-    )
+    fx = FakeFXRateProvider({"USD/EGP": Decimal("50")}, rate_timestamp=datetime.now(UTC))
     built = harness(
         postings=[_posting(salary_raw="$4000 - $5000 monthly", currency_raw="USD")],
         scorer=None,
@@ -1233,9 +1213,7 @@ def test_every_vendor_adapter_is_registered() -> None:
     for url, expected in cases.items():
         assert isinstance(registry.ats_for(url), expected), url
 
-    assert isinstance(
-        registry.ats_for("https://careers.example.test/jobs/1"), GenericATSAdapter
-    )
+    assert isinstance(registry.ats_for("https://careers.example.test/jobs/1"), GenericATSAdapter)
 
 
 def test_the_applications_router_resolves_vendors_too() -> None:
@@ -1244,6 +1222,4 @@ def test_the_applications_router_resolves_vendors_too() -> None:
 
     resolver = applications.get_ats()
 
-    assert isinstance(
-        resolver.ats_for("https://boards.greenhouse.io/a/jobs/1"), GreenhouseAdapter
-    )
+    assert isinstance(resolver.ats_for("https://boards.greenhouse.io/a/jobs/1"), GreenhouseAdapter)

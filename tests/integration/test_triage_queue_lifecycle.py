@@ -141,9 +141,7 @@ def _keyable_settings(settings: Settings) -> Settings:
     """
     return settings.model_copy(
         update={
-            "security": settings.security.model_copy(
-                update={"master_key": TEST_MASTER_KEY}
-            ),
+            "security": settings.security.model_copy(update={"master_key": TEST_MASTER_KEY}),
         }
     )
 
@@ -178,9 +176,7 @@ def _seed_job(settings: Settings, record: JobRecord) -> None:
     asyncio.run(_run())
 
 
-def _raw_column(
-    settings: Settings, column: str, where: str, params: dict[str, Any]
-) -> str | None:
+def _raw_column(settings: Settings, column: str, where: str, params: dict[str, Any]) -> str | None:
     """One column of one row, read with plain SQL.
 
     The proof is deliberately the row as storage holds it, not the domain
@@ -555,9 +551,7 @@ def _world(
         yield harness
 
 
-def _drive(
-    harness: Harness, *, key: str, label: str
-) -> tuple[dict[str, Any], dict[str, Any]]:
+def _drive(harness: Harness, *, key: str, label: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """One application, planned and run, paused on its own question.
 
     `label` is handed to the adapter before the run, so a second
@@ -596,9 +590,7 @@ def test_an_unanswered_question_is_written_by_the_run_and_read_by_the_triage_que
         monkeypatch=monkeypatch,
         tmp_path=tmp_path,
     ) as world:
-        prepared, started = _drive(
-            world, key=f"triage-{uuid.uuid4().hex}", label=SPONSORSHIP
-        )
+        prepared, started = _drive(world, key=f"triage-{uuid.uuid4().hex}", label=SPONSORSHIP)
         entries = world.entries()
         sessions = list(world.sessions)
 
@@ -872,10 +864,7 @@ def test_the_workers_engine_carries_the_queue_and_records_into_it(
                         candidate_id=candidate,
                     )
                 ) as held:
-                    assert (
-                        held.job.description
-                        == "Build ingestion pipelines in Python and Go."
-                    )
+                    assert held.job.description == "Build ingestion pipelines in Python and Go."
                     request = ExecutionRequest(
                         application_id=ApplicationId(application_id),
                         candidate_id=candidate,
@@ -890,9 +879,7 @@ def test_the_workers_engine_carries_the_queue_and_records_into_it(
                     )
                     outcome = await FillApplicationUseCase(held.engine).execute(request)
                     assert outcome.pause is not None
-                    assert [question.label for question in outcome.pause.questions] == [
-                        label
-                    ]
+                    assert [question.label for question in outcome.pause.questions] == [label]
             finally:
                 await engine.dispose()
 

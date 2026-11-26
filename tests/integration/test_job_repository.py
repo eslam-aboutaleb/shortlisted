@@ -55,9 +55,7 @@ def migrated_db(settings: Settings) -> Iterator[str]:
 
 
 @pytest.fixture
-async def uow(
-    migrated_db: str, settings: Settings
-) -> AsyncIterator[SqlAlchemyUnitOfWork]:
+async def uow(migrated_db: str, settings: Settings) -> AsyncIterator[SqlAlchemyUnitOfWork]:
     """A UoW over the migrated database."""
     engine: AsyncEngine = build_engine(settings, dsn=migrated_db)
     try:
@@ -271,9 +269,7 @@ async def test_upsert_updates_the_existing_job_by_fingerprint(
         await uow.repositories.jobs.upsert(updated)
         await uow.commit()
     async with uow:
-        stored = await uow.repositories.jobs.get_by_fingerprint(
-            "fp-1", candidate_id=candidate
-        )
+        stored = await uow.repositories.jobs.get_by_fingerprint("fp-1", candidate_id=candidate)
         page = await uow.repositories.jobs.list_by_status(
             candidate_id=candidate, status=JobStatus.DISCOVERED, limit=500
         )

@@ -141,9 +141,7 @@ def test_tracing_is_off_when_nothing_enabled_it() -> None:
 
 
 def test_the_documented_endpoint_is_the_one_exported_to() -> None:
-    settings = _settings(
-        otel={"enabled": True, "otlp_endpoint": "http://collector.test:4319"}
-    )
+    settings = _settings(otel={"enabled": True, "otlp_endpoint": "http://collector.test:4319"})
     assert settings.otlp_endpoint == "http://collector.test:4319"
 
 
@@ -176,9 +174,7 @@ def test_a_disabled_deployment_pays_nothing_and_changes_nothing() -> None:
         # no span can be recorded and nothing can be exported.
         assert trace.get_tracer_provider() is before
         assert handle.finished_spans() == []
-        with llm_span(
-            handle, purpose="extraction", model="test/model", prompt_version="p"
-        ) as span:
+        with llm_span(handle, purpose="extraction", model="test/model", prompt_version="p") as span:
             assert span is None
     finally:
         handle.shutdown()
@@ -207,13 +203,9 @@ def test_the_active_trace_id_is_bound_into_the_log_context_for_the_span(
     import structlog
 
     structlog.contextvars.clear_contextvars()
-    with llm_span(
-        telemetry, purpose="extraction", model="test/model", prompt_version="p"
-    ) as span:
+    with llm_span(telemetry, purpose="extraction", model="test/model", prompt_version="p") as span:
         bound = structlog.contextvars.get_contextvars()
-        assert bound["otel_trace_id"] == format(
-            span.get_span_context().trace_id, "032x"
-        )
+        assert bound["otel_trace_id"] == format(span.get_span_context().trace_id, "032x")
         assert bound["otel_span_id"] == format(span.get_span_context().span_id, "016x")
     # Unbound on close, so a later record cannot name a closed span.
     assert "otel_trace_id" not in structlog.contextvars.get_contextvars()
@@ -257,9 +249,7 @@ def test_the_header_trace_id_is_the_span_the_request_recorded(telemetry: Any) ->
     app.add_middleware(trace_propagation)
     with TestClient(app) as client:
         response = client.get("/probe")
-    spans = [
-        span for span in telemetry.finished_spans() if span.name == REQUEST_SPAN_NAME
-    ]
+    spans = [span for span in telemetry.finished_spans() if span.name == REQUEST_SPAN_NAME]
     assert spans, "the request opened no span"
     recorded = {span.context.trace_id for span in spans}
     assert {int(response.headers[OTLP_TRACE_HEADER], 16)} == recorded
@@ -316,13 +306,9 @@ def test_a_request_span_records_the_path_as_a_shape_and_never_an_id(
         return {"id": application_id}
 
     with TestClient(app) as client:
-        response = client.get(
-            "/applications/6f1c9a2b-0000-4000-8000-000000000000/snapshot"
-        )
+        response = client.get("/applications/6f1c9a2b-0000-4000-8000-000000000000/snapshot")
     assert response.status_code == 200
-    spans = [
-        span for span in telemetry.finished_spans() if span.name == REQUEST_SPAN_NAME
-    ]
+    spans = [span for span in telemetry.finished_spans() if span.name == REQUEST_SPAN_NAME]
     routes = {span.attributes.get("http.route") for span in spans}
     assert "/applications/{id}/snapshot" in routes
     assert all("6f1c9a2b" not in (route or "") for route in routes)
@@ -347,8 +333,7 @@ def test_a_failing_request_is_recorded_as_an_error(telemetry: Any) -> None:
     spans = [
         span
         for span in telemetry.finished_spans()
-        if span.name == REQUEST_SPAN_NAME
-        and span.attributes.get("http.status_code") == 503
+        if span.name == REQUEST_SPAN_NAME and span.attributes.get("http.status_code") == 503
     ]
     assert spans
     assert spans[-1].attributes.get("app.status") == "error"

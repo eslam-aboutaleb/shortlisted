@@ -141,9 +141,7 @@ class TestIdempotencyLookup:
     ) -> None:
         await _commit(session, _record())
 
-        found = await repo.get_by_idempotency_key(
-            candidate_id=CANDIDATE, idempotency_key="key-1"
-        )
+        found = await repo.get_by_idempotency_key(candidate_id=CANDIDATE, idempotency_key="key-1")
 
         assert found is not None
         assert found.id == ApplicationId("app-1")
@@ -154,9 +152,7 @@ class TestIdempotencyLookup:
         """A replayed prepare must see the first attempt's row before it commits."""
         await repo.create(_record())
 
-        found = await repo.get_by_idempotency_key(
-            candidate_id=CANDIDATE, idempotency_key="key-1"
-        )
+        found = await repo.get_by_idempotency_key(candidate_id=CANDIDATE, idempotency_key="key-1")
 
         assert found is not None
 
@@ -166,19 +162,13 @@ class TestIdempotencyLookup:
         """The dedup key is scoped to the candidate who used it."""
         await _commit(session, _record())
 
-        found = await repo.get_by_idempotency_key(
-            candidate_id=OTHER, idempotency_key="key-1"
-        )
+        found = await repo.get_by_idempotency_key(candidate_id=OTHER, idempotency_key="key-1")
 
         assert found is None
 
-    async def test_an_unknown_key_is_none(
-        self, repo: InMemoryApplicationRepository
-    ) -> None:
+    async def test_an_unknown_key_is_none(self, repo: InMemoryApplicationRepository) -> None:
         assert (
-            await repo.get_by_idempotency_key(
-                candidate_id=CANDIDATE, idempotency_key="nope"
-            )
+            await repo.get_by_idempotency_key(candidate_id=CANDIDATE, idempotency_key="nope")
             is None
         )
 
@@ -337,9 +327,7 @@ class TestFailureEvidence:
         self, repo: InMemoryApplicationRepository
     ) -> None:
         """Recording evidence must never raise on a row that is already gone."""
-        await repo.record_failure_evidence(
-            ApplicationId("missing"), evidence={}, error="gone"
-        )
+        await repo.record_failure_evidence(ApplicationId("missing"), evidence={}, error="gone")
 
 
 class TestListByStatus:
@@ -381,9 +369,7 @@ class TestListByStatus:
             _record(application_id="app-2", status=ApplicationStatus.SUBMITTED),
         )
 
-        page = await repo.list_by_status(
-            candidate_id=CANDIDATE, status=ApplicationStatus.SUBMITTED
-        )
+        page = await repo.list_by_status(candidate_id=CANDIDATE, status=ApplicationStatus.SUBMITTED)
 
         assert [record.id for record in page.items] == [ApplicationId("app-2")]
 
@@ -400,9 +386,7 @@ class TestListByStatus:
     async def test_a_full_page_offers_a_cursor(
         self, repo: InMemoryApplicationRepository, session: MemorySession
     ) -> None:
-        await _commit(
-            session, _record(application_id="app-1"), _record(application_id="app-2")
-        )
+        await _commit(session, _record(application_id="app-1"), _record(application_id="app-2"))
 
         page = await repo.list_by_status(candidate_id=CANDIDATE, limit=1)
 

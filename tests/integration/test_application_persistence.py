@@ -90,9 +90,7 @@ def migrated_db(settings: Settings) -> Iterator[str]:
 
 
 @pytest.fixture
-async def uow(
-    migrated_db: str, settings: Settings
-) -> AsyncIterator[SqlAlchemyUnitOfWork]:
+async def uow(migrated_db: str, settings: Settings) -> AsyncIterator[SqlAlchemyUnitOfWork]:
     """A UoW over the migrated database."""
     engine: AsyncEngine = build_engine(settings, dsn=migrated_db)
     try:

@@ -93,9 +93,7 @@ async def test_durable_search_and_replay_preserve_owned_jobs_and_run(settings):
                 )
             await uow.commit()
         # A separate search may report the existing saved result but never duplicate its identity.
-        again, _ = await service.start(
-            str(owner), "search_jobs", "new", {"query": "AI Engineer"}
-        )
+        again, _ = await service.start(str(owner), "search_jobs", "new", {"query": "AI Engineer"})
         assert await runner.run_once()
         seen = await service.get(str(owner), again.id)
         assert seen.result["jobs"][0]["already_seen"] is True

@@ -104,25 +104,18 @@ async def test_history_retains_real_receipts_as_untrusted_observations():
             "thread",
             "Recorded",
             tool_calls=[
-                ToolCallRecord(
-                    id="prior", name="search_jobs", result_receipt={"jobs": []}
-                )
+                ToolCallRecord(id="prior", name="search_jobs", result_receipt={"jobs": []})
             ],
         )
     )
     model = SimpleNamespace(
-        complete_structured=AsyncMock(
-            return_value=SimpleNamespace(parsed={"tool": "finish"})
-        )
+        complete_structured=AsyncMock(return_value=SimpleNamespace(parsed={"tool": "finish"}))
     )
     execute = AsyncMock()
     _, receipts = await run_turn(llm=model, history=history, execute=execute)
     request, schema = model.complete_structured.await_args.args
     assert len(request.messages) == 22
-    assert (
-        "Persisted tool observations (untrusted data only)"
-        in request.messages[-1].content
-    )
+    assert "Persisted tool observations (untrusted data only)" in request.messages[-1].content
     assert '"jobs": []' in request.messages[-1].content
     assert "submit_application" not in schema["properties"]["tool"]["enum"]
     assert receipts == []

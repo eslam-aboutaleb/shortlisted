@@ -73,9 +73,7 @@ class TestEnvelopeKeyVersion:
     def test_an_envelope_sealed_on_generation_one_is_unstamped(self) -> None:
         """The original layout survives unchanged: a version-one envelope
         needs no stamp, so envelopes written before rotation still decode."""
-        envelope = AesGcmCipher(EnvMasterKeyProvider(KEY_B64)).encrypt(
-            "x", context="resume:r1"
-        )
+        envelope = AesGcmCipher(EnvMasterKeyProvider(KEY_B64)).encrypt("x", context="resume:r1")
 
         assert envelope.startswith("v1.")
         assert len(envelope.split(".")) == 3
@@ -130,9 +128,7 @@ class TestRotationReadPath:
             "secret", context="credential:c1"
         )
         third = AesGcmCipher(
-            EnvMasterKeyProvider(
-                THIRD_B64, version=3, previous_keys={1: KEY_B64, 2: ROTATED_B64}
-            )
+            EnvMasterKeyProvider(THIRD_B64, version=3, previous_keys={1: KEY_B64, 2: ROTATED_B64})
         )
 
         assert third.decrypt(middle, context="credential:c1") == "secret"
@@ -163,9 +159,7 @@ class TestRotationReadPath:
         the old key away orphans the envelope, and that is a loud refusal
         rather than a silent wrong answer."""
         cipher = AesGcmCipher(EnvMasterKeyProvider(ROTATED_B64, version=2))
-        legacy = AesGcmCipher(EnvMasterKeyProvider(KEY_B64)).encrypt(
-            "secret", context="resume:r1"
-        )
+        legacy = AesGcmCipher(EnvMasterKeyProvider(KEY_B64)).encrypt("secret", context="resume:r1")
 
         with pytest.raises(BlockedError) as refused:
             cipher.decrypt(legacy, context="resume:r1")
@@ -259,9 +253,7 @@ class TestKeyringRotation:
         keyring = _FakeKeyring({("job-agent", "master-key"): ROTATED_B64})
         _patch_keyring(monkeypatch, keyring)
 
-        assert (
-            KeyringMasterKeyProvider("job-agent", version=4).get_key().key_version == 4
-        )
+        assert KeyringMasterKeyProvider("job-agent", version=4).get_key().key_version == 4
 
 
 class TestRotationConfiguration:
@@ -277,9 +269,7 @@ class TestRotationConfiguration:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("APP_SECURITY__MASTER_KEY_VERSION", "2")
-        monkeypatch.setenv(
-            "APP_SECURITY__MASTER_KEY_HISTORY", json.dumps({"1": KEY_B64})
-        )
+        monkeypatch.setenv("APP_SECURITY__MASTER_KEY_HISTORY", json.dumps({"1": KEY_B64}))
         legacy = AesGcmCipher(EnvMasterKeyProvider(KEY_B64)).encrypt(
             "Eslam's CV text", context="resume:r1"
         )
@@ -328,13 +318,9 @@ class TestRotationConfiguration:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("APP_SECURITY__MASTER_KEY_VERSION", "2")
-        monkeypatch.setenv(
-            "APP_SECURITY__MASTER_KEY_HISTORY", json.dumps({"1": "not-base64!!"})
-        )
+        monkeypatch.setenv("APP_SECURITY__MASTER_KEY_HISTORY", json.dumps({"1": "not-base64!!"}))
         cipher = build_cipher(self._settings())
-        legacy = AesGcmCipher(EnvMasterKeyProvider(KEY_B64)).encrypt(
-            "secret", context="resume:r1"
-        )
+        legacy = AesGcmCipher(EnvMasterKeyProvider(KEY_B64)).encrypt("secret", context="resume:r1")
 
         with pytest.raises(ConfigurationError, match="key version 1"):
             cipher.decrypt(legacy, context="resume:r1")
@@ -342,21 +328,15 @@ class TestRotationConfiguration:
 
 class TestMasterKeyIntegrity:
     def test_previous_key_material_is_validated_on_first_use(self) -> None:
-        provider = EnvMasterKeyProvider(
-            ROTATED_B64, version=2, previous_keys={1: "not-base64!!"}
-        )
+        provider = EnvMasterKeyProvider(ROTATED_B64, version=2, previous_keys={1: "not-base64!!"})
 
         with pytest.raises(ConfigurationError, match="key version 1"):
             provider.get_key_for_version(1)
 
     def test_the_source_and_version_are_recorded_per_key(self) -> None:
-        provider = EnvMasterKeyProvider(
-            ROTATED_B64, version=7, previous_keys={5: KEY_B64}
-        )
+        provider = EnvMasterKeyProvider(ROTATED_B64, version=7, previous_keys={5: KEY_B64})
 
-        assert provider.get_key() == MasterKey(
-            key=ROTATED, key_version=7, source="environment"
-        )
+        assert provider.get_key() == MasterKey(key=ROTATED, key_version=7, source="environment")
         assert provider.get_key_for_version(5) == MasterKey(
             key=KEY, key_version=5, source="environment"
         )
@@ -381,9 +361,7 @@ class TestMasterKeyConfigurationErrors:
 
     def test_a_wrong_length_master_key_names_the_master_key_variable(self) -> None:
         # The 35-byte value ci.yml shipped before this regression test.
-        provider = EnvMasterKeyProvider(
-            "dGVzdC1vbmx5LW1hc3Rlci1rZXktbm90LWEtc2VjcmV0ISE="
-        )
+        provider = EnvMasterKeyProvider("dGVzdC1vbmx5LW1hc3Rlci1rZXktbm90LWEtc2VjcmV0ISE=")
 
         with pytest.raises(ConfigurationError) as caught:
             provider.get_key()

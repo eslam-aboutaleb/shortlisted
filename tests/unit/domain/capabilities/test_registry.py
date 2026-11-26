@@ -41,9 +41,7 @@ async def test_schema_validation_prevents_handler_invocation(args):
 
     registry = CapabilityRegistry()
     registry.register(capability(), handler)
-    receipt = await registry.dispatch(
-        "inspect", args, ExecutionContext(candidate_id="alice")
-    )
+    receipt = await registry.dispatch("inspect", args, ExecutionContext(candidate_id="alice"))
     assert receipt.error == "ValueError"
     assert calls == []
 
@@ -57,9 +55,7 @@ async def test_model_or_transport_approval_cannot_replace_persisted_gate():
     result = await registry.dispatch(
         "inspect",
         {"id": "a"},
-        ExecutionContext(
-            candidate_id="alice", grant_id="forged", metadata={"approved": True}
-        ),
+        ExecutionContext(candidate_id="alice", grant_id="forged", metadata={"approved": True}),
     )
     assert result.error == "PermissionError"
     assert registry.as_llm_tools() == []
@@ -80,9 +76,7 @@ async def test_revoked_service_authority_blocks_the_next_mutation():
     registry = CapabilityRegistry(authorize=authorize)
     registry.register(capability(CapabilityScope.MUTATION_GATED), handler)
     context = ExecutionContext(candidate_id="alice", grant_id="stored-grant")
-    first = await registry.dispatch(
-        "inspect", {"id": "a"}, context, call_id="receipt-original"
-    )
+    first = await registry.dispatch("inspect", {"id": "a"}, context, call_id="receipt-original")
     assert first.call_id == "receipt-original"
     assert first.result["application_id"] == "a"
     active = False
@@ -97,9 +91,7 @@ async def test_deadline_and_errors_do_not_disclose_provider_credentials():
 
     registry = CapabilityRegistry(deadline_seconds=0.01)
     registry.register(capability(), failure)
-    result = await registry.dispatch(
-        "inspect", {"id": "a"}, ExecutionContext(candidate_id="alice")
-    )
+    result = await registry.dispatch("inspect", {"id": "a"}, ExecutionContext(candidate_id="alice"))
     assert result.error == "RuntimeError"
     assert "super-secret" not in str(result)
     registry.unregister("inspect")
@@ -108,9 +100,7 @@ async def test_deadline_and_errors_do_not_disclose_provider_credentials():
         await asyncio.Event().wait()
 
     registry.register(capability(), stalled)
-    result = await registry.dispatch(
-        "inspect", {"id": "a"}, ExecutionContext(candidate_id="alice")
-    )
+    result = await registry.dispatch("inspect", {"id": "a"}, ExecutionContext(candidate_id="alice"))
     assert result.error == "TimeoutError"
 
 
@@ -123,22 +113,16 @@ async def test_unknown_identity_and_duplicate_registration_fail_closed():
     with pytest.raises(ValueError):
         registry.register(replace(capability(), provider="impostor"), handler)
     assert (
-        await registry.dispatch(
-            "inspect", {"id": "a"}, ExecutionContext(candidate_id="")
-        )
+        await registry.dispatch("inspect", {"id": "a"}, ExecutionContext(candidate_id=""))
     ).error == "PermissionError"
     assert (
-        await registry.dispatch(
-            "not_registered", {}, ExecutionContext(candidate_id="alice")
-        )
+        await registry.dispatch("not_registered", {}, ExecutionContext(candidate_id="alice"))
     ).error == "LookupError"
     registry.unregister("inspect")
     assert registry.list_capabilities() == []
 
 
-@pytest.mark.parametrize(
-    "reference", ["https://internal.example/schema", "file:///etc/passwd"]
-)
+@pytest.mark.parametrize("reference", ["https://internal.example/schema", "file:///etc/passwd"])
 def test_untrusted_tool_schemas_cannot_fetch_external_references(reference):
     definition = replace(
         capability(),

@@ -46,20 +46,14 @@ def tier() -> FuzzyTier:
 
 
 class TestTokenSortScorer:
-    def test_word_order_does_not_decide_the_score(
-        self, scorer: TokenSortScorer
-    ) -> None:
+    def test_word_order_does_not_decide_the_score(self, scorer: TokenSortScorer) -> None:
         """Sorting the tokens is the whole point: "years of Python" and
         "Python years of" are one question, and a scorer that ranked them
         differently would let phrasing alone decide whether an answer is
         reused or regenerated."""
-        assert scorer.score("years of Python", "Python years of") == pytest.approx(
-            100.0
-        )
+        assert scorer.score("years of Python", "Python years of") == pytest.approx(100.0)
 
-    def test_a_question_and_its_typo_are_the_same_question(
-        self, scorer: TokenSortScorer
-    ) -> None:
+    def test_a_question_and_its_typo_are_the_same_question(self, scorer: TokenSortScorer) -> None:
         score = scorer.score(
             "Why do you want to work in software development?",
             "Why do you want to work in software developement?",
@@ -99,21 +93,15 @@ class TestTokenSortScorer:
         assert scorer.score("", _LABEL) == 0.0
         assert scorer.score(_LABEL, "") == 0.0
 
-    def test_the_same_pair_always_scores_the_same(
-        self, scorer: TokenSortScorer
-    ) -> None:
+    def test_the_same_pair_always_scores_the_same(self, scorer: TokenSortScorer) -> None:
         assert scorer.score(_NEAR, _LABEL) == scorer.score(_NEAR, _LABEL)
 
-    def test_best_score_takes_the_highest_scoring_label(
-        self, scorer: TokenSortScorer
-    ) -> None:
+    def test_best_score_takes_the_highest_scoring_label(self, scorer: TokenSortScorer) -> None:
         assert scorer.best_score(_NEAR, ["Years of Go?", _LABEL, "Years of Rust?"]) == (
             pytest.approx(76.92, abs=0.01)
         )
 
-    def test_best_score_with_one_label_is_that_labels_score(
-        self, scorer: TokenSortScorer
-    ) -> None:
+    def test_best_score_with_one_label_is_that_labels_score(self, scorer: TokenSortScorer) -> None:
         assert scorer.best_score(_NEAR, [_LABEL]) == scorer.score(_NEAR, _LABEL)
 
     def test_best_score_with_no_labels_is_zero(self, scorer: TokenSortScorer) -> None:
@@ -177,9 +165,7 @@ class TestFuzzyTier:
         assert lifted.raw_score == pytest.approx(68.0, abs=0.01)
         assert lifted.adapted is True
 
-    def test_a_bonus_cannot_talk_a_near_match_into_an_exact_one(
-        self, tier: FuzzyTier
-    ) -> None:
+    def test_a_bonus_cannot_talk_a_near_match_into_an_exact_one(self, tier: FuzzyTier) -> None:
         """Adaptation is decided on the raw similarity, never on the
         bonus: the bonus is evidence about the shape of the record, not
         about how alike the two questions are."""

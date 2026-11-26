@@ -172,9 +172,7 @@ async def test_the_start_route_refuses_a_launch_while_the_system_is_stopped(
     assert body["rule"] == STOP_RULE
     assert body["detail"]
     assert "stop file" in body["detail"], "the refusal says which switch was thrown"
-    assert built == [], (
-        "no engine, and therefore no browser, is built for a refused launch"
-    )
+    assert built == [], "no engine, and therefore no browser, is built for a refused launch"
 
 
 async def test_a_refused_launch_is_recorded_on_the_event_bus_and_counted(
@@ -204,8 +202,7 @@ async def test_a_refused_launch_is_recorded_on_the_event_bus_and_counted(
     series = [
         line
         for line in render_metrics()[0].decode().splitlines()
-        if line.startswith("jobagent_system_stops_total{")
-        and 'trigger="stop_file"' in line
+        if line.startswith("jobagent_system_stops_total{") and 'trigger="stop_file"' in line
     ]
     assert series, "a refused launch is counted, under the trigger that refused it"
     assert float(series[0].rsplit(" ", 1)[1]) >= 1
@@ -401,9 +398,7 @@ async def test_an_in_flight_attempt_completes_and_only_the_next_one_is_refused(
 
     with pytest.raises(BlockedError) as refused:
         await execute_application(
-            ApplicationRequest(
-                application_id=APPLICATION_ID, candidate_id=CANDIDATE_ID
-            ),
+            ApplicationRequest(application_id=APPLICATION_ID, candidate_id=CANDIDATE_ID),
             deps,
             run_id="run-refused",
         )

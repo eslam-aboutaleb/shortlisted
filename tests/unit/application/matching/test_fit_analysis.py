@@ -361,9 +361,7 @@ async def test_out_of_range_score_triggers_regeneration(fake_llm: Any) -> None:
 
 async def test_missing_required_key_triggers_regeneration(fake_llm: Any) -> None:
     agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
-    invalid = {
-        key: value for key, value in VALID_ANALYSIS.items() if key != "confidence"
-    }
+    invalid = {key: value for key, value in VALID_ANALYSIS.items() if key != "confidence"}
     fake_llm.when(purpose="job_matching").then(invalid)
     fake_llm.when(purpose="job_matching").then(dict(VALID_ANALYSIS))
 
@@ -615,9 +613,7 @@ async def test_a_dimension_citing_a_never_retrieved_fact_is_downgraded(
     """
     agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
     rubric = _rubric_with(dimension="cv_match", evidence=["fact-kubernetes-fabricated"])
-    fake_llm.when(purpose="job_matching").returns(
-        dict(VALID_ANALYSIS, dimension_scores=rubric)
-    )
+    fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS, dimension_scores=rubric))
 
     score = await agent.analyze(_job())
 
@@ -632,8 +628,7 @@ async def test_a_dimension_citing_a_never_retrieved_fact_is_downgraded(
     # and the stated 0.81 falls with it.
     assert score.confidence == CONFIDENCE_LOW
     assert any(
-        "cv_match" in note and "fact-kubernetes-fabricated" in note
-        for note in score.explanations
+        "cv_match" in note and "fact-kubernetes-fabricated" in note for note in score.explanations
     )
 
 
@@ -681,8 +676,7 @@ async def test_a_dimension_citing_retrieved_fact_ids_stays_supported(
     score = await agent.analyze(_job())
 
     assert all(
-        dimension.evidence_tier == EVIDENCE_SUPPORTED
-        for dimension in score.dimension_scores
+        dimension.evidence_tier == EVIDENCE_SUPPORTED for dimension in score.dimension_scores
     )
     assert score.confidence == pytest.approx(0.81)
 
@@ -701,9 +695,7 @@ async def test_a_verbatim_posting_quote_holds_a_supported_tier(fake_llm: Any) ->
         dimension="cv_match",
         evidence=[POSTING_QUOTE, '"build python services with fastapi."'],
     )
-    fake_llm.when(purpose="job_matching").returns(
-        dict(VALID_ANALYSIS, dimension_scores=rubric)
-    )
+    fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS, dimension_scores=rubric))
 
     score = await agent.analyze(_job())
 
@@ -726,9 +718,7 @@ async def test_a_partly_grounded_citation_is_downgraded_to_partial(
         dimension="cv_match",
         evidence=["fact-1", "fact-kubernetes-fabricated"],
     )
-    fake_llm.when(purpose="job_matching").returns(
-        dict(VALID_ANALYSIS, dimension_scores=rubric)
-    )
+    fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS, dimension_scores=rubric))
 
     score = await agent.analyze(_job())
 
@@ -751,9 +741,7 @@ async def test_a_supported_dimension_that_cites_nothing_is_unknown(
     """
     agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
     rubric = _rubric_with(dimension="cv_match", evidence=[])
-    fake_llm.when(purpose="job_matching").returns(
-        dict(VALID_ANALYSIS, dimension_scores=rubric)
-    )
+    fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS, dimension_scores=rubric))
 
     score = await agent.analyze(_job())
 
@@ -777,9 +765,7 @@ async def test_a_quote_of_text_the_model_was_never_shown_is_unknown(
     """
     agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
     rubric = _rubric_with(dimension="cv_match", evidence=["Terraform"])
-    fake_llm.when(purpose="job_matching").returns(
-        dict(VALID_ANALYSIS, dimension_scores=rubric)
-    )
+    fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS, dimension_scores=rubric))
 
     score = await agent.analyze(_job(skills=("terraform",)))
 
@@ -806,9 +792,7 @@ async def test_a_tier_the_model_stated_more_humbly_is_never_re_derived(
         evidence_tier="partial",
         evidence=["fact-kubernetes-fabricated"],
     )
-    fake_llm.when(purpose="job_matching").returns(
-        dict(VALID_ANALYSIS, dimension_scores=rubric)
-    )
+    fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS, dimension_scores=rubric))
 
     score = await agent.analyze(_job())
 
@@ -847,10 +831,7 @@ async def test_the_unsupported_claim_penalty_still_applies_to_strengths(
 
     # Both ungrounded strengths are gone and both are flagged...
     assert score.strengths == ("Python backend experience",)
-    assert (
-        len([note for note in score.explanations if "Kubernetes expertise" in note])
-        == 1
-    )
+    assert len([note for note in score.explanations if "Kubernetes expertise" in note]) == 1
     # ...the penalty is 0.25 each, deducted before the ceiling...
     penalised = 0.81 - UNSUPPORTED_CLAIM_PENALTY * 2
     # ...and the ceiling the downgraded tier sets is MEDIUM, so the
@@ -891,8 +872,7 @@ async def test_the_tiers_cap_the_stated_confidence(fake_llm: Any) -> None:
     """
     agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
     rubric = [
-        dict(dimension, evidence_tier="unknown", evidence=[])
-        for dimension in SUPPORTED_RUBRIC
+        dict(dimension, evidence_tier="unknown", evidence=[]) for dimension in SUPPORTED_RUBRIC
     ]
     analysis = dict(VALID_ANALYSIS, confidence=0.9, dimension_scores=rubric)
     fake_llm.when(purpose="job_matching").returns(analysis)
@@ -916,9 +896,7 @@ async def test_a_stated_confidence_below_the_aggregate_stands(fake_llm: Any) -> 
 
     score = await agent.analyze(_job())
 
-    assert all(
-        dimension.evidence_tier == "supported" for dimension in score.dimension_scores
-    )
+    assert all(dimension.evidence_tier == "supported" for dimension in score.dimension_scores)
     assert score.confidence == pytest.approx(0.3)
 
 
@@ -1013,16 +991,10 @@ async def test_a_partial_rubric_is_refused(fake_llm: Any) -> None:
     """
     agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
     partial = [
-        dict(dimension)
-        for dimension in SUPPORTED_RUBRIC
-        if dimension["dimension"] != "red_flags"
+        dict(dimension) for dimension in SUPPORTED_RUBRIC if dimension["dimension"] != "red_flags"
     ]
-    fake_llm.when(purpose="job_matching").then(
-        dict(VALID_ANALYSIS, dimension_scores=partial)
-    )
-    fake_llm.when(purpose="job_matching").then(
-        dict(VALID_ANALYSIS, dimension_scores=partial)
-    )
+    fake_llm.when(purpose="job_matching").then(dict(VALID_ANALYSIS, dimension_scores=partial))
+    fake_llm.when(purpose="job_matching").then(dict(VALID_ANALYSIS, dimension_scores=partial))
 
     with pytest.raises(PermanentError):
         await agent.analyze(_job())
@@ -1042,12 +1014,8 @@ async def test_a_duplicated_dimension_is_refused(fake_llm: Any) -> None:
         *[dict(dimension) for dimension in SUPPORTED_RUBRIC],
         dict(SUPPORTED_RUBRIC[0], score=1),
     ]
-    fake_llm.when(purpose="job_matching").then(
-        dict(VALID_ANALYSIS, dimension_scores=duplicated)
-    )
-    fake_llm.when(purpose="job_matching").then(
-        dict(VALID_ANALYSIS, dimension_scores=duplicated)
-    )
+    fake_llm.when(purpose="job_matching").then(dict(VALID_ANALYSIS, dimension_scores=duplicated))
+    fake_llm.when(purpose="job_matching").then(dict(VALID_ANALYSIS, dimension_scores=duplicated))
 
     with pytest.raises(PermanentError):
         await agent.analyze(_job())
@@ -1079,12 +1047,8 @@ async def test_an_unusable_dimension_is_refused(
     """
     agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
     broken = [dict(dimension, **mutation) for dimension in SUPPORTED_RUBRIC]
-    fake_llm.when(purpose="job_matching").then(
-        dict(VALID_ANALYSIS, dimension_scores=broken)
-    )
-    fake_llm.when(purpose="job_matching").then(
-        dict(VALID_ANALYSIS, dimension_scores=broken)
-    )
+    fake_llm.when(purpose="job_matching").then(dict(VALID_ANALYSIS, dimension_scores=broken))
+    fake_llm.when(purpose="job_matching").then(dict(VALID_ANALYSIS, dimension_scores=broken))
 
     with pytest.raises(PermanentError):
         await agent.analyze(_job())
@@ -1109,10 +1073,7 @@ def test_job_matching_prompt_is_registered_with_a_strict_schema() -> None:
     # The schema is a superset across versions: every property is
     # required except the optional v2 dimension_scores rubric.
     assert set(schema["required"]) == set(schema["properties"]) - {"dimension_scores"}
-    assert (
-        schema["properties"]["dimension_scores"]["items"]["additionalProperties"]
-        is False
-    )
+    assert schema["properties"]["dimension_scores"]["items"]["additionalProperties"] is False
     assert schema["properties"]["fit_score"] == {
         "type": "integer",
         "minimum": 0,

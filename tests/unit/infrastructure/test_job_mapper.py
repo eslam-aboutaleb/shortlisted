@@ -229,9 +229,7 @@ def test_applying_a_record_leaves_the_row_identity_alone() -> None:
     cycle used to fail the moment it re-saw a posting it had
     already analysed.
     """
-    first = record_to_model(
-        job_to_record(_job(), candidate_id=CANDIDATE, discovered_at=DISCOVERED)
-    )
+    first = record_to_model(job_to_record(_job(), candidate_id=CANDIDATE, discovered_at=DISCOVERED))
     later = job_to_record(
         Job(
             id=JobId(str(uuid.uuid4())),

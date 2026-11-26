@@ -201,9 +201,7 @@ class _ReadingRepository(InMemoryApplicationRepository):
         super().__init__(session)
         self.readers: list[str] = []
 
-    async def get_by_id(
-        self, application_id: ApplicationId
-    ) -> ApplicationRecord | None:
+    async def get_by_id(self, application_id: ApplicationId) -> ApplicationRecord | None:
         task = asyncio.current_task()
         if task is not None:
             self.readers.append(task.get_name())
@@ -269,9 +267,7 @@ def _outcome(adapter: FakeAdapter, plan: ApplicationPlan) -> FillOutcome:
     )
 
 
-def _run(
-    adapter: FakeAdapter, session: FakeSession, plan: ApplicationPlan
-) -> StartedRun:
+def _run(adapter: FakeAdapter, session: FakeSession, plan: ApplicationPlan) -> StartedRun:
     return StartedRun(
         session=session,  # type: ignore[arg-type]
         driver=_Driver(),  # type: ignore[arg-type]
@@ -374,9 +370,7 @@ async def test_policy_change_after_approval_blocks_the_click_without_recording_v
         await case.execute(_request(adapter, FakeSession()))
     assert len(calls) == 2
     assert adapter.submit_calls == 0
-    assert (
-        await repository.get_by_id(APPLICATION_ID)
-    ).status is not ApplicationStatus.FAILED
+    assert (await repository.get_by_id(APPLICATION_ID)).status is not ApplicationStatus.FAILED
 
 
 @pytest.mark.parametrize("field", ["candidate_id", "job_id"])
@@ -404,16 +398,12 @@ async def test_refreshed_listing_cannot_reuse_a_plan_from_the_old_description():
     adapter = FakeAdapter()
     # Another request has already refreshed the stored job, so comparing the
     # source response only with the current job would miss this change.
-    plan = replace(
-        _plan(), listing_content_hash=stable_hash("Previous role requirements")
-    )
+    plan = replace(_plan(), listing_content_hash=stable_hash("Previous role requirements"))
     request = _request(adapter, FakeSession(), plan=plan)
     with pytest.raises(NeedsUserActionError, match="changed since planning"):
         await _use_case(repository, RecordingEventBus()).execute(request)
     assert adapter.submit_calls == 0
-    assert (
-        await repository.get_by_id(APPLICATION_ID)
-    ).status is ApplicationStatus.READY_FOR_REVIEW
+    assert (await repository.get_by_id(APPLICATION_ID)).status is ApplicationStatus.READY_FOR_REVIEW
 
 
 # ---------------------------------------------------------------------------
@@ -451,9 +441,7 @@ async def test_two_submits_that_arrive_together_click_the_vendor_once() -> None:
     guard = registry.submit_guard(APPLICATION_ID)
     request = _request(adapter, session, submit_guard=guard)
 
-    first = asyncio.create_task(
-        _use_case(repository, bus).execute(request), name="first"
-    )
+    first = asyncio.create_task(_use_case(repository, bus).execute(request), name="first")
     second = asyncio.create_task(
         _use_case(repository, RecordingEventBus()).execute(request), name="second"
     )

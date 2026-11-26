@@ -472,9 +472,7 @@ AMBIGUOUS_CASES: list[str] = [
 def test_parse_salary_table(text: str, expected: dict[str, object]) -> None:
     result = parse_salary_detailed(text, default_currency="USD")
     salary = result.salary
-    assert salary is not None, (
-        f"expected a parse for {text!r}, got warnings {result.warnings}"
-    )
+    assert salary is not None, f"expected a parse for {text!r}, got warnings {result.warnings}"
     assert salary.currency == expected["currency"]
     assert salary.period == expected["period"]
     if expected.get("min") is None:
@@ -534,17 +532,13 @@ def test_currency_mentioned_away_from_the_amount_is_used() -> None:
 
 
 def test_currencies_mentioned_away_from_the_amount_conflict() -> None:
-    result = parse_salary_detailed(
-        "paid in USD or EUR. the base pay is 100000 per year."
-    )
+    result = parse_salary_detailed("paid in USD or EUR. the base pay is 100000 per year.")
     assert result.salary is None
     assert any("conflicting" in warning.lower() for warning in result.warnings)
 
 
 def test_mentioned_symbols_away_from_the_amount_conflict() -> None:
-    result = parse_salary_detailed(
-        "paid in US$, € or RMB. the base pay is 100000 per year."
-    )
+    result = parse_salary_detailed("paid in US$, € or RMB. the base pay is 100000 per year.")
     assert result.salary is None
     assert any("conflicting" in warning.lower() for warning in result.warnings)
 

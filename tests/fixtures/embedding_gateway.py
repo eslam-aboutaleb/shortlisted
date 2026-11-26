@@ -11,9 +11,7 @@ class FixtureEmbeddingGateway:
     def __init__(self, settings: Any) -> None:
         self.settings = settings
 
-    async def embed(
-        self, texts: list[str], *, purpose: str = "embeddings"
-    ) -> list[list[float]]:
+    async def embed(self, texts: list[str], *, purpose: str = "embeddings") -> list[list[float]]:
         model = self.settings.llm.models.get(purpose, "text-embedding-3-small")
         raw = await litellm.aembedding(
             model=model,

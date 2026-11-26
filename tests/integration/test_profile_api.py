@@ -42,9 +42,7 @@ async def client(settings: Settings) -> AsyncIterator[TestClient]:
     """The profile router on the real factory, over one shared UoW."""
     app = create_app(settings)
     shared_session = MemorySession()
-    app.dependency_overrides[profile_router.get_uow] = lambda: PersistentUnitOfWork(
-        shared_session
-    )
+    app.dependency_overrides[profile_router.get_uow] = lambda: PersistentUnitOfWork(shared_session)
     with TestClient(app) as test_client:
         yield test_client
 
@@ -58,9 +56,7 @@ async def seeded_client(settings: Settings) -> AsyncIterator[TestClient]:
         await uow.repositories.candidate_profiles.upsert(_profile())
         await uow.repositories.career_facts.add_many([_experience(), _skill()])
         await uow.commit()
-    app.dependency_overrides[profile_router.get_uow] = lambda: PersistentUnitOfWork(
-        shared_session
-    )
+    app.dependency_overrides[profile_router.get_uow] = lambda: PersistentUnitOfWork(shared_session)
     with TestClient(app) as test_client:
         yield test_client
 

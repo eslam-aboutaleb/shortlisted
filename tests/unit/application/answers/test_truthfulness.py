@@ -87,9 +87,7 @@ def _answer(text: str) -> GeneratedAnswer:
 
 
 class TestClaimExtraction:
-    async def test_the_answer_is_split_into_claims(
-        self, fake_llm: FakeLLMProvider
-    ) -> None:
+    async def test_the_answer_is_split_into_claims(self, fake_llm: FakeLLMProvider) -> None:
         fake_llm.when(purpose="validation").returns(
             {"claims": ["built a RAG platform", "used FastAPI", "used GCP"]}
         )
@@ -104,9 +102,7 @@ class TestClaimExtraction:
                 ),
             ),
         )
-        report = await validator.validate(
-            _answer("I built a RAG platform with FastAPI and GCP.")
-        )
+        report = await validator.validate(_answer("I built a RAG platform with FastAPI and GCP."))
         assert [claim.text for claim in report.claims] == [
             "built a RAG platform",
             "used FastAPI",
@@ -124,9 +120,7 @@ class TestClaimExtraction:
         with pytest.raises(TransientError):
             await validator.validate(_answer("I built a RAG platform."))
 
-    async def test_a_blank_answer_passes_vacuously(
-        self, fake_llm: FakeLLMProvider
-    ) -> None:
+    async def test_a_blank_answer_passes_vacuously(self, fake_llm: FakeLLMProvider) -> None:
         validator = TruthfulnessValidator(fake_llm, _knowledge())
         report = await validator.validate(
             GeneratedAnswer(
@@ -143,9 +137,7 @@ class TestClaimExtraction:
 
 
 class TestEvidenceMapping:
-    async def test_supported_claims_map_to_evidence(
-        self, fake_llm: FakeLLMProvider
-    ) -> None:
+    async def test_supported_claims_map_to_evidence(self, fake_llm: FakeLLMProvider) -> None:
         fake_llm.when(purpose="validation").returns(
             {"claims": ["built a RAG platform", "used FastAPI", "used GCP"]}
         )
@@ -160,9 +152,7 @@ class TestEvidenceMapping:
                 ),
             ),
         )
-        report = await validator.validate(
-            _answer("I built a RAG platform with FastAPI and GCP.")
-        )
+        report = await validator.validate(_answer("I built a RAG platform with FastAPI and GCP."))
         assert report.verdict is Verdict.PASS
         assert report.valid is True
         assert report.grounded is True
@@ -170,12 +160,8 @@ class TestEvidenceMapping:
         assert report.evidence == ("fact-1",)
         assert all(claim.evidence_ids == ("fact-1",) for claim in report.claims)
 
-    async def test_an_unsupported_claim_is_rejected(
-        self, fake_llm: FakeLLMProvider
-    ) -> None:
-        fake_llm.when(purpose="validation").returns(
-            {"claims": ["I have Kubernetes experience"]}
-        )
+    async def test_an_unsupported_claim_is_rejected(self, fake_llm: FakeLLMProvider) -> None:
+        fake_llm.when(purpose="validation").returns({"claims": ["I have Kubernetes experience"]})
         validator = TruthfulnessValidator(
             fake_llm,
             _knowledge(
@@ -195,9 +181,7 @@ class TestEvidenceMapping:
         assert "kubernetes" in report.unsupported_claims[0].lower()
         assert report.evidence == ()
 
-    async def test_a_rephrased_supported_fact_passes(
-        self, fake_llm: FakeLLMProvider
-    ) -> None:
+    async def test_a_rephrased_supported_fact_passes(self, fake_llm: FakeLLMProvider) -> None:
         fake_llm.when(purpose="validation").returns(
             {"claims": ["I built a RAG platform using FastAPI and GCP"]}
         )
@@ -212,9 +196,7 @@ class TestEvidenceMapping:
                 ),
             ),
         )
-        report = await validator.validate(
-            _answer("I built a RAG platform using FastAPI and GCP.")
-        )
+        report = await validator.validate(_answer("I built a RAG platform using FastAPI and GCP."))
         assert report.verdict is Verdict.PASS
         assert report.evidence == ("fact-1",)
 
@@ -236,15 +218,11 @@ class TestEvidenceMapping:
                 ),
             ),
         )
-        report = await validator.validate(
-            _answer("I have 5 years of FastAPI experience.")
-        )
+        report = await validator.validate(_answer("I have 5 years of FastAPI experience."))
         assert report.verdict is Verdict.BLOCK
         assert "I have 5 years of FastAPI experience" in report.unsupported_claims
 
-    async def test_matching_numeric_claims_pass(
-        self, fake_llm: FakeLLMProvider
-    ) -> None:
+    async def test_matching_numeric_claims_pass(self, fake_llm: FakeLLMProvider) -> None:
         fake_llm.when(purpose="validation").returns(
             {"claims": ["I have 3 years of FastAPI experience"]}
         )
@@ -260,9 +238,7 @@ class TestEvidenceMapping:
                 ),
             ),
         )
-        report = await validator.validate(
-            _answer("I have 3 years of FastAPI experience.")
-        )
+        report = await validator.validate(_answer("I have 3 years of FastAPI experience."))
         assert report.verdict is Verdict.PASS
         assert report.evidence == ("fact-1",)
 
@@ -324,6 +300,4 @@ def test_unreviewed_facts_are_excluded_from_application_evidence():
     assert knowledge.answerable(fact.title) == ()
     assert knowledge.citations_for(fact.title) == ()
     reviewed = replace(fact, allowed_for_application=True)
-    assert CareerKnowledgeBase(candidate_id=_CANDIDATE, facts=(reviewed,)).facts == (
-        reviewed,
-    )
+    assert CareerKnowledgeBase(candidate_id=_CANDIDATE, facts=(reviewed,)).facts == (reviewed,)

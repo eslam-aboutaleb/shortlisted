@@ -24,16 +24,12 @@ from app.interfaces.api.routers.deps import get_principal
 pytestmark = pytest.mark.integration
 
 
-async def test_owned_lineage_lists_actual_documents_and_tailoring_receipts(
-    settings, tmp_path
-):
+async def test_owned_lineage_lists_actual_documents_and_tailoring_receipts(settings, tmp_path):
     engine = build_engine(settings)
     owner, other = CandidateId(str(uuid4())), CandidateId(str(uuid4()))
     storage = LocalStorage(
         root=tmp_path,
-        cipher=AesGcmCipher(
-            EnvMasterKeyProvider("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
-        ),
+        cipher=AesGcmCipher(EnvMasterKeyProvider("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")),
     )
     stored = await storage.put(
         b"owned CV", content_type="text/plain", owner=owner, prefix="resumes"
@@ -51,9 +47,7 @@ async def test_owned_lineage_lists_actual_documents_and_tailoring_receipts(
     app.include_router(resumes.router, prefix="/api")
     register_exception_handlers(app)
     app.dependency_overrides[get_principal] = lambda: current
-    app.dependency_overrides[resumes.get_uow] = lambda: SqlAlchemyUnitOfWork(
-        engine=engine
-    )
+    app.dependency_overrides[resumes.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
     app.dependency_overrides[resumes.get_storage] = lambda: storage
     try:
         async with SqlAlchemyUnitOfWork(engine=engine) as uow:
@@ -90,23 +84,14 @@ async def test_owned_lineage_lists_actual_documents_and_tailoring_receipts(
             assert [item["selectable"] for item in items] == [True, True, False]
             assert [item["artifact_available"] for item in items] == [True, True, False]
             assert items[1]["parent_resume_id"] == str(original.id)
-            assert (
-                items[2]["resume_id"] == str(child_id)
-                and items[2]["version_number"] == 1
-            )
+            assert items[2]["resume_id"] == str(child_id) and items[2]["version_number"] == 1
             assert all(item["created_at"] for item in items)
             assert original.text not in response.text
             temporary = await client.post(path, json={"label": "Temporary"})
             temporary_id = temporary.json()["id"]
-            assert temporary_id in {
-                row["id"] for row in (await client.get(path)).json()
-            }
-            assert (
-                await client.delete(f"/api/resumes/{temporary_id}")
-            ).status_code == 204
-            assert temporary_id not in {
-                row["id"] for row in (await client.get(path)).json()
-            }
+            assert temporary_id in {row["id"] for row in (await client.get(path)).json()}
+            assert (await client.delete(f"/api/resumes/{temporary_id}")).status_code == 204
+            assert temporary_id not in {row["id"] for row in (await client.get(path)).json()}
             current = Principal(other, is_local=True)
             assert (await client.get(path)).status_code == 404
             current = Principal(owner, is_local=True)

@@ -150,9 +150,7 @@ async def test_a_telegram_rate_limit_is_transient_and_is_retried() -> None:
     async def _no_sleep(seconds: float) -> None:
         return None
 
-    dispatcher = NotificationDispatcher(
-        provider=_RateLimited(), max_attempts=3, sleep=_no_sleep
-    )
+    dispatcher = NotificationDispatcher(provider=_RateLimited(), max_attempts=3, sleep=_no_sleep)
     result = await dispatcher.deliver(recipient="1", subject="s", body="b")
     assert attempts == 3
     assert result.outcome is DeliveryOutcome.EXHAUSTED
@@ -260,9 +258,7 @@ async def _store_notification(
                     subject=subject,
                     body=body,
                     event_name=event_name,
-                    application_id=uuid.UUID(application_id)
-                    if application_id
-                    else None,
+                    application_id=uuid.UUID(application_id) if application_id else None,
                     sent_at=_now(),
                 )
                 uow.session.add(row)
@@ -348,10 +344,7 @@ async def test_a_persisted_notification_holds_no_credential(
         telegram_bot_token="123456:SUPERSECRETTOKEN",
         telegram_chat_id="998877",
     )
-    assert (
-        settings_with_secrets.notifications.telegram_bot_token
-        == "123456:SUPERSECRETTOKEN"
-    )
+    assert settings_with_secrets.notifications.telegram_bot_token == "123456:SUPERSECRETTOKEN"
     message = render(NotificationType.OTP_REQUIRED, job_title="Role", company="Co")
     row = await _store_notification(
         settings,

@@ -100,11 +100,7 @@ async def _rows(settings: Settings) -> list[LLMCallLogModel]:
     engine = _engine(settings)
     try:
         async with SqlAlchemyUnitOfWork(engine=engine) as uow:
-            rows = (
-                (await uow.repositories.session.execute(select(LLMCallLogModel)))
-                .scalars()
-                .all()
-            )
+            rows = (await uow.repositories.session.execute(select(LLMCallLogModel))).scalars().all()
             await uow.commit()
             return list(rows)
     finally:
@@ -138,9 +134,7 @@ class _FakeTransport:
     async def __call__(self, *args: Any, **kwargs: Any) -> Any:
         self.calls.append((args, kwargs))
         return {
-            "choices": [
-                {"message": {"content": self.completion}, "finish_reason": "stop"}
-            ],
+            "choices": [{"message": {"content": self.completion}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 120, "completion_tokens": 30},
             "model": "test/answers",
         }
@@ -309,9 +303,7 @@ async def test_the_metadata_ids_reach_the_row_so_it_is_attributable(
     gateway = LiteLLMGateway(settings)
     gateway._invoke = _FakeTransport()
     application_id = str(uuid.uuid4())
-    await gateway.complete(
-        _request(metadata={"job_id": job_id, "application_id": application_id})
-    )
+    await gateway.complete(_request(metadata={"job_id": job_id, "application_id": application_id}))
 
     await gateway.aclose()
     rows = await _rows(settings)

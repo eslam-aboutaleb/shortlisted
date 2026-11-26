@@ -101,9 +101,9 @@ class TestTailorResume:
             assert result.version.prompt_version == "tailoring-v1"
             assert result.version.validation_report["valid"] is True
             # The bullets really were reordered.
-            assert result.tailored_text.index(
-                "Led a team"
-            ) < result.tailored_text.index("Built APIs")
+            assert result.tailored_text.index("Led a team") < result.tailored_text.index(
+                "Built APIs"
+            )
             rows = uow.session.committed_rows("resume_versions")
             assert len(rows) == 1
             assert rows[0]["resume_id"] == str(document.id)
@@ -218,9 +218,7 @@ class TestTailorResume:
                 original_resume_id=document.id,
                 label="Backend-focused CV",
             )
-            listed = await uow.repositories.resumes.list_for_candidate(
-                candidate_id=_CANDIDATE_ID
-            )
+            listed = await uow.repositories.resumes.list_for_candidate(candidate_id=_CANDIDATE_ID)
             assert [resume.id for resume in listed] == [
                 document.id,
                 result.resume.id,

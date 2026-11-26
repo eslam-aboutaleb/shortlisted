@@ -176,9 +176,7 @@ class TestExtractionPayload:
                     category="experience",
                     title="Engineer",
                     organization="Acme",
-                    evidence=[
-                        EvidenceItem(excerpt="Engineer at Acme", start=0, end=17)
-                    ],
+                    evidence=[EvidenceItem(excerpt="Engineer at Acme", start=0, end=17)],
                 )
             ],
         )

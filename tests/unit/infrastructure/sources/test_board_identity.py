@@ -61,9 +61,7 @@ def _settings(**overrides: object) -> Settings:
 
 
 def _client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        transport=httpx.MockTransport(lambda request: httpx.Response(200))
-    )
+    return httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200)))
 
 
 def _board_scoped_sources(settings: Settings) -> tuple[tuple[JobSource, str], ...]:
@@ -100,9 +98,7 @@ def test_a_caller_stated_identity_registers_one_source_per_board() -> None:
     assert registry.get_job_source("teamtailor") is built[6][0]
 
 
-def test_the_composition_root_still_collapses_a_kind_that_describes_no_identity() -> (
-    None
-):
+def test_the_composition_root_still_collapses_a_kind_that_describes_no_identity() -> None:
     """The known gap, pinned so it cannot be assumed away.
 
     `build_source_registry` reads the identity off the source, and
@@ -114,9 +110,7 @@ def test_the_composition_root_still_collapses_a_kind_that_describes_no_identity(
     settings = _settings()
     built = _board_scoped_sources(settings)
 
-    registry = build_source_registry(
-        settings, job_sources=tuple(source for source, _ in built)
-    )
+    registry = build_source_registry(settings, job_sources=tuple(source for source, _ in built))
 
     assert [source.name for source in registry.job_sources()] == [
         "ashby",

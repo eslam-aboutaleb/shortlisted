@@ -68,9 +68,7 @@ def _serve(app: FastAPI) -> Iterator[str]:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    server = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error")
-    )
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 10
@@ -162,9 +160,7 @@ async def test_no_scope_hides_tools_and_refuses_direct_calls(
 ) -> None:
     async with _connect(_params(no_scope_backend_url)) as session:
         await session.initialize()
-        assert [t.name for t in (await session.list_tools()).tools] == [
-            "get_capabilities"
-        ]
+        assert [t.name for t in (await session.list_tools()).tools] == ["get_capabilities"]
         denied = await session.call_tool("get_job", {"job_id": "j"})
         assert denied.isError
         assert denied.structuredContent["error"]["code"] == "not_found"  # type: ignore[index]
@@ -195,9 +191,7 @@ async def test_backend_unreachable_is_unavailable_and_retryable() -> None:
         assert (error["code"], error["retryable"]) == ("unavailable", True)
 
 
-@pytest.mark.parametrize(
-    "protocol", ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]
-)
+@pytest.mark.parametrize("protocol", ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"])
 async def test_supported_protocol_revisions_negotiate_over_real_stdio(
     backend_url, monkeypatch, protocol
 ):
@@ -213,13 +207,8 @@ async def test_supported_protocol_revisions_negotiate_over_real_stdio(
 async def test_independent_typescript_sdk_stdio_client(backend_url):
     clients = BACKEND.parent / "tests" / "mcp_clients"
     node = shutil.which("node")
-    if (
-        node is None
-        or not (clients / "node_modules" / "@modelcontextprotocol" / "sdk").exists()
-    ):
-        pytest.skip(
-            "Install the pinned independent client: npm ci --prefix tests/mcp_clients"
-        )
+    if node is None or not (clients / "node_modules" / "@modelcontextprotocol" / "sdk").exists():
+        pytest.skip("Install the pinned independent client: npm ci --prefix tests/mcp_clients")
     params = _params(backend_url)
     result = await asyncio.to_thread(
         subprocess.run,

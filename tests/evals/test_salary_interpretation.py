@@ -77,16 +77,8 @@ def test_the_parse_matches_the_dataset(example: EvalExample) -> None:
 
 @pytest.mark.parametrize(
     "example",
-    [
-        item
-        for item in dataset.examples
-        if item.acceptable_outputs[0]["state"] == "unknown"
-    ],
-    ids=[
-        item.id
-        for item in dataset.examples
-        if item.acceptable_outputs[0]["state"] == "unknown"
-    ],
+    [item for item in dataset.examples if item.acceptable_outputs[0]["state"] == "unknown"],
+    ids=[item.id for item in dataset.examples if item.acceptable_outputs[0]["state"] == "unknown"],
 )
 def test_an_unresolvable_salary_is_never_turned_into_a_number(
     example: EvalExample,
@@ -101,8 +93,6 @@ def test_an_unresolvable_salary_is_never_turned_into_a_number(
 def test_the_dataset_is_loaded_and_big_enough_to_be_a_suite() -> None:
     assert len(dataset.examples) >= MIN_EXAMPLES
     states = {
-        output["state"]
-        for example in dataset.examples
-        for output in example.acceptable_outputs
+        output["state"] for example in dataset.examples for output in example.acceptable_outputs
     }
     assert states == {"known", "unknown"}, "the dataset must pin both salary states"

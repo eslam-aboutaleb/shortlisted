@@ -70,9 +70,7 @@ async def test_two_workers_and_restart_keep_exclusive_ownership_and_actual_field
             ats_name="fixture",
             occurred_at=datetime.now(UTC),
             filled_field_ids=("second",),
-            field_journal=(
-                {"field_id": "second", "filled": True, "origin": "USER_PROVIDED"},
-            ),
+            field_journal=({"field_id": "second", "filled": True, "origin": "USER_PROVIDED"},),
         )
         async with sessions.begin() as session:
             store = SqlSessionCheckpointStore(session)

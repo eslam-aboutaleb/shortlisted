@@ -656,9 +656,7 @@ for _platform in PLATFORMS:
 del _platform
 
 
-def _parse_multipart(
-    content_type: str, body: bytes
-) -> tuple[dict[str, str], dict[str, Any]]:
+def _parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, str], dict[str, Any]]:
     """A multipart body as `(fields, files)`, with the uploaded bytes intact.
 
     `cgi.FieldStorage` is gone, and `email` is the parser the standard library

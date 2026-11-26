@@ -103,9 +103,7 @@ class TestKeyringMasterKeyProvider:
 
         stored: list[str] = []
         monkeypatch.setattr(keyring, "get_password", lambda *_args: None)
-        monkeypatch.setattr(
-            keyring, "set_password", lambda *_args: stored.append(_args[-1])
-        )
+        monkeypatch.setattr(keyring, "set_password", lambda *_args: stored.append(_args[-1]))
 
         master = KeyringMasterKeyProvider("job-agent").get_key()
 
@@ -164,14 +162,10 @@ class TestAesGcmCipher:
             cipher.decrypt(envelope, context="credential:c1")
 
     def test_a_wrong_key_is_a_blocked_error(self) -> None:
-        envelope = AesGcmCipher(_StaticProvider()).encrypt(
-            "secret", context="resume:r1"
-        )
+        envelope = AesGcmCipher(_StaticProvider()).encrypt("secret", context="resume:r1")
 
         with pytest.raises(BlockedError):
-            AesGcmCipher(_StaticProvider(bytes(32))).decrypt(
-                envelope, context="resume:r1"
-            )
+            AesGcmCipher(_StaticProvider(bytes(32))).decrypt(envelope, context="resume:r1")
 
     def test_a_tampered_ciphertext_is_refused(self) -> None:
         cipher = AesGcmCipher(_StaticProvider())
@@ -245,9 +239,7 @@ class TestBuildCipher:
         """`production` builds a settings object with no key and is stopped by
         `build_cipher` instead. Either layer refusing is fine; the point is that
         a deployment cannot come up on a generated key."""
-        settings = Settings(
-            _env_file=None, environment="production", security={}, llm=self._llm
-        )  # type: ignore[arg-type]
+        settings = Settings(_env_file=None, environment="production", security={}, llm=self._llm)  # type: ignore[arg-type]
 
         assert settings.security.master_key == ""
         with pytest.raises(ConfigurationError, match="APP_SECURITY__MASTER_KEY"):
@@ -256,9 +248,7 @@ class TestBuildCipher:
     def test_test_environment_gets_a_hermetic_placeholder_key(self) -> None:
         """Tests are reproducible by construction: the placeholder is fixed, so
         a document written by one test run is readable by the next."""
-        settings = Settings(
-            _env_file=None, environment="test", security={}, llm=self._llm
-        )  # type: ignore[arg-type]
+        settings = Settings(_env_file=None, environment="test", security={}, llm=self._llm)  # type: ignore[arg-type]
 
         assert settings.security.master_key == "test-only-master-key-not-a-secret"
 
@@ -293,14 +283,10 @@ class TestKeyDerivation:
         assert len(first) == 32
 
     def test_a_different_salt_derives_a_different_key(self) -> None:
-        assert derive_key("hunter2", salt=b"salty") != derive_key(
-            "hunter2", salt=b"pepper"
-        )
+        assert derive_key("hunter2", salt=b"salty") != derive_key("hunter2", salt=b"pepper")
 
     def test_a_different_passphrase_derives_a_different_key(self) -> None:
-        assert derive_key("hunter2", salt=b"salty") != derive_key(
-            "hunter3", salt=b"salty"
-        )
+        assert derive_key("hunter2", salt=b"salty") != derive_key("hunter3", salt=b"salty")
 
 
 class TestFingerprint:

@@ -24,9 +24,7 @@ async def test_failed_source_keeps_previous_success_and_results(settings):
     engine = build_engine(settings)
     owner = CandidateId(str(uuid4()))
     raw = [
-        _raw_job(
-            index=i, title=f"AI Engineer eligibility {i}", description_html=case["text"]
-        )
+        _raw_job(index=i, title=f"AI Engineer eligibility {i}", description_html=case["text"])
         for i, case in enumerate(CASES)
     ]
 
@@ -80,9 +78,7 @@ async def test_failed_source_keeps_previous_success_and_results(settings):
                 candidate_id=owner, run_key=failed_key
             )
             assert saved["source_health"]["fake"] == health
-            page = await uow.repositories.jobs.list_for_candidate(
-                candidate_id=owner, limit=100
-            )
+            page = await uow.repositories.jobs.list_for_candidate(candidate_id=owner, limit=100)
             assert len(page.items) == 10
     finally:
         await engine.dispose()

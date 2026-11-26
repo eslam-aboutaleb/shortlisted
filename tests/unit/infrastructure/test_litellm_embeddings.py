@@ -79,25 +79,19 @@ def _install(
         if vectors is None:
             data = [_FakeItem([0.0]) for _ in inputs]
         else:
-            data = [
-                _FakeItem(vectors[index % len(vectors)]) for index in range(len(inputs))
-            ]
+            data = [_FakeItem(vectors[index % len(vectors)]) for index in range(len(inputs))]
         return _FakeResponse(data)
 
     monkeypatch.setattr(litellm, "aembedding", fake_aembedding)
     return calls
 
 
-def _provider(
-    models: dict[str, str] | None = None, **kwargs: Any
-) -> LiteLLMEmbeddingProvider:
+def _provider(models: dict[str, str] | None = None, **kwargs: Any) -> LiteLLMEmbeddingProvider:
     if models is None:
         models = {"embeddings": "test/embeddings"}
     llm = _LLMSettings(models=models)
     settings = _AppSettings(llm=llm)
-    return LiteLLMEmbeddingProvider(
-        settings, gateway=FixtureEmbeddingGateway(settings), **kwargs
-    )
+    return LiteLLMEmbeddingProvider(settings, gateway=FixtureEmbeddingGateway(settings), **kwargs)
 
 
 class TestModelResolution:
@@ -124,16 +118,12 @@ class TestEmbedding:
         assert calls[0]["input"] == ["a", "b"]
         assert calls[0]["model"] == "test/embeddings"
 
-    async def test_embed_query_returns_a_vector(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_embed_query_returns_a_vector(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _install(monkeypatch, vectors=[[0.5, 0.5]])
         vector = await _provider().embed_query("a")
         assert vector == [0.5, 0.5]
 
-    async def test_batches_all_texts_in_one_call(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_batches_all_texts_in_one_call(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = _install(monkeypatch, vectors=[[0.0]])
         await _provider().embed_documents(["a", "b", "c"])
         assert len(calls) == 1
@@ -159,9 +149,7 @@ class TestCache:
         await provider.embed_query("shared")
         assert len(calls) == 1
 
-    async def test_changed_text_is_embedded_again(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_changed_text_is_embedded_again(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = _install(monkeypatch, vectors=[[1.0], [2.0]])
         provider = _provider()
         await provider.embed_documents(["first"])
@@ -170,9 +158,7 @@ class TestCache:
 
 
 class TestErrorTaxonomy:
-    async def test_transport_failure_is_transient(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_transport_failure_is_transient(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _install(monkeypatch, error=APIConnectionError("connection reset"))
         with pytest.raises(TransientError):
             await _provider().embed_query("a")
@@ -182,23 +168,17 @@ class TestErrorTaxonomy:
         with pytest.raises(TransientError):
             await _provider().embed_query("a")
 
-    async def test_malformed_response_is_permanent(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_malformed_response_is_permanent(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _install(monkeypatch, raw=_FakeResponse(None))
         with pytest.raises(PermanentError):
             await _provider().embed_query("a")
 
-    async def test_wrong_vector_count_is_permanent(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_wrong_vector_count_is_permanent(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _install(monkeypatch, raw=_FakeResponse([_FakeItem([1.0])]))
         with pytest.raises(PermanentError):
             await _provider().embed_documents(["a", "b"])
 
-    async def test_provider_rejection_is_permanent(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_provider_rejection_is_permanent(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _install(monkeypatch, error=UnprocessableEntityError("bad request"))
         with pytest.raises(PermanentError):
             await _provider().embed_query("a")

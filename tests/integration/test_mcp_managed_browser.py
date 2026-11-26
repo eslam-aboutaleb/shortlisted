@@ -27,9 +27,7 @@ def migrated_db(settings):
 
 @pytest.fixture
 def harness(settings, migrated_db, tmp_path, monkeypatch):
-    yield from existing.harness.__wrapped__(
-        settings, migrated_db, tmp_path, monkeypatch
-    )
+    yield from existing.harness.__wrapped__(settings, migrated_db, tmp_path, monkeypatch)
 
 
 def _consumer(harness):
@@ -39,9 +37,7 @@ def _consumer(harness):
         scopes=["browser:write", "operations:read", "operations:cancel"],
     )
     consumer = harness.client.portal.call(_build, harness.app)
-    harness.app.dependency_overrides[mcp_facade.get_operation_store] = lambda: (
-        consumer.store
-    )
+    harness.app.dependency_overrides[mcp_facade.get_operation_store] = lambda: consumer.store
     harness.app.dependency_overrides[mcp_facade.get_uow] = lambda: SqlAlchemyUnitOfWork(
         engine=consumer.engine
     )
@@ -53,9 +49,7 @@ async def _build(app):
 
 
 def _call(harness, name, arguments):
-    response = harness.client.post(
-        f"/api/mcp/v1/tools/{name}", json={"arguments": arguments}
-    )
+    response = harness.client.post(f"/api/mcp/v1/tools/{name}", json={"arguments": arguments})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -65,18 +59,14 @@ def _command(harness, consumer, name, application):
     accepted = _call(harness, name, args)
     assert accepted["status"] == "accepted", accepted
     harness.client.portal.call(consumer.poll)
-    polled = _call(
-        harness, "get_operation", {"operation_id": accepted["operation_id"]}
-    )["data"]
+    polled = _call(harness, "get_operation", {"operation_id": accepted["operation_id"]})["data"]
     return polled, args
 
 
 def test_managed_browser_resumes_same_fill_only_session_and_never_submits(
     harness: Harness,
 ):
-    prepared = harness.prepare(
-        mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4())
-    )
+    prepared = harness.prepare(mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4()))
     application = prepared["application_id"]
     assert (
         harness.client.put(
@@ -98,14 +88,10 @@ def test_managed_browser_resumes_same_fill_only_session_and_never_submits(
         replay = _call(harness, "resume_application", args)
         assert replay["data"]["replayed"]
         assert replay["operation_id"] == resumed["operation_id"]
-        cancelled = _call(
-            harness, "cancel_operation", {"operation_id": resumed["operation_id"]}
-        )
+        cancelled = _call(harness, "cancel_operation", {"operation_id": resumed["operation_id"]})
         assert cancelled["data"]["stopped"] is False
         harness.client.portal.call(consumer.poll)
-        stopped = _call(
-            harness, "get_operation", {"operation_id": resumed["operation_id"]}
-        )["data"]
+        stopped = _call(harness, "get_operation", {"operation_id": resumed["operation_id"]})["data"]
         assert stopped["state"] == "cancelled" and stopped["result"]["stopped"] is True
         assert harness.opened[0].closed and harness.adapter.submit_calls == 0
     finally:
@@ -113,21 +99,14 @@ def test_managed_browser_resumes_same_fill_only_session_and_never_submits(
 
 
 def test_managed_browser_refuses_widening_and_lost_sessions(harness: Harness):
-    prepared = harness.prepare(
-        mode=OperationMode.PREPARE_ONLY, idempotency_key=str(uuid4())
-    )
+    prepared = harness.prepare(mode=OperationMode.PREPARE_ONLY, idempotency_key=str(uuid4()))
     consumer = _consumer(harness)
     try:
-        refused, _ = _command(
-            harness, consumer, "fill_application", prepared["application_id"]
-        )
+        refused, _ = _command(harness, consumer, "fill_application", prepared["application_id"])
         assert (
-            refused["state"] == "failed"
-            and refused["result"]["error"]["code"] == "policy_blocked"
+            refused["state"] == "failed" and refused["result"]["error"]["code"] == "policy_blocked"
         )
-        browsing = harness.prepare(
-            mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4())
-        )
+        browsing = harness.prepare(mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4()))
         application = ApplicationId(browsing["application_id"])
         harness.registry.remove(application)
         lost, _ = _command(harness, consumer, "resume_application", str(application))
@@ -142,9 +121,9 @@ def test_managed_browser_refuses_widening_and_lost_sessions(harness: Harness):
 def test_mcp_drain_refuses_new_commands_but_finishes_accepted_work_and_keeps_web_access(
     harness,
 ):
-    application = harness.prepare(
-        mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4())
-    )["application_id"]
+    application = harness.prepare(mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4()))[
+        "application_id"
+    ]
     assert (
         harness.client.put(
             f"/api/applications/{application}/answers",
@@ -167,9 +146,7 @@ def test_mcp_drain_refuses_new_commands_but_finishes_accepted_work_and_keeps_web
         )
         assert denied["error"]["code"] == "unavailable"
         harness.client.portal.call(consumer.poll)
-        result = _call(
-            harness, "get_operation", {"operation_id": accepted["operation_id"]}
-        )["data"]
+        result = _call(harness, "get_operation", {"operation_id": accepted["operation_id"]})["data"]
         assert result["state"] == "ready_for_review", result
         harness.app.state.settings.mcp_server.enabled = False
         assert harness.client.get("/api/mcp/v1/tools").status_code == 404
@@ -184,9 +161,9 @@ def test_parallel_fill_commands_serialize_and_cancel_preserves_completed_fields(
 ):
     import asyncio
 
-    application = harness.prepare(
-        mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4())
-    )["application_id"]
+    application = harness.prepare(mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4()))[
+        "application_id"
+    ]
     assert (
         harness.client.put(
             f"/api/applications/{application}/answers",
@@ -212,9 +189,9 @@ def test_parallel_fill_commands_serialize_and_cancel_preserves_completed_fields(
 
         harness.client.portal.call(both)
         for accepted in (first, second):
-            polled = _call(
-                harness, "get_operation", {"operation_id": accepted["operation_id"]}
-            )["data"]
+            polled = _call(harness, "get_operation", {"operation_id": accepted["operation_id"]})[
+                "data"
+            ]
             assert polled["state"] == "ready_for_review", polled
         assert len(harness.adapter.filled) == 2 and len(harness.opened) == 1
         assert harness.adapter.submit_calls == 0
@@ -222,14 +199,12 @@ def test_parallel_fill_commands_serialize_and_cancel_preserves_completed_fields(
         harness.client.portal.call(consumer.engine.dispose)
 
 
-def test_cancellation_during_fill_is_acknowledged_only_after_session_closes(
-    harness, monkeypatch
-):
+def test_cancellation_during_fill_is_acknowledged_only_after_session_closes(harness, monkeypatch):
     from app.application.capabilities.operations import OperationService
 
-    application = harness.prepare(
-        mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4())
-    )["application_id"]
+    application = harness.prepare(mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4()))[
+        "application_id"
+    ]
     assert (
         harness.client.put(
             f"/api/applications/{application}/answers",
@@ -272,9 +247,7 @@ def test_cancellation_during_fill_is_acknowledged_only_after_session_closes(
     monkeypatch.setattr(harness.adapter, "fill_field", fill_then_cancel)
     try:
         harness.client.portal.call(consumer.poll)
-        polled = _call(
-            harness, "get_operation", {"operation_id": accepted["operation_id"]}
-        )["data"]
+        polled = _call(harness, "get_operation", {"operation_id": accepted["operation_id"]})["data"]
         assert polled["state"] == "cancelled", polled
         assert polled["result"]["opened_browser"] is False
         assert lost_cleanup_writes and polled["result"]["concurrent_receipt"] is True
@@ -287,9 +260,9 @@ def test_cancellation_during_fill_is_acknowledged_only_after_session_closes(
 def test_another_execution_owner_requires_explicit_recovery_without_closing_its_browser(
     harness,
 ):
-    application = harness.prepare(
-        mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4())
-    )["application_id"]
+    application = harness.prepare(mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4()))[
+        "application_id"
+    ]
     consumer = _consumer(harness)
     try:
         harness.client.portal.call(

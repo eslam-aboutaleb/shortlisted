@@ -22,9 +22,7 @@ class _FakeSource:
 
 def _http_probe() -> HttpLivenessProbe:
     return HttpLivenessProbe(
-        client=httpx.AsyncClient(
-            transport=httpx.MockTransport(lambda request: httpx.Response(200))
-        )
+        client=httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200)))
     )
 
 

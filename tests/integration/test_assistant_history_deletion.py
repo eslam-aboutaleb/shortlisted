@@ -23,12 +23,8 @@ async def test_bulk_delete_includes_unloaded_threads_and_preserves_other_candida
     app = FastAPI()
     app.include_router(assistant.router, prefix="/api")
     owner, other = str(uuid4()), str(uuid4())
-    app.dependency_overrides[get_principal] = lambda: Principal(
-        CandidateId(owner), is_local=True
-    )
-    app.dependency_overrides[assistant.get_uow] = lambda: SqlAlchemyUnitOfWork(
-        engine=engine
-    )
+    app.dependency_overrides[get_principal] = lambda: Principal(CandidateId(owner), is_local=True)
+    app.dependency_overrides[assistant.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -44,9 +40,7 @@ async def test_bulk_delete_includes_unloaded_threads_and_preserves_other_candida
                 session = uow.repositories.session
                 foreign_id = uuid4()
                 session.add(
-                    AssistantThread(
-                        id=foreign_id, candidate_id=other, title="Other candidate"
-                    )
+                    AssistantThread(id=foreign_id, candidate_id=other, title="Other candidate")
                 )
                 await session.flush()
                 for thread_id in [*map(__import__("uuid").UUID, ids), foreign_id]:
@@ -60,21 +54,10 @@ async def test_bulk_delete_includes_unloaded_threads_and_preserves_other_candida
                         )
                     )
                 await uow.commit()
-            assert (
-                len((await client.get("/api/assistant/threads?limit=15")).json()) == 15
-            )
-            assert (
-                len(
-                    (
-                        await client.get("/api/assistant/threads?limit=15&offset=15")
-                    ).json()
-                )
-                == 11
-            )
+            assert len((await client.get("/api/assistant/threads?limit=15")).json()) == 15
+            assert len((await client.get("/api/assistant/threads?limit=15&offset=15")).json()) == 11
             assert (await client.delete("/api/assistant/threads")).status_code == 422
-            assert (
-                await client.delete(f"/api/assistant/threads/{foreign_id}")
-            ).status_code == 404
+            assert (await client.delete(f"/api/assistant/threads/{foreign_id}")).status_code == 404
             deleted = await client.delete("/api/assistant/threads?confirm=true")
             assert deleted.json() == {"deleted_count": 26, "failed_ids": []}
             assert (await client.get("/api/assistant/threads")).json() == []
@@ -89,9 +72,7 @@ async def test_bulk_delete_includes_unloaded_threads_and_preserves_other_candida
                         select(func.count())
                         .select_from(AssistantMessage)
                         .where(
-                            AssistantMessage.thread_id.in_(
-                                list(map(__import__("uuid").UUID, ids))
-                            )
+                            AssistantMessage.thread_id.in_(list(map(__import__("uuid").UUID, ids)))
                         )
                     )
                     == 0

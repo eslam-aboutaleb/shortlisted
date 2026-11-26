@@ -24,9 +24,7 @@ loaded_behaviour = dataset.behaviour
 
 def _outcome(example: EvalExample) -> dict[str, object]:
     data = example.input
-    requirement_text = "\n".join(
-        [*data["requirements"], *data["preferred_requirements"]]
-    )
+    requirement_text = "\n".join([*data["requirements"], *data["preferred_requirements"]])
     evaluation = parse_requirements(requirement_text).evaluate(
         years=int(data["years"]),
         technologies=tuple(data["technologies"]),

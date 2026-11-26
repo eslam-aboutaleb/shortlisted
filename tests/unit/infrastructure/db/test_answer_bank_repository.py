@@ -135,9 +135,7 @@ async def test_updating_records_the_first_approval_and_keeps_it() -> None:
     saved = _answer(question="Notice period?", index=4)
     await repository.add(saved)
 
-    first = await repository.update_fields(
-        saved.id, candidate_id=CANDIDATE, approve_at=T0
-    )
+    first = await repository.update_fields(saved.id, candidate_id=CANDIDATE, approve_at=T0)
     again = await repository.update_fields(
         saved.id, candidate_id=CANDIDATE, approve_at=T0 + timedelta(days=1)
     )
@@ -157,9 +155,7 @@ async def test_updating_changes_the_answer_and_nothing_else() -> None:
     saved = _answer(question="Notice period?", approved=True, company="Acme", index=5)
     await repository.add(saved)
 
-    updated = await repository.update_fields(
-        saved.id, candidate_id=CANDIDATE, answer="Two weeks."
-    )
+    updated = await repository.update_fields(saved.id, candidate_id=CANDIDATE, answer="Two weeks.")
 
     assert updated is not None
     assert updated.answer == "Two weeks."
@@ -175,10 +171,7 @@ async def test_updating_a_foreign_answer_reports_nothing() -> None:
     await repository.add(foreign)
 
     assert (
-        await repository.update_fields(
-            foreign.id, candidate_id=CANDIDATE, answer="Gone."
-        )
-        is None
+        await repository.update_fields(foreign.id, candidate_id=CANDIDATE, answer="Gone.") is None
     )
     assert (await repository.list_for(OTHER))[0].answer == "One calendar month."
 

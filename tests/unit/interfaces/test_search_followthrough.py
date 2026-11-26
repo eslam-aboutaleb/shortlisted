@@ -139,13 +139,8 @@ async def test_country_and_unknown_results_have_actual_details_and_exclusion_vet
         assert entry["verification"]["fit"] == "unscored"
         assert entry["verification"]["automatic_submission_authorized"] is False
         async with factory() as uow:
-            saved = await uow.repositories.jobs.get(
-                JobId(entry["id"]), candidate_id=owner
-            )
-            assert (
-                saved.raw_source_data["agent_search_review"]["ranking"]
-                == entry["ranking"]
-            )
+            saved = await uow.repositories.jobs.get(JobId(entry["id"]), candidate_id=owner)
+            assert saved.raw_source_data["agent_search_review"]["ranking"] == entry["ranking"]
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -206,9 +201,7 @@ async def test_chat_search_never_raises_a_smaller_saved_budget(limit):
             owner, replace(saved.preferences, limits=limits), saved.version
         )
         await uow.commit()
-    result = await tools.execute(
-        "search_jobs", {"query": "Python", "roles": ["Python"]}
-    )
+    result = await tools.execute("search_jobs", {"query": "Python", "roles": ["Python"]})
     if limit == 0:
         assert result["status"] == "blocked"
         assert result["sources_queried"] == 0
@@ -216,9 +209,7 @@ async def test_chat_search_never_raises_a_smaller_saved_budget(limit):
     else:
         assert result["matches_found"] == 1
         assert all(query.limit == 1 for query in source.queries)
-        assert (
-            result["query_plan"]["effective_preferences"]["limits"] == limits.to_dict()
-        )
+        assert result["query_plan"]["effective_preferences"]["limits"] == limits.to_dict()
 
 
 async def test_failed_detail_checks_stay_partial_when_every_listing_is_excluded(
@@ -234,6 +225,5 @@ async def test_failed_detail_checks_stay_partial_when_every_listing_is_excluded(
     assert result["status"] == "partial"
     assert result["jobs"] == [] and len(result["excluded_jobs"]) == 3
     assert all(
-        "listing_identity_changed" in job["excluded_reasons"]
-        for job in result["excluded_jobs"]
+        "listing_identity_changed" in job["excluded_reasons"] for job in result["excluded_jobs"]
     )

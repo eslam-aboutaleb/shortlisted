@@ -76,12 +76,8 @@ def renderer() -> PlaywrightResumeRenderer:
 
 
 class TestTailoredRendering:
-    async def test_page_pdf_produces_a_real_pdf(
-        self, renderer: PlaywrightResumeRenderer
-    ) -> None:
-        pdf_bytes = await renderer.render_pdf(
-            extract_blocks(CV_TEXT), title="Jane Candidate"
-        )
+    async def test_page_pdf_produces_a_real_pdf(self, renderer: PlaywrightResumeRenderer) -> None:
+        pdf_bytes = await renderer.render_pdf(extract_blocks(CV_TEXT), title="Jane Candidate")
         assert pdf_bytes.startswith(b"%PDF-")
         parsed = await PdfDocumentParser().parse(pdf_bytes, filename="resume.pdf")
         assert parsed.text.strip()
@@ -95,9 +91,7 @@ class TestTailoredRendering:
         # columns, so section headings and the bullets of
         # one block would not extract in order. A single
         # column does.
-        pdf_bytes = await renderer.render_pdf(
-            extract_blocks(CV_TEXT), title="Jane Candidate"
-        )
+        pdf_bytes = await renderer.render_pdf(extract_blocks(CV_TEXT), title="Jane Candidate")
         parsed = await PdfDocumentParser().parse(pdf_bytes, filename="resume.pdf")
         text = parsed.text
         assert text.index("SUMMARY") < text.index("EXPERIENCE")
@@ -112,9 +106,7 @@ class TestTailoredRendering:
     async def test_every_cv_line_survives_the_round_trip(
         self, renderer: PlaywrightResumeRenderer
     ) -> None:
-        pdf_bytes = await renderer.render_pdf(
-            extract_blocks(CV_TEXT), title="Jane Candidate"
-        )
+        pdf_bytes = await renderer.render_pdf(extract_blocks(CV_TEXT), title="Jane Candidate")
         parsed = await PdfDocumentParser().parse(pdf_bytes, filename="resume.pdf")
         normalized = DEFAULT_NORMALIZER.normalize(parsed.text)
         for line in CV_TEXT.splitlines():
@@ -126,9 +118,7 @@ class TestTailoredRendering:
     async def test_the_rendered_pdf_passes_ats_validation(
         self, renderer: PlaywrightResumeRenderer
     ) -> None:
-        pdf_bytes = await renderer.render_pdf(
-            extract_blocks(CV_TEXT), title="Jane Candidate"
-        )
+        pdf_bytes = await renderer.render_pdf(extract_blocks(CV_TEXT), title="Jane Candidate")
         report = validate_ats_artifact(pdf_bytes, filename="resume.pdf")
         assert report.valid, report.violations
         assert report.page_count <= 2
@@ -152,32 +142,22 @@ class TestTailoredRendering:
         # of docs/architecture.md). The extracted text is also
         # folded with _ARABIC_YEH_HEH_FOLD because NFKC maps
         # the yeh and heh presentation forms to Farsi codepoints.
-        pdf_bytes = await renderer.render_pdf(
-            extract_blocks(RTL_CV_TEXT), title="أحمد محمد"
-        )
+        pdf_bytes = await renderer.render_pdf(extract_blocks(RTL_CV_TEXT), title="أحمد محمد")
         parsed = await PdfDocumentParser().parse(pdf_bytes, filename="resume.pdf")
-        normalized = DEFAULT_NORMALIZER.normalize(parsed.text).translate(
-            _ARABIC_YEH_HEH_FOLD
-        )
+        normalized = DEFAULT_NORMALIZER.normalize(parsed.text).translate(_ARABIC_YEH_HEH_FOLD)
         name = DEFAULT_NORMALIZER.normalize("أحمد محمد")
         assert name in normalized or name[::-1] in normalized
         headline = DEFAULT_NORMALIZER.normalize("مهندس برمجيات أول")
         assert headline in normalized or headline[::-1] in normalized
 
-    async def test_the_docx_render_round_trips(
-        self, renderer: PlaywrightResumeRenderer
-    ) -> None:
-        data = await renderer.render_docx(
-            extract_blocks(CV_TEXT), title="Jane Candidate"
-        )
+    async def test_the_docx_render_round_trips(self, renderer: PlaywrightResumeRenderer) -> None:
+        data = await renderer.render_docx(extract_blocks(CV_TEXT), title="Jane Candidate")
         assert data.startswith(b"PK\x03\x04")
         document = Document(io.BytesIO(data))
         text = "\n".join(paragraph.text for paragraph in document.paragraphs)
         assert "Jane Candidate" in text
         assert "Designed the job-matching service" in text
-        assert any(
-            paragraph.style.name == "List Bullet" for paragraph in document.paragraphs
-        )
+        assert any(paragraph.style.name == "List Bullet" for paragraph in document.paragraphs)
 
     async def test_the_docx_render_is_available_without_a_browser(
         self,

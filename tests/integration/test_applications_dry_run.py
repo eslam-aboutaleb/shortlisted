@@ -540,9 +540,7 @@ def test_a_dry_run_start_ends_the_application_where_nothing_can_submit(
     not `READY_FOR_REVIEW`. `can_submit` is never offered, so what the API
     returns is a status, not a promise.
     """
-    prepared = harness.prepare(
-        mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="dry-run-stop"
-    )
+    prepared = harness.prepare(mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="dry-run-stop")
     application_id = prepared["application_id"]
     harness.answer(application_id)
 
@@ -574,9 +572,7 @@ def test_submit_after_a_dry_run_is_refused_before_the_vendor_is_clicked(
     the candidate can act on. The click count is the part that matters: a
     refusal with a click behind it would be a worse bug than no refusal.
     """
-    prepared = harness.prepare(
-        mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="dry-gate"
-    )
+    prepared = harness.prepare(mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="dry-gate")
     application_id = prepared["application_id"]
     harness.answer(application_id)
     assert harness.start(application_id, dry_run=True).status_code == 200
@@ -602,9 +598,7 @@ def test_a_dry_run_reads_back_as_a_dry_run_with_its_evidence(harness: Harness) -
     honesty of `dry_run` on that path comes from the status alone - which is
     why the field is derived rather than remembered.
     """
-    prepared = harness.prepare(
-        mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="dry-read"
-    )
+    prepared = harness.prepare(mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="dry-read")
     application_id = prepared["application_id"]
     harness.answer(application_id)
     started = harness.start(application_id, dry_run=True).json()
@@ -633,9 +627,7 @@ def test_an_ordinary_start_is_unchanged_and_answers_dry_run_false(
     false on the way back out. Without this the assertions above would hold
     for a router that dry-runs everything.
     """
-    ordinary = harness.prepare(
-        mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="no-body"
-    )
+    ordinary = harness.prepare(mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="no-body")
     harness.answer(ordinary["application_id"])
 
     started = harness.start(ordinary["application_id"])
@@ -644,10 +636,7 @@ def test_an_ordinary_start_is_unchanged_and_answers_dry_run_false(
     assert started.json()["status"] == "READY_FOR_REVIEW"
     assert started.json()["dry_run"] is False
     assert started.json()["screenshots"], "the review page is captured either way"
-    assert (
-        _row(harness.settings, ordinary["application_id"])["status"]
-        == "READY_FOR_REVIEW"
-    )
+    assert _row(harness.settings, ordinary["application_id"])["status"] == "READY_FOR_REVIEW"
 
 
 def test_an_explicit_false_is_the_ordinary_run(harness: Harness) -> None:
@@ -657,9 +646,7 @@ def test_an_explicit_false_is_the_ordinary_run(harness: Harness) -> None:
     has to answer both the same way rather than treating any body as a
     request for a dry run.
     """
-    prepared = harness.prepare(
-        mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="explicit"
-    )
+    prepared = harness.prepare(mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="explicit")
     harness.answer(prepared["application_id"])
 
     started = harness.start(prepared["application_id"], dry_run=False)
@@ -713,9 +700,7 @@ def test_a_submit_with_no_run_held_is_refused_too(harness: Harness) -> None:
     yes. The status allow-list behind this guard,
     `READY_FOR_REVIEW`-and-`SUBMITTING` alone, is the unit suite's subject.
     """
-    prepared = harness.prepare(
-        mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="dry-restart"
-    )
+    prepared = harness.prepare(mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="dry-restart")
     application_id = prepared["application_id"]
     harness.answer(application_id)
     assert harness.start(application_id, dry_run=True).status_code == 200
@@ -739,9 +724,7 @@ def test_a_dry_run_cannot_be_skipped_as_though_the_run_had_failed(
     and was not declined, and the table is what says so: the rest state's one
     edge out is a `RETRY`.
     """
-    prepared = harness.prepare(
-        mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="dry-refuse"
-    )
+    prepared = harness.prepare(mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key="dry-refuse")
     application_id = prepared["application_id"]
     harness.answer(application_id)
     assert harness.start(application_id, dry_run=True).status_code == 200

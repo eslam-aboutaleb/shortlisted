@@ -90,6 +90,4 @@ async def test_invalid_cursor_fails_before_loading_candidate_work():
         entity_id=stable_hash("owned:open-work-v1")[:24] + "@identity",
     ).encode()
     with pytest.raises(PermanentError):
-        await list_open_work(
-            repository=Repository(), candidate_id="owned", cursor=cursor
-        )
+        await list_open_work(repository=Repository(), candidate_id="owned", cursor=cursor)

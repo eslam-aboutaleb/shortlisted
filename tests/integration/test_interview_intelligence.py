@@ -388,9 +388,7 @@ def test_a_snapshot_does_not_invent_a_stated_salary(
 # ---------------------------------------------------------------------------
 
 
-def test_another_candidates_application_is_a_404(
-    api: TestClient, settings: Settings
-) -> None:
+def test_another_candidates_application_is_a_404(api: TestClient, settings: Settings) -> None:
     """403 would confirm the id is real, which is itself the disclosure."""
     stranger = _stranger()
     posting = _job(stranger, title="Secret Role")
@@ -454,9 +452,7 @@ def test_a_search_only_returns_the_callers_own_snapshots(
     response = api.get(SEARCH_PATH, params={"q": f"secret {_SALT}"})
     assert response.status_code == 200
     assert "Secret Role" not in response.text
-    assert all(
-        item["application"]["id"] != str(theirs.id) for item in response.json()["items"]
-    )
+    assert all(item["application"]["id"] != str(theirs.id) for item in response.json()["items"])
 
 
 # ---------------------------------------------------------------------------
@@ -477,9 +473,7 @@ def test_a_search_matches_the_posting_the_candidate_remembers(
     )
     with client:
         body = client.get(SEARCH_PATH, params={"q": posting.title}).json()
-    assert [item["application"]["id"] for item in body["items"]] == [
-        str(application.id)
-    ]
+    assert [item["application"]["id"] for item in body["items"]] == [str(application.id)]
 
 
 def test_a_search_matches_an_answer_value_as_well_as_the_posting(
@@ -493,20 +487,16 @@ def test_a_search_matches_an_answer_value_as_well_as_the_posting(
         candidate_id=candidate_id,
         jobs=(posting,),
         applications=(application,),
-        answers=(
-            _answer(application, field_id="field_salary", value="45000 EGP per year"),
-        ),
+        answers=(_answer(application, field_id="field_salary", value="45000 EGP per year"),),
     )
     with client:
         body = client.get(SEARCH_PATH, params={"q": "45000 EGP per year"}).json()
-    assert [
-        answer["field_id"] for item in body["items"] for answer in item["answers"]
-    ] == ["field_salary"]
+    assert [answer["field_id"] for item in body["items"] for answer in item["answers"]] == [
+        "field_salary"
+    ]
 
 
-def test_a_search_can_be_narrowed_by_company(
-    settings: Settings, migrated_db: str
-) -> None:
+def test_a_search_can_be_narrowed_by_company(settings: Settings, migrated_db: str) -> None:
     candidate_id, client = _fresh(settings)
     posting, application = _with_posting(candidate_id)
     _seed(
@@ -532,9 +522,7 @@ def test_a_search_that_matches_nothing_returns_an_empty_list_not_an_error(
     assert response.json()["items"] == []
 
 
-def test_a_search_reports_whether_more_pages_exist(
-    settings: Settings, migrated_db: str
-) -> None:
+def test_a_search_reports_whether_more_pages_exist(settings: Settings, migrated_db: str) -> None:
     """Pagination is exercised on a candidate of this run's own.
 
     `CALLER`'s rows are never cleaned up, so after a few runs its history is
@@ -543,9 +531,7 @@ def test_a_search_reports_whether_more_pages_exist(
     """
     candidate_id = _stranger()
     marker = f"Role {_SALT}-{next(_COUNTER)}"
-    pairs = tuple(
-        _with_posting(candidate_id, title=f"{marker}-{index}") for index in range(3)
-    )
+    pairs = tuple(_with_posting(candidate_id, title=f"{marker}-{index}") for index in range(3))
     _seed(
         settings,
         candidate_id=candidate_id,
@@ -622,15 +608,10 @@ def test_a_query_does_not_match_an_unrelated_word() -> None:
 
 def test_a_company_query_matches_the_company_the_candidate_remembers() -> None:
     assert snapshot_matches(_snapshot_stub(), SnapshotQuery(company="example")) is True
-    assert (
-        snapshot_matches(_snapshot_stub(), SnapshotQuery(company="northwind")) is False
-    )
+    assert snapshot_matches(_snapshot_stub(), SnapshotQuery(company="northwind")) is False
 
 
 def test_a_snapshot_with_no_job_never_matches_a_positive_query() -> None:
     """An unreadable posting cannot answer "which role was this"."""
-    assert (
-        snapshot_matches(_snapshot_stub(job=None), SnapshotQuery(term="anything"))
-        is False
-    )
+    assert snapshot_matches(_snapshot_stub(job=None), SnapshotQuery(term="anything")) is False
     assert snapshot_matches(_snapshot_stub(job=None), SnapshotQuery()) is True

@@ -37,9 +37,7 @@ from app.infrastructure.crypto.document_parser import (
 pytestmark = pytest.mark.unit
 
 
-def _docx_bytes(
-    paragraphs: list[str], *, table: list[list[str]] | None = None
-) -> bytes:
+def _docx_bytes(paragraphs: list[str], *, table: list[list[str]] | None = None) -> bytes:
     """A real .docx built in memory, so the parser sees a real archive."""
     from docx import Document
 
@@ -139,14 +137,9 @@ class TestPdfDocumentParser:
         assert parsed.is_scanned is True
 
     async def test_a_full_page_of_text_is_not_flagged(self) -> None:
-        lines = [
-            f"Line {index}: built a platform with FastAPI and Postgres."
-            for index in range(8)
-        ]
+        lines = [f"Line {index}: built a platform with FastAPI and Postgres." for index in range(8)]
 
-        parsed = await PdfDocumentParser().parse(
-            self._pdf_bytes(lines), filename="cv.pdf"
-        )
+        parsed = await PdfDocumentParser().parse(self._pdf_bytes(lines), filename="cv.pdf")
 
         assert parsed.is_scanned is False
         assert "FastAPI" in parsed.text
@@ -188,14 +181,10 @@ class TestDocxDocumentParser:
 
     async def test_a_short_document_is_warned_about_but_accepted(self) -> None:
         """Short is not the same as empty: a one-page CV can be under the floor."""
-        parsed = await DocxDocumentParser().parse(
-            _docx_bytes(["Eslam"]), filename="cv.docx"
-        )
+        parsed = await DocxDocumentParser().parse(_docx_bytes(["Eslam"]), filename="cv.docx")
 
         assert parsed.text == "Eslam"
-        assert parsed.metadata["warnings"], (
-            "a thin CV must warn rather than be rejected"
-        )
+        assert parsed.metadata["warnings"], "a thin CV must warn rather than be rejected"
 
     async def test_a_document_with_no_text_is_refused(self) -> None:
         """An empty profile would look like a candidate with no experience."""
@@ -208,9 +197,7 @@ class TestDocxDocumentParser:
 
     async def test_a_corrupt_archive_is_reported_as_a_parse_failure(self) -> None:
         with pytest.raises(PermanentError, match="could not parse"):
-            await DocxDocumentParser().parse(
-                b"PK\x03\x04 truncated", filename="cv.docx"
-            )
+            await DocxDocumentParser().parse(b"PK\x03\x04 truncated", filename="cv.docx")
 
 
 class TestPlainTextDocumentParser:

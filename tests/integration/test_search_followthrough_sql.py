@@ -94,13 +94,9 @@ async def test_native_turn_keeps_typed_criteria_owned_evidence_and_current_vetoe
         assert history[-1]["tool_calls"][0]["call_id"] == calls[0]["call_id"]
         assert history[-1]["tool_calls"][0]["output_result"] == receipt
         before = len(source.fetched)
-        principal = Principal(
-            candidate_id=CandidateId("another-search-candidate"), is_local=True
-        )
+        principal = Principal(candidate_id=CandidateId("another-search-candidate"), is_local=True)
         assert (await client.get(f"/api/jobs/{identity}")).status_code == 404
-        assert (
-            await client.get(f"/api/assistant/threads/{thread}/messages")
-        ).status_code == 404
+        assert (await client.get(f"/api/assistant/threads/{thread}/messages")).status_code == 404
         assert len(source.fetched) == before
         principal = Principal(candidate_id=owner, is_local=True)
         for entry in receipt["excluded_jobs"]:

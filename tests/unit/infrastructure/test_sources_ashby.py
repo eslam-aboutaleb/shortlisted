@@ -257,17 +257,13 @@ async def test_get_job_fetches_the_full_posting() -> None:
 
 
 async def test_get_job_rejects_a_different_board() -> None:
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING)))
     with pytest.raises(PermanentError):
         await source.get_job("https://jobs.ashbyhq.com/other/abc-123")
 
 
 async def test_get_job_rejects_an_unknown_posting() -> None:
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING)))
     with pytest.raises(PermanentError):
         await source.get_job(f"https://jobs.ashbyhq.com/{BOARD_SLUG}/nope")
 
@@ -337,9 +333,7 @@ async def test_a_rate_limit_that_never_clears_is_transient_and_bounded() -> None
 
 
 async def test_supports_application_is_true() -> None:
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING)))
     assert await source.supports_application() is True
 
 

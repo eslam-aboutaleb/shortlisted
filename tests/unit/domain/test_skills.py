@@ -93,9 +93,7 @@ class TestTaxonomyIntegrity:
         from app.domain.candidate.skills import SKILL_ALIASES, SKILL_TAXONOMY
 
         for alias, canonical in SKILL_ALIASES.items():
-            assert canonical in SKILL_TAXONOMY, (
-                f"alias {alias!r} -> unknown {canonical!r}"
-            )
+            assert canonical in SKILL_TAXONOMY, f"alias {alias!r} -> unknown {canonical!r}"
 
     def test_no_alias_is_itself_canonical(self) -> None:
         from app.domain.candidate.skills import SKILL_ALIASES, SKILL_TAXONOMY

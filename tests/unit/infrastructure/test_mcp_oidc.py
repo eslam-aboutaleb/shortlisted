@@ -27,9 +27,7 @@ def _issuer_fixture():
         calls.append(request)
         assert "authorization" not in request.headers
         if request.url.path.endswith("openid-configuration"):
-            return httpx.Response(
-                200, json={"issuer": ISSUER, "jwks_uri": ISSUER + "/keys"}
-            )
+            return httpx.Response(200, json={"issuer": ISSUER, "jwks_uri": ISSUER + "/keys"})
         return httpx.Response(200, json={"keys": [public]})
 
     def token(**overrides):
@@ -55,10 +53,7 @@ async def test_resource_token_identity_and_cached_jwks():
     try:
         for _ in range(2):
             identity = await verifier.verify(token())
-            assert (
-                identity.subject == "owned-subject"
-                and identity.client_id == "sdk-client"
-            )
+            assert identity.subject == "owned-subject" and identity.client_id == "sdk-client"
             assert identity.scopes == {"jobs:read", "discovery:write"}
         assert len(calls) == 2
     finally:
@@ -133,9 +128,7 @@ async def test_discovery_cannot_redirect_key_fetch(metadata):
         calls.append(request)
         return httpx.Response(200, json=metadata)
 
-    verifier = OidcTokenVerifier(
-        ISSUER, RESOURCE, transport=httpx.MockTransport(respond)
-    )
+    verifier = OidcTokenVerifier(ISSUER, RESOURCE, transport=httpx.MockTransport(respond))
     try:
         with pytest.raises(ToolError):
             await verifier.verify(token())

@@ -95,9 +95,7 @@ class TestCoverage:
         assert set(DATASET_MODULES) == set(REQUIRED_BEHAVIOURS)
 
     @pytest.mark.parametrize("behaviour", REQUIRED_BEHAVIOURS)
-    def test_every_behaviour_has_a_dataset_with_enough_examples(
-        self, behaviour: str
-    ) -> None:
+    def test_every_behaviour_has_a_dataset_with_enough_examples(self, behaviour: str) -> None:
         dataset = load_dataset(behaviour)
         assert len(dataset.examples) >= MIN_EXAMPLES, (
             f"{behaviour}: {len(dataset.examples)} example(s), "
@@ -127,9 +125,7 @@ class TestDatasetsAreActuallyRead:
         assert len(dataset.examples) >= MIN_EXAMPLES
 
     @pytest.mark.parametrize("behaviour", REQUIRED_BEHAVIOURS)
-    def test_the_behaviour_test_uses_every_example_in_the_file(
-        self, behaviour: str
-    ) -> None:
+    def test_the_behaviour_test_uses_every_example_in_the_file(self, behaviour: str) -> None:
         module = _import_behaviour_module(DATASET_MODULES[behaviour])
         from_file = [example.id for example in load_dataset(behaviour).examples]
         assert [example.id for example in module.dataset.examples] == from_file, (

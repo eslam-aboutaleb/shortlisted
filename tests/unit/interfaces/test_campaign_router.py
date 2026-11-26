@@ -35,9 +35,7 @@ def harness():
 
     owner = CandidateId("campaign-owner")
     app.dependency_overrides[campaigns.get_uow] = factory
-    app.dependency_overrides[get_principal] = lambda: Principal(
-        candidate_id=owner, is_local=True
-    )
+    app.dependency_overrides[get_principal] = lambda: Principal(candidate_id=owner, is_local=True)
     with TestClient(app) as client:
         yield client, app, factory, owner
 
@@ -103,9 +101,7 @@ def test_typed_query_snapshot_and_lifecycle_requires_the_current_revision(harnes
         {"query": "Python", "submission_authorized": True},
     ],
 )
-def test_invalid_campaign_cannot_grant_authority_or_use_invented_sources(
-    harness, payload
-):
+def test_invalid_campaign_cannot_grant_authority_or_use_invented_sources(harness, payload):
     client, _, _, _ = harness
     assert client.post("/campaigns", json=payload).status_code == 422
     assert client.get("/campaigns").json() == []
