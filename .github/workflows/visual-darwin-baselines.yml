@@ -48,6 +48,11 @@ jobs:
       - name: Regenerate the darwin baselines
         run: pnpm exec playwright test e2e/visual.spec.ts --project=mocked --update-snapshots
         env:
+          # GitHub sets CI=true, and playwright.config.ts refuses
+          # --update-snapshots under CI so the CI job can never regenerate
+          # what it compares. This workflow IS the deliberate regeneration,
+          # so it clears the flag for this one step only.
+          CI: ""
           E2E_API_PORT: "8010"
           E2E_FAKE_ATS_PORT: "8931"
 
