@@ -8,8 +8,10 @@
  * failure rather than replacing the page, because the page's own
  * data may still be perfectly good.
  *
- * API failures are alerts; optional capabilities use a status notice so
- * they do not interrupt someone working elsewhere on the page.
+ * API failures are alerts. Optional capabilities (an unset LLM key and
+ * the like) deliberately render nothing here: a per-page banner made an
+ * optional feature louder than the page itself, so that state lives on
+ * the dashboard's setup area alone.
  */
 
 import { useReadiness } from "@/lib/queries";
@@ -41,41 +43,11 @@ export function ReadinessNotice() {
     );
   }
 
-  const unavailable = (readiness.data?.dependencies ?? []).filter(
-    (dependency) =>
-      !dependency.healthy && !["database", "redis"].includes(dependency.name),
-  );
-  if (unavailable.length === 0) return null;
-
-  return (
-    <div
-      role="status"
-      className="mb-4 rounded-lg border border-status-uncertain bg-status-action-surface p-4 text-sm"
-    >
-      <p className="font-semibold">Some search features need setup</p>
-      <ul className="mt-2 flex flex-col gap-1 text-secondary">
-        {unavailable.map((dependency) => (
-          <li key={dependency.name}>
-            <span className="font-medium text-primary">
-              {capabilityLabel(dependency.name)}:
-            </span>{" "}
-            {dependency.detail ?? "This feature is currently unavailable."}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function capabilityLabel(name: string): string {
-  switch (name) {
-    case "job_search":
-      return "Job discovery";
-    case "fit_scoring":
-      return "Fit scoring";
-    case "llm_gateway":
-      return "AI assistance";
-    default:
-      return name.replaceAll("_", " ");
-  }
+  // Optional capabilities (an unset LLM key and the like) used to raise a
+  // second banner here on every page that embeds this notice. That made an
+  // optional feature louder than the page the candidate came for, so the
+  // per-page banner is gone: the dashboard's setup panel is the one place
+  // that state earns space, and each feature names its own outage where it
+  // would actually run.
+  return null;
 }

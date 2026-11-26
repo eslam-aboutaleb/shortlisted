@@ -231,7 +231,6 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
   );
   const eeoChosen = eeoLegal !== null;
   const ready = isReady(checks) && eeoChosen;
-  const blocking = checks.filter((check) => !check.passed);
   // The same rules, per field: which rows of the table below are the
   // ones holding Submit shut. Derived beside the checklist rather than
   // re-stated, so a highlighted row is always a failing rule.
@@ -578,16 +577,19 @@ export function ReviewPage({ applicationId }: { applicationId: string }) {
             </p>
           ) : null}
 
-          {!maySubmit ? (
+          {/*
+            The readiness checklist above already names every failed check,
+            so this alert lists only the blockers that are not checks: the
+            EEO choice and a status the server refuses to submit from.
+            Repeating the check details here said the same thing twice.
+          */}
+          {!maySubmit && (!eeoChosen || submitRefusal(detail.data?.status ?? "")) ? (
             <div
               role="alert"
               className="rounded-lg border border-status-action bg-status-action-surface p-4 text-sm"
             >
-              <p className="font-semibold">Not ready to submit</p>
+              <p className="font-semibold">Also needed before submit</p>
               <ul className="mt-1 list-disc pl-5">
-                {blocking.map((check) => (
-                  <li key={check.id}>{check.detail}</li>
-                ))}
                 {eeoChosen ? null : <li>Choose your EEO and legal disposition.</li>}
                 {submitRefusal(detail.data?.status ?? "") ? (
                   <li>{submitRefusal(detail.data?.status ?? "")}</li>
@@ -983,7 +985,10 @@ function ResumeSelector({
       <h2 className="text-sm font-semibold">Resume</h2>
       <div className="mt-2 flex flex-wrap items-end gap-3">
         <div className="w-64">
-          <Label htmlFor="review-resume" className="text-sm">
+          {/* The section heading already names this control; a visible
+              'Resume' label under a 'Resume' heading said it twice. The
+              label stays for the control's accessible name. */}
+          <Label htmlFor="review-resume" className="sr-only">
             Resume
           </Label>
           {/* Always controlled: `value ?? undefined` handed Radix an
