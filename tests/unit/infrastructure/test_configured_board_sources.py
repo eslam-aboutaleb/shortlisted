@@ -111,6 +111,7 @@ def test_every_board_source_is_off_by_default() -> None:
     assert settings.sources.teamtailor.boards == ()
     assert settings.sources.remotive.enabled is False
     assert settings.sources.arbeitnow.enabled is False
+    assert settings.sources.remoteok.enabled is False
 
     assert build_configured_sources(settings) == ()
 
@@ -145,6 +146,9 @@ def test_a_board_wide_feed_is_switched_on_by_its_own_setting() -> None:
     assert _identity_of(built[0]) == ""
 
     assert [source.name for source in build_configured_sources(arbeitnow)] == ["arbeitnow"]
+
+    remoteok = _settings(sources={"remoteok": {"enabled": True}})
+    assert [source.name for source in build_configured_sources(remoteok)] == ["remoteok"]
 
 
 def test_a_blank_or_repeated_list_is_one_board() -> None:
