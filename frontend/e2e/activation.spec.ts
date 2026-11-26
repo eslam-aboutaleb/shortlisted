@@ -119,11 +119,11 @@ test.describe("activation", () => {
       "/onboarding/1",
     );
 
-    // The header's preferences link stays where it was, and is not this.
-    await expect(page.getByRole("link", { name: /search settings/i })).toHaveAttribute(
-      "href",
-      "/settings",
-    );
+    // Settings stays in the primary nav's Preferences group, and is not this.
+    const primary = page.getByRole("navigation", { name: "Primary", exact: true });
+    await expect(
+      primary.getByRole("link", { name: "Settings", exact: true }),
+    ).toHaveAttribute("href", "/settings");
   });
 
   test("the dashboard says what needs the candidate's attention", async ({ page }) => {

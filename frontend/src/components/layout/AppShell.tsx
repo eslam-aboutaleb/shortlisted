@@ -219,14 +219,12 @@ export function AppShell() {
               <AttentionIndicator />
             </div>
 
+            {/*
+              Settings lives in the sidebar's Preferences group and in the
+              Setup section's wizard link; a third header button on every
+              screen duplicated both without adding a destination.
+            */}
             <div className="flex items-center gap-3">
-              <Link
-                to={linkPath("/settings")}
-                className="hidden items-center gap-2 rounded-md border border-border-subtle bg-canvas px-3 py-2 text-sm font-medium transition-colors hover:bg-surface-hover sm:inline-flex"
-              >
-                <Settings className="h-4 w-4 text-secondary" />
-                Search settings
-              </Link>
               {signedIn ? (
                 <>
                   {session.display_name ? (
