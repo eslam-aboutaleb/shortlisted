@@ -1977,6 +1977,73 @@ async def start_application(
         )
         entry.outcome = filled
         await _persist_plan(uow, record=record, plan=filled.plan, ids=ids)
+        if (
+            record.mode is OperationMode.AUTOPILOT
+            and filled.status is ApplicationStatus.READY_FOR_REVIEW
+            and entry.run is not None
+        ):
+            # The run reached its review page with no human to hand it to:
+            # the standing opt-in, not a click, is the authorization a mode
+            # of this kind carries. The same controller guards the click -
+            # policy re-read, daily cap, audit receipts - exactly as it does
+            # for a human submit, and the stop gate is asked again here, one
+            # more time, in front of the browser.
+            await StopPolicy.from_settings(request.app.state.settings).refuse_if_stopped(
+                candidate_id=candidate_id,
+                clock=clock,
+                events=event_bus,
+                counter=metrics.SYSTEM_STOPS,
+                trace_id=trace_id_of(request),
+                application_id=record.id,
+            )
+            from app.application.application.autopilot import AutopilotPolicy
+            from app.infrastructure.application.autopilot_log import (
+                SqlAutopilotEventLog,
+            )
+            from app.infrastructure.db.engine import build_engine
+            from app.interfaces.api.submission_policy import submission_policy_check
+
+            applications = _repositories(uow).applications
+            audit_engine = build_engine(request.app.state.settings)
+            try:
+                submit = SubmitApplicationUseCase(
+                    repository=applications,
+                    state_machine=ApplicationStateMachineAdapter(applications),
+                    events=event_bus,
+                    clock=clock,
+                    check_policy=submission_policy_check(
+                        request=request, uow=uow, candidate_id=candidate_id
+                    ),
+                    autopilot=AutopilotPolicy.from_settings(request.app.state.settings),
+                    autopilot_log=SqlAutopilotEventLog(audit_engine),
+                )
+                guard = registry.submit_guard(record.id)
+                try:
+                    async with guard:
+                        await submit.execute(
+                            SubmissionRequest(
+                                application_id=record.id,
+                                candidate_id=candidate_id,
+                                job_id=record.job_id,
+                                mode=record.mode,
+                                job=job,
+                                outcome=filled,
+                                run=entry.run,
+                                approval=None,
+                                resume_id=filled.plan.resume_id,
+                                trace_id=trace_id_of(request),
+                                submit_guard=guard,
+                                authorize=None,
+                            )
+                        )
+                except (NeedsUserActionError, PermanentError):
+                    # A refusal is already receipted in the audit log and a
+                    # question for the human is already a pause; the response
+                    # below says where the run actually stands.
+                    pass
+                record = await _record(uow, candidate_id, application_id) or record
+            finally:
+                await audit_engine.dispose()
         await uow.commit()
         return _start_response(record, entry)
 
