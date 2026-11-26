@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+
 from app.application.application.email_verification import (
     RawMessage,
     extract_codes,
@@ -39,9 +40,7 @@ def _message(
 
 
 def test_a_code_with_code_words_next_to_it_is_a_candidate() -> None:
-    assert extract_codes("Your verification code is 482913. Enter it to continue.") == [
-        "482913"
-    ]
+    assert extract_codes("Your verification code is 482913. Enter it to continue.") == ["482913"]
 
 
 def test_a_bare_digit_run_is_a_number_not_a_code() -> None:
@@ -49,9 +48,7 @@ def test_a_bare_digit_run_is_a_number_not_a_code() -> None:
 
 
 def test_the_wrong_sender_is_not_read_at_all() -> None:
-    message = _message(
-        "Your code is 482913", sender="security@greenhouse-alerts.example.test"
-    )
+    message = _message("Your code is 482913", sender="security@greenhouse-alerts.example.test")
     assert (
         select_verification_code(
             [message], sender_domain=ATS_DOMAIN, not_before=NOW - timedelta(minutes=5)
@@ -92,9 +89,7 @@ def test_two_plausible_codes_is_ambiguity_and_ambiguity_stops_the_run() -> None:
 
 
 def test_two_codes_inside_one_message_is_ambiguity_too() -> None:
-    message = _message(
-        "Your code is 482913; if it has expired, your new code is 771204."
-    )
+    message = _message("Your code is 482913; if it has expired, your new code is 771204.")
     assert (
         select_verification_code(
             [message], sender_domain=ATS_DOMAIN, not_before=NOW - timedelta(minutes=5)
