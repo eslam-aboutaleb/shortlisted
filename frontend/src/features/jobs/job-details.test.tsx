@@ -199,7 +199,7 @@ describe("job details — the header", () => {
     const header = screen.getByRole("region", { name: /senior backend engineer/i });
     expect(within(header).getByText("Example Labs")).toBeInTheDocument();
     expect(within(header).getByText("Cairo, Egypt")).toBeInTheDocument();
-    expect(within(header).getByText("greenhouse")).toBeInTheDocument();
+    expect(within(header).getByText("Greenhouse")).toBeInTheDocument();
     expect(within(header).getByText("Posted")).toBeInTheDocument();
     expect(within(header).getByText("Oct 1, 2026")).toBeInTheDocument();
     expect(within(header).getByText("82% fit")).toBeInTheDocument();

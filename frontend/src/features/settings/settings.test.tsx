@@ -674,3 +674,19 @@ describe("settings — residence eligibility", () => {
     expect(patches[0]?.eligibility_country).toBeNull();
   });
 });
+
+describe("settings — residence eligibility validation", () => {
+  it("refuses a one-letter country before it reaches the API", async () => {
+    const patches: SettingsPayload[] = [];
+    server.use(...settingsHandlers({ patches }));
+    const user = userEvent.setup();
+    await renderSettings();
+
+    const country = await screen.findByLabelText(/country you live in/i);
+    await user.type(country, "e");
+    await user.click(screen.getByRole("button", { name: /save preferences/i }));
+
+    expect(await screen.findByText(/exactly two letters/i)).toBeInTheDocument();
+    expect(patches).toHaveLength(0);
+  });
+});

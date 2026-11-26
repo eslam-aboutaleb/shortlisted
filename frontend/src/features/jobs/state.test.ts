@@ -35,6 +35,7 @@ import {
   salaryLabel,
   salaryIsStale,
   salaryRange,
+  formatSource,
 } from "./state";
 
 describe("job phases (spec §74)", () => {
@@ -406,3 +407,16 @@ function salary(
     state: overrides.state ?? "SALARY_KNOWN",
   };
 }
+
+describe("formatSource", () => {
+  it("names the known boards the way a candidate recognises them", () => {
+    expect(formatSource("remoteok")).toBe("Remote OK");
+    expect(formatSource("linkedin")).toBe("LinkedIn");
+    expect(formatSource("remotive")).toBe("Remotive");
+  });
+
+  it("keeps the host-only behaviour for sources it does not know", () => {
+    expect(formatSource("https://boards.example.com/acme")).toBe("boards.example.com");
+    expect(formatSource("acme-internal")).toBe("acme-internal");
+  });
+});
