@@ -130,9 +130,7 @@ class FakePage:
     def get_by_test_id(self, test_id: str) -> FakeLocator:
         self.attempts.append(("get_by_test_id", test_id))
         description = f"get_by_test_id({test_id!r})"
-        return FakeLocator(
-            self, description, self._hits.get(("get_by_test_id", test_id), 0)
-        )
+        return FakeLocator(self, description, self._hits.get(("get_by_test_id", test_id), 0))
 
     def locator(self, selector: str) -> FakeLocator:
         self.attempts.append(("locator", selector))

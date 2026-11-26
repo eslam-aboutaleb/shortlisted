@@ -133,9 +133,7 @@ class TestRequire:
 
     def test_the_boundary_phrase_is_rejected_end_to_end(self) -> None:
         # "will not sponsor" reaches the chain as a refusal, not an offer.
-        kept, rejected = _apply(
-            SponsorshipPolicy.REQUIRE, "We will not sponsor a visa."
-        )
+        kept, rejected = _apply(SponsorshipPolicy.REQUIRE, "We will not sponsor a visa.")
         assert kept == ()
         assert rejected == ((FilterReason.SPONSORSHIP_REFUSED,),)
 
@@ -206,9 +204,7 @@ class TestComposition:
 
 class TestDeploymentSwitch:
     def test_a_disabled_stage_filters_nothing(self) -> None:
-        chain = HardFilterChain(
-            clock=FrozenClock(start=NOW), sponsorship_signals_enabled=False
-        )
+        chain = HardFilterChain(clock=FrozenClock(start=NOW), sponsorship_signals_enabled=False)
         kept, rejected = chain.apply([_job(REFUSAL)], _prefs(SponsorshipPolicy.REQUIRE))
         assert len(kept) == 1
         assert rejected == ()

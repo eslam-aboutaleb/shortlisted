@@ -29,9 +29,7 @@ class _LeakyBrowserManager(BrowserManager):
     def __init__(self, close_error: Exception | None = None) -> None:
         super().__init__(BrowserSettings(profile_dir=Path("/tmp/unused")))
         self.close_attempts = 0
-        self._close_error = close_error or TransientError(
-            "browser shutdown was incomplete"
-        )
+        self._close_error = close_error or TransientError("browser shutdown was incomplete")
 
     async def close(self) -> None:
         self.close_attempts += 1
@@ -39,12 +37,8 @@ class _LeakyBrowserManager(BrowserManager):
 
 
 def _factory(*managers: BrowserManager) -> BrowserManagerFactory:
-    factory = BrowserManagerFactory(
-        settings=BrowserSettings(profile_dir=Path("/tmp/unused"))
-    )
-    factory.sessions.update(
-        {str(index): manager for index, manager in enumerate(managers)}
-    )
+    factory = BrowserManagerFactory(settings=BrowserSettings(profile_dir=Path("/tmp/unused")))
+    factory.sessions.update({str(index): manager for index, manager in enumerate(managers)})
     return factory
 
 
@@ -68,9 +62,7 @@ class TestContextExit:
         not a second exception to mask the first."""
         manager = _LeakyBrowserManager()
 
-        await manager.__aexit__(
-            RuntimeError, RuntimeError("the run already failed"), None
-        )
+        await manager.__aexit__(RuntimeError, RuntimeError("the run already failed"), None)
 
         assert "browser shutdown was incomplete" in caplog.text
 
@@ -104,9 +96,7 @@ class TestCloseAll:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         leaky = _LeakyBrowserManager()
-        factory = BrowserManagerFactory(
-            settings=BrowserSettings(profile_dir=Path("/tmp/unused"))
-        )
+        factory = BrowserManagerFactory(settings=BrowserSettings(profile_dir=Path("/tmp/unused")))
         factory.sessions[str(SessionId("session-9"))] = leaky
 
         with caplog.at_level(logging.WARNING):

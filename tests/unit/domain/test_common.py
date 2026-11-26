@@ -44,9 +44,7 @@ def test_frozen_clock_advances_only_when_told() -> None:
     clock = FrozenClock(datetime(2024, 1, 1, tzinfo=UTC))
     start = clock.now()
     clock.advance(days=1, hours=2)
-    assert clock.now() == start.replace(day=2) + __import__("datetime").timedelta(
-        hours=2
-    )
+    assert clock.now() == start.replace(day=2) + __import__("datetime").timedelta(hours=2)
 
 
 def test_frozen_clock_refuses_to_move_backwards() -> None:
@@ -122,9 +120,7 @@ def test_error_carries_details_and_rule() -> None:
 
 def test_needs_user_action_carries_a_prompt() -> None:
     assert NeedsUserActionError("otp").prompt == "otp"
-    assert (
-        NeedsUserActionError("otp", prompt="Enter the code").prompt == "Enter the code"
-    )
+    assert NeedsUserActionError("otp", prompt="Enter the code").prompt == "Enter the code"
 
 
 def test_user_and_policy_errors_are_never_retried() -> None:

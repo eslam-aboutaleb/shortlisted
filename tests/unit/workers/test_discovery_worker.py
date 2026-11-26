@@ -155,13 +155,9 @@ class _SearchRunStore:
     ) -> Mapping[str, Any] | None:
         return self.rows.get((str(candidate_id), run_key))
 
-    async def find_last_run(
-        self, *, candidate_id: CandidateId
-    ) -> Mapping[str, Any] | None:
+    async def find_last_run(self, *, candidate_id: CandidateId) -> Mapping[str, Any] | None:
         """The candidate's most recent row by `window_end`, mirroring the port."""
-        mine = [
-            row for (owner, _), row in self.rows.items() if owner == str(candidate_id)
-        ]
+        mine = [row for (owner, _), row in self.rows.items() if owner == str(candidate_id)]
         return max(mine, key=lambda row: row["window_end"]) if mine else None
 
     async def insert_run(self, *, run: Mapping[str, Any]) -> None:
@@ -265,9 +261,7 @@ class FakeFX:
 class ExplodingSource(FakeSource):
     """A source that fails a fixed number of times, then succeeds."""
 
-    def __init__(
-        self, *, failures: int, error: type[Exception] = TransientError
-    ) -> None:
+    def __init__(self, *, failures: int, error: type[Exception] = TransientError) -> None:
         super().__init__()
         self._failures = failures
         self._error = error
@@ -291,9 +285,7 @@ class ExplodingBus(RecordingBus):
     place to exercise the *worker*'s retry policy.
     """
 
-    def __init__(
-        self, *, failures: int, error: type[Exception] = TransientError
-    ) -> None:
+    def __init__(self, *, failures: int, error: type[Exception] = TransientError) -> None:
         super().__init__()
         self._failures = failures
         self._error = error
@@ -412,9 +404,7 @@ def test_the_attempt_budget_ends_a_transient_failure_too() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_a_delivery_runs_the_pipeline_for_the_candidate_and_key_it_was_given() -> (
-    None
-):
+async def test_a_delivery_runs_the_pipeline_for_the_candidate_and_key_it_was_given() -> None:
     from app.workers.discovery import DiscoveryRequest, execute
 
     uow = FakeUnitOfWork()
@@ -433,16 +423,11 @@ async def test_a_delivery_runs_the_pipeline_for_the_candidate_and_key_it_was_giv
     assert result.run_key == "run-1"
     assert result.shortlisted == 1
     assert result.discovered == 1
-    assert (
-        str(uow.search_runs.rows[("candidate-1", "run-1")]["candidate_id"])
-        == "candidate-1"
-    )
+    assert str(uow.search_runs.rows[("candidate-1", "run-1")]["candidate_id"]) == "candidate-1"
     assert uow.search_matrix.replacements == ["run-1"]
 
 
-async def test_a_delivery_uses_the_candidate_saved_preferences_when_none_are_pinned() -> (
-    None
-):
+async def test_a_delivery_uses_the_candidate_saved_preferences_when_none_are_pinned() -> None:
     from app.workers.discovery import DiscoveryRequest, execute
 
     uow = FakeUnitOfWork()
@@ -450,9 +435,7 @@ async def test_a_delivery_uses_the_candidate_saved_preferences_when_none_are_pin
     runs = InMemoryWorkflowRunStore(FrozenClock(NOW))
     deps = _deps(uow, runs)
 
-    await execute(
-        DiscoveryRequest(candidate_id=CANDIDATE, run_key="run-2"), deps, attempt=1
-    )
+    await execute(DiscoveryRequest(candidate_id=CANDIDATE, run_key="run-2"), deps, attempt=1)
 
     assert ("candidate-1", "run-2") in uow.search_runs.rows
 
@@ -465,9 +448,7 @@ async def test_two_candidates_on_one_run_key_do_not_share_a_run() -> None:
     runs = InMemoryWorkflowRunStore(FrozenClock(NOW))
     deps = _deps(uow, runs)
 
-    await execute(
-        DiscoveryRequest(candidate_id=CANDIDATE, run_key="shared"), deps, attempt=1
-    )
+    await execute(DiscoveryRequest(candidate_id=CANDIDATE, run_key="shared"), deps, attempt=1)
     await execute(
         DiscoveryRequest(candidate_id=OTHER_CANDIDATE, run_key="shared"),
         deps,
@@ -506,9 +487,7 @@ async def test_a_replay_of_a_recorded_run_key_searches_nothing() -> None:
     source = FakeSource([_raw()])
     deps = _deps(uow, runs, sources=(source,))
 
-    await execute(
-        DiscoveryRequest(candidate_id=CANDIDATE, run_key="run-4"), deps, attempt=1
-    )
+    await execute(DiscoveryRequest(candidate_id=CANDIDATE, run_key="run-4"), deps, attempt=1)
     first_searches = len(source.search_calls)
     replay = await execute(
         DiscoveryRequest(candidate_id=CANDIDATE, run_key="run-4"), deps, attempt=1
@@ -518,9 +497,7 @@ async def test_a_replay_of_a_recorded_run_key_searches_nothing() -> None:
     assert replay.replayed is True
 
 
-async def test_the_task_publishes_the_pipeline_events_onto_the_bus_it_was_given() -> (
-    None
-):
+async def test_the_task_publishes_the_pipeline_events_onto_the_bus_it_was_given() -> None:
     from app.workers.discovery import DiscoveryRequest, execute
 
     bus = RecordingBus()
@@ -528,9 +505,7 @@ async def test_the_task_publishes_the_pipeline_events_onto_the_bus_it_was_given(
     deps = _deps(FakeUnitOfWork(), runs, events=bus)
 
     await execute(
-        DiscoveryRequest(
-            candidate_id=CANDIDATE, run_key="run-5", preferences=_prefs().to_dict()
-        ),
+        DiscoveryRequest(candidate_id=CANDIDATE, run_key="run-5", preferences=_prefs().to_dict()),
         deps,
         attempt=1,
     )
@@ -688,17 +663,11 @@ def test_celery_really_re_delivers_a_transient_failure_until_it_succeeds(
     outcome = discovery_module.run_discovery.apply(args=(payload,))
 
     assert outcome.state == "SUCCESS", "the third delivery succeeded"
-    assert len(source.search_calls) == 3, (
-        "eager mode must re-enter the task once per retry"
-    )
-    assert bus.publishes >= 3, (
-        "each of the failing deliveries died publishing; the last did not"
-    )
+    assert len(source.search_calls) == 3, "eager mode must re-enter the task once per retry"
+    assert bus.publishes >= 3, "each of the failing deliveries died publishing; the last did not"
     assert bus.published, "the delivery that worked also published what it found"
     failures = [
-        event["payload"]
-        for event in runs.events
-        if event["name"] == WorkflowEventName.ATTEMPT
+        event["payload"] for event in runs.events if event["name"] == WorkflowEventName.ATTEMPT
     ]
     assert [event["attempt"] for event in failures] == [1, 2, 3]
     assert [event["retry"] for event in failures] == [True, True, False], (
@@ -713,9 +682,7 @@ def test_celery_really_re_delivers_a_transient_failure_until_it_succeeds(
     assert by_status == [STATUS_FAILED, STATUS_FAILED, STATUS_SUCCEEDED], (
         "each delivery opened its own run row; two failed and one closed"
     )
-    assert {run.error for run in runs.runs.values() if run.status == STATUS_FAILED} == {
-        "transient"
-    }
+    assert {run.error for run in runs.runs.values() if run.status == STATUS_FAILED} == {"transient"}
 
 
 # ---------------------------------------------------------------------------
@@ -723,9 +690,7 @@ def test_celery_really_re_delivers_a_transient_failure_until_it_succeeds(
 # ---------------------------------------------------------------------------
 
 
-async def test_enrichment_refetches_through_the_source_and_normalizes_with_the_pipeline() -> (
-    None
-):
+async def test_enrichment_refetches_through_the_source_and_normalizes_with_the_pipeline() -> None:
     from app.workers.enrichment import EnrichmentDeps, EnrichmentRequest, execute
 
     uow = FakeUnitOfWork()
@@ -881,9 +846,7 @@ async def test_scoring_asks_the_loader_for_exactly_the_requested_postings() -> N
     assert loader.asked == [("candidate-1", ("a", "b"))]
 
 
-async def test_scoring_without_a_wired_scorer_scores_nothing_and_still_succeeds() -> (
-    None
-):
+async def test_scoring_without_a_wired_scorer_scores_nothing_and_still_succeeds() -> None:
     from app.workers.scoring import ScoringRequest, execute
 
     runs = InMemoryWorkflowRunStore(FrozenClock(NOW))
@@ -914,9 +877,7 @@ def test_a_request_survives_a_json_round_trip_unchanged() -> None:
             preferences={"roles": ["x"]},
             trace_id="t-1",
         ),
-        EnrichmentRequest(
-            candidate_id=CANDIDATE, job_url="https://x.test/1", source_name="fake"
-        ),
+        EnrichmentRequest(candidate_id=CANDIDATE, job_url="https://x.test/1", source_name="fake"),
         ScoringRequest(candidate_id=CANDIDATE, job_ids=("a", "b")),
         ApplicationRequest(
             application_id="11111111-1111-1111-1111-111111111111",  # type: ignore[arg-type]
@@ -946,9 +907,7 @@ def test_the_scheduled_task_is_the_one_the_routes_send_to_the_discovery_queue() 
         scheduled_discovery,
     )
 
-    assert celery_app.conf.task_routes["app.workers.discovery.*"] == {
-        "queue": "discovery"
-    }
+    assert celery_app.conf.task_routes["app.workers.discovery.*"] == {"queue": "discovery"}
     assert run_discovery.name == TASK_NAME
     assert scheduled_discovery.name == BEAT_TASK
     # By name, not by object identity. `test_celery_app` reloads the celery_app
@@ -976,9 +935,7 @@ def test_the_beat_schedule_runs_the_configured_cron_and_not_a_literal() -> None:
     ] == crontab.from_string("*/5 * * * *")
 
 
-async def test_a_beat_tick_enqueues_one_cycle_per_candidate_with_the_saved_preferences() -> (
-    None
-):
+async def test_a_beat_tick_enqueues_one_cycle_per_candidate_with_the_saved_preferences() -> None:
     from app.workers.discovery import ScheduleDeps, schedule
 
     enqueued: list[Any] = []
@@ -996,9 +953,7 @@ async def test_a_beat_tick_enqueues_one_cycle_per_candidate_with_the_saved_prefe
 
     assert sorted(outcome["candidates"]) == ["candidate-1", "candidate-2"]
     assert {request.run_key for request in enqueued} == {outcome["run_key"]}
-    assert enqueued[0].preferences is None, (
-        "the cycle reads the saved preferences itself"
-    )
+    assert enqueued[0].preferences is None, "the cycle reads the saved preferences itself"
     assert outcome["task_ids"] == ["task-1", "task-1"]
 
 
@@ -1067,9 +1022,7 @@ def test_the_worker_checkpoints_the_position_the_engine_reported() -> None:
     asyncio.run(store.save(position))
     assert (
         asyncio.run(
-            store.load(
-                application_id=position.application_id, session_id=position.session_id
-            )
+            store.load(application_id=position.application_id, session_id=position.session_id)
         )
         == position
     )

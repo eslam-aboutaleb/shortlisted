@@ -34,9 +34,7 @@ STAMP = datetime(2026, 2, 10, 12, 0, tzinfo=UTC)
 
 class TestSeededRates:
     async def test_a_seeded_rate_is_returned(self) -> None:
-        provider = FakeFXRateProvider(
-            {"USD/EGP": Decimal("48.5")}, rate_timestamp=STAMP
-        )
+        provider = FakeFXRateProvider({"USD/EGP": Decimal("48.5")}, rate_timestamp=STAMP)
 
         rate = await provider.get_rate("USD", "EGP")
 
@@ -94,9 +92,7 @@ class TestSeededRates:
 
 class TestTimestamp:
     async def test_the_configured_timestamp_is_carried(self) -> None:
-        provider = FakeFXRateProvider(
-            {"USD/EGP": Decimal("48.5")}, rate_timestamp=STAMP
-        )
+        provider = FakeFXRateProvider({"USD/EGP": Decimal("48.5")}, rate_timestamp=STAMP)
 
         rate = await provider.get_rate("USD", "EGP")
 

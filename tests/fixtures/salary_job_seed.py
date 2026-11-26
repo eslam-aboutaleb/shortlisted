@@ -67,8 +67,7 @@ async def seed():
                     "salary_period": period,
                     "salary_state": "SALARY_KNOWN" if parsed else "SALARY_UNKNOWN",
                     "salary_data": parsed.to_dict() if parsed else None,
-                    "discovered_at": datetime(2026, 1, 1, tzinfo=UTC)
-                    + timedelta(seconds=index),
+                    "discovered_at": datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=index),
                 }
                 await connection.execute(
                     insert(Job)

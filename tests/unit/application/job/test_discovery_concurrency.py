@@ -60,9 +60,7 @@ async def test_provider_deadline_preserves_other_sources_and_reports_partial_fai
             await asyncio.Event().wait()
 
     good = FakeSource([_raw_job(index=1)])
-    harness = Harness(
-        good, HungSource(), source_timeout_seconds=0.01, source_attempts=1
-    )
+    harness = Harness(good, HungSource(), source_timeout_seconds=0.01, source_attempts=1)
     summary = await harness.run()
     assert summary.raw == 1
     assert summary.sources_skipped == ("hung",)
@@ -94,9 +92,7 @@ async def test_stuck_configuration_does_not_lose_another_sources_results_or_inve
         async def is_configured(self):
             await asyncio.Event().wait()
 
-    harness = Harness(
-        FakeSource([_raw_job(index=1)]), Source(), source_timeout_seconds=0.01
-    )
+    harness = Harness(FakeSource([_raw_job(index=1)]), Source(), source_timeout_seconds=0.01)
     summary = await harness.run()
     assert summary.raw == 1
     assert summary.sources_skipped == ("stuck-config",)
@@ -132,8 +128,8 @@ async def test_source_budget_preserves_results_received_before_a_later_query_sta
             return await super().search(query)
 
     source = Source([_raw_job(index=1)])
-    summary = await Harness(
-        source, source_budget_seconds=0.02, source_interval_seconds=0
-    ).run(included_roles=("Python", "Rust"))
+    summary = await Harness(source, source_budget_seconds=0.02, source_interval_seconds=0).run(
+        included_roles=("Python", "Rust")
+    )
     assert summary.raw == 1
     assert summary.sources_skipped == ("fake",)

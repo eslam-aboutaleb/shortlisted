@@ -382,12 +382,8 @@ class TestExperienceLevel:
         assert ExperienceLevel.UNKNOWN.rank == -1
 
     def test_from_seniority(self) -> None:
-        assert ExperienceLevel.from_seniority(Seniority.SENIOR) is (
-            ExperienceLevel.SENIOR
-        )
-        assert ExperienceLevel.from_seniority(Seniority.UNKNOWN) is (
-            ExperienceLevel.UNKNOWN
-        )
+        assert ExperienceLevel.from_seniority(Seniority.SENIOR) is (ExperienceLevel.SENIOR)
+        assert ExperienceLevel.from_seniority(Seniority.UNKNOWN) is (ExperienceLevel.UNKNOWN)
 
 
 class TestMigrateCareerProfile:

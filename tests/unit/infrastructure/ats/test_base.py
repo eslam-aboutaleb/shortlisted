@@ -138,9 +138,7 @@ async def test_generated_ids_are_never_used_as_selectors() -> None:
 async def test_a_platform_selector_is_the_guarded_last_resort() -> None:
     class _PlatformAdapter(BaseATSAdapter):
         name = "platform"
-        FIELD_SELECTORS: ClassVar[dict[str, str]] = {
-            "first_name": "#application_first_name"
-        }
+        FIELD_SELECTORS: ClassVar[dict[str, str]] = {"first_name": "#application_first_name"}
 
     page = FakePage(FORM_HTML)
     page.will_find("locator", "#application_first_name")
@@ -157,9 +155,7 @@ async def test_the_extraction_selector_hint_is_tried_after_the_platform_map() ->
     page.will_find("locator", ".custom-widget input")
     adapter = BaseATSAdapter()
 
-    resolution = await adapter.resolve_field(
-        page, _field(selector=".custom-widget input")
-    )
+    resolution = await adapter.resolve_field(page, _field(selector=".custom-widget input"))
 
     assert resolution.strategy is ResolutionStrategy.CSS
 
@@ -189,18 +185,14 @@ async def test_every_fallback_step_is_logged() -> None:
     with structlog.testing.capture_logs() as logs:
         await adapter.resolve_field(page, _field())
 
-    fallbacks = [
-        entry for entry in logs if entry.get("event") == "ats.selector.fallback"
-    ]
+    fallbacks = [entry for entry in logs if entry.get("event") == "ats.selector.fallback"]
     assert [entry["strategy"] for entry in fallbacks] == [
         "label",
         "aria_role",
         "label_partial",
         "placeholder",
     ]
-    resolved = [
-        entry for entry in logs if entry.get("event") == "ats.selector.resolved"
-    ]
+    resolved = [entry for entry in logs if entry.get("event") == "ats.selector.resolved"]
     assert len(resolved) == 1
     assert resolved[0]["strategy"] == "name"
     assert resolved[0]["field_id"] == "first_name"
@@ -213,9 +205,7 @@ async def test_an_unresolved_field_is_logged_with_its_attempts() -> None:
     with structlog.testing.capture_logs() as logs:
         await adapter.resolve_field(page, _field())
 
-    unresolved = [
-        entry for entry in logs if entry.get("event") == "ats.selector.unresolved"
-    ]
+    unresolved = [entry for entry in logs if entry.get("event") == "ats.selector.unresolved"]
     assert len(unresolved) == 1
     assert unresolved[0]["attempts"] == [
         "label",
@@ -260,9 +250,7 @@ def test_reasonable_selectors_pass_the_guard() -> None:
         assert guard_selector(selector) == selector
 
 
-async def test_a_deep_platform_selector_is_rejected_before_it_reaches_the_page() -> (
-    None
-):
+async def test_a_deep_platform_selector_is_rejected_before_it_reaches_the_page() -> None:
     class _BadAdapter(BaseATSAdapter):
         name = "bad"
         FIELD_SELECTORS: ClassVar[dict[str, str]] = {
@@ -299,9 +287,7 @@ async def test_a_select_field_is_filled_by_option_value() -> None:
         page, _field(label="Employment type", kind=FieldKind.SELECT), "full_time"
     )
 
-    assert page.actions == [
-        ("select_option", "get_by_label('Employment type')", "full_time")
-    ]
+    assert page.actions == [("select_option", "get_by_label('Employment type')", "full_time")]
 
 
 async def test_a_checkbox_is_checked_or_unchecked_by_the_answer() -> None:
@@ -325,26 +311,20 @@ async def test_a_radio_group_is_filled_by_option_label() -> None:
     page = FakePage(FORM_HTML)
     page.will_radio(RADIO_GROUP, [("Email", "email"), ("Phone", "phone")])
     adapter = BaseATSAdapter()
-    field = _field(
-        name="contact_method", kind=FieldKind.RADIO, radio_options=("Email", "Phone")
-    )
+    field = _field(name="contact_method", kind=FieldKind.RADIO, radio_options=("Email", "Phone"))
 
     await adapter.fill_field(page, field, "Phone")
 
     assert page.actions == [("check", f"{RADIO_GROUP}.nth(1)", None)]
 
 
-async def test_a_radio_option_label_that_also_names_a_text_field_stays_in_its_group() -> (
-    None
-):
+async def test_a_radio_option_label_that_also_names_a_text_field_stays_in_its_group() -> None:
     """An option label like "Email" can label a text field on the same
     form; the group scope is what keeps the check off the wrong control."""
     page = FakePage(FORM_HTML)
     page.will_radio(RADIO_GROUP, [("Email", "email"), ("Phone", "phone")])
     adapter = BaseATSAdapter()
-    field = _field(
-        name="contact_method", kind=FieldKind.RADIO, radio_options=("Email", "Phone")
-    )
+    field = _field(name="contact_method", kind=FieldKind.RADIO, radio_options=("Email", "Phone"))
 
     await adapter.fill_field(page, field, "Email")
 
@@ -357,9 +337,7 @@ async def test_a_radio_answer_matching_two_options_is_refused() -> None:
     page = FakePage(FORM_HTML)
     page.will_radio(RADIO_GROUP, [("Yes", "yes_a"), ("Yes", "yes_b")])
     adapter = BaseATSAdapter()
-    field = _field(
-        name="contact_method", kind=FieldKind.RADIO, radio_options=("Yes", "Yes")
-    )
+    field = _field(name="contact_method", kind=FieldKind.RADIO, radio_options=("Yes", "Yes"))
 
     with pytest.raises(PermanentError):
         await adapter.fill_field(page, field, "Yes")
@@ -384,9 +362,7 @@ async def test_a_radio_answer_that_is_not_an_option_is_an_error() -> None:
     page = FakePage(FORM_HTML)
     page.will_radio(RADIO_GROUP, [("Email", "email"), ("Phone", "phone")])
     adapter = BaseATSAdapter()
-    field = _field(
-        name="contact_method", kind=FieldKind.RADIO, radio_options=("Email", "Phone")
-    )
+    field = _field(name="contact_method", kind=FieldKind.RADIO, radio_options=("Email", "Phone"))
 
     with pytest.raises(PermanentError):
         await adapter.fill_field(page, field, "Fax")
@@ -411,9 +387,7 @@ async def test_an_unknown_field_is_never_guessed() -> None:
     adapter = BaseATSAdapter()
 
     with pytest.raises(PermanentError):
-        await adapter.fill_field(
-            page, _field(label="Mystery", kind=FieldKind.UNKNOWN), "x"
-        )
+        await adapter.fill_field(page, _field(label="Mystery", kind=FieldKind.UNKNOWN), "x")
 
     assert page.actions == []
 
@@ -515,9 +489,7 @@ async def test_navigate_next_clicks_the_next_button() -> None:
 
 
 async def test_navigate_next_without_a_next_button_is_a_no_op() -> None:
-    html = (
-        '<html><body><form><button type="submit">Submit</button></form></body></html>'
-    )
+    html = '<html><body><form><button type="submit">Submit</button></form></body></html>'
     page = FakePage(html)
 
     assert await BaseATSAdapter().navigate_next(page) is False

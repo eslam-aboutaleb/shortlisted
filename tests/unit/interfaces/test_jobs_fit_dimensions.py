@@ -99,8 +99,7 @@ def test_the_detail_carries_the_rubric_as_the_analysis_reported_it() -> None:
 
     assert detail.fit_score == 74
     carried = [
-        (entry.dimension, entry.score, entry.evidence_tier)
-        for entry in detail.fit_dimension_scores
+        (entry.dimension, entry.score, entry.evidence_tier) for entry in detail.fit_dimension_scores
     ]
     assert carried == [(d.dimension, d.score, d.evidence_tier) for d in _rubric()]
     assert detail.fit_dimension_scores[0].evidence == ["fact-0"]
@@ -110,9 +109,7 @@ def test_the_detail_carries_the_rubric_as_the_analysis_reported_it() -> None:
 def test_a_match_with_no_rubric_returns_an_empty_rubric() -> None:
     """A v1 analysis carries no key, and an absent key is an absent rubric."""
     components = {
-        key: value
-        for key, value in _match().components.items()
-        if key != "dimension_scores"
+        key: value for key, value in _match().components.items() if key != "dimension_scores"
     }
     match = _match(components=components)
 

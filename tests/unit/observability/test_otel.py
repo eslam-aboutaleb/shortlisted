@@ -139,9 +139,7 @@ def test_a_disabled_handle_produces_no_span_and_no_trace_id() -> None:
     )
     handle = configure_telemetry(settings)
     try:
-        with llm_span(
-            handle, purpose="extraction", model="test/model", prompt_version="p"
-        ) as span:
+        with llm_span(handle, purpose="extraction", model="test/model", prompt_version="p") as span:
             assert span is None
         assert current_trace_id() is None
     finally:
@@ -168,9 +166,7 @@ def test_a_disabled_llm_span_is_still_usable_as_a_context_manager() -> None:
     )
     handle = configure_telemetry(settings)
     try:
-        with llm_span(
-            handle, purpose="extraction", model="test/model", prompt_version="p"
-        ) as span:
+        with llm_span(handle, purpose="extraction", model="test/model", prompt_version="p") as span:
             # The body still runs; only the recording is skipped.
             span is None or span.set_attribute(ATTR_STATUS, "ok")
     finally:
@@ -227,17 +223,13 @@ def test_a_span_is_named_after_the_operation(tracing: Any) -> None:
     )
     assert attributes[ATTR_OPERATION] == "answer_generation"
     # The span *name* is a property of the span, not one of its attributes.
-    with llm_span(
-        tracing, purpose="answer_generation", model="gpt-x", prompt_version="pv-1"
-    ):
+    with llm_span(tracing, purpose="answer_generation", model="gpt-x", prompt_version="pv-1"):
         pass
     assert tracing.finished_spans()[-1].name == LLM_SPAN_NAME
 
 
 def test_a_span_records_the_model_and_prompt_version(tracing: Any) -> None:
-    attributes = _attributes(
-        tracing, purpose="extraction", model="gpt-x", prompt_version="pv-7"
-    )
+    attributes = _attributes(tracing, purpose="extraction", model="gpt-x", prompt_version="pv-7")
     assert attributes["llm.model"] == "gpt-x"
     assert attributes[ATTR_PROMPT_VERSION] == "pv-7"
 
@@ -283,9 +275,7 @@ def test_a_span_carries_a_duration(tracing: Any) -> None:
 
 def test_a_span_reports_success(tracing: Any) -> None:
     assert (
-        _attributes(tracing, purpose="extraction", model="m", prompt_version="p")[
-            ATTR_STATUS
-        ]
+        _attributes(tracing, purpose="extraction", model="m", prompt_version="p")[ATTR_STATUS]
         == "ok"
     )
 
@@ -322,9 +312,7 @@ def _exception_events(handle: Any) -> list[tuple[Any, Any]]:
         if event.name != "exception" or event.attributes is None:
             continue
         attributes = dict(event.attributes)
-        recorded.append(
-            (attributes.get("exception.type"), attributes.get("exception.message"))
-        )
+        recorded.append((attributes.get("exception.type"), attributes.get("exception.message")))
     return recorded
 
 
@@ -384,9 +372,7 @@ def test_an_error_code_from_the_call_site_still_wins_over_the_exception_type(
 
     span = tracing.finished_spans()[-1]
     assert span.attributes[ATTR_ERROR_CODE] == "transient"
-    assert set(_exception_events(tracing)) == {
-        ("RuntimeError", "provider said try again")
-    }
+    assert set(_exception_events(tracing)) == {("RuntimeError", "provider said try again")}
 
 
 def test_a_span_that_succeeds_records_no_exception(tracing: Any) -> None:
@@ -401,9 +387,7 @@ def test_a_span_that_succeeds_records_no_exception(tracing: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_the_span_signature_has_no_parameter_through_which_content_could_enter() -> (
-    None
-):
+def test_the_span_signature_has_no_parameter_through_which_content_could_enter() -> None:
     """The structural guarantee: there is no `messages` parameter to forget."""
     import inspect
 
@@ -438,8 +422,7 @@ def test_no_span_attribute_key_is_named_for_candidate_content(tracing: Any) -> N
     )
     for key in attributes:
         assert not any(
-            word in key.lower()
-            for word in ("message", "answer", "cv", "prompt_text", "content")
+            word in key.lower() for word in ("message", "answer", "cv", "prompt_text", "content")
         )
 
 
@@ -476,9 +459,7 @@ def test_record_llm_span_writes_the_same_attributes_without_a_context_manager(
 def test_the_recorded_span_has_a_duration_when_duration_is_supplied(
     tracing: Any,
 ) -> None:
-    record_llm_span(
-        tracing, purpose="extraction", model="m", prompt_version="p", duration_ms=5
-    )
+    record_llm_span(tracing, purpose="extraction", model="m", prompt_version="p", duration_ms=5)
     span = tracing.finished_spans()[0]
     assert span.end_time is not None
     assert span.attributes[ATTR_DURATION_PRESENT] is True

@@ -53,9 +53,7 @@ def probe(client, resume_id, expected_fields):
     )
 
 
-def test_functional_parser_reparses_selected_cv_and_corroborates_fields(
-    client, document
-):
+def test_functional_parser_reparses_selected_cv_and_corroborates_fields(client, document):
     stored, storage = document
     response = probe(client, stored.id, ["Fixture Candidate", "Python Engineer"])
     assert response.status_code == 200
@@ -67,11 +65,7 @@ def test_functional_parser_reparses_selected_cv_and_corroborates_fields(
     assert result["provider"] == "CompositeDocumentParser"
     assert result["observed_at"]
     storage.get.assert_awaited_once_with("opaque-ref", owner=stored.candidate_id)
-    cap = next(
-        c
-        for c in client.get("/api/connections").json()
-        if c["service_type"] == "cv_parser"
-    )
+    cap = next(c for c in client.get("/api/connections").json() if c["service_type"] == "cv_parser")
     assert cap["metadata"]["probe_scope"] == "selected_cv_parse"
     assert cap["scopes"] == []
     assert cap["operational"] is False
@@ -91,9 +85,7 @@ def test_functional_parser_disabled_makes_zero_storage_calls(client, document):
     storage.get.assert_not_awaited()
 
 
-def test_functional_parser_missing_field_is_degraded_without_echoing_cv(
-    client, document
-):
+def test_functional_parser_missing_field_is_degraded_without_echoing_cv(client, document):
     stored, _ = document
     response = probe(client, stored.id, ["Uncorroborated sensitive claim"])
     assert response.status_code == 200

@@ -63,11 +63,7 @@ def test_too_few_keywords_never_drop() -> None:
 
 def test_a_posting_with_no_short_skills_needs_judgement_not_a_drop() -> None:
     job = replace(
-        _job(
-            requirements=(
-                "Ten years of building distributed systems at scale in production",
-            )
-        ),
+        _job(requirements=("Ten years of building distributed systems at scale in production",)),
         skills=(),
     )
     result = screen_job(job, _CV, excluded_companies=(), min_coverage=0.3)

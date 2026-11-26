@@ -153,9 +153,7 @@ async def test_the_call_carries_the_tool_and_the_query() -> None:
         _envelope({"structuredContent": {"jobs": []}}), tool_name="find_jobs"
     )
 
-    await source.search(
-        JobQuery(keywords=("data", "engineer"), location="Berlin", limit=7)
-    )
+    await source.search(JobQuery(keywords=("data", "engineer"), location="Berlin", limit=7))
 
     body = seen["body"]
     assert body["jsonrpc"] == "2.0"
@@ -183,12 +181,8 @@ async def test_get_job_returns_the_posting_whose_url_matches() -> None:
             {
                 "structuredContent": {
                     "jobs": [
-                        _posting(
-                            id="a", url="https://mcp.example/jobs/a", title="Other"
-                        ),
-                        _posting(
-                            id="b", url="https://mcp.example/jobs/b", title="Wanted"
-                        ),
+                        _posting(id="a", url="https://mcp.example/jobs/a", title="Other"),
+                        _posting(id="b", url="https://mcp.example/jobs/b", title="Wanted"),
                     ]
                 }
             }
@@ -202,13 +196,7 @@ async def test_get_job_returns_the_posting_whose_url_matches() -> None:
 
 async def test_get_job_without_a_match_is_a_permanent_refusal() -> None:
     source, _ = _capturing_source(
-        _envelope(
-            {
-                "structuredContent": {
-                    "jobs": [_posting(url="https://mcp.example/jobs/a")]
-                }
-            }
-        )
+        _envelope({"structuredContent": {"jobs": [_posting(url="https://mcp.example/jobs/a")]}})
     )
 
     with pytest.raises(PermanentError):

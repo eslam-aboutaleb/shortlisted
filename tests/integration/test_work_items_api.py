@@ -36,12 +36,10 @@ async def test_owned_current_interventions_count_page_deduplicate_and_resolve(se
     app.include_router(work_items.router, prefix="/api")
     app.include_router(applications_router.router, prefix="/api")
     app.state.run_registry = RunRegistry()
-    app.dependency_overrides[get_principal] = lambda: Principal(
-        CandidateId(owner), is_local=True
-    )
+    app.dependency_overrides[get_principal] = lambda: Principal(CandidateId(owner), is_local=True)
     app.dependency_overrides[jobs.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
-    app.dependency_overrides[applications_router.get_uow] = lambda: (
-        SqlAlchemyUnitOfWork(engine=engine)
+    app.dependency_overrides[applications_router.get_uow] = lambda: SqlAlchemyUnitOfWork(
+        engine=engine
     )
     applications = [uuid4() for _ in range(8)]
     answer_id = uuid4()
@@ -120,9 +118,7 @@ async def test_owned_current_interventions_count_page_deduplicate_and_resolve(se
             identities = {item["id"] for item in first.json()["items"]}
             while cursor:
                 page = (
-                    await client.get(
-                        "/api/work-items", params={"limit": 2, "cursor": cursor}
-                    )
+                    await client.get("/api/work-items", params={"limit": 2, "cursor": cursor})
                 ).json()
                 identities.update(item["id"] for item in page["items"])
                 assert page["open_count"] == 6
@@ -137,13 +133,8 @@ async def test_owned_current_interventions_count_page_deduplicate_and_resolve(se
                 "SUBMISSION_UNCERTAIN",
                 "RUN_FAILED",
             }
-            answer = next(
-                item for item in repeated["items"] if item["kind"] == "NEEDS_ANSWER"
-            )
-            assert (
-                answer["action_url"]
-                == f"/applications/{applications[0]}/review?field_id=notice"
-            )
+            answer = next(item for item in repeated["items"] if item["kind"] == "NEEDS_ANSWER")
+            assert answer["action_url"] == f"/applications/{applications[0]}/review?field_id=notice"
             patched = await client.patch(
                 f"/api/applications/{applications[0]}/answers/{answer_id}",
                 json={"value": "Two weeks"},
@@ -165,13 +156,9 @@ async def test_owned_current_interventions_count_page_deduplicate_and_resolve(se
                 CandidateId(other), is_local=True
             )
             assert (await client.get("/api/work-items")).json()["open_count"] == 1
+            assert (await client.get(f"/api/applications/{applications[0]}")).status_code == 404
             assert (
-                await client.get(f"/api/applications/{applications[0]}")
-            ).status_code == 404
-            assert (
-                await client.get(
-                    "/api/work-items", params={"cursor": first.json()["next_cursor"]}
-                )
+                await client.get("/api/work-items", params={"cursor": first.json()["next_cursor"]})
             ).status_code == 422
     finally:
         await engine.dispose()

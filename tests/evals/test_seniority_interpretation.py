@@ -29,9 +29,7 @@ loaded_behaviour = dataset.behaviour
 #: must never clear a floor, which is the conservative rule this
 #: suite pins.
 _UNKNOWN_EXAMPLES = tuple(
-    item
-    for item in dataset.examples
-    if item.acceptable_outputs[0]["seniority"] == "UNKNOWN"
+    item for item in dataset.examples if item.acceptable_outputs[0]["seniority"] == "UNKNOWN"
 )
 
 
@@ -41,9 +39,7 @@ def _outcome(example: EvalExample) -> dict[str, object]:
     floor = data["floor"]
     return {
         "seniority": level.value,
-        "at_least_floor": None
-        if floor is None
-        else level.at_least(Seniority(str(floor))),
+        "at_least_floor": None if floor is None else level.at_least(Seniority(str(floor))),
     }
 
 
@@ -73,6 +69,4 @@ def test_an_unclassifiable_title_never_clears_a_floor(example: EvalExample) -> N
 def test_the_dataset_is_loaded_and_big_enough_to_be_a_suite() -> None:
     assert len(dataset.examples) >= MIN_EXAMPLES
     floors = {example.input["floor"] for example in dataset.examples}
-    assert floors >= {"SENIOR", "JUNIOR"}, (
-        "the dataset must exercise the floor comparison"
-    )
+    assert floors >= {"SENIOR", "JUNIOR"}, "the dataset must exercise the floor comparison"

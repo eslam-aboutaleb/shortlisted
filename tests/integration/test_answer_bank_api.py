@@ -261,9 +261,7 @@ def _world(
     app.dependency_overrides[answer_bank.get_cipher] = _cipher
     state["cipher"] = _cipher()
     with TestClient(app) as client:
-        yield Harness(
-            app=app, client=client, candidate=candidate, cipher=state["cipher"]
-        )
+        yield Harness(app=app, client=client, candidate=candidate, cipher=state["cipher"])
 
 
 # ---------------------------------------------------------------------------
@@ -425,15 +423,9 @@ def test_patching_an_answer_records_the_approval_once(settings: Settings) -> Non
     pending = _answer(candidate, question="Notice period?")
 
     with _world(settings, candidate=candidate, answers=(pending,)) as state:
-        first = state.client.patch(
-            f"/api/answer-bank/{pending.id}", json={"approved": True}
-        )
-        second = state.client.patch(
-            f"/api/answer-bank/{pending.id}", json={"approved": True}
-        )
-        withdrawn = state.client.patch(
-            f"/api/answer-bank/{pending.id}", json={"approved": False}
-        )
+        first = state.client.patch(f"/api/answer-bank/{pending.id}", json={"approved": True})
+        second = state.client.patch(f"/api/answer-bank/{pending.id}", json={"approved": True})
+        withdrawn = state.client.patch(f"/api/answer-bank/{pending.id}", json={"approved": False})
 
     assert first.status_code == 200
     assert first.json()["approved"] is True
@@ -450,9 +442,7 @@ def test_patching_an_edits_the_answer_through_the_sensitive_scan(
     saved = _answer(candidate, question="Notice period?", approved=True)
 
     with _world(settings, candidate=candidate, answers=(saved,)) as state:
-        edited = state.client.patch(
-            f"/api/answer-bank/{saved.id}", json={"answer": "Two weeks."}
-        )
+        edited = state.client.patch(f"/api/answer-bank/{saved.id}", json={"answer": "Two weeks."})
         refused = state.client.patch(
             f"/api/answer-bank/{saved.id}", json={"answer": "I am 45 years old."}
         )
@@ -485,9 +475,7 @@ def test_patching_a_foreign_answer_is_a_404_not_a_leak(settings: Settings) -> No
     foreign = _answer(theirs, question="Their notice period?")
 
     with _world(settings, candidate=mine, answers=(foreign,)) as state:
-        response = state.client.patch(
-            f"/api/answer-bank/{foreign.id}", json={"approved": True}
-        )
+        response = state.client.patch(f"/api/answer-bank/{foreign.id}", json={"approved": True})
 
     assert response.status_code == 404
     assert response.json()["code"] == "answer_bank"
@@ -599,9 +587,7 @@ def test_banking_a_queued_question_closes_it(settings: Settings) -> None:
     assert payload["entry"]["question"] == "What is your notice period?"
     # The entry left the queue, and the answer arrived in the bank.
     assert after == []
-    assert [row["canonical_question"] for row in answers] == [
-        "What is your notice period?"
-    ]
+    assert [row["canonical_question"] for row in answers] == ["What is your notice period?"]
 
 
 def test_banking_an_eeo_question_is_refused_and_it_stays_in_the_queue(
@@ -625,9 +611,7 @@ def test_banking_an_eeo_question_is_refused_and_it_stays_in_the_queue(
     assert response.status_code == 422
     assert "EEO" in response.json()["detail"]
     # A refusal is a reason to try again, not a reason to forget.
-    assert [entry["question"] for entry in entries] == [
-        "Which racial group do you identify with?"
-    ]
+    assert [entry["question"] for entry in entries] == ["Which racial group do you identify with?"]
     assert answers == []
 
 
@@ -718,9 +702,7 @@ def test_the_answer_bank_paths_are_served_not_scaffolded(settings: Settings) -> 
 
     with _world(settings, candidate=candidate, answers=(saved,)) as state:
         listed = state.client.get("/api/answer-bank")
-        patched = state.client.patch(
-            f"/api/answer-bank/{saved.id}", json={"approved": True}
-        )
+        patched = state.client.patch(f"/api/answer-bank/{saved.id}", json={"approved": True})
         posted = state.client.post(
             "/api/answer-bank",
             json={

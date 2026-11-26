@@ -28,9 +28,7 @@ async def test_global_salary_currency_cadence_and_remote_filter(settings):
     app.state.fx_provider = None
     register_exception_handlers(app)
     app.include_router(jobs.router, prefix="/api")
-    app.dependency_overrides[get_principal] = lambda: Principal(
-        CandidateId(owner), is_local=True
-    )
+    app.dependency_overrides[get_principal] = lambda: Principal(CandidateId(owner), is_local=True)
     app.dependency_overrides[jobs.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
     matching = []
     try:
@@ -52,8 +50,7 @@ async def test_global_salary_currency_cadence_and_remote_filter(settings):
                         company="Global Filter Employer",
                         company_normalized="global filter employer",
                         description_text="Synthetic",
-                        discovered_at=datetime(2026, 1, 1, tzinfo=UTC)
-                        + timedelta(seconds=index),
+                        discovered_at=datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=index),
                         salary_min=annual,
                         salary_max=annual,
                         salary_currency="USD",
@@ -76,17 +73,12 @@ async def test_global_salary_currency_cadence_and_remote_filter(settings):
             assert first.status_code == 200, first.text
             payload = first.json()
             assert payload["items"][0]["id"] == matching[0]
-            assert (
-                payload["items"][0]["salary_comparison"]["classification"]
-                == "PASSES_CONFIRMED"
-            )
+            assert payload["items"][0]["salary_comparison"]["classification"] == "PASSES_CONFIRMED"
             params["cursor"] = payload["next_cursor"]
             second = (await client.get("/api/jobs", params=params)).json()
             assert [item["id"] for item in second["items"]] == [matching[1]]
             assert second["has_more"] is False
-            changed = await client.get(
-                "/api/jobs", params={**params, "salary_currency": "EGP"}
-            )
+            changed = await client.get("/api/jobs", params={**params, "salary_currency": "EGP"})
             assert changed.status_code == 422
             query = await client.get(
                 "/api/jobs", params={"search": "Engineer 55", "remote_type": "REMOTE"}

@@ -166,9 +166,7 @@ def test_a_reason_that_is_not_a_taxonomy_code_is_withheld(
     "reason",
     ["COMPLIANCE_REFUSED", "OTP_REQUIRED", "SUBMISSION_UNCERTAIN"],
 )
-def test_a_taxonomy_code_travels(
-    notification_type: NotificationType, reason: str
-) -> None:
+def test_a_taxonomy_code_travels(notification_type: NotificationType, reason: str) -> None:
     message = render(notification_type, job_title="Role", company="Co", reason=reason)
     if notification_type in (NotificationType.FAILED, NotificationType.OTP_REQUIRED):
         assert f"Reason: {reason}." in message.body
@@ -227,9 +225,7 @@ async def test_the_email_provider_refuses_when_email_is_off() -> None:
         llm={"models": TEST_MODELS},
         notifications={"enabled": True, "email_enabled": False},
     )
-    provider = SmtpEmailProvider(
-        settings, connect=lambda *a, **k: pytest.fail("connected")
-    )
+    provider = SmtpEmailProvider(settings, connect=lambda *a, **k: pytest.fail("connected"))
     with pytest.raises(PermanentError):
         await provider.send(recipient="a@b.test", subject="s", body="b")
 
@@ -263,9 +259,7 @@ def test_enabling_a_channel_without_its_credentials_is_a_startup_error() -> None
                 "smtp_from": "a@b.test",
             },
         )
-    with pytest.raises(
-        ConfigurationError, match="APP_NOTIFICATIONS__TELEGRAM_BOT_TOKEN"
-    ):
+    with pytest.raises(ConfigurationError, match="APP_NOTIFICATIONS__TELEGRAM_BOT_TOKEN"):
         load_settings(
             _env_file=None,
             environment="test",
@@ -279,9 +273,7 @@ def test_enabling_a_channel_without_its_credentials_is_a_startup_error() -> None
 
 
 def test_notifications_are_off_by_default() -> None:
-    settings = load_settings(
-        _env_file=None, environment="test", llm={"models": TEST_MODELS}
-    )
+    settings = load_settings(_env_file=None, environment="test", llm={"models": TEST_MODELS})
     assert settings.notifications.enabled is False
     assert settings.notifications.email_enabled is False
     assert settings.notifications.telegram_enabled is False

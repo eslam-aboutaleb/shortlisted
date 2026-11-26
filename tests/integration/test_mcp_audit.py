@@ -33,9 +33,7 @@ async def test_safe_audit_and_bounded_metrics_follow_acceptance_and_completion(
 
     try:
         service = OperationService(store)
-        accepted, _ = await service.start(
-            owner, "search_jobs", "audit", {"query": secret}
-        )
+        accepted, _ = await service.start(owner, "search_jobs", "audit", {"query": secret})
         await service.start(owner, "search_jobs", "audit", {"query": secret})
         runner = OperationRunner(
             store, {"search_jobs": handler}, principal=owner, observe=observe_operation
@@ -50,15 +48,10 @@ async def test_safe_audit_and_bounded_metrics_follow_acceptance_and_completion(
                 )
             )
             assert [row.event for row in rows] == ["accepted", "running", "succeeded"]
-            assert all(
-                row.principal == owner and row.tool == "search_jobs" for row in rows
-            )
+            assert all(row.principal == owner and row.tool == "search_jobs" for row in rows)
             assert secret not in str([row.__dict__ for row in rows])
         rendered = render_metrics()[0].decode()
-        assert (
-            'jobagent_mcp_operations_total{state="succeeded",tool="search_jobs"}'
-            in rendered
-        )
+        assert 'jobagent_mcp_operations_total{state="succeeded",tool="search_jobs"}' in rendered
         assert secret not in rendered and owner not in rendered
     finally:
         await engine.dispose()

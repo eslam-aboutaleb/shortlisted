@@ -193,9 +193,7 @@ async def test_get_job_fetches_the_full_posting() -> None:
 
 
 async def test_get_job_rejects_an_unknown_url() -> None:
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING)))
     with pytest.raises(PermanentError):
         await source.get_job("https://remotive.com/api/remote-jobs/nope")
 
@@ -268,17 +266,13 @@ async def test_supports_application_is_false() -> None:
     """Remotive is an aggregator: postings apply on the
     employer's own page, whose flow this adapter does
     not drive."""
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING)))
     assert await source.supports_application() is False
 
 
 async def test_the_source_is_always_configured() -> None:
     """The feed is board-wide: it needs no tenant and
     no key, so there is no unconfigured state."""
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING)))
     assert await source.is_configured() is True
     assert source.requires_credentials is False

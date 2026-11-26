@@ -137,12 +137,8 @@ def test_a_board_never_loosens_linkedins_restrictions() -> None:
         assert SourceMode.PASTED_URL in record.modes
         assert "browser_automation" in LinkedInPolicy.FORBIDDEN
         with pytest.raises(BlockedError):
-            policy.require_registrable(
-                "linkedin", mode=SourceMode.SEARCH, identity=board
-            )
-        policy.require_registrable(
-            "linkedin", mode=SourceMode.PASTED_URL, identity=board
-        )
+            policy.require_registrable("linkedin", mode=SourceMode.SEARCH, identity=board)
+        policy.require_registrable("linkedin", mode=SourceMode.PASTED_URL, identity=board)
 
 
 def test_the_allow_list_is_configurable() -> None:

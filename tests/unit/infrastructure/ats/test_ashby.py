@@ -65,9 +65,7 @@ class TestAshbyCanHandle:
 
 
 class TestAshbyExtraction:
-    async def test_extraction_produces_the_application_form_contract(
-        self, fake_ats: str
-    ) -> None:
+    async def test_extraction_produces_the_application_form_contract(self, fake_ats: str) -> None:
         form = await AshbyAdapter().extract_form(
             await _page(fake_ats, "/ashby/apply"), step_index=0
         )
@@ -99,9 +97,7 @@ class TestAshbyExtraction:
 
     async def test_the_confirmation_page_is_detected(self, fake_ats: str) -> None:
         assert (
-            await AshbyAdapter().detect_submission(
-                await _page(fake_ats, "/ashby/submitted")
-            )
+            await AshbyAdapter().detect_submission(await _page(fake_ats, "/ashby/submitted"))
             is True
         )
 
@@ -112,9 +108,7 @@ class TestAshbySelectorStrategy:
         placeholder, name and id."""
         adapter = AshbyAdapter()
         test_id_index = adapter.SELECTOR_CHAIN.index(ResolutionStrategy.TEST_ID)
-        assert test_id_index < adapter.SELECTOR_CHAIN.index(
-            ResolutionStrategy.PLACEHOLDER
-        )
+        assert test_id_index < adapter.SELECTOR_CHAIN.index(ResolutionStrategy.PLACEHOLDER)
         assert test_id_index < adapter.SELECTOR_CHAIN.index(ResolutionStrategy.NAME)
 
     async def test_a_test_id_resolves_when_labels_miss(self) -> None:

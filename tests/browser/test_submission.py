@@ -499,9 +499,7 @@ async def test_the_recording_adapter_is_the_port_and_answers_nothing_itself() ->
     for name in ("detect_application", "detect_captcha", "detect_auth_requirement"):
         await getattr(recorder, name)(None)
     await recorder.extract_form(None, step_index=0)
-    await recorder.fill_field(
-        None, _field("first_name", "First name", "Eslam"), "Eslam"
-    )
+    await recorder.fill_field(None, _field("first_name", "First name", "Eslam"), "Eslam")
     await recorder.navigate_next(None)
     assert await recorder.submit(None) is True
     assert await recorder.confirmation_text(None) == "spy confirmation"
@@ -624,9 +622,7 @@ async def test_the_row_records_the_confirmation_and_the_humans_decision(
         _request(
             run,
             job=_job(review_url),
-            approval=ApprovalDecision(
-                approved=True, eeo_legal=APPROVED, notes="reviewed"
-            ),
+            approval=ApprovalDecision(approved=True, eeo_legal=APPROVED, notes="reviewed"),
         )
     )
 
@@ -663,9 +659,7 @@ async def test_without_an_approval_the_vendor_is_never_clicked(
     bus = RecordingEventBus()
 
     with pytest.raises(NeedsUserActionError):
-        await _use_case(repository, bus).execute(
-            _request(run, job=_job(review_url), approval=None)
-        )
+        await _use_case(repository, bus).execute(_request(run, job=_job(review_url), approval=None))
 
     row = _row(store)
     assert row["status"] == "READY_FOR_REVIEW"
@@ -690,9 +684,7 @@ async def test_a_declined_submission_is_a_gate_and_not_a_failure(
 
     with pytest.raises(NeedsUserActionError):
         await _use_case(repository, RecordingEventBus()).execute(
-            _request(
-                run, job=_job(review_url), approval=ApprovalDecision(approved=False)
-            )
+            _request(run, job=_job(review_url), approval=ApprovalDecision(approved=False))
         )
 
     row = _row(store)
@@ -772,9 +764,7 @@ async def test_an_unresolved_plan_warning_refuses_before_the_vendor(
             _request(run, job=_job(review_url), approval=APPROVE)
         )
 
-    assert [failure["code"] for failure in exc.value.details["failures"]] == [
-        "unresolved_warning"
-    ]
+    assert [failure["code"] for failure in exc.value.details["failures"]] == ["unresolved_warning"]
     assert "needs the candidate" in _row(store)["error"]
     assert session.adapter.submit_calls == 0
     assert session.page.url == review_url
@@ -965,9 +955,7 @@ async def test_a_form_on_another_domain_is_refused(
             _request(run, job=elsewhere, approval=APPROVE)
         )
 
-    assert [failure["code"] for failure in exc.value.details["failures"]] == [
-        "wrong_destination"
-    ]
+    assert [failure["code"] for failure in exc.value.details["failures"]] == ["wrong_destination"]
     assert session.adapter.submit_calls == 0
     assert session.page.url == review_url
 
@@ -989,12 +977,8 @@ async def test_a_second_submit_is_a_duplicate_and_not_a_second_click(
     run = await _at_review(session, review_url)
     use_case = _use_case(repository, RecordingEventBus())
 
-    first = await use_case.execute(
-        _request(run, job=_job(review_url), approval=APPROVE)
-    )
-    second = await use_case.execute(
-        _request(run, job=_job(review_url), approval=APPROVE)
-    )
+    first = await use_case.execute(_request(run, job=_job(review_url), approval=APPROVE))
+    second = await use_case.execute(_request(run, job=_job(review_url), approval=APPROVE))
 
     assert (first.submitted, first.duplicate) == (True, False)
     assert second.duplicate is True

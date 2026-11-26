@@ -36,9 +36,7 @@ async def test_created_is_not_submitted_and_owned_projection_has_no_n_plus_one(
     app.dependency_overrides[get_principal] = lambda: Principal(
         CandidateId(candidate), is_local=True
     )
-    app.dependency_overrides[applications.get_uow] = lambda: SqlAlchemyUnitOfWork(
-        engine=engine
-    )
+    app.dependency_overrides[applications.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
     ids, job_ids = [], []
     foreign_application = uuid4()
     try:
@@ -99,9 +97,7 @@ async def test_created_is_not_submitted_and_owned_projection_has_no_n_plus_one(
             )
         queries = []
 
-        def count_queries(
-            _connection, _cursor, statement, _parameters, _context, _many
-        ):
+        def count_queries(_connection, _cursor, statement, _parameters, _context, _many):
             if statement.lstrip().upper().startswith("SELECT"):
                 queries.append(statement)
 
@@ -150,13 +146,9 @@ async def test_created_is_not_submitted_and_owned_projection_has_no_n_plus_one(
             assert set(ready_ids) == set(ids) - {ids[i] for i in [1, 2, 3, 94]}
             assert len(ready_ids) == len(set(ready_ids))
             assert (
-                await client.get(
-                    "/api/applications", params={"company": "Other employer"}
-                )
+                await client.get("/api/applications", params={"company": "Other employer"})
             ).json()["items"] == []
-            first_page = (
-                await client.get("/api/applications?limit=10&sort=attention")
-            ).json()
+            first_page = (await client.get("/api/applications?limit=10&sort=attention")).json()
             assert ids[94] not in [item["id"] for item in first_page["items"]]
             new_id = uuid4()
             async with sessions.begin() as session:
@@ -174,17 +166,13 @@ async def test_created_is_not_submitted_and_owned_projection_has_no_n_plus_one(
             cursor = first_page["next_cursor"]
             while cursor:
                 result = (
-                    await client.get(
-                        "/api/applications", params={"cursor": cursor, "limit": 10}
-                    )
+                    await client.get("/api/applications", params={"cursor": cursor, "limit": 10})
                 ).json()
                 after_insert.extend(item["id"] for item in result["items"])
                 cursor = result["next_cursor"] if result["has_more"] else None
             assert set(after_insert) == set(ids)
             assert len(after_insert) == len(set(after_insert))
-            blocked = (
-                await client.get("/api/applications?status=BLOCKED&limit=10")
-            ).json()
+            blocked = (await client.get("/api/applications?status=BLOCKED&limit=10")).json()
             assert [item["id"] for item in blocked["items"]] == [ids[94]]
             assert blocked["count_available"] is False
             changed = await client.get(
@@ -196,9 +184,7 @@ async def test_created_is_not_submitted_and_owned_projection_has_no_n_plus_one(
             )
             assert changed.status_code == 422
             linked = (
-                await client.get(
-                    "/api/applications", params={"job_id": job_ids[94], "limit": 1}
-                )
+                await client.get("/api/applications", params={"job_id": job_ids[94], "limit": 1})
             ).json()
             assert linked["items"][0]["id"] == ids[94]
             forbidden_job = (
@@ -208,9 +194,7 @@ async def test_created_is_not_submitted_and_owned_projection_has_no_n_plus_one(
             receipt = await client.get(f"/api/applications/{ids[1]}/confirmation")
             assert receipt.status_code == 200
             assert datetime.fromisoformat(receipt.json()["captured_at"]) == confirmed
-            assert (
-                await client.get(f"/api/applications/{ids[2]}/confirmation")
-            ).status_code == 409
+            assert (await client.get(f"/api/applications/{ids[2]}/confirmation")).status_code == 409
             from app.domain.ports import ApplicationStatus
             from app.interfaces.api.routers.dashboard import _count_applications
 
@@ -224,14 +208,8 @@ async def test_created_is_not_submitted_and_owned_projection_has_no_n_plus_one(
             app.dependency_overrides[get_principal] = lambda: Principal(
                 CandidateId(other), is_local=True
             )
-            assert (
-                await client.get(f"/api/applications/{ids[1]}/confirmation")
-            ).status_code == 404
-            other_list = (
-                await client.get("/api/applications?status=READY_FOR_REVIEW")
-            ).json()
-            assert [item["id"] for item in other_list["items"]] == [
-                str(foreign_application)
-            ]
+            assert (await client.get(f"/api/applications/{ids[1]}/confirmation")).status_code == 404
+            other_list = (await client.get("/api/applications?status=READY_FOR_REVIEW")).json()
+            assert [item["id"] for item in other_list["items"]] == [str(foreign_application)]
     finally:
         await engine.dispose()

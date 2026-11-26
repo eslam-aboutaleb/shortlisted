@@ -148,6 +148,12 @@ async def prepare_answer_task(
         "job_title": inputs.job_title,
         "company": inputs.company,
         "untrusted_resume_text": inputs.resume_text,
+        "pay_research": [
+            f"{inputs.company} {inputs.job_title} remote pay rate",
+            f"{inputs.company} pay for remote contractors in Egypt or India vs US",
+            f"{inputs.company} average hourly rate {inputs.job_title} remote contractor",
+            f"{inputs.job_title} remote contract hourly rate market",
+        ],
         "untrusted_profile_facts": await _profile_facts(uow, candidate_id),
         "questions": [
             {
@@ -172,7 +178,8 @@ async def prepare_answer_task(
             "bank": "The banked_answer, used exactly as it is (needs_adaptation false).",
             "user_stated": "The candidate told you. Needs note quoting their words. Use this "
             "to enter what they answered after a needs_user question.",
-            "market": "A rate or similar figure. Needs note naming the market source. Flagged.",
+            "market": "A rate or similar figure. Needs note with source URLs: the company's remote "
+            "pay and the market rate. Flagged, shown to the user.",
             "job_posting": "An assumption the posting states. Needs evidence_quote from the "
             "posting. Flagged.",
             "unknown": "No recorded fact. The candidate is asked once, nothing is invented.",
@@ -185,10 +192,14 @@ async def prepare_answer_task(
             "figure, not from adding up different things. If the fact is not recorded, use "
             "basis unknown.",
             "Use a banked_answer as it stands.",
-            "For an hourly rate or salary, use basis market with a figure in the going market "
-            "range for this role and region, taken from market data and cited in note. For "
-            "contract ML work the candidate gave 20-40 USD per hour as the kind of range. "
-            "Never use the candidate's minimum or past pay. It is shown to the user before use.",
+            "For an hourly rate or salary, use basis market. Research first, using pay_research: "
+            "what this company pays for this role for remote work, comparing contractors in "
+            "regions "
+            "like Egypt or India against US-based pay (remote rates there are lower), and the "
+            "going market rate for the role. The number should reflect the remote-from-Egypt "
+            "or India rate for this company. Base the number on "
+            "those findings and put the source URLs in note. Never use the candidate's minimum "
+            "or past pay, and never a number you made up. It is shown to the user before use.",
             "Never write a value of your own. Every answer is a recorded fact, the "
             "candidate's own words, a cited market figure he approves, or a question to him.",
             "A choice question's answer must be one of its options, verbatim.",
@@ -387,9 +398,10 @@ async def _check(  # noqa: PLR0911, PLR0912
         )
     if basis != "market":
         raise PermanentError("unsupported basis", details={"id": question.id, "basis": basis})
-    if len(note) < MIN_NOTE_CHARS:
+    if "http" not in note:
         raise PermanentError(
-            "a market answer needs a note naming its source",
+            "a market answer needs a note with the source URLs for the company's remote pay "
+            "and the market rate, with the regional comparison",
             details={"id": question.id},
         )
     return {

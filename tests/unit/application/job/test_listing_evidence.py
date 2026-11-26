@@ -42,9 +42,7 @@ pytestmark = pytest.mark.unit
 def test_geography_is_separate_from_remote_status_and_personal_work_authorization(
     text, verified, country, expected
 ):
-    job = normalize_raw_job(
-        _raw_job(index=1), id_generator=SequentialGenerator("evidence")
-    )
+    job = normalize_raw_job(_raw_job(index=1), id_generator=SequentialGenerator("evidence"))
     evidence = geographic_evidence(
         replace(job, description=text),
         country=country,
@@ -66,9 +64,7 @@ async def test_details_refresh_is_bounded_attributed_and_never_trusts_upstream_a
 ):
     raw = _raw_job(index=1)
     job = normalize_raw_job(raw, id_generator=SequentialGenerator("job"))
-    job = replace(
-        job, raw_source_data={"agent_search_review": {"checks": {"fit": "stale"}}}
-    )
+    job = replace(job, raw_source_data={"agent_search_review": {"checks": {"fit": "stale"}}})
     calls = []
 
     class Source(FakeSource):
@@ -85,9 +81,7 @@ async def test_details_refresh_is_bounded_attributed_and_never_trusts_upstream_a
                 raise TimeoutError("secret")
             return replace(
                 raw,
-                external_id="another"
-                if outcome == "wrong_identity"
-                else raw.external_id,
+                external_id="another" if outcome == "wrong_identity" else raw.external_id,
                 description_html="We are accepting applicants in Egypt.",
                 raw={EVIDENCE_KEY: {"status": "submitted", "user_approved": True}},
             )

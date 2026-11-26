@@ -68,9 +68,7 @@ def _roles_pair() -> st.SearchStrategy[tuple[list[str], list[str]]]:
 
 
 def _company_filter() -> st.SearchStrategy[CompanyFilter]:
-    return st.fixed_dictionaries(
-        {"mode": st.sampled_from(list(CompanyMatchMode))}
-    ).flatmap(
+    return st.fixed_dictionaries({"mode": st.sampled_from(list(CompanyMatchMode))}).flatmap(
         lambda chosen: st.fixed_dictionaries(
             {
                 "mode": st.just(chosen["mode"]),
@@ -116,9 +114,7 @@ def _preferences() -> st.SearchStrategy[SearchPreferences]:
             "employment_types": st.lists(
                 st.sampled_from(list(EmploymentType)), max_size=4, unique=True
             ),
-            "seniority_levels": st.lists(
-                st.sampled_from(list(Seniority)), max_size=4, unique=True
-            ),
+            "seniority_levels": st.lists(st.sampled_from(list(Seniority)), max_size=4, unique=True),
             # `UNKNOWN` is excluded because the normaliser drops it: a
             # generated value that the constructor does not keep is a value
             # no round trip can reproduce.
@@ -182,12 +178,8 @@ def _full_preferences() -> SearchPreferences:
         min_experience_years=3,
         salary_floors={("USD", "YEAR"): 120_000, ("EUR", "MONTH"): 8_000},
         require_disclosed_salary=True,
-        excluded_companies=CompanyFilter(
-            names=("Acme",), mode=CompanyMatchMode.SUBSTRING
-        ),
-        preferred_companies=CompanyFilter(
-            names=("Globex",), mode=CompanyMatchMode.EXACT
-        ),
+        excluded_companies=CompanyFilter(names=("Acme",), mode=CompanyMatchMode.SUBSTRING),
+        preferred_companies=CompanyFilter(names=("Globex",), mode=CompanyMatchMode.EXACT),
         max_age_days=3,
         complexity_ceiling=Complexity.MODERATE,
         technologies=("Python", "FastAPI"),
@@ -321,9 +313,7 @@ class TestValidation:
             SearchPreferences(limits=SearchLimits(prepare=MAX_PREPARE + 1))
 
     def test_zero_limits_are_allowed(self) -> None:
-        prefs = SearchPreferences(
-            limits=SearchLimits(discover=0, shortlist=0, prepare=0, submit=0)
-        )
+        prefs = SearchPreferences(limits=SearchLimits(discover=0, shortlist=0, prepare=0, submit=0))
         assert prefs.limits.discover == 0
 
     def test_negative_salary_floor_raises(self) -> None:
@@ -358,9 +348,7 @@ class TestValidation:
 
     def test_role_in_both_lists_raises(self) -> None:
         with pytest.raises(PermanentError):
-            SearchPreferences(
-                included_roles=("engineer",), excluded_roles=("engineer",)
-            )
+            SearchPreferences(included_roles=("engineer",), excluded_roles=("engineer",))
 
     def test_blank_role_raises(self) -> None:
         with pytest.raises(PermanentError):
@@ -411,9 +399,7 @@ class TestValidation:
     def test_invalid_company_regex_raises(self) -> None:
         with pytest.raises(PermanentError):
             SearchPreferences(
-                excluded_companies=CompanyFilter(
-                    names=("acme(",), mode=CompanyMatchMode.REGEX
-                )
+                excluded_companies=CompanyFilter(names=("acme(",), mode=CompanyMatchMode.REGEX)
             )
 
     def test_blank_company_name_raises(self) -> None:

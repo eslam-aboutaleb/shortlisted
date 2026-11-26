@@ -70,9 +70,7 @@ def _job(owner: CandidateId) -> JobRecord:
     )
 
 
-def _record(
-    owner: CandidateId, job_id: JobId, *, mode: OperationMode
-) -> ApplicationRecord:
+def _record(owner: CandidateId, job_id: JobId, *, mode: OperationMode) -> ApplicationRecord:
     now = datetime.now(UTC)
     return ApplicationRecord(
         id=ApplicationId(str(uuid4())),
@@ -105,12 +103,8 @@ def _app(settings, owner: CandidateId, *, browser_enabled: bool = True) -> FastA
     app.include_router(mcp_facade.router, prefix="/api")
     app.include_router(connections.router, prefix="/api")
     app.dependency_overrides[get_principal] = lambda: Principal(owner, is_local=True)
-    app.dependency_overrides[mcp_facade.get_uow] = lambda: SqlAlchemyUnitOfWork(
-        engine=engine
-    )
-    app.dependency_overrides[connections.get_uow] = lambda: SqlAlchemyUnitOfWork(
-        engine=engine
-    )
+    app.dependency_overrides[mcp_facade.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
+    app.dependency_overrides[connections.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
     app.dependency_overrides[mcp_facade.get_operation_store] = lambda: store
     app.state.test_engine = engine
     return app
@@ -124,10 +118,7 @@ async def test_catalog_scopes_and_browser_gating(settings):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app), base_url="http://test"
         ) as client:
-            tools = {
-                t["name"]: t
-                for t in (await client.get("/api/mcp/v1/tools")).json()["tools"]
-            }
+            tools = {t["name"]: t for t in (await client.get("/api/mcp/v1/tools")).json()["tools"]}
             for name in (
                 "list_application_answers",
                 "answer_application",
@@ -136,13 +127,8 @@ async def test_catalog_scopes_and_browser_gating(settings):
             ):
                 assert name in tools, name
             assert tools["answer_application"]["required_scope"] == "applications:write"
-            assert (
-                TOOLS_BY_NAME["open_application"].required_scope == "applications:write"
-            )
-            assert (
-                TOOLS_BY_NAME["submit_application"].required_scope
-                == "applications:submit"
-            )
+            assert TOOLS_BY_NAME["open_application"].required_scope == "applications:write"
+            assert TOOLS_BY_NAME["submit_application"].required_scope == "applications:submit"
             # The browser pair stands or hides with fill_application: same
             # provider requirement, same fail-closed rule. With playwright
             # installed and no override saved, all three are visible.
@@ -163,9 +149,7 @@ async def test_argument_refusals_happen_before_anything_queues(settings):
 
             async def call(tool, arguments):
                 return (
-                    await client.post(
-                        f"/api/mcp/v1/tools/{tool}", json={"arguments": arguments}
-                    )
+                    await client.post(f"/api/mcp/v1/tools/{tool}", json={"arguments": arguments})
                 ).json()
 
             for arguments in (
@@ -215,9 +199,7 @@ async def test_answers_roundtrip_and_confirmation(settings):
 
             async def call(tool, arguments):
                 return (
-                    await client.post(
-                        f"/api/mcp/v1/tools/{tool}", json={"arguments": arguments}
-                    )
+                    await client.post(f"/api/mcp/v1/tools/{tool}", json={"arguments": arguments})
                 ).json()
 
             answered = await call(
@@ -231,9 +213,7 @@ async def test_answers_roundtrip_and_confirmation(settings):
             assert by_field["salary"]["value"] == "150000"
             assert by_field["salary"]["origin"] == "MANUAL"
             assert by_field["salary"]["edited_by_user"] is True
-            listed = await call(
-                "list_application_answers", {"application_id": str(record.id)}
-            )
+            listed = await call("list_application_answers", {"application_id": str(record.id)})
             assert {row["field_id"] for row in listed["data"]["answers"]} == {
                 "salary",
                 "start_date",
@@ -260,9 +240,7 @@ async def test_answers_roundtrip_and_confirmation(settings):
             )["error"]["code"] == "not_found"
             # No live run is held for this application, so the preview is an
             # honest ask to fill first, never a fabricated snapshot.
-            preview = await call(
-                "get_application_preview", {"application_id": str(record.id)}
-            )
+            preview = await call("get_application_preview", {"application_id": str(record.id)})
             assert preview["error"]["code"] == "user_action_required"
     finally:
         await engine.dispose()
@@ -279,9 +257,7 @@ async def test_open_and_submit_queue_acceptance(settings):
 
             async def call(tool, arguments):
                 return (
-                    await client.post(
-                        f"/api/mcp/v1/tools/{tool}", json={"arguments": arguments}
-                    )
+                    await client.post(f"/api/mcp/v1/tools/{tool}", json={"arguments": arguments})
                 ).json()
 
             job_id = str(uuid4())
@@ -316,9 +292,7 @@ async def test_open_and_submit_queue_acceptance(settings):
                 },
             )
             assert submitted["status"] == "accepted"
-            queued = await call(
-                "get_operation", {"operation_id": submitted["operation_id"]}
-            )
+            queued = await call("get_operation", {"operation_id": submitted["operation_id"]})
             assert queued["data"]["state"] == "queued"
             # This suite shares one database, and a queued op is durable
             # redelivery by design: a later test's consumer claims the
@@ -338,9 +312,7 @@ async def test_open_and_submit_queue_acceptance(settings):
                     )
                 )
                 await conn.execute(
-                    sql_delete(CapabilityOperation).where(
-                        CapabilityOperation.id.in_(queued_ids)
-                    )
+                    sql_delete(CapabilityOperation).where(CapabilityOperation.id.in_(queued_ids))
                 )
     finally:
         await app.state.test_engine.dispose()
@@ -373,9 +345,7 @@ async def test_browser_commands_refused_when_browser_disabled(settings):
             expires_at=now + timedelta(hours=1),
         )
         try:
-            await require_authority(
-                record, settings.model_copy(update={"mcp_server": config})
-            )
+            await require_authority(record, settings.model_copy(update={"mcp_server": config}))
         except ToolError as exc:
             assert exc.code is ErrorCode.POLICY_BLOCKED, exc
         else:

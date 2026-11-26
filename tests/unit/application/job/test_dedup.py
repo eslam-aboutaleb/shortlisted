@@ -420,6 +420,5 @@ def test_a_large_single_company_board_is_not_fully_quadratic(
 
     assert result.fuzzy_candidates == reference.fuzzy_candidates
     assert all(
-        candidate.similarity >= DEFAULT_FUZZY_THRESHOLD
-        for candidate in result.fuzzy_candidates
+        candidate.similarity >= DEFAULT_FUZZY_THRESHOLD for candidate in result.fuzzy_candidates
     )

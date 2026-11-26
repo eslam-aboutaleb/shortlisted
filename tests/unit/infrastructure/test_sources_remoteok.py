@@ -51,9 +51,7 @@ class _Sleeper:
         self.delays.append(seconds)
 
 
-def _source(
-    handler: httpx.MockTransport, sleeper: _Sleeper | None = None
-) -> RemoteOkSource:
+def _source(handler: httpx.MockTransport, sleeper: _Sleeper | None = None) -> RemoteOkSource:
     return RemoteOkSource(
         client=httpx.AsyncClient(transport=handler),
         rate_limit_per_host_rps=0,
@@ -90,9 +88,7 @@ async def test_a_feed_without_the_notice_still_parses() -> None:
 
 async def test_attribution_is_kept_the_page_url_and_the_terms() -> None:
     """The terms ask for a link back and a credit; both stay on the posting."""
-    jobs = await _source(_serving([_LEGAL, _posting()])).search(
-        JobQuery(keywords=("x",))
-    )
+    jobs = await _source(_serving([_LEGAL, _posting()])).search(JobQuery(keywords=("x",)))
     assert jobs[0].url == "https://remoteOK.com/remote-jobs/dev-acme-1"
     assert jobs[0].raw["remoteok_terms"] == _LEGAL["legal"]
     assert jobs[0].raw["apply_url"] == "https://employer.example/apply"
@@ -126,9 +122,7 @@ async def test_a_posting_without_title_or_url_is_dropped() -> None:
 
 
 async def test_the_epoch_is_used_when_the_date_is_unreadable() -> None:
-    jobs = await _source(_serving([_posting(date="garbage")])).search(
-        JobQuery(keywords=("x",))
-    )
+    jobs = await _source(_serving([_posting(date="garbage")])).search(JobQuery(keywords=("x",)))
     assert jobs[0].posted_at == datetime.fromtimestamp(1795617609, tz=UTC)
 
 
@@ -173,9 +167,7 @@ async def test_a_throttle_is_retried_then_succeeds() -> None:
             return httpx.Response(429, headers={"Retry-After": "7"})
         return httpx.Response(200, json=[_posting()])
 
-    jobs = await _source(httpx.MockTransport(handler), sleeper).search(
-        JobQuery(keywords=("x",))
-    )
+    jobs = await _source(httpx.MockTransport(handler), sleeper).search(JobQuery(keywords=("x",)))
     assert len(jobs) == 1 and calls["n"] == 2
     assert sleeper.delays == [7.0]
 
@@ -192,12 +184,8 @@ async def test_a_throttle_that_never_clears_is_transient_and_bounded() -> None:
     assert calls["n"] == 3
 
 
-@pytest.mark.parametrize(
-    ("status", "error"), [(500, TransientError), (403, PermanentError)]
-)
-async def test_server_and_client_errors_are_classified(
-    status: int, error: type
-) -> None:
+@pytest.mark.parametrize(("status", "error"), [(500, TransientError), (403, PermanentError)])
+async def test_server_and_client_errors_are_classified(status: int, error: type) -> None:
     transport = httpx.MockTransport(lambda request: httpx.Response(status))
     with pytest.raises(error):
         await _source(transport).search(JobQuery(keywords=("x",)))

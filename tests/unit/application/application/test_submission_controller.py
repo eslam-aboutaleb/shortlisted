@@ -91,16 +91,12 @@ class RecordingRepository:
         self._inner = InMemoryApplicationRepository(session)
         self._session = session
         #: `(application_id, expected_status, token, confirmation)` per call.
-        self.cas_calls: list[
-            tuple[str, ApplicationStatus, str, Mapping[str, Any] | None]
-        ] = []
+        self.cas_calls: list[tuple[str, ApplicationStatus, str, Mapping[str, Any] | None]] = []
         self.cas_wins = True
         #: `(application_id, evidence, error)` per failure write.
         self.failure_writes: list[tuple[str, dict[str, Any], str]] = []
 
-    async def get_by_id(
-        self, application_id: ApplicationId
-    ) -> ApplicationRecord | None:
+    async def get_by_id(self, application_id: ApplicationId) -> ApplicationRecord | None:
         return await self._inner.get_by_id(application_id)
 
     async def create(self, record: ApplicationRecord) -> ApplicationRecord:
@@ -168,9 +164,7 @@ class RecordingStateMachine:
         self._repository = repository
         self.applied: list[Event] = []
 
-    async def transition(
-        self, application_id: ApplicationId, event: Event
-    ) -> ApplicationStatus:
+    async def transition(self, application_id: ApplicationId, event: Event) -> ApplicationStatus:
         self.applied.append(event)
         record = await self._repository.get_by_id(application_id)
         assert record is not None
@@ -311,9 +305,7 @@ class Harness:
         return ApplicationStatus((await self.row())["status"])
 
 
-async def _stored(
-    repository: RecordingRepository, status: ApplicationStatus
-) -> ApplicationRecord:
+async def _stored(repository: RecordingRepository, status: ApplicationStatus) -> ApplicationRecord:
     record = ApplicationRecord(
         id=APPLICATION_ID,
         candidate_id=CANDIDATE,
@@ -465,9 +457,7 @@ async def test_a_crashed_submission_records_no_failure() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_the_compare_and_set_asks_for_submitting_and_the_submission_token() -> (
-    None
-):
+async def test_the_compare_and_set_asks_for_submitting_and_the_submission_token() -> None:
     harness = await _harness()
 
     await harness.use_case.execute(harness.request)
@@ -479,9 +469,7 @@ async def test_the_compare_and_set_asks_for_submitting_and_the_submission_token(
     assert token == SUBMISSION_TOKEN
 
 
-async def test_a_losing_compare_and_set_reports_a_duplicate_without_a_second_submission() -> (
-    None
-):
+async def test_a_losing_compare_and_set_reports_a_duplicate_without_a_second_submission() -> None:
     """Another actor won the token; the row already says what happened."""
     harness = await _harness()
     harness.repository.cas_wins = False
@@ -495,9 +483,7 @@ async def test_a_losing_compare_and_set_reports_a_duplicate_without_a_second_sub
     assert harness.repository.failure_writes == []
 
 
-async def test_an_already_submitted_application_is_a_duplicate_without_a_second_click() -> (
-    None
-):
+async def test_an_already_submitted_application_is_a_duplicate_without_a_second_click() -> None:
     harness = await _harness(status=ApplicationStatus.SUBMITTED)
 
     outcome = await harness.use_case.execute(harness.request)
@@ -534,9 +520,7 @@ async def test_a_skipped_disposition_is_recorded_too() -> None:
 
     await harness.use_case.execute(harness.request)
 
-    assert (await harness.row())["confirmation_evidence"]["approval"][
-        "eeo_legal"
-    ] == "skipped"
+    assert (await harness.row())["confirmation_evidence"]["approval"]["eeo_legal"] == "skipped"
 
 
 async def test_the_submitted_at_is_the_confirmation_instant() -> None:
@@ -607,9 +591,7 @@ async def test_a_missing_session_still_records_the_error() -> None:
 
 async def test_a_failed_checklist_is_recorded_and_fails() -> None:
     """An unresolved warning is a submission failure, not a shrug."""
-    harness = await _harness(
-        plan=_plan(warnings=("an answer needs the candidate's eye",))
-    )
+    harness = await _harness(plan=_plan(warnings=("an answer needs the candidate's eye",)))
 
     with pytest.raises(PermanentError) as exc:
         await harness.use_case.execute(harness.request)
@@ -622,9 +604,7 @@ async def test_a_failed_checklist_is_recorded_and_fails() -> None:
 
 
 async def test_a_refused_checklist_is_reported_with_its_failures() -> None:
-    harness = await _harness(
-        plan=_plan(warnings=("an answer needs the candidate's eye",))
-    )
+    harness = await _harness(plan=_plan(warnings=("an answer needs the candidate's eye",)))
 
     with pytest.raises(PermanentError) as exc:
         await harness.use_case.execute(harness.request)
@@ -679,6 +659,4 @@ async def test_the_status_change_is_published_once_per_transition() -> None:
     await harness.use_case.execute(harness.request)
 
     assert harness.bus.names() == ["user_approved", "submission_confirmed"]
-    assert all(
-        event.name == "application.status_changed" for event in harness.bus.published
-    )
+    assert all(event.name == "application.status_changed" for event in harness.bus.published)

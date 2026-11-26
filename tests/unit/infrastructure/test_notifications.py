@@ -58,11 +58,7 @@ MODEL_ROLES = {
 }
 
 PACKAGE = (
-    Path(__file__).resolve().parents[3]
-    / "backend"
-    / "app"
-    / "infrastructure"
-    / "notifications"
+    Path(__file__).resolve().parents[3] / "backend" / "app" / "infrastructure" / "notifications"
 )
 
 
@@ -99,10 +95,7 @@ def test_no_module_in_the_package_holds_something_that_could_be_a_token() -> Non
         if len(literal) > 30
         and ":" in literal
         and literal.split(":", 1)[0].isdigit()
-        and all(
-            character.isalnum() or character in "-_"
-            for character in literal.split(":", 1)[1]
-        )
+        and all(character.isalnum() or character in "-_" for character in literal.split(":", 1)[1])
     ]
     assert suspicious == [], f"a bot token appears to be hard-coded: {suspicious}"
 
@@ -130,11 +123,7 @@ def test_no_module_defaults_a_credential_to_a_non_empty_string() -> None:
                 for word in banned
             ):
                 continue
-            if (
-                isinstance(value, ast.Constant)
-                and isinstance(value.value, str)
-                and value.value
-            ):
+            if isinstance(value, ast.Constant) and isinstance(value.value, str) and value.value:
                 offenders.append((path.name, targets[0], value.value))
     assert offenders == [], f"a credential defaults to a literal: {offenders}"
 
@@ -245,9 +234,7 @@ def test_a_disabled_telegram_channel_refuses_permanently_and_calls_nothing() -> 
     assert client.posts == []
 
 
-def test_an_enabled_but_unaddressed_channel_refuses_rather_than_guessing_a_recipient() -> (
-    None
-):
+def test_an_enabled_but_unaddressed_channel_refuses_rather_than_guessing_a_recipient() -> None:
     """A Telegram channel with a token but no chat id has nobody to tell."""
     provider = TelegramProvider(
         _settings(
@@ -275,9 +262,7 @@ def test_both_providers_agree_that_disabled_means_permanent() -> None:
         with pytest.raises(PermanentError) as refusal:
             _send(provider, "x", "s", "b")
         refusals.append(refusal.value)
-    assert {classify_delivery_error(error) for error in refusals} == {
-        Classification.PERMANENT
-    }
+    assert {classify_delivery_error(error) for error in refusals} == {Classification.PERMANENT}
 
 
 # ---------------------------------------------------------------------------

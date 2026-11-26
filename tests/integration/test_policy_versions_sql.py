@@ -26,12 +26,8 @@ async def test_concurrent_policy_versions_and_revocation_never_restore_old_autho
     owner = CandidateId(f"policy-{uuid.uuid4()}")
     app = FastAPI()
     app.include_router(automation.router)
-    app.dependency_overrides[get_principal] = lambda: Principal(
-        candidate_id=owner, is_local=True
-    )
-    app.dependency_overrides[automation.get_uow] = lambda: SqlAlchemyUnitOfWork(
-        engine=engine
-    )
+    app.dependency_overrides[get_principal] = lambda: Principal(candidate_id=owner, is_local=True)
+    app.dependency_overrides[automation.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -57,9 +53,7 @@ async def test_concurrent_policy_versions_and_revocation_never_restore_old_autho
         async with SqlAlchemyUnitOfWork(engine=engine) as uow:
             repo = uow.repositories.automation_policies
             for policy in versions[:-1]:
-                assert (
-                    await repo.get(policy["id"], candidate_id=owner)
-                ).revoked_at is not None
+                assert (await repo.get(policy["id"], candidate_id=owner)).revoked_at is not None
             # Emulate legacy history whose superseded versions were never revoked.
             first = await repo.get(versions[0]["id"], candidate_id=owner)
             await repo.update(replace(first, revoked_at=None))
@@ -68,18 +62,12 @@ async def test_concurrent_policy_versions_and_revocation_never_restore_old_autho
         assert (await client.delete("/automation/policy/revoke")).status_code == 200
         assert (await client.get("/automation/policy")).status_code == 404
         async with SqlAlchemyUnitOfWork(engine=engine) as uow:
-            scheduled = (
-                await uow.repositories.automation_policies.list_active_for_scheduling()
-            )
+            scheduled = await uow.repositories.automation_policies.list_active_for_scheduling()
             assert not any(policy.candidate_id == owner for policy in scheduled)
             assert (
-                await uow.repositories.automation_policies.get_active(
-                    CandidateId("another")
-                )
+                await uow.repositories.automation_policies.get_active(CandidateId("another"))
                 is None
             )
-        recreated = await client.post(
-            "/automation/policy", json={"mode": "PREPARE_ONLY"}
-        )
+        recreated = await client.post("/automation/policy", json={"mode": "PREPARE_ONLY"})
         assert recreated.status_code == 200
         assert recreated.json()["policy_version"] == 5

@@ -60,9 +60,7 @@ def repository() -> InMemoryAnswerBankRepository:
 
 
 @pytest.fixture
-def bank(
-    repository: InMemoryAnswerBankRepository, embeddings: FakeEmbeddingProvider
-) -> AnswerBank:
+def bank(repository: InMemoryAnswerBankRepository, embeddings: FakeEmbeddingProvider) -> AnswerBank:
     return AnswerBank(
         repository=repository,
         embeddings=embeddings,
@@ -180,9 +178,7 @@ async def test_an_eeo_question_is_refused_and_stays_in_the_queue(
     assert exc.value.details["category"] == "eeo"
     still = await store.find(entry.id, candidate_id=CANDIDATE)
     assert still is not None and still.banked_at is None
-    assert (
-        await bank.find_by_question("Which racial group do you identify with?") is None
-    )
+    assert await bank.find_by_question("Which racial group do you identify with?") is None
 
 
 async def test_an_answer_carrying_demographic_content_is_refused(

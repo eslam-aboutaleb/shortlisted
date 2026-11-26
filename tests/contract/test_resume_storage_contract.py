@@ -121,9 +121,7 @@ class _StubStorage(Storage):
         if not data:
             raise PermanentError("refusing to store an empty document")
         if len(data) > MAX_DOCUMENT_BYTES:
-            raise PermanentError(
-                f"document is over the {MAX_DOCUMENT_BYTES} byte limit"
-            )
+            raise PermanentError(f"document is over the {MAX_DOCUMENT_BYTES} byte limit")
         content_hash = hashlib.sha256(data).hexdigest()
         object_id = f"{slugify(prefix, max_length=32)}-{content_hash[:32]}"
         self.objects[object_id] = data
@@ -293,9 +291,7 @@ class ResumeStorageContractTests:
         so this pins the invariant rather than one backend's choice of answer.
         """
         stored = await self._put()
-        assert (
-            await self._confirmed(stored.object_id, owner=self.other_candidate) is False
-        )
+        assert await self._confirmed(stored.object_id, owner=self.other_candidate) is False
 
     async def test_an_object_that_was_never_stored_is_refused(self) -> None:
         """A missing object is an error, not an empty document: returning
@@ -330,9 +326,7 @@ class ResumeStorageContractTests:
         assert second.content_hash == first.content_hash
         assert second.size_bytes == first.size_bytes
 
-    async def test_a_second_backend_names_the_object_identically(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_a_second_backend_names_the_object_identically(self, tmp_path: Path) -> None:
         """No uuid, no counter, no clock.
 
         A backend that generated ids would pass every determinism test above,
@@ -427,10 +421,7 @@ class TestStubStorageSatisfiesTheContract(ResumeStorageContractTests):
         the invariant both satisfy.
         """
         stored = await self._put()
-        assert (
-            await self.storage.exists(stored.object_id, owner=self.other_candidate)
-            is False
-        )
+        assert await self.storage.exists(stored.object_id, owner=self.other_candidate) is False
 
 
 # ---------------------------------------------------------------------------
@@ -575,10 +566,7 @@ class TestLocalStorageSatisfiesTheContract(ResumeStorageContractTests):
         assert theirs.object_id != mine.object_id
         assert len(list(self.root.glob("*.blob"))) == 2
         assert await self.storage.get(mine.object_id, owner=self.owner) == CV_BYTES
-        assert (
-            await self.storage.get(theirs.object_id, owner=self.other_candidate)
-            == CV_BYTES
-        )
+        assert await self.storage.get(theirs.object_id, owner=self.other_candidate) == CV_BYTES
         with pytest.raises(BlockedError):
             await self.storage.get(theirs.object_id, owner=self.owner)
         await self.storage.delete(theirs.object_id, owner=self.other_candidate)
@@ -590,9 +578,7 @@ class TestLocalStorageSatisfiesTheContract(ResumeStorageContractTests):
             CV_BYTES.decode("latin-1"), context=f"object:{object_id}"
         )
         (self.root / f"{object_id}.blob").write_text(envelope, encoding="ascii")
-        (self.root / "v1.owners.json").write_text(
-            json.dumps({object_id: str(self.owner)})
-        )
+        (self.root / "v1.owners.json").write_text(json.dumps({object_id: str(self.owner)}))
         assert await self.storage.get(object_id, owner=self.owner) == CV_BYTES
         with pytest.raises(BlockedError):
             await self.storage.get(object_id, owner=self.other_candidate)
@@ -613,9 +599,7 @@ async def test_parallel_candidate_uploads_keep_all_ownership_records(tmp_path):
         owner = CandidateId(f"parallel-{index}")
         storage = LocalStorage(root=root, cipher=_cipher(TEST_MASTER_KEY))
         stored = asyncio.run(
-            storage.put(
-                CV_BYTES, content_type="application/pdf", owner=owner, prefix="cv"
-            )
+            storage.put(CV_BYTES, content_type="application/pdf", owner=owner, prefix="cv")
         )
         return owner, stored.object_id
 

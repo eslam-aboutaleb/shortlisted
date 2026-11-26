@@ -347,9 +347,7 @@ def accounts_open_api(settings: Settings, migrated_db: str) -> Iterator[TestClie
 
 
 @pytest.fixture
-def accounts_shared_token_api(
-    settings: Settings, migrated_db: str
-) -> Iterator[TestClient]:
+def accounts_shared_token_api(settings: Settings, migrated_db: str) -> Iterator[TestClient]:
     """Accounts mode that also carries the shared `X-API-Token` bypass."""
     with _app(settings, provider="accounts", api_token=SHARED_TOKEN) as test_client:
         yield test_client
@@ -358,9 +356,7 @@ def accounts_shared_token_api(
 @pytest.fixture
 def local_api(settings: Settings, migrated_db: str) -> Iterator[TestClient]:
     """Today's mode, with the shared token configured."""
-    with _app(
-        settings, provider="local_single_user", api_token=SHARED_TOKEN
-    ) as test_client:
+    with _app(settings, provider="local_single_user", api_token=SHARED_TOKEN) as test_client:
         yield test_client
 
 
@@ -395,9 +391,7 @@ def test_the_session_report_never_itself_asks_for_authentication(
     "the server is broken", which is the whole reason the route exists.
     """
     for api in (accounts_api, accounts_open_api):
-        response = api.get(
-            "/api/auth/session", headers={"X-API-Token": WRONG_SHARED_TOKEN}
-        )
+        response = api.get("/api/auth/session", headers={"X-API-Token": WRONG_SHARED_TOKEN})
 
         # A refused credential is *reported*, not raised: `authenticated: false`
         # is the answer to the question.
@@ -473,9 +467,7 @@ def test_the_token_answers_for_the_account_it_was_issued_to(
         },
     ).json()
 
-    response = accounts_api.get(
-        "/api/auth/session", headers={"X-API-Token": registered["token"]}
-    )
+    response = accounts_api.get("/api/auth/session", headers={"X-API-Token": registered["token"]})
 
     assert response.status_code == 200, response.text
     body = response.json()
@@ -490,9 +482,7 @@ def test_the_token_answers_for_the_account_it_was_issued_to(
 def test_a_second_account_is_refused_when_registration_is_closed(
     accounts_api: TestClient,
 ) -> None:
-    accounts_api.post(
-        "/api/auth/register", json={"email": _email(), "password": PASSWORD}
-    )
+    accounts_api.post("/api/auth/register", json={"email": _email(), "password": PASSWORD})
 
     response = accounts_api.post(
         "/api/auth/register", json={"email": _email(), "password": PASSWORD}
@@ -603,9 +593,7 @@ def test_a_wrong_password_and_an_unknown_email_are_the_same_answer(
     around it.
     """
     email = _email()
-    accounts_open_api.post(
-        "/api/auth/register", json={"email": email, "password": PASSWORD}
-    )
+    accounts_open_api.post("/api/auth/register", json={"email": email, "password": PASSWORD})
 
     wrong_password = accounts_open_api.post(
         "/api/auth/login",
@@ -643,9 +631,7 @@ def test_the_sign_in_failure_sentence_is_the_same_every_time(
     surface has no way to deactivate a row.
     """
     email = _email()
-    accounts_open_api.post(
-        "/api/auth/register", json={"email": email, "password": PASSWORD}
-    )
+    accounts_open_api.post("/api/auth/register", json={"email": email, "password": PASSWORD})
 
     response = accounts_open_api.post(
         "/api/auth/login", json={"email": email, "password": WRONG_PASSWORD}
@@ -653,9 +639,7 @@ def test_the_sign_in_failure_sentence_is_the_same_every_time(
 
     assert response.status_code == 401, response.text
     assert response.json()["detail"] == "the email or password is not correct"
-    assert response.json()["prompt"] == (
-        "Check both and try again, or register a new account."
-    )
+    assert response.json()["prompt"] == ("Check both and try again, or register a new account.")
 
 
 # ---------------------------------------------------------------------------
@@ -793,9 +777,7 @@ def test_another_accounts_profile_is_not_reachable_with_a_valid_session(
     their_candidate = CandidateId(theirs["candidate_id"])
     _seed_profile(migrated_db, their_candidate, full_name="Someone Else")
     try:
-        response = accounts_open_api.get(
-            "/api/profile", headers={"X-API-Token": mine["token"]}
-        )
+        response = accounts_open_api.get("/api/profile", headers={"X-API-Token": mine["token"]})
     finally:
         _drop_profile(migrated_db, their_candidate)
 
@@ -815,9 +797,7 @@ def test_an_expired_or_revoked_session_is_the_same_refusal_as_an_unknown_token(
     registered = accounts_open_api.post(
         "/api/auth/register", json={"email": _email(), "password": PASSWORD}
     ).json()
-    accounts_open_api.post(
-        "/api/auth/logout", headers={"X-API-Token": registered["token"]}
-    )
+    accounts_open_api.post("/api/auth/logout", headers={"X-API-Token": registered["token"]})
 
     revoked = accounts_open_api.get(
         "/api/profile/facts", headers={"X-API-Token": registered["token"]}
@@ -849,9 +829,7 @@ def test_an_anonymous_request_in_local_mode_is_a_401_not_a_409(
 
 
 def test_a_wrong_shared_token_in_local_mode_is_a_401(local_api: TestClient) -> None:
-    response = local_api.get(
-        "/api/profile/facts", headers={"X-API-Token": WRONG_SHARED_TOKEN}
-    )
+    response = local_api.get("/api/profile/facts", headers={"X-API-Token": WRONG_SHARED_TOKEN})
 
     assert response.status_code == 401, response.text
     assert response.json()["code"] == "authentication_required"
@@ -860,9 +838,7 @@ def test_a_wrong_shared_token_in_local_mode_is_a_401(local_api: TestClient) -> N
 def test_the_right_shared_token_serves_the_only_candidate(
     local_api: TestClient,
 ) -> None:
-    response = local_api.get(
-        "/api/profile/facts", headers={"X-API-Token": SHARED_TOKEN}
-    )
+    response = local_api.get("/api/profile/facts", headers={"X-API-Token": SHARED_TOKEN})
 
     assert response.status_code == 200, response.text
     assert response.json() == []
@@ -885,9 +861,7 @@ def test_the_local_mode_session_report_still_names_the_provider(
     assert anonymous_body["required"] is True
     assert anonymous_body["authenticated"] is False
 
-    signed_in = local_api.get(
-        "/api/auth/session", headers={"X-API-Token": SHARED_TOKEN}
-    )
+    signed_in = local_api.get("/api/auth/session", headers={"X-API-Token": SHARED_TOKEN})
     assert signed_in.status_code == 200
     signed_in_body = signed_in.json()
     assert signed_in_body["mode"] == "local_single_user"

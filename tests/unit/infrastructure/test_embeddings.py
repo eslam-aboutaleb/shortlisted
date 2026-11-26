@@ -139,9 +139,7 @@ async def test_a_text_cached_before_the_batch_is_still_returned(
     vectors = await provider.embed_documents(texts)
 
     assert vectors[0] == lead[0] == _vector_of(_LEAD)
-    assert all(_LEAD not in call for call in calls[1:]), (
-        "the cached text was not re-embedded"
-    )
+    assert all(_LEAD not in call for call in calls[1:]), "the cached text was not re-embedded"
 
 
 async def test_a_text_repeated_in_one_batch_is_embedded_once(

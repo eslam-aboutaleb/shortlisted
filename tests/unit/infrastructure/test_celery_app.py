@@ -49,9 +49,7 @@ def test_the_module_app_is_built_from_the_process_settings() -> None:
     original = celery_module.celery_app
     try:
         celery_module = importlib.reload(celery_module)
-        assert (
-            celery_module.celery_app.conf.broker_url == get_settings().queue.redis_url
-        )
+        assert celery_module.celery_app.conf.broker_url == get_settings().queue.redis_url
     finally:
         celery_module.celery_app = original
 

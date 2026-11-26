@@ -61,9 +61,7 @@ def test_happy_path_reaches_submitted_only_via_confirmed_submit() -> None:
 
 def test_unconfirmed_submit_lands_in_uncertain_not_submitted() -> None:
     """A click is not proof. Without a confirmation artefact, be honest."""
-    status = next_status(
-        ApplicationStatus.SUBMITTING, ApplicationEvent.SUBMISSION_UNVERIFIED
-    )
+    status = next_status(ApplicationStatus.SUBMITTING, ApplicationEvent.SUBMISSION_UNVERIFIED)
     assert status is ApplicationStatus.SUBMISSION_UNCERTAIN
     assert status is not ApplicationStatus.SUBMITTED
 
@@ -83,9 +81,7 @@ def test_cannot_skip_review_to_submit() -> None:
 
 def test_cannot_submit_from_generating() -> None:
     with pytest.raises(PermanentError):
-        next_status(
-            ApplicationStatus.GENERATING_ANSWERS, ApplicationEvent.START_SUBMITTING
-        )
+        next_status(ApplicationStatus.GENERATING_ANSWERS, ApplicationEvent.START_SUBMITTING)
 
 
 def test_illegal_transition_reports_allowed_events() -> None:
@@ -111,9 +107,7 @@ def test_crashed_submit_returns_to_review_not_to_the_top() -> None:
 
 
 def test_user_declined_is_reachable_and_retryable() -> None:
-    status = next_status(
-        ApplicationStatus.READY_FOR_REVIEW, ApplicationEvent.USER_DECLINED
-    )
+    status = next_status(ApplicationStatus.READY_FOR_REVIEW, ApplicationEvent.USER_DECLINED)
     assert status is ApplicationStatus.USER_DECLINED
     assert next_status(status, ApplicationEvent.RETRY) is ApplicationStatus.DISCOVERED
 

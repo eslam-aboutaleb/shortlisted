@@ -63,9 +63,7 @@ def target_host(fake_ats_port: int) -> str:
 
 
 @pytest.fixture
-async def manager(
-    settings, tmp_path: Path, fake_ats_port: int
-) -> AsyncIterator[BrowserManager]:
+async def manager(settings, tmp_path: Path, fake_ats_port: int) -> AsyncIterator[BrowserManager]:
     browser_settings = _browser_settings(tmp_path, port=fake_ats_port)
     factory = BrowserManagerFactory(settings=browser_settings)
     instance = factory.build(
@@ -141,9 +139,7 @@ class TestEgressPolicy:
 
     def test_loopback_is_granted_per_port_not_per_host(self) -> None:
         """A host-level localhost allowance would expose Postgres to a job page."""
-        policy = EgressPolicy(
-            allowed_hosts={"localhost"}, allowed_loopback_ports=frozenset({5173})
-        )
+        policy = EgressPolicy(allowed_hosts={"localhost"}, allowed_loopback_ports=frozenset({5173}))
         assert policy.check("http://localhost:5173/").allowed
         blocked = policy.check("http://localhost:5432/")
         assert not blocked.allowed
@@ -168,9 +164,7 @@ class TestEgressPolicy:
         assert exc.value.rule == "egress_link_local"
 
     def test_extra_hosts_extend_but_do_not_replace_the_allow_list(self) -> None:
-        policy = EgressPolicy(allowed_hosts={"jobs.example.com"}).with_hosts(
-            "cdn.example.com"
-        )
+        policy = EgressPolicy(allowed_hosts={"jobs.example.com"}).with_hosts("cdn.example.com")
         assert policy.check("https://cdn.example.com/a.png").allowed
         assert policy.check("https://jobs.example.com/apply").allowed
         assert not policy.check("https://other.example.com/").allowed
@@ -187,9 +181,7 @@ class TestEgressPolicy:
 
 
 class TestBrowserManager:
-    async def test_launch_and_close(
-        self, manager: BrowserManager, target_host: str
-    ) -> None:
+    async def test_launch_and_close(self, manager: BrowserManager, target_host: str) -> None:
         await manager.launch(target_host=target_host)
         assert manager.is_open
         assert manager.info.is_headless is True
@@ -263,9 +255,9 @@ class TestBrowserManager:
                 }"""
             )
             assert result == "blocked"
-            assert any(
-                "loopback" in reason for reason, _url, _nav in manager.blocked_requests
-            ), manager.blocked_requests
+            assert any("loopback" in reason for reason, _url, _nav in manager.blocked_requests), (
+                manager.blocked_requests
+            )
         finally:
             await manager.close()
 

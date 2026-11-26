@@ -99,8 +99,6 @@ async def test_a_passing_answer_is_grounded_in_named_evidence(
 def test_the_dataset_is_loaded_and_big_enough_to_be_a_suite() -> None:
     assert len(dataset.examples) >= MIN_EXAMPLES
     verdicts = {
-        output["verdict"]
-        for example in dataset.examples
-        for output in example.acceptable_outputs
+        output["verdict"] for example in dataset.examples for output in example.acceptable_outputs
     }
     assert verdicts == {"pass", "block"}, "the dataset must pin both verdicts"

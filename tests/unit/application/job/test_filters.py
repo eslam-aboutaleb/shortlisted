@@ -327,9 +327,7 @@ async def test_the_employment_type_filter_is_usable_standalone() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_a_remote_within_egypt_job_does_not_match_a_global_only_preference() -> (
-    None
-):
+async def test_a_remote_within_egypt_job_does_not_match_a_global_only_preference() -> None:
     prefs = _prefs(remote_scope=RemoteScope.GLOBAL)
     job = _job(remote_type=RemoteType.REMOTE, location=("Egypt",))
     kept, rejected = _apply([job], prefs)
@@ -473,9 +471,7 @@ async def test_an_unknown_remote_type_never_satisfies_a_configured_scope() -> No
     assert rejected[0][1] == (FilterReason.LOCATION_OUT_OF_SCOPE,)
 
 
-async def test_a_country_restricted_remote_job_fails_a_country_scope_with_no_locations() -> (
-    None
-):
+async def test_a_country_restricted_remote_job_fails_a_country_scope_with_no_locations() -> None:
     prefs = _prefs(remote_scope=RemoteScope.COUNTRY)
     job = _job(remote_type=RemoteType.REMOTE, location=("Egypt",))
     kept, rejected = _apply([job], prefs)
@@ -485,12 +481,8 @@ async def test_a_country_restricted_remote_job_fails_a_country_scope_with_no_loc
 
 async def test_the_location_filter_is_usable_standalone() -> None:
     spec = LocationFilter(("Egypt",), RemoteScope.COUNTRY)
-    assert spec.is_satisfied_by(
-        _job(remote_type=RemoteType.REMOTE, location=("Egypt",))
-    )
-    assert not spec.is_satisfied_by(
-        _job(remote_type=RemoteType.REMOTE, location=("Germany",))
-    )
+    assert spec.is_satisfied_by(_job(remote_type=RemoteType.REMOTE, location=("Egypt",)))
+    assert not spec.is_satisfied_by(_job(remote_type=RemoteType.REMOTE, location=("Germany",)))
     assert spec.reason == FilterReason.LOCATION_OUT_OF_SCOPE
 
 
@@ -510,9 +502,7 @@ async def test_a_remote_preference_keeps_remote_and_drops_the_rest() -> None:
         JobId("hybrid"),
         JobId("onsite"),
     ]
-    assert all(
-        reasons == (FilterReason.WORKPLACE_NOT_OFFERED,) for _, reasons in rejected
-    )
+    assert all(reasons == (FilterReason.WORKPLACE_NOT_OFFERED,) for _, reasons in rejected)
 
 
 async def test_an_unstated_arrangement_never_satisfies_a_remote_preference() -> None:
@@ -636,9 +626,7 @@ async def test_a_job_that_states_no_experience_requirement_is_kept() -> None:
     assert rejected == ()
 
 
-async def test_an_experience_requirement_stated_in_the_description_is_enforced() -> (
-    None
-):
+async def test_an_experience_requirement_stated_in_the_description_is_enforced() -> None:
     prefs = _prefs(min_experience_years=6)
     job = _job(requirements=(), description="5+ years of Python required.")
     kept, rejected = _apply([job], prefs)
@@ -754,9 +742,7 @@ async def test_a_description_only_posting_matches_its_technologies() -> None:
 async def test_the_description_corpus_stays_token_scoped() -> None:
     """A description widens the corpus, not into substring matching."""
     prefs = _prefs(technologies=("Java",))
-    job = _job(
-        skills=(), requirements=(), description="JavaScript experience required."
-    )
+    job = _job(skills=(), requirements=(), description="JavaScript experience required.")
     kept, rejected = _apply([job], prefs)
     assert kept == ()
     assert rejected[0][1] == (FilterReason.MISSING_TECHNOLOGY,)

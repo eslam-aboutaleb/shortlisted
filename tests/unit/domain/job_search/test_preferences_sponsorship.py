@@ -30,9 +30,7 @@ class TestDefault:
     def test_the_default_preserves_the_behaviour_before_the_option(self) -> None:
         assert SponsorshipPolicy.IGNORE == "ignore"
         assert SearchPreferences().sponsorship_policy is SponsorshipPolicy.IGNORE
-        assert (
-            SearchPreferences.defaults().sponsorship_policy is SponsorshipPolicy.IGNORE
-        )
+        assert SearchPreferences.defaults().sponsorship_policy is SponsorshipPolicy.IGNORE
 
     def test_the_vocabulary_is_closed(self) -> None:
         assert {policy.value for policy in SponsorshipPolicy} == {
@@ -98,7 +96,5 @@ class TestRoundTrip:
         assert prefs.limits.overfetch_factor == 1.0
 
     def test_an_unknown_key_is_still_ignored(self) -> None:
-        prefs = SearchPreferences.from_dict(
-            {"sponsorship_policy": "require", "nonsense": 1}
-        )
+        prefs = SearchPreferences.from_dict({"sponsorship_policy": "require", "nonsense": 1})
         assert prefs.sponsorship_policy is SponsorshipPolicy.REQUIRE

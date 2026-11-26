@@ -37,9 +37,7 @@ async def test_explicit_link_cannot_be_taken_by_another_account_and_revocation_i
         )
         assert linked.authorize(identity) == {"jobs:read"}
         with pytest.raises(ToolError, match="already linked"):
-            await store.link(
-                other, identity, frozenset({"jobs:read"}), now + timedelta(days=1)
-            )
+            await store.link(other, identity, frozenset({"jobs:read"}), now + timedelta(days=1))
         assert await store.get(other, linked.id) is None
         assert not await store.revoke(other, linked.id)
         assert await store.revoke(owner, linked.id)
@@ -89,17 +87,13 @@ async def test_accepted_queue_limit_allows_replay_but_bounds_new_work(settings):
     )
 
     engine = build_engine(settings)
-    store = SqlOperationStore(
-        async_sessionmaker(engine, expire_on_commit=False), max_active=2
-    )
+    store = SqlOperationStore(async_sessionmaker(engine, expire_on_commit=False), max_active=2)
     service = OperationService(store)
     owner = str(uuid4())
     try:
         first, _ = await service.start(owner, "search_jobs", "first", {"query": "one"})
         await service.start(owner, "search_jobs", "second", {"query": "two"})
-        replay, repeated = await service.start(
-            owner, "search_jobs", "first", {"query": "one"}
-        )
+        replay, repeated = await service.start(owner, "search_jobs", "first", {"query": "one"})
         assert repeated and replay.id == first.id
         with pytest.raises(ToolError, match="accepted-work limit"):
             await service.start(owner, "search_jobs", "third", {"query": "three"})

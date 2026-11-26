@@ -104,9 +104,7 @@ class TestStructuredArm:
             candidate_id=CANDIDATE_ID,
             filters={"category": "skill"},
         )
-        assert embeddings.calls == [], (
-            "a structured query must not invoke vector search"
-        )
+        assert embeddings.calls == [], "a structured query must not invoke vector search"
 
     async def test_organization_filter(self) -> None:
         retriever = HybridRetriever(_facts(), FakeEmbeddingProvider())

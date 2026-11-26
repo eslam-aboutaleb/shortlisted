@@ -63,9 +63,7 @@ class RecordingATSAdapter:
     it: two adapters for one page would make "the click happened" untestable.
     """
 
-    def __init__(
-        self, adapter: ATSAdapter, read_back: Callable[[str], Awaitable[str]]
-    ) -> None:
+    def __init__(self, adapter: ATSAdapter, read_back: Callable[[str], Awaitable[str]]) -> None:
         self._adapter = adapter
         self._read_back = read_back
         self.typed: list[tuple[str, str]] = []
@@ -108,9 +106,7 @@ class RecordingATSAdapter:
         await self._adapter.fill_field(page, field, answer)
         self.typed.append((field.field_id, await self._read_back(field.field_id)))
 
-    async def fill_unresolved(
-        self, page: Any, field: ApplicationField, answer: str
-    ) -> None:
+    async def fill_unresolved(self, page: Any, field: ApplicationField, answer: str) -> None:
         await self._adapter.fill_unresolved(page, field, answer)
         self.typed.append((field.field_id, await self._read_back(field.field_id)))
 
@@ -262,9 +258,7 @@ class PlaywrightBrowserSession:
         if not await self._adapter.navigate_next(self.page):
             return None
         form = await self.extract_form(step_index=step_index)
-        return ApplicationStep(
-            index=step_index, url=str(self.page.url), fields=form.fields
-        )
+        return ApplicationStep(index=step_index, url=str(self.page.url), fields=form.fields)
 
     async def capture_state(self, *, label: str) -> str:
         reference = f"object://screenshots/{label}.png"
@@ -404,9 +398,7 @@ class InMemoryCheckpointStore:
 
     async def save(self, checkpoint: ExecutionCheckpoint) -> None:
         self.history.append(checkpoint)
-        self.rows[(str(checkpoint.application_id), str(checkpoint.session_id))] = (
-            checkpoint
-        )
+        self.rows[(str(checkpoint.application_id), str(checkpoint.session_id))] = checkpoint
 
     async def load(
         self, *, application_id: ApplicationId, session_id: SessionId
@@ -428,9 +420,7 @@ class RecordingStateMachine:
     events: list[Event] = field(default_factory=list)
     forge: ApplicationStatus | None = None
 
-    async def transition(
-        self, application_id: ApplicationId, event: Event
-    ) -> ApplicationStatus:
+    async def transition(self, application_id: ApplicationId, event: Event) -> ApplicationStatus:
         current = self.statuses.get(str(application_id), self.start)
         self.events.append(event)
         if self.forge is not None:

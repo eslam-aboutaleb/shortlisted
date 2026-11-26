@@ -25,9 +25,7 @@ def operations(app):
 def assert_unique_operations(app):
     duplicates = [
         key
-        for key, count in Counter(
-            (path, method) for path, method, _ in operations(app)
-        ).items()
+        for key, count in Counter((path, method) for path, method, _ in operations(app)).items()
         if count > 1
     ]
     assert not duplicates, f"Duplicate registered API operations: {duplicates}"
@@ -55,9 +53,7 @@ def test_no_duplicate_operation_ids(settings):
 def test_no_unintentional_501_scaffold(settings):
     app = create_app(settings=settings, sources=SourceRegistry())
     assert not [
-        (path, method)
-        for path, method, route in operations(app)
-        if "scaffold" in route.tags
+        (path, method) for path, method, route in operations(app) if "scaffold" in route.tags
     ]
 
 
@@ -84,9 +80,7 @@ def test_inventory_names_every_documented_handler_and_matches_published_contract
 
     from app.interfaces.api.route_inventory import collect_route_inventory
 
-    inventory = collect_route_inventory(
-        create_app(settings=settings, sources=SourceRegistry())
-    )
+    inventory = collect_route_inventory(create_app(settings=settings, sources=SourceRegistry()))
     assert all(item["handler"].startswith("app.") for item in inventory)
     published = Path(__file__).resolve().parents[2] / "docs/api/route-inventory.json"
     assert inventory == json.loads(published.read_text())

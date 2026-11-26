@@ -90,9 +90,7 @@ def _arm(path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_neither_trigger_present_means_running(
-    stop_file: Path, stop_state_file: Path
-) -> None:
+def test_neither_trigger_present_means_running(stop_file: Path, stop_state_file: Path) -> None:
     assert _policy(stop_file, stop_state_file).is_stopped(CANDIDATE_ID) is None
 
 
@@ -103,9 +101,7 @@ def test_the_stop_file_stops_the_system(stop_file: Path, stop_state_file: Path) 
     )
 
 
-def test_the_settings_toggle_stops_the_system(
-    stop_file: Path, stop_state_file: Path
-) -> None:
+def test_the_settings_toggle_stops_the_system(stop_file: Path, stop_state_file: Path) -> None:
     stop_state_file.parent.mkdir(parents=True)
     stop_state_file.touch()
     assert _policy(stop_file, stop_state_file).is_stopped(CANDIDATE_ID) == StopState(
@@ -147,9 +143,7 @@ def test_a_configured_custom_path_is_the_path_that_is_checked(
 
     _arm(first)
 
-    assert _policy(first, state).is_stopped(CANDIDATE_ID) == StopState(
-        TRIGGER_STOP_FILE
-    )
+    assert _policy(first, state).is_stopped(CANDIDATE_ID) == StopState(TRIGGER_STOP_FILE)
     assert _policy(second, state).is_stopped(CANDIDATE_ID) is None
 
 
@@ -167,9 +161,7 @@ def test_the_default_settings_leave_the_operators_switch_unconfigured() -> None:
 def test_the_paths_come_from_settings() -> None:
     """The root settings object, exactly as the worker and the API build one."""
     settings = Settings(
-        system=SystemSettings(
-            stop_file="/tmp/some-stop-file", stop_state_file="/tmp/some-toggle"
-        )
+        system=SystemSettings(stop_file="/tmp/some-stop-file", stop_state_file="/tmp/some-toggle")
     )
     policy = StopPolicy.from_settings(settings)
     assert policy.stop_file == "/tmp/some-stop-file"
@@ -187,9 +179,7 @@ def test_a_stop_file_that_appears_mid_sequence_stops_the_next_attempt(
     would answer `None` to both calls and let the second attempt through.
     """
     policy = _policy(stop_file, stop_state_file)
-    assert policy.is_stopped(CANDIDATE_ID) is None, (
-        "nothing is stopping the attempt yet"
-    )
+    assert policy.is_stopped(CANDIDATE_ID) is None, "nothing is stopping the attempt yet"
 
     stop_file.touch()  # the operator's `touch`, landing between the two calls
 

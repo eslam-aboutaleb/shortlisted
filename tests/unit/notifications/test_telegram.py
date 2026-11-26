@@ -105,14 +105,10 @@ def _provider(
 
 
 async def _send(provider: TelegramProvider) -> None:
-    await provider.send(
-        recipient="chat-1", subject=SUBJECT, body=BODY, metadata=METADATA
-    )
+    await provider.send(recipient="chat-1", subject=SUBJECT, body=BODY, metadata=METADATA)
 
 
-def _dispatcher(
-    provider: TelegramProvider, *, max_attempts: int = 3
-) -> NotificationDispatcher:
+def _dispatcher(provider: TelegramProvider, *, max_attempts: int = 3) -> NotificationDispatcher:
     async def _never_sleep(_seconds: float) -> None:
         return None
 
@@ -216,9 +212,7 @@ def test_a_reference_names_one_notification() -> None:
 
 def test_a_reference_is_stable_across_the_same_notification() -> None:
     """Stability is the whole point: a duplicate has to be *recognisable*."""
-    assert idempotency_reference(dict(METADATA)) == idempotency_reference(
-        dict(METADATA)
-    )
+    assert idempotency_reference(dict(METADATA)) == idempotency_reference(dict(METADATA))
 
 
 def test_a_reference_is_absent_rather_than_partial() -> None:
@@ -269,15 +263,9 @@ async def test_a_duplicated_delivery_shares_one_reference(
     dispatcher = _dispatcher(provider)
     metadata = dict(METADATA)
     with caplog.at_level(logging.INFO, logger=DISPATCH_LOGGER):
-        await dispatcher.deliver(
-            recipient="chat-1", subject=SUBJECT, body=BODY, metadata=metadata
-        )
-        await dispatcher.deliver(
-            recipient="chat-1", subject=SUBJECT, body=BODY, metadata=metadata
-        )
-    references = [
-        getattr(record, "reference", None) for record in _dispatcher_records(caplog)
-    ]
+        await dispatcher.deliver(recipient="chat-1", subject=SUBJECT, body=BODY, metadata=metadata)
+        await dispatcher.deliver(recipient="chat-1", subject=SUBJECT, body=BODY, metadata=metadata)
+    references = [getattr(record, "reference", None) for record in _dispatcher_records(caplog)]
     assert references == ["app-42/ready_for_review"] * 2, (
         "the same reference twice is the visible duplicate"
     )
@@ -319,9 +307,7 @@ async def test_the_client_is_built_once_and_reused_across_sends(
     first = provider._client
     await _send(provider)
 
-    assert len(created) == 1, (
-        "a provider that builds a client per send leaks a pool each time"
-    )
+    assert len(created) == 1, "a provider that builds a client per send leaks a pool each time"
     assert provider._client is first
 
 

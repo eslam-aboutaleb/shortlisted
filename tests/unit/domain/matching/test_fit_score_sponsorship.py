@@ -87,9 +87,7 @@ class TestRefusal:
         assert dimension.evidence == (
             'the posting refuses work-authorization sponsorship: "not sponsor"',
         )
-        assert dimension.gaps == (
-            "the posting states it does not sponsor work authorization",
-        )
+        assert dimension.gaps == ("the posting states it does not sponsor work authorization",)
 
 
 class TestSilence:

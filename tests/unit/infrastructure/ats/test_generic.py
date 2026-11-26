@@ -56,16 +56,12 @@ class TestGenericAdapterIdentity:
     async def test_it_detects_the_fake_ats_forms(self, fake_ats: str) -> None:
         adapter = GenericATSAdapter()
         assert await adapter.detect_application(await _page(fake_ats, "/")) is True
-        assert (
-            await adapter.detect_application(await _page(fake_ats, "/step/2")) is True
-        )
+        assert await adapter.detect_application(await _page(fake_ats, "/step/2")) is True
 
 
 class TestStepOneExtraction:
     async def test_step_one_extracts_the_identity_fields(self, fake_ats: str) -> None:
-        form = await GenericATSAdapter().extract_form(
-            await _page(fake_ats, "/"), step_index=0
-        )
+        form = await GenericATSAdapter().extract_form(await _page(fake_ats, "/"), step_index=0)
 
         assert form.step_index == 0
         assert form.next_label == "Continue"
@@ -80,9 +76,7 @@ class TestStepOneExtraction:
         ]
 
     async def test_step_one_carries_full_field_metadata(self, fake_ats: str) -> None:
-        form = await GenericATSAdapter().extract_form(
-            await _page(fake_ats, "/"), step_index=0
-        )
+        form = await GenericATSAdapter().extract_form(await _page(fake_ats, "/"), step_index=0)
         first_name = form.fields[0]
 
         assert first_name.name == "first_name"
@@ -97,9 +91,7 @@ class TestStepOneExtraction:
         assert first_name.needs_user_review is False
 
     async def test_the_email_and_phone_kinds_are_detected(self, fake_ats: str) -> None:
-        form = await GenericATSAdapter().extract_form(
-            await _page(fake_ats, "/"), step_index=0
-        )
+        form = await GenericATSAdapter().extract_form(await _page(fake_ats, "/"), step_index=0)
         by_id = {field.field_id: field for field in form.fields}
 
         assert by_id["email"].kind is FieldKind.EMAIL
@@ -140,9 +132,7 @@ class TestStepTwoExtraction:
         assert resume.required is True
         assert resume.metadata["accept"] == ".pdf,.docx"
 
-    async def test_a_number_input_is_textual_with_its_bounds(
-        self, fake_ats: str
-    ) -> None:
+    async def test_a_number_input_is_textual_with_its_bounds(self, fake_ats: str) -> None:
         form = await GenericATSAdapter().extract_form(
             await _page(fake_ats, "/step/2"), step_index=1
         )
@@ -193,9 +183,7 @@ class TestStepTwoExtraction:
         assert note.label == "Describe your Python services experience"
         assert note.required is False
 
-    async def test_the_mystery_question_is_unknown_and_escalated(
-        self, fake_ats: str
-    ) -> None:
+    async def test_the_mystery_question_is_unknown_and_escalated(self, fake_ats: str) -> None:
         """The fake's deliberately unguessable field: the extractor
         must not guess its kind, and must flag it for review."""
         form = await GenericATSAdapter().extract_form(
@@ -232,6 +220,4 @@ class TestGenericFilling:
         page.will_find("get_by_role", "button:Continue")
 
         assert await GenericATSAdapter().navigate_next(page) is True
-        assert page.actions == [
-            ("click", "get_by_role('button', name='Continue')", None)
-        ]
+        assert page.actions == [("click", "get_by_role('button', name='Continue')", None)]

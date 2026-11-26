@@ -100,9 +100,7 @@ async def test_a_job_is_invisible_to_another_candidate(
     record = _record()
     await _save(record, shared)
     async with PersistentUnitOfWork(shared) as uow:
-        by_id = await uow.repositories.jobs.get(
-            record.id, candidate_id=_OTHER_CANDIDATE
-        )
+        by_id = await uow.repositories.jobs.get(record.id, candidate_id=_OTHER_CANDIDATE)
         by_fingerprint = await uow.repositories.jobs.get_by_fingerprint(
             record.fingerprint, candidate_id=_OTHER_CANDIDATE
         )
@@ -128,9 +126,7 @@ async def test_the_same_fingerprint_is_allowed_for_a_different_candidate(
         await uow.repositories.jobs.add(other)
         await uow.commit()
     async with PersistentUnitOfWork(shared) as uow:
-        stored = await uow.repositories.jobs.get(
-            other.id, candidate_id=_OTHER_CANDIDATE
-        )
+        stored = await uow.repositories.jobs.get(other.id, candidate_id=_OTHER_CANDIDATE)
     assert stored == other
 
 
@@ -240,9 +236,7 @@ async def test_upsert_updates_the_existing_job_by_fingerprint(
         await uow.repositories.jobs.upsert(updated)
         await uow.commit()
     async with PersistentUnitOfWork(shared) as uow:
-        stored = await uow.repositories.jobs.get_by_fingerprint(
-            "fp-1", candidate_id=_CANDIDATE
-        )
+        stored = await uow.repositories.jobs.get_by_fingerprint("fp-1", candidate_id=_CANDIDATE)
         count = len(
             await uow.repositories.jobs.list_by_status(
                 candidate_id=_CANDIDATE, status=JobStatus.DISCOVERED, limit=500

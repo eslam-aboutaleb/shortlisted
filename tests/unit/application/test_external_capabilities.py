@@ -20,9 +20,7 @@ async def _jobs(_: dict[str, Any]) -> dict[str, Any]:
 
 
 def _dispatcher(scopes: list[str]) -> ExternalDispatcher:
-    return ExternalDispatcher(
-        granted_scopes=lambda: scopes, handlers={"list_jobs": _jobs}
-    )
+    return ExternalDispatcher(granted_scopes=lambda: scopes, handlers={"list_jobs": _jobs})
 
 
 def test_catalog_submission_is_gated_and_approval_is_never_a_tool() -> None:
@@ -54,9 +52,7 @@ def test_schemas_reject_unexpected_fields_and_identity_arguments() -> None:
 
 
 async def test_discovery_is_filtered_by_scope() -> None:
-    assert [t.name for t in await _dispatcher([]).visible_tools()] == [
-        "get_capabilities"
-    ]
+    assert [t.name for t in await _dispatcher([]).visible_tools()] == ["get_capabilities"]
     assert {t.name for t in await _dispatcher(["jobs:read"]).visible_tools()} == {
         "get_capabilities",
         "list_jobs",
@@ -72,14 +68,10 @@ async def test_hidden_tool_is_refused_like_an_unknown_tool() -> None:
 
 async def test_scope_removed_between_discovery_and_call_is_honoured() -> None:
     held = ["jobs:read"]
-    dispatcher = ExternalDispatcher(
-        granted_scopes=lambda: held, handlers={"list_jobs": _jobs}
-    )
+    dispatcher = ExternalDispatcher(granted_scopes=lambda: held, handlers={"list_jobs": _jobs})
     assert any(t.name == "list_jobs" for t in await dispatcher.visible_tools())
     held.clear()
-    assert (await dispatcher.call("list_jobs", {}))["error"][
-        "code"
-    ] == ErrorCode.NOT_FOUND
+    assert (await dispatcher.call("list_jobs", {}))["error"]["code"] == ErrorCode.NOT_FOUND
 
 
 @pytest.mark.parametrize(
@@ -136,9 +128,7 @@ async def test_tool_errors_carry_stable_codes_and_retryability() -> None:
 
 async def test_missing_handler_reports_unavailable() -> None:
     dispatcher = ExternalDispatcher(granted_scopes=lambda: ["jobs:read"])
-    assert (await dispatcher.call("get_job", {"job_id": "j"}))["error"][
-        "code"
-    ] == "unavailable"
+    assert (await dispatcher.call("get_job", {"job_id": "j"}))["error"]["code"] == "unavailable"
 
 
 def test_truncate_text_is_bounded() -> None:
@@ -148,9 +138,7 @@ def test_truncate_text_is_bounded() -> None:
 
 async def test_each_scope_exposes_only_its_own_tools() -> None:
     async def names(scopes: list[str]) -> set[str]:
-        return {t.name for t in await _dispatcher(scopes).visible_tools()} - {
-            "get_capabilities"
-        }
+        return {t.name for t in await _dispatcher(scopes).visible_tools()} - {"get_capabilities"}
 
     assert await names(["profile:read"]) == {"get_search_preferences", "get_profile"}
     # Returning the CV text is its own grant, not a side effect of resumes:write.
@@ -197,9 +185,7 @@ async def test_application_tools_require_their_scope_on_every_call() -> None:
         ("inspect_application", {"application_id": "a"}),
         ("get_profile", {}),
     ):
-        assert (await dispatcher.call(name, args))["error"][
-            "code"
-        ] == ErrorCode.NOT_FOUND
+        assert (await dispatcher.call(name, args))["error"]["code"] == ErrorCode.NOT_FOUND
 
 
 async def test_result_limit_counts_utf8_bytes_and_never_returns_partial_data():
@@ -238,9 +224,7 @@ async def test_provider_revocation_filters_discovery_and_refuses_previously_visi
     result = await dispatcher.call("list_jobs", {})
     assert result["error"]["code"] == "unavailable"
     assert result["error"]["message"] == "Tool is currently unavailable."
-    assert (await dispatcher.call("get_capabilities", {}))["data"]["tools"] == [
-        "get_capabilities"
-    ]
+    assert (await dispatcher.call("get_capabilities", {}))["data"]["tools"] == ["get_capabilities"]
     handler.assert_not_awaited()
 
 

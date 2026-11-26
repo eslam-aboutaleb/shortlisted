@@ -134,9 +134,7 @@ async def test_get_job_fetches_the_full_posting() -> None:
         return httpx.Response(200, json=_DETAILED)
 
     source = _source(httpx.MockTransport(handler))
-    job = await source.get_job(
-        f"https://boards.greenhouse.io/{BOARD_TOKEN}/jobs/123456"
-    )
+    job = await source.get_job(f"https://boards.greenhouse.io/{BOARD_TOKEN}/jobs/123456")
     assert job.external_id == "123456"
     assert job.title == "Senior Engineer"
     assert "Requires Python and Kubernetes" in job.description_html
@@ -163,9 +161,7 @@ async def test_a_client_error_is_permanent() -> None:
 
 async def test_a_malformed_payload_is_permanent() -> None:
     source = _source(
-        httpx.MockTransport(
-            lambda request: httpx.Response(200, json={"content": "oops"})
-        )
+        httpx.MockTransport(lambda request: httpx.Response(200, json={"content": "oops"}))
     )
     with pytest.raises(PermanentError):
         await source.search(JobQuery(keywords=("x",)))

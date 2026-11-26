@@ -65,9 +65,7 @@ def test_the_location_matches_the_dataset(example: EvalExample) -> None:
 @pytest.mark.parametrize(
     "example",
     [item for item in dataset.examples if item.acceptable_outputs[0]["satisfied"]],
-    ids=[
-        item.id for item in dataset.examples if item.acceptable_outputs[0]["satisfied"]
-    ],
+    ids=[item.id for item in dataset.examples if item.acceptable_outputs[0]["satisfied"]],
 )
 def test_a_kept_posting_carries_no_rejection_reason(example: EvalExample) -> None:
     """A survivor and a rejection are different states, not one nullable flag."""
@@ -78,9 +76,7 @@ def test_a_kept_posting_carries_no_rejection_reason(example: EvalExample) -> Non
 
 def test_the_dataset_is_loaded_and_big_enough_to_be_a_suite() -> None:
     assert len(dataset.examples) >= MIN_EXAMPLES
-    outcomes = {
-        example.acceptable_outputs[0]["satisfied"] for example in dataset.examples
-    }
+    outcomes = {example.acceptable_outputs[0]["satisfied"] for example in dataset.examples}
     assert outcomes == {True, False}, "the dataset must pin both outcomes"
     remote_types = {example.input["remote_type"] for example in dataset.examples}
     assert "UNKNOWN" in remote_types, "the conservative unknown case must be pinned"

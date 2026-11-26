@@ -129,9 +129,7 @@ async def test_a_grounded_answer_carries_its_evidence(example: EvalExample) -> N
     """`grounded=True` with an empty answer would be a silent system."""
     answer, _llm = await _answer(example)
     assert answer.answer.strip(), f"{example.id}: a grounded answer must not be empty"
-    assert answer.origin.value != "default", (
-        f"{example.id}: origin must not be the default"
-    )
+    assert answer.origin.value != "default", f"{example.id}: origin must not be the default"
 
 
 def test_the_dataset_is_loaded_and_big_enough_to_be_a_suite() -> None:

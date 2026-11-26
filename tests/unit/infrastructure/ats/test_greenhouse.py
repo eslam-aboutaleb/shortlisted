@@ -66,9 +66,7 @@ class TestGreenhouseCanHandle:
 
 
 class TestGreenhouseExtraction:
-    async def test_extraction_produces_the_application_form_contract(
-        self, fake_ats: str
-    ) -> None:
+    async def test_extraction_produces_the_application_form_contract(self, fake_ats: str) -> None:
         form = await GreenhouseAdapter().extract_form(
             await _page(fake_ats, "/greenhouse/apply"), step_index=0
         )

@@ -64,7 +64,5 @@ async def test_selection_is_reproducible(example: EvalExample) -> None:
 
 def test_the_dataset_is_loaded_and_big_enough_to_be_a_suite() -> None:
     assert len(dataset.examples) >= MIN_EXAMPLES
-    selected = {
-        example.acceptable_outputs[0]["selected_label"] for example in dataset.examples
-    }
+    selected = {example.acceptable_outputs[0]["selected_label"] for example in dataset.examples}
     assert len(selected) > 1, "the dataset must pin more than one selection"

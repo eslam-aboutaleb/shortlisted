@@ -73,9 +73,7 @@ async def test_redirect_never_forwards_the_backend_credential():
         await client.aclose()
 
 
-@pytest.mark.parametrize(
-    "content", [b"not-json provider-secret", b"[]", b"x" * (1024 * 1024 + 1)]
-)
+@pytest.mark.parametrize("content", [b"not-json provider-secret", b"[]", b"x" * (1024 * 1024 + 1)])
 async def test_invalid_and_oversized_responses_fail_without_echoing_content(content):
     client = BackendClient(
         transport=httpx.MockTransport(lambda _: httpx.Response(200, content=content))

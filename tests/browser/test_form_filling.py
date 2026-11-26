@@ -427,9 +427,7 @@ def _planner(fake_llm: FakeLLMProvider) -> ApplicationPlanner:
     )
 
 
-def _script(
-    fake_llm: FakeLLMProvider, *, claims: Sequence[str] | None = None
-) -> FakeLLMProvider:
+def _script(fake_llm: FakeLLMProvider, *, claims: Sequence[str] | None = None) -> FakeLLMProvider:
     """Script the model that writes the one generated answer on the form.
 
     The claims are what the truthfulness validator is told the answer asserts;
@@ -476,9 +474,7 @@ async def _start_and_fill(
 ) -> tuple[Any, Any]:
     """Start a run, then fill it with the status re-asserted from the store."""
     started = await start.execute(request)
-    outcome = await fill.execute(
-        replace(request, status=started.status), run=started.run
-    )
+    outcome = await fill.execute(replace(request, status=started.status), run=started.run)
     return started, outcome
 
 
@@ -747,9 +743,7 @@ async def test_a_radio_group_is_answered_by_its_option_label_not_its_value(
 
     _started, outcome = await _start_and_fill(start, fill, request)
 
-    assert FIELD_ANSWERS["contact_method"] == "Phone", (
-        "the plan answers an option label"
-    )
+    assert FIELD_ANSWERS["contact_method"] == "Phone", "the plan answers an option label"
     assert await browser.page.locator("#contact_by_email").is_checked() is False
     assert await browser.page.locator("#contact_by_phone").is_checked() is True
 
@@ -890,9 +884,7 @@ async def test_a_question_only_the_candidate_can_answer_pauses_and_then_arrives(
 
     started = await start.execute(request)
     assert started.pause is None
-    outcome = await fill.execute(
-        replace(request, status=started.status), run=started.run
-    )
+    outcome = await fill.execute(replace(request, status=started.status), run=started.run)
 
     pause = _pause_of(outcome)
     assert pause.reason is InterruptReason.UNKNOWN_QUESTION
@@ -1031,9 +1023,7 @@ async def test_a_one_time_code_pauses_and_the_vendor_still_gets_the_application(
     assert browser.typed == []
     assert (await _received(ats)).is_empty
 
-    outcome = await fill.execute(
-        _resume(request, started, pause, otp=FAKE_OTP), run=started.run
-    )
+    outcome = await fill.execute(_resume(request, started, pause, otp=FAKE_OTP), run=started.run)
 
     assert outcome.is_at_review
     assert browser.page.url.endswith("/fields/2")
@@ -1086,9 +1076,7 @@ async def test_a_rejected_value_is_the_vendors_own_error_and_a_correction_is_acc
 
     _started, outcome = await _start_and_fill(start, fill, request)
 
-    submission = await _submit(
-        repository, browser, outcome, _job(f"{ats}/invalid/apply")
-    )
+    submission = await _submit(repository, browser, outcome, _job(f"{ats}/invalid/apply"))
 
     assert submission.submitted is False
     assert submission.confirmation is None
@@ -1103,9 +1091,7 @@ async def test_a_rejected_value_is_the_vendors_own_error_and_a_correction_is_acc
     assert await browser.adapter.detect_submission(browser.page) is False
     # The form is still there, so there is something to correct.
     assert await browser.page.locator("#applicant_email").count() == 1
-    assert await browser.page.locator("#applicant_email").input_value() == (
-        BLOCKED_APPLICANT_EMAIL
-    )
+    assert await browser.page.locator("#applicant_email").input_value() == (BLOCKED_APPLICANT_EMAIL)
 
     await browser.page.locator("#applicant_email").fill(ACCEPTED_APPLICANT_EMAIL)
     await browser.page.locator("#submit").click()
@@ -1120,9 +1106,7 @@ async def test_a_rejected_value_is_the_vendors_own_error_and_a_correction_is_acc
     # the two assertions below read it the way the adapter does.
     assert browser.page.url.endswith("/invalid/check")
     assert await browser.adapter.detect_submission(browser.page) is True
-    assert (
-        await browser.adapter.confirmation_text(browser.page) == "Application received"
-    )
+    assert await browser.adapter.confirmation_text(browser.page) == "Application received"
 
 
 async def test_a_final_page_with_no_submit_control_fails_with_a_screenshot(

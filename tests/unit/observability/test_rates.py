@@ -317,9 +317,7 @@ def test_an_uncertain_submission_is_not_counted_as_submitted() -> None:
     assert week.applications == 2
 
 
-def test_a_rejection_rate_of_zero_is_stated_when_submissions_were_rejected_by_none() -> (
-    None
-):
+def test_a_rejection_rate_of_zero_is_stated_when_submissions_were_rejected_by_none() -> None:
     applications = (
         _application(status=ApplicationStatus.SUBMITTED),
         _application(status=ApplicationStatus.SUBMITTED),

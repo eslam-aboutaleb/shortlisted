@@ -148,14 +148,10 @@ def test_a_board_wide_feed_is_switched_on_by_its_own_setting() -> None:
     assert isinstance(built[0], RemotiveSource)
     assert _identity_of(built[0]) == ""
 
-    assert [source.name for source in build_configured_sources(arbeitnow)] == [
-        "arbeitnow"
-    ]
+    assert [source.name for source in build_configured_sources(arbeitnow)] == ["arbeitnow"]
 
     remoteok = _settings(sources={"remoteok": {"enabled": True}})
-    assert [source.name for source in build_configured_sources(remoteok)] == [
-        "remoteok"
-    ]
+    assert [source.name for source in build_configured_sources(remoteok)] == ["remoteok"]
 
 
 def test_a_blank_or_repeated_list_is_one_board() -> None:
@@ -281,9 +277,7 @@ async def test_every_registered_board_is_ready_to_search() -> None:
     """
     configured = _configured()
 
-    registry = build_source_registry(
-        configured, job_sources=build_configured_sources(configured)
-    )
+    registry = build_source_registry(configured, job_sources=build_configured_sources(configured))
 
     assert len(await registry.configured_sources()) == len(ALL_KINDS) + 2
 
@@ -308,9 +302,7 @@ def test_a_kind_the_policy_refuses_registers_nothing(
     refused = _configured(compliance={"allowed_sources": ()})
 
     with caplog.at_level(logging.WARNING, logger="app.infrastructure.composition"):
-        registry = build_source_registry(
-            refused, job_sources=build_configured_sources(refused)
-        )
+        registry = build_source_registry(refused, job_sources=build_configured_sources(refused))
 
     assert list(registry.job_sources()) == []
     assert caplog.text.count("compliance policy refuses") == len(ALL_KINDS) + 2

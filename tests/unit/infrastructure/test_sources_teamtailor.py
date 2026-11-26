@@ -218,9 +218,7 @@ async def test_get_job_fetches_the_full_posting() -> None:
 
 
 async def test_get_job_rejects_an_unknown_url() -> None:
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(200, text=_FEED))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(200, text=_FEED)))
     with pytest.raises(PermanentError):
         await source.get_job(f"https://{BOARD_SLUG}.teamtailor.com/jobs/nope")
 
@@ -249,9 +247,7 @@ async def test_a_malformed_feed_is_permanent() -> None:
     """A feed that does not parse is a broken board,
     which is loud rather than an empty list that
     would read as "no open roles"."""
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(200, text="not xml"))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(200, text="not xml")))
     with pytest.raises(PermanentError):
         await source.search(JobQuery(keywords=("x",)))
 
@@ -301,9 +297,7 @@ async def test_a_rate_limit_that_never_clears_is_transient_and_bounded() -> None
 
 
 async def test_supports_application_is_true() -> None:
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(200, text=_FEED))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(200, text=_FEED)))
     assert await source.supports_application() is True
 
 

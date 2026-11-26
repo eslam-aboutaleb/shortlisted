@@ -81,9 +81,7 @@ class FakeSource:
     cutoffs: list[datetime | None] = field(default_factory=list)
     fail_on: set[str] = field(default_factory=set)
 
-    async def terminal_before(
-        self, *, cutoff: datetime, statuses: frozenset[str]
-    ) -> list[Any]:
+    async def terminal_before(self, *, cutoff: datetime, statuses: frozenset[str]) -> list[Any]:
         self.cutoffs.append(cutoff)
         return [
             row
@@ -152,12 +150,8 @@ def test_zero_days_disables_the_purge_and_yields_no_cutoff() -> None:
 def test_the_window_comes_from_settings_not_from_a_literal() -> None:
     from app.workers.retention import retention_days_from
 
-    assert (
-        retention_days_from(_settings(security={"screenshot_retention_days": 0})) == 0
-    )
-    assert (
-        retention_days_from(_settings(security={"screenshot_retention_days": 7})) == 7
-    )
+    assert retention_days_from(_settings(security={"screenshot_retention_days": 0})) == 0
+    assert retention_days_from(_settings(security={"screenshot_retention_days": 7})) == 7
 
 
 async def test_a_zero_window_selects_nothing_and_deletes_nothing() -> None:
@@ -270,9 +264,7 @@ async def test_storage_objects_go_through_the_storage_port_with_their_owner() ->
     storage, checkpoints = FakeStorage(), FakeCheckpoints()
     source.objects[str(OTHER_APPLICATION)] = ("shot-9",)
 
-    await purge_retention(
-        source, storage, checkpoints, retention_days=1, clock=FrozenClock(NOW)
-    )
+    await purge_retention(source, storage, checkpoints, retention_days=1, clock=FrozenClock(NOW))
 
     assert storage.deleted == [("shot-9", str(CANDIDATE))]
 
@@ -308,9 +300,7 @@ async def test_a_failure_pruning_one_application_does_not_abort_the_sweep() -> N
     assert checkpoints.purged == [str(APPLICATION), str(OTHER_APPLICATION)]
 
 
-async def test_an_application_with_no_stored_objects_still_loses_its_checkpoints() -> (
-    None
-):
+async def test_an_application_with_no_stored_objects_still_loses_its_checkpoints() -> None:
     source = FakeSource([_row()])
     storage, checkpoints = FakeStorage(), FakeCheckpoints()
 
@@ -383,18 +373,14 @@ class _RecordingSession:
         self.added.append(instance)
 
 
-async def test_the_source_selects_terminal_applications_at_or_before_the_cutoff() -> (
-    None
-):
+async def test_the_source_selects_terminal_applications_at_or_before_the_cutoff() -> None:
     from app.infrastructure.db.models import Application as ApplicationModel
     from app.workers.retention import SqlRetentionSource
 
     session = _RecordingSession()
     source = SqlRetentionSource(session)
 
-    await source.terminal_before(
-        cutoff=NOW - timedelta(days=30), statuses=TerminalStatuses
-    )
+    await source.terminal_before(cutoff=NOW - timedelta(days=30), statuses=TerminalStatuses)
 
     sql = session.statements[0]
     assert "applications.status IN" in sql
@@ -438,9 +424,7 @@ async def test_the_source_keeps_the_evidence_jsonb_the_purge_does_not_delete() -
             "screenshot": "shot-1",
         },
     )
-    session = _RecordingSession(
-        [], _One((row.failure_evidence, row.confirmation_evidence))
-    )
+    session = _RecordingSession([], _One((row.failure_evidence, row.confirmation_evidence)))
     source = SqlRetentionSource(session)
 
     stored = await source.stored_objects(_row(status="FAILED"))

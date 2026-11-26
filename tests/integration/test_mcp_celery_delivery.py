@@ -60,17 +60,15 @@ async def test_celery_worker_polls_committed_search_after_request_process_exits(
             return await execute(config, principal=str(owner))
 
         monkeypatch.setattr(mcp_operations, "execute", scoped_consumer)
-        result = await asyncio.to_thread(
-            lambda: mcp_operations.poll_operations.apply().get()
-        )
+        result = await asyncio.to_thread(lambda: mcp_operations.poll_operations.apply().get())
         assert result == {"processed": 1}
         completed = await OperationService(store).get(str(owner), accepted.id)
         assert completed.state is OperationState.SUCCEEDED, completed.view()
         assert completed.result["jobs"]
         calls = len(source.search_calls)
-        assert await asyncio.to_thread(
-            lambda: mcp_operations.poll_operations.apply().get()
-        ) == {"processed": 0}
+        assert await asyncio.to_thread(lambda: mcp_operations.poll_operations.apply().get()) == {
+            "processed": 0
+        }
         assert len(source.search_calls) == calls
     finally:
         await engine.dispose()
@@ -81,9 +79,7 @@ def test_polling_schedule_is_opt_in_and_routes_to_consumed_discovery_queue(setti
     from app.workers.names import MCP_OPERATIONS_TASK
 
     assert "mcp-operations" not in create_celery_app(settings).conf.beat_schedule
-    config = settings.model_copy(
-        update={"mcp_server": McpServerSettings(worker_enabled=True)}
-    )
+    config = settings.model_copy(update={"mcp_server": McpServerSettings(worker_enabled=True)})
     entry = create_celery_app(config).conf.beat_schedule["mcp-operations"]
     assert entry["task"] == MCP_OPERATIONS_TASK
     assert entry["options"]["queue"] == "discovery"

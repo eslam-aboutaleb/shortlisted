@@ -23,9 +23,7 @@ from app.domain.candidate.experience import (
 pytestmark = pytest.mark.unit
 
 
-def _interval(
-    start: str, end: str | None, *, months: int | None = None
-) -> ExperienceInterval:
+def _interval(start: str, end: str | None, *, months: int | None = None) -> ExperienceInterval:
     return ExperienceInterval(
         started_on=date.fromisoformat(start),
         ended_on=date.fromisoformat(end) if end else None,
@@ -148,9 +146,7 @@ class TestExperienceProperties:
         start_year=st.integers(min_value=1970, max_value=2020),
         span_months=st.integers(min_value=1, max_value=240),
     )
-    def test_total_never_excludes_a_disjoint_span(
-        self, start_year: int, span_months: int
-    ) -> None:
+    def test_total_never_excludes_a_disjoint_span(self, start_year: int, span_months: int) -> None:
         """A single disjoint interval's months equal its own span."""
         start = date(start_year, 1, 1)
         # Advance span_months without overflowing the date range.

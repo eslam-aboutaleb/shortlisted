@@ -106,9 +106,7 @@ class _FakeManager:
     async def promote_to_headed(self) -> None:
         self.promoted += 1
 
-    async def require_user_action(
-        self, reason: InterruptReason, *, prompt: str
-    ) -> None:
+    async def require_user_action(self, reason: InterruptReason, *, prompt: str) -> None:
         self.user_actions.append((reason, prompt))
 
     async def close(self) -> None:
@@ -178,9 +176,7 @@ class _FakeAdapter:
         self.extract_calls.append(step_index)
         return ApplicationForm(step_index=step_index, fields=self.form.fields)
 
-    async def fill_field(
-        self, _page: Any, control: ApplicationField, value: str
-    ) -> None:
+    async def fill_field(self, _page: Any, control: ApplicationField, value: str) -> None:
         self.typed.append((control.field_id, value))
 
     async def navigate_next(self, _page: Any) -> bool:
@@ -188,9 +184,7 @@ class _FakeAdapter:
 
 
 def _field(field_id: str) -> ApplicationField:
-    return ApplicationField(
-        field_id=field_id, label=field_id, kind=FieldKind.TEXT, required=False
-    )
+    return ApplicationField(field_id=field_id, label=field_id, kind=FieldKind.TEXT, required=False)
 
 
 def _settings(tmp_path: Path) -> BrowserSettings:
@@ -202,14 +196,10 @@ def _session(
     *,
     form: ApplicationForm | None = None,
     manager: _FakeManager | None = None,
-) -> tuple[
-    PlaywrightBrowserSession, _FakeManager, _FakeAdapter, _FakeStorage, _FakeFactory
-]:
+) -> tuple[PlaywrightBrowserSession, _FakeManager, _FakeAdapter, _FakeStorage, _FakeFactory]:
     built_manager = manager or _FakeManager()
     factory = _FakeFactory(built_manager)
-    adapter = _FakeAdapter(
-        form or ApplicationForm(step_index=0, fields=(_field("email"),))
-    )
+    adapter = _FakeAdapter(form or ApplicationForm(step_index=0, fields=(_field("email"),)))
     storage = _FakeStorage()
     session = PlaywrightBrowserSession(
         manager_factory=factory,  # type: ignore[arg-type]
@@ -253,9 +243,7 @@ class TestConstruction:
 
 
 class TestNavigate:
-    async def test_the_first_navigation_launches_for_the_url_host(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_the_first_navigation_launches_for_the_url_host(self, tmp_path: Path) -> None:
         session, manager, *_ = _session(tmp_path)
 
         await session.navigate("https://boards.example.test/jobs/1/apply")
@@ -295,9 +283,7 @@ class TestExtractForm:
 
 
 class TestFilling:
-    async def test_a_known_field_is_filled_from_the_remembered_form(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_a_known_field_is_filled_from_the_remembered_form(self, tmp_path: Path) -> None:
         session, _, adapter, *_ = _session(tmp_path)
         await session.extract_form(step_index=0)
 
@@ -312,13 +298,9 @@ class TestFilling:
 
         await session.fill_field("email", "eslam@example.test")
 
-        assert adapter.extract_calls == [1], (
-            "re-read keeps the current step, not step 0"
-        )
+        assert adapter.extract_calls == [1], "re-read keeps the current step, not step 0"
 
-    async def test_a_field_the_page_really_lacks_is_a_named_refusal(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_a_field_the_page_really_lacks_is_a_named_refusal(self, tmp_path: Path) -> None:
         session, *_ = _session(tmp_path)
 
         with pytest.raises(PermanentError) as refused:
@@ -326,9 +308,7 @@ class TestFilling:
 
         assert refused.value.details == {"field_id": "not_on_this_page"}
 
-    async def test_selecting_an_option_fills_through_the_adapter(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_selecting_an_option_fills_through_the_adapter(self, tmp_path: Path) -> None:
         """The adapter owns how a select is set; the session never guesses."""
         session, _, adapter, *_ = _session(tmp_path)
 
@@ -390,9 +370,7 @@ class TestUploadResume:
         assert Path(uploaded[0]).parent == tmp_path / "profile" / "scratch"
         assert manager.page.uploaded_bytes == [b"%PDF-1.7 resume bytes"]
 
-    async def test_the_decrypted_resume_does_not_outlive_the_upload(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_the_decrypted_resume_does_not_outlive_the_upload(self, tmp_path: Path) -> None:
         """A CV is decrypted to reach the vendor's file control, so it must not
         remain on disk unencrypted once the control holds it."""
         session, manager, *_ = _session(tmp_path)
@@ -404,9 +382,7 @@ class TestUploadResume:
         assert list(scratch.glob("*")) == [], "the scratch file was left behind"
         assert list((tmp_path / "profile").rglob("resume-1*")) == []
 
-    async def test_a_refused_upload_still_leaves_nothing_behind(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_a_refused_upload_still_leaves_nothing_behind(self, tmp_path: Path) -> None:
         """The cleanup is a `finally`, not the last line: a vendor form that
         rejects the file is exactly when a plaintext resume would be stranded."""
         session, manager, *_ = _session(tmp_path)
@@ -420,9 +396,7 @@ class TestUploadResume:
 
 
 class TestCaptureState:
-    async def test_a_screenshot_is_stored_and_referenced_by_id(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_a_screenshot_is_stored_and_referenced_by_id(self, tmp_path: Path) -> None:
         session, manager, _, storage, _ = _session(tmp_path)
         await manager.launch(target_host="boards.example.test")
 
@@ -441,9 +415,7 @@ class TestCaptureState:
 
         assert manager.page.screenshots[0][1] is True
 
-    async def test_the_screenshot_does_not_outlive_the_capture(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_the_screenshot_does_not_outlive_the_capture(self, tmp_path: Path) -> None:
         """A screenshot of an application form is candidate data: it is stored
         through `Storage`, which encrypts it, and never left in the clear."""
         session, manager, _, storage, _ = _session(tmp_path)
@@ -476,9 +448,7 @@ class TestUserInteraction:
         session, manager, *_ = _session(tmp_path)
         await manager.launch(target_host="boards.example.test")
 
-        await session.wait_for_user(
-            reason=InterruptReason.CAPTCHA, prompt="Solve the CAPTCHA"
-        )
+        await session.wait_for_user(reason=InterruptReason.CAPTCHA, prompt="Solve the CAPTCHA")
 
         assert manager.user_actions == [(InterruptReason.CAPTCHA, "Solve the CAPTCHA")]
 
@@ -501,9 +471,7 @@ class TestLifecycle:
 
 class TestHost:
     def test_the_host_is_read_from_a_full_url(self) -> None:
-        assert (
-            _host("https://boards.example.test/jobs/1/apply") == "boards.example.test"
-        )
+        assert _host("https://boards.example.test/jobs/1/apply") == "boards.example.test"
 
     def test_a_url_without_a_host_is_empty(self) -> None:
         """The launch policy needs a host; an unparseable URL must not invent one."""

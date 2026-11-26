@@ -92,14 +92,11 @@ async def test_application_reads_share_owned_pages_and_bound_review_projection(
                 assert "private-provider-error" not in response.text
                 item = data["applications"][0]
                 assert (
-                    item["review_url"]
-                    == f"https://career.example/work/applications/{item['id']}"
+                    item["review_url"] == f"https://career.example/work/applications/{item['id']}"
                 )
                 if cursor:
                     rest_page = (
-                        await client.get(
-                            "/api/applications", params={"cursor": cursor, "limit": 1}
-                        )
+                        await client.get("/api/applications", params={"cursor": cursor, "limit": 1})
                     ).json()
                     assert rest_page["items"][0]["id"] == expected[len(seen)]
             assert seen == expected and cursor is None

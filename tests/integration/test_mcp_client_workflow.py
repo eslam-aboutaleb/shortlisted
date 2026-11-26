@@ -52,9 +52,7 @@ from app.workers.runtime import UnavailableFXRateProvider
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.parametrize(
-    "client_kind", ["python", "typescript", "python-http", "typescript-http"]
-)
+@pytest.mark.parametrize("client_kind", ["python", "typescript", "python-http", "typescript-http"])
 async def test_tool_only_clients_reconnect_search_tailor_and_prepare(
     settings, tmp_path, client_kind
 ):
@@ -73,9 +71,7 @@ async def test_tool_only_clients_reconnect_search_tailor_and_prepare(
     store = SqlOperationStore(async_sessionmaker(engine, expire_on_commit=False))
     storage = LocalStorage(
         root=tmp_path,
-        cipher=AesGcmCipher(
-            EnvMasterKeyProvider("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
-        ),
+        cipher=AesGcmCipher(EnvMasterKeyProvider("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")),
     )
     resume = replace(_document(), id=ResumeId(str(uuid4())), candidate_id=owner)
     block = extract_blocks(_CV_TEXT)[0]
@@ -115,9 +111,7 @@ async def test_tool_only_clients_reconnect_search_tailor_and_prepare(
         )
 
     handlers = {
-        **DiscoveryCommands(
-            factory, (source,), UnavailableFXRateProvider(), events
-        ).handlers(),
+        **DiscoveryCommands(factory, (source,), UnavailableFXRateProvider(), events).handlers(),
         **ResumeCommands(
             uow_factory=factory,
             llm=llm,
@@ -178,9 +172,7 @@ async def test_tool_only_clients_reconnect_search_tailor_and_prepare(
     app.dependency_overrides[mcp_facade.get_operation_store] = lambda: store
     issuer_transport, sign_token, _ = _issuer_fixture()
     verifier = OidcTokenVerifier(ISSUER, RESOURCE, transport=issuer_transport)
-    credential = sign_token(
-        sub=str(owner), scope=" ".join(app.state.settings.mcp_server.scopes)
-    )
+    credential = sign_token(sub=str(owner), scope=" ".join(app.state.settings.mcp_server.scopes))
     app.state.mcp_token_verifier = verifier
     app.state.mcp_transport = install_hosted_mcp(app)
     grants = SqlGrantStore(async_sessionmaker(engine, expire_on_commit=False))
@@ -206,9 +198,7 @@ async def test_tool_only_clients_reconnect_search_tailor_and_prepare(
                         httpx.AsyncClient(
                             headers={"Authorization": "Bearer " + credential}
                         ) as http,
-                        streamable_http_client(
-                            backend_url + "/mcp", http_client=http
-                        ) as (
+                        streamable_http_client(backend_url + "/mcp", http_client=http) as (
                             read,
                             send,
                             _,
@@ -216,15 +206,11 @@ async def test_tool_only_clients_reconnect_search_tailor_and_prepare(
                         ClientSession(read, send) as session,
                     ):
                         await session.initialize()
-                        return (
-                            await session.call_tool(name, arguments)
-                        ).structuredContent
+                        return (await session.call_tool(name, arguments)).structuredContent
                 if client_kind == "python":
                     async with _connect(params) as session:
                         await session.initialize()
-                        return (
-                            await session.call_tool(name, arguments)
-                        ).structuredContent
+                        return (await session.call_tool(name, arguments)).structuredContent
                 result = await asyncio.to_thread(
                     subprocess.run,
                     [
@@ -258,12 +244,8 @@ async def test_tool_only_clients_reconnect_search_tailor_and_prepare(
                 assert accepted["status"] == "accepted", accepted
                 # The client process has disconnected; the committed command is still consumable.
                 assert await runner.run_once()
-                polled = await call(
-                    "get_operation", {"operation_id": accepted["operation_id"]}
-                )
-                assert polled["data"]["state"] in {"succeeded", "ready_for_review"}, (
-                    polled
-                )
+                polled = await call("get_operation", {"operation_id": accepted["operation_id"]})
+                assert polled["data"]["state"] in {"succeeded", "ready_for_review"}, polled
                 return polled["data"]["result"]
 
             searched = await command("search_jobs", {"query": "AI Engineer"})
@@ -284,13 +266,9 @@ async def test_tool_only_clients_reconnect_search_tailor_and_prepare(
                 "get_application_review", {"application_id": prepared["application_id"]}
             )
             assert review["data"]["documents"][0]["resume_id"] == artifact["resume_id"]
+            assert prepared["opened_browser"] is False and prepared["submitted"] is False
             assert (
-                prepared["opened_browser"] is False and prepared["submitted"] is False
-            )
-            assert (
-                await call(
-                    "submit_application", {"application_id": prepared["application_id"]}
-                )
+                await call("submit_application", {"application_id": prepared["application_id"]})
             )["error"]["code"] == "not_found"
     finally:
         await verifier.aclose()

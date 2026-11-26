@@ -115,11 +115,7 @@ def test_an_unanswered_salary_question_is_an_absence_not_a_guess() -> None:
 
 
 def test_an_application_with_no_salary_question_states_none() -> None:
-    answers = (
-        _answer(
-            field_id="notice", question="What is your notice period?", value="30 days"
-        ),
-    )
+    answers = (_answer(field_id="notice", question="What is your notice period?", value="30 days"),)
 
     snapshot = salary_snapshot(answers)
 
@@ -129,9 +125,7 @@ def test_an_application_with_no_salary_question_states_none() -> None:
 
 def test_a_value_in_another_field_is_never_read_as_pay() -> None:
     """Only a salary-looking *question* is pay; an amount elsewhere is not."""
-    answers = (
-        _answer(field_id="bonus", question="Bonus expectations", value="EGP 100,000"),
-    )
+    answers = (_answer(field_id="bonus", question="Bonus expectations", value="EGP 100,000"),)
 
     snapshot = salary_snapshot(answers)
 

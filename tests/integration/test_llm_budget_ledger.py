@@ -43,9 +43,7 @@ async def test_two_workers_respect_daily_cap(ledger):
             str(uuid.uuid4()),
         )
 
-    results = await asyncio.gather(
-        reserve("one"), reserve("two"), return_exceptions=True
-    )
+    results = await asyncio.gather(reserve("one"), reserve("two"), return_exceptions=True)
     assert sum(isinstance(result, BudgetExceeded) for result in results) == 1
     status = await ledger.status(BudgetScope(candidate))
     assert Decimal(status["reserved"]) == 6
@@ -81,9 +79,7 @@ async def test_run_scope_and_application_scope_intersect(ledger):
 
 async def test_timeout_remains_reserved_and_replay_denied(ledger):
     scope = BudgetScope(str(uuid.uuid4()), "run")
-    reservation = await ledger.reserve(
-        scope, CostQuote("fake", Decimal(2), "v1"), "attempt"
-    )
+    reservation = await ledger.reserve(scope, CostQuote("fake", Decimal(2), "v1"), "attempt")
     await ledger.reconcile(reservation, None)
     assert (await ledger.status(scope))["unknown_charges"] == 1
     with pytest.raises(BlockedError, match="already reserved"):
@@ -100,17 +96,12 @@ async def test_new_utc_day_and_other_candidates_have_independent_caps(ledger):
     )
     assert (
         Decimal(
-            (await ledger.status(BudgetScope(candidate, at=today + timedelta(days=1))))[
-                "remaining"
-            ]
+            (await ledger.status(BudgetScope(candidate, at=today + timedelta(days=1))))["remaining"]
         )
         == 10
     )
     assert (
-        Decimal(
-            (await ledger.status(BudgetScope(str(uuid.uuid4()), at=today)))["remaining"]
-        )
-        == 10
+        Decimal((await ledger.status(BudgetScope(str(uuid.uuid4()), at=today)))["remaining"]) == 10
     )
 
 
@@ -119,9 +110,7 @@ class NoopRecorder:
         pass
 
 
-@pytest.mark.parametrize(
-    "method", ["complete", "structured", "embed", "embedding_adapter"]
-)
+@pytest.mark.parametrize("method", ["complete", "structured", "embed", "embedding_adapter"])
 async def test_all_gateway_calls_reserve_before_provider_and_unknown_price_denies(
     method, ledger, settings, monkeypatch
 ):
@@ -173,9 +162,7 @@ async def test_all_gateway_calls_reserve_before_provider_and_unknown_price_denie
                 LiteLLMEmbeddingProvider,
             )
 
-            return await LiteLLMEmbeddingProvider(
-                settings, gateway=gateway
-            ).embed_query("hello")
+            return await LiteLLMEmbeddingProvider(settings, gateway=gateway).embed_query("hello")
         if method == "embed":
             return await gateway.embed(["hello"])
         if method == "structured":
@@ -225,9 +212,7 @@ async def test_gateway_cap_denies_before_network(ledger, settings, monkeypatch):
         budget_scope=BudgetScope(str(uuid.uuid4()), "cap-test"),
     )
     with pytest.raises(BudgetExceeded):
-        await gateway.complete(
-            LLMRequest("classification", [LLMMessage("user", "hi")], "v1")
-        )
+        await gateway.complete(LLMRequest("classification", [LLMMessage("user", "hi")], "v1"))
     assert calls == []
 
 
@@ -247,9 +232,7 @@ async def test_gateway_timeout_holds_charge_and_blocks_retry_without_network(
     gateway = LiteLLMGateway(
         settings, budget_ledger=ledger, recorder=NoopRecorder(), budget_scope=scope
     )
-    request = LLMRequest(
-        "classification", [LLMMessage("user", "hi")], "v1", max_tokens=10
-    )
+    request = LLMRequest("classification", [LLMMessage("user", "hi")], "v1", max_tokens=10)
     with pytest.raises(Exception, match=r"provider|synthetic"):
         await gateway.complete(request)
     assert (await ledger.status(scope))["unknown_charges"] == 1

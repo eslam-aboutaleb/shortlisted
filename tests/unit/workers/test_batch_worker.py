@@ -257,9 +257,7 @@ async def test_pause_during_planning_stops_before_next_item() -> None:
             batch = await uow.repositories.batch_runs.get(
                 record.id, candidate_id=record.candidate_id
             )
-            await uow.repositories.batch_runs.update(
-                replace(batch, status=BatchRunStatus.PAUSED)
-            )
+            await uow.repositories.batch_runs.update(replace(batch, status=BatchRunStatus.PAUSED))
             await uow.commit()
         return "real-application-id"
 

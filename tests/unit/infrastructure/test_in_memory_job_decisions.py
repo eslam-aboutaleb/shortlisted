@@ -57,9 +57,7 @@ async def test_owned_status_compare_and_set_and_rediscovery_preserve_each_others
         discovered_at=NOW,
     )
     assert refreshed[0].status is JobStatus.SHORTLISTED
-    assert (
-        refreshed[0].id == job.id and refreshed[0].description_text == "Fresh listing"
-    )
+    assert refreshed[0].id == job.id and refreshed[0].description_text == "Fresh listing"
 
 
 async def test_upserting_twice_before_commit_is_one_staged_owned_job():
@@ -68,9 +66,7 @@ async def test_upserting_twice_before_commit_is_one_staged_owned_job():
     store = InMemoryJobStore(session)
     job = _job()
     await repository.upsert(
-        job_to_record(
-            job, candidate_id=CANDIDATE, discovered_at=NOW, status=JobStatus.SHORTLISTED
-        )
+        job_to_record(job, candidate_id=CANDIDATE, discovered_at=NOW, status=JobStatus.SHORTLISTED)
     )
     refreshed = await store.save_discovered(
         candidate_id=CANDIDATE,

@@ -118,9 +118,7 @@ class TestFactsAreVerifiedAgainstTheCv:
         )
 
         assert report.kept_facts == ()
-        assert report.dropped_facts, (
-            "the unverified fact must be reported, not silently lost"
-        )
+        assert report.dropped_facts, "the unverified fact must be reported, not silently lost"
 
     def test_the_drop_reason_names_the_evidence(self) -> None:
         report = validate_extraction(
@@ -129,9 +127,7 @@ class TestFactsAreVerifiedAgainstTheCv:
             resume_id=RESUME_ID,
         )
 
-        assert any(
-            "not found in the CV" in reason for _label, reason in report.dropped_facts
-        )
+        assert any("not found in the CV" in reason for _label, reason in report.dropped_facts)
 
     def test_a_fact_with_no_evidence_at_all_is_dropped(self) -> None:
         report = validate_extraction(
@@ -155,9 +151,7 @@ class TestFactsAreVerifiedAgainstTheCv:
         """PDF extraction does not reproduce spacing exactly, so a strict
         comparison would reject every genuine quote."""
         report = validate_extraction(
-            _payload(
-                [_fact("built a rag platform with fastapi   and postgres on gcp.")]
-            ),
+            _payload([_fact("built a rag platform with fastapi   and postgres on gcp.")]),
             cv_text=CV_TEXT,
             resume_id=RESUME_ID,
         )
@@ -198,9 +192,7 @@ class TestForbiddenKeys:
         )
 
         assert report.kept_facts == ()
-        assert any(
-            "forbidden field" in reason for _label, reason in report.dropped_facts
-        )
+        assert any("forbidden field" in reason for _label, reason in report.dropped_facts)
 
     def test_a_fact_that_is_not_an_object_is_dropped(self) -> None:
         report = validate_extraction(
@@ -215,11 +207,7 @@ class TestForbiddenKeys:
 class TestEducationRecords:
     def test_an_education_record_backed_by_the_cv_is_kept(self) -> None:
         report = validate_extraction(
-            _payload(
-                education=[
-                    _education("Cairo University - BSc Computer Science (2016-2020)")
-                ]
-            ),
+            _payload(education=[_education("Cairo University - BSc Computer Science (2016-2020)")]),
             cv_text=CV_TEXT,
             resume_id=RESUME_ID,
         )
@@ -233,9 +221,7 @@ class TestEducationRecords:
     def test_an_education_record_absent_from_the_cv_is_dropped(self) -> None:
         """A degree the CV never mentions must not reach the evidence store."""
         report = validate_extraction(
-            _payload(
-                education=[_education("Stanford University - MSc Machine Learning")]
-            ),
+            _payload(education=[_education("Stanford University - MSc Machine Learning")]),
             cv_text=CV_TEXT,
             resume_id=RESUME_ID,
         )
@@ -276,9 +262,7 @@ class TestEducationRecords:
         )
 
         assert report.kept_education == ()
-        assert any(
-            "forbidden field" in reason for _label, reason in report.dropped_education
-        )
+        assert any("forbidden field" in reason for _label, reason in report.dropped_education)
 
     def test_a_malformed_date_does_not_discard_the_record(self) -> None:
         """The dates are metadata; the evidence is what makes the claim true."""
@@ -376,9 +360,7 @@ class TestExtractProfileAgent:
         return agent
 
     async def test_a_verified_extraction_produces_a_profile_and_facts(self) -> None:
-        extraction, report = await self._agent().run(
-            resume_id=RESUME_ID, cv_text=CV_TEXT
-        )
+        extraction, report = await self._agent().run(resume_id=RESUME_ID, cv_text=CV_TEXT)
 
         assert extraction.profile.full_name == "Eslam Aboutaleb"
         assert len(extraction.facts) == 1
@@ -388,9 +370,7 @@ class TestExtractProfileAgent:
         """OCR is deliberately not applied, so there is nothing to ground a
         profile in; spending a provider call to learn that would be waste."""
         with pytest.raises(PermanentError, match="no text layer"):
-            await self._agent().run(
-                resume_id=RESUME_ID, cv_text=CV_TEXT, is_scanned=True
-            )
+            await self._agent().run(resume_id=RESUME_ID, cv_text=CV_TEXT, is_scanned=True)
 
     async def test_an_empty_cv_is_refused(self) -> None:
         with pytest.raises(PermanentError, match="no text layer"):

@@ -107,9 +107,7 @@ async def test_resume_commands_validate_ownership_replay_and_preserve_original(
             )
             assert original.text == _CV_TEXT and saved.id != original.id
             assert (
-                await uow.repositories.resumes.get(
-                    saved.id, candidate_id=CandidateId(str(uuid4()))
-                )
+                await uow.repositories.resumes.get(saved.id, candidate_id=CandidateId(str(uuid4())))
                 is None
             )
         assert storage.objects and renderer.calls

@@ -280,9 +280,7 @@ def _api(settings: Settings, candidate: CandidateId) -> Iterator[TestClient]:
         lifespan=_lifespan,
     )
     app.router.routes = [
-        route
-        for route in app.router.routes
-        if getattr(route, "path", "") not in OWNED_PATHS
+        route for route in app.router.routes if getattr(route, "path", "") not in OWNED_PATHS
     ]
     # `create_app` already includes `analytics.router`, so it is *not*
     # re-included here: a second include of the same router registers every
@@ -326,9 +324,7 @@ def populated(settings: Settings, candidate: CandidateId) -> dict[str, Any]:
     )
     normalized = _job(candidate, title="Normalized Role", status=JobStatus.NORMALIZED)
     scored = _job(candidate, title="Scored Role", status=JobStatus.SCORED)
-    shortlisted = _job(
-        candidate, title="Shortlisted Role", status=JobStatus.SHORTLISTED
-    )
+    shortlisted = _job(candidate, title="Shortlisted Role", status=JobStatus.SHORTLISTED)
     far = _job(
         candidate,
         title="Data Engineer",
@@ -337,9 +333,7 @@ def populated(settings: Settings, candidate: CandidateId) -> dict[str, Any]:
         locations=("Remote",),
         status=JobStatus.SHORTLISTED,
     )
-    await_review = _job(
-        candidate, title="Awaiting Review", status=JobStatus.SHORTLISTED
-    )
+    await_review = _job(candidate, title="Awaiting Review", status=JobStatus.SHORTLISTED)
 
     _store(
         settings,
@@ -401,9 +395,7 @@ def test_the_funnel_reports_every_stage_in_pipeline_order(api: TestClient) -> No
     assert tuple(stage["stage"] for stage in body["stages"]) == PIPELINE_STAGES
 
 
-def test_each_measured_stage_counts_real_rows(
-    api: TestClient, populated: dict[str, Any]
-) -> None:
+def test_each_measured_stage_counts_real_rows(api: TestClient, populated: dict[str, Any]) -> None:
     body = api.get("/api/analytics/funnel").json()
     assert _stage(body, "discovered")["count"] == 2
     assert _stage(body, "normalized")["count"] == 1
@@ -548,9 +540,7 @@ def test_the_groupings_are_counted_over_the_candidate_applications(
     ]
 
 
-def test_the_role_grouping_is_the_posting_title(
-    api: TestClient, populated: dict[str, Any]
-) -> None:
+def test_the_role_grouping_is_the_posting_title(api: TestClient, populated: dict[str, Any]) -> None:
     body = api.get("/api/analytics/funnel").json()
     roles = {group["key"] for group in _dimension(body, "role")["groups"]}
     assert roles == {"Shortlisted Role", "Data Engineer", "Awaiting Review"}
@@ -606,8 +596,7 @@ def test_a_top_n_limit_reports_that_it_truncated(
     settings: Settings, candidate: CandidateId, api: TestClient
 ) -> None:
     jobs = tuple(
-        _job(candidate, title=f"Role {index}", company=f"Company {index}")
-        for index in range(4)
+        _job(candidate, title=f"Role {index}", company=f"Company {index}") for index in range(4)
     )
     _store(
         settings,
@@ -633,9 +622,7 @@ def test_a_top_n_limit_reports_that_it_truncated(
     assert _dimension(full, "company")["truncated"] is False
 
 
-def test_a_top_n_limit_is_clamped_not_rejected(
-    api: TestClient, populated: dict[str, Any]
-) -> None:
+def test_a_top_n_limit_is_clamped_not_rejected(api: TestClient, populated: dict[str, Any]) -> None:
     response = api.get("/api/analytics/funnel?top=100000")
     assert response.status_code == 200, response.text
     assert response.json()["top"] <= 500
@@ -678,9 +665,7 @@ def test_another_candidate_never_appears_in_the_funnel(
     settings: Settings, candidate: CandidateId
 ) -> None:
     other = CandidateId(f"analytics-other-{uuid.uuid4().hex[:12]}")
-    theirs = _job(
-        other, title="Someone Else's Role", company="Their Company", source="theirboard"
-    )
+    theirs = _job(other, title="Someone Else's Role", company="Their Company", source="theirboard")
     _store(
         settings,
         jobs=(theirs,),
@@ -709,9 +694,7 @@ def test_another_candidate_never_appears_in_the_funnel(
         body = api.get("/api/analytics/funnel").json()
         assert _stage(body, "discovered")["count"] == 1
         assert _stage(body, "applied")["count"] == 1
-        assert _dimension(body, "company")["groups"] == [
-            {"key": "their company", "count": 1}
-        ]
+        assert _dimension(body, "company")["groups"] == [{"key": "their company", "count": 1}]
 
 
 # ---------------------------------------------------------------------------
@@ -806,9 +789,7 @@ def test_every_outcome_count_says_whether_it_is_measured(api: TestClient) -> Non
             assert measured["note"], key
 
 
-def test_applications_and_rejections_are_counted(
-    api: TestClient, outcomes: dict[str, Any]
-) -> None:
+def test_applications_and_rejections_are_counted(api: TestClient, outcomes: dict[str, Any]) -> None:
     counted = _responses(api)["outcomes"]
     assert counted["applications"]["count"] == 4
     assert counted["applications"]["supported"] is True
@@ -934,9 +915,7 @@ def test_an_unscored_candidate_has_no_average_fit_score_not_a_zero(
         settings,
         jobs=(job,),
         applications=(
-            _application(
-                candidate, job, status=ApplicationStatus.SUBMITTED, idempotency_key="a"
-            ),
+            _application(candidate, job, status=ApplicationStatus.SUBMITTED, idempotency_key="a"),
         ),
     )
     body = _responses(api)["average_fit_score"]
@@ -951,12 +930,8 @@ def test_the_average_salary_is_grouped_by_currency_and_never_converted(
 ) -> None:
     # Averaging across currencies needs a rate, and a rate nobody looked up is
     # exactly the invention the spec forbids. So the average is per currency.
-    egp_low = _salaried_job(
-        candidate, title="EGP Low", annual_min="120000", annual_max="120000"
-    )
-    egp_high = _salaried_job(
-        candidate, title="EGP High", annual_min="180000", annual_max="180000"
-    )
+    egp_low = _salaried_job(candidate, title="EGP Low", annual_min="120000", annual_max="120000")
+    egp_high = _salaried_job(candidate, title="EGP High", annual_min="180000", annual_max="180000")
     usd = _salaried_job(
         candidate,
         title="USD Role",
@@ -1023,9 +998,7 @@ def test_the_timeline_buckets_by_week_and_keeps_the_unmeasurable_rates_null(
         assert "response_rate" in bucket["unmeasured_rates"]
 
 
-def test_the_timeline_is_ordered_oldest_first(
-    api: TestClient, outcomes: dict[str, Any]
-) -> None:
+def test_the_timeline_is_ordered_oldest_first(api: TestClient, outcomes: dict[str, Any]) -> None:
     weeks = [bucket["week"] for bucket in _responses(api)["timeline"]]
     assert weeks == sorted(weeks)
 
@@ -1034,9 +1007,7 @@ def test_the_response_analytics_never_counts_another_candidates_rows(
     settings: Settings, candidate: CandidateId
 ) -> None:
     other = CandidateId(f"analytics-resp-other-{uuid.uuid4().hex[:12]}")
-    theirs = _salaried_job(
-        other, title="Theirs", annual_min="999999", annual_max="999999"
-    )
+    theirs = _salaried_job(other, title="Theirs", annual_min="999999", annual_max="999999")
     _store(
         settings,
         jobs=(theirs,),

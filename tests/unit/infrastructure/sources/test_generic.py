@@ -175,9 +175,7 @@ def _redirect(location: str) -> dict[str, Callable[[httpx.Request], httpx.Respon
     """One host that redirects, and the target it redirects to."""
     target = urlparse(location)
     return {
-        "acme.example": lambda _request: httpx.Response(
-            302, headers={"location": location}
-        ),
+        "acme.example": lambda _request: httpx.Response(302, headers={"location": location}),
         target.hostname or "": lambda _request: httpx.Response(200, text=_PLAIN_PAGE),
     }
 
@@ -192,17 +190,13 @@ async def test_a_job_page_is_still_fetched() -> None:
 
 
 async def test_a_redirect_to_the_cloud_metadata_address_is_refused() -> None:
-    source, visited = _recording_source(
-        _redirect("http://169.254.169.254/latest/meta-data/")
-    )
+    source, visited = _recording_source(_redirect("http://169.254.169.254/latest/meta-data/"))
 
     with pytest.raises(BlockedError) as refused:
         await source.get_job("https://acme.example/jobs/1")
 
     assert refused.value.rule == "egress_link_local"
-    assert visited == ["https://acme.example/jobs/1"], (
-        "the metadata host was never fetched"
-    )
+    assert visited == ["https://acme.example/jobs/1"], "the metadata host was never fetched"
 
 
 async def test_a_redirect_to_the_local_database_port_is_refused() -> None:
@@ -236,9 +230,7 @@ async def test_a_redirect_into_private_address_space_is_refused() -> None:
 
 
 async def test_a_metadata_url_is_refused_even_though_it_is_public() -> None:
-    source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(200, text=_PLAIN_PAGE))
-    )
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(200, text=_PLAIN_PAGE)))
 
     with pytest.raises(BlockedError) as refused:
         await source.get_job("https://169.254.169.254/latest/meta-data/")
@@ -262,11 +254,7 @@ async def test_a_relative_redirect_stays_on_the_host_that_sent_it() -> None:
 
 async def test_a_redirect_chain_that_never_lands_is_refused() -> None:
     source, visited = _recording_source(
-        {
-            "acme.example": lambda _request: httpx.Response(
-                302, headers={"location": "/next"}
-            )
-        }
+        {"acme.example": lambda _request: httpx.Response(302, headers={"location": "/next"})}
     )
 
     with pytest.raises(PermanentError, match="redirected"):

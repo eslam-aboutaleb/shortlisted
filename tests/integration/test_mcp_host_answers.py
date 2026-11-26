@@ -64,15 +64,11 @@ async def test_a_host_agent_answers_a_form_and_cannot_invent_cv_evidence(setting
         return SqlAlchemyUnitOfWork(engine=engine)
 
     request = SimpleNamespace(
-        app=SimpleNamespace(
-            dependency_overrides={get_uow: factory}, state=SimpleNamespace()
-        ),
+        app=SimpleNamespace(dependency_overrides={get_uow: factory}, state=SimpleNamespace()),
     )
     dispatcher = ExternalDispatcher(
         granted_scopes=lambda: ["resumes:evaluate"],
-        handlers=_rating_handlers(
-            request=request, principal=SimpleNamespace(candidate_id=owner)
-        ),  # type: ignore[arg-type]
+        handlers=_rating_handlers(request=request, principal=SimpleNamespace(candidate_id=owner)),  # type: ignore[arg-type]
     )
     try:
         async with factory() as uow:
@@ -111,7 +107,7 @@ async def test_a_host_agent_answers_a_form_and_cannot_invent_cv_evidence(setting
                     "question_id": "rate",
                     "answer": "20 USD",
                     "basis": "market",
-                    "note": "Remote ML contract rates for this seniority, researched by host.",
+                    "note": "Remote ML contract rates for Egypt vs US: https://example.test/rates",
                 },
                 "gender": {"question_id": "gender", "answer": "", "basis": "unknown"},
             }

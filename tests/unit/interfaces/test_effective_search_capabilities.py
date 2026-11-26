@@ -79,17 +79,13 @@ async def test_provider_revocation_and_scope_restrictions_are_fresh_and_account_
         adapter.name, adapter.identity = f"fixture{index}", "public-board"
         adapter.is_configured.return_value = True
         adapter.search.return_value = []
-    a, sibling = guard_sources(
-        (source, second), EffectiveCapabilityResolver(factory, "a")
-    )
+    a, sibling = guard_sources((source, second), EffectiveCapabilityResolver(factory, "a"))
     b = guard_sources((source,), EffectiveCapabilityResolver(factory, "b"))[0]
     query = JobQuery(keywords=("engineer",))
     await a.search(query)
     async with factory() as uow:
         assert await uow.repositories.tool_connections.configure_provider(
-            ProviderPreference(
-                ServiceType.SEARCH, source_provider_id(source), enabled=False
-            ),
+            ProviderPreference(ServiceType.SEARCH, source_provider_id(source), enabled=False),
             candidate_id="a",
             expected_revision=0,
         )

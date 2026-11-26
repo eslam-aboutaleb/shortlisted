@@ -122,9 +122,7 @@ class TestExtractPdfText:
         # pdftotext fallback reads nothing too.
         assert extract_pdf_text(_blank_pdf()) == ""
 
-    def test_the_pypdf_failure_falls_back(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_the_pypdf_failure_falls_back(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from app.infrastructure.resume import ats_verify
 
         def _boom(pdf_bytes: bytes) -> str:
@@ -181,9 +179,7 @@ class TestVerifyContactDetails:
         assert "phone" not in report.missing
 
     def test_a_linkedin_url_matches_without_the_scheme(self) -> None:
-        report = verify_contact_details(
-            "LinkedIn: linkedin.com/in/jane-doe", _profile()
-        )
+        report = verify_contact_details("LinkedIn: linkedin.com/in/jane-doe", _profile())
         assert report.linkedin_found is True
 
     def test_a_missing_linkedin_is_reported(self) -> None:
@@ -250,9 +246,7 @@ class TestComputeKeywordCoverage:
         assert report.matched_keywords == (decomposed,)
 
     def test_a_multi_word_keyword_matches_across_a_line_break(self) -> None:
-        report = compute_keyword_coverage(
-            "machine\nlearning engineer", ["machine learning"]
-        )
+        report = compute_keyword_coverage("machine\nlearning engineer", ["machine learning"])
         assert report.matched_keywords == ("machine learning",)
 
     def test_duplicate_keywords_are_counted_once(self) -> None:
@@ -359,9 +353,7 @@ class TestDetectGarbledOutput:
 
 class TestValidateReadingOrder:
     def test_single_column_text_is_valid(self) -> None:
-        report = validate_reading_order(
-            "Jane Candidate\nSenior Engineer\nCairo, Egypt\n"
-        )
+        report = validate_reading_order("Jane Candidate\nSenior Engineer\nCairo, Egypt\n")
         assert report.valid is True
         assert report.issues == ()
 

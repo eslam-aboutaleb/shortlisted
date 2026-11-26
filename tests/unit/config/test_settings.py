@@ -44,10 +44,7 @@ def test_non_loopback_bind_is_refused() -> None:
 
 
 def test_non_loopback_bind_allowed_when_opted_in() -> None:
-    assert (
-        build(server={"host": "0.0.0.0", "allow_remote_bind": True}).server.host
-        == "0.0.0.0"
-    )
+    assert build(server={"host": "0.0.0.0", "allow_remote_bind": True}).server.host == "0.0.0.0"
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1", "127.0.0.2"])
@@ -126,9 +123,7 @@ def test_master_key_required_in_ci() -> None:
 
 
 def test_test_environment_gets_a_hermetic_master_key() -> None:
-    settings = load_settings(
-        _env_file=None, environment="test", llm={"models": LLM_MODELS}
-    )
+    settings = load_settings(_env_file=None, environment="test", llm={"models": LLM_MODELS})
     assert settings.security.master_key == "test-only-master-key-not-a-secret"
 
 

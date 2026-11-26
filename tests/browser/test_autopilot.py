@@ -82,9 +82,7 @@ class _FakeMailbox:
         not_before: datetime,
         max_messages: int = 10,
     ) -> VerificationCode | None:
-        self.code_asks.append(
-            {"sender_domain": sender_domain, "not_before": not_before}
-        )
+        self.code_asks.append({"sender_domain": sender_domain, "not_before": not_before})
         if self._code is None:
             return None
         return VerificationCode(
@@ -96,9 +94,7 @@ class _FakeMailbox:
     async def fetch_links(
         self, *, sender_domain: str, not_before: datetime, max_messages: int = 10
     ) -> list[str]:
-        self.link_asks.append(
-            {"sender_domain": sender_domain, "not_before": not_before}
-        )
+        self.link_asks.append({"sender_domain": sender_domain, "not_before": not_before})
         return []
 
 
@@ -121,9 +117,7 @@ class _RecordingAuditLog:
     ) -> None:
         self.events.append({"event": event, "detail": detail or {}, "dry_run": dry_run})
 
-    async def count_today(
-        self, *, candidate_id: CandidateId, event: str, at: datetime
-    ) -> int:
+    async def count_today(self, *, candidate_id: CandidateId, event: str, at: datetime) -> int:
         return 0
 
 
@@ -134,9 +128,7 @@ def fake_ats() -> Iterator[str]:
 
 
 @pytest.fixture
-async def browser_session(
-    fake_ats: str, tmp_path: Path
-) -> AsyncIterator[PlaywrightBrowserSession]:
+async def browser_session(fake_ats: str, tmp_path: Path) -> AsyncIterator[PlaywrightBrowserSession]:
     """A real Chromium session, pointed at the fake ATS and nothing else."""
     browser = browser_settings(tmp_path / "profile", port=port_of(fake_ats))
     driver = PlaywrightBrowserSession(
