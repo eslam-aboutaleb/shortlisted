@@ -18,6 +18,19 @@ REQUIREMENTS: dict[str, tuple[ServiceType, str]] = {
 }
 
 
+#: Why a scope-granted tool cannot run, in words an MCP client can act on.
+_UNAVAILABLE_EXPLANATIONS = {
+    "NO_ADAPTER": "no provider for it is installed in this deployment",
+    "CONFIGURATION_REQUIRED": (
+        "its provider is not configured (for example, no model API key is set)"
+    ),
+    "USER_DISABLED": "its provider is disconnected in settings",
+    "PROVIDER_DISABLED": "its provider is disabled in settings",
+    "SCOPE_RESTRICTED": "the connected provider is not allowed this operation",
+}
+_DEFAULT_EXPLANATION = "its provider is unavailable"
+
+
 @dataclass(frozen=True)
 class ProviderAvailability:
     providers: CapabilityProviderFactory
@@ -59,3 +72,14 @@ class ProviderAvailability:
 
     async def can_use_tool(self, name: str) -> bool:
         return (await self.for_tool(name)).authorized
+
+    async def unavailable_reason(self, name: str) -> str | None:
+        """Why a scope-granted tool cannot run, or None when it can.
+
+        Discovery hides unavailable tools; this explains a call made against
+        a stale catalog in words an MCP client can act on.
+        """
+        decision = await self.for_tool(name)
+        if decision.authorized:
+            return None
+        return _UNAVAILABLE_EXPLANATIONS.get(decision.reason or "", _DEFAULT_EXPLANATION)

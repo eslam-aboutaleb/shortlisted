@@ -452,6 +452,10 @@ class ExternalDispatcher:
     handlers: dict[str, ToolHandler] = field(default_factory=dict)
 
     is_available: Callable[[str], Awaitable[bool]] | None = None
+    #: Why a scope-granted tool cannot run right now, for the call-time error.
+    #: Discovery still hides unavailable tools; this only explains a call a
+    #: client already entitled to the tool makes against a stale catalog.
+    unavailable_reason: Callable[[str], Awaitable[str | None]] | None = None
 
     async def visible_tools(self) -> list[ExternalTool]:
         held = set(self.granted_scopes())
@@ -494,13 +498,22 @@ class ExternalDispatcher:
 
     async def _run(self, name: str, arguments: dict[str, Any]) -> Any:
         tool = TOOLS_BY_NAME.get(name)
-        # A hidden tool is indistinguishable from an unknown one. Visibility is
-        # recomputed here so a scope removed after discovery is honoured.
+        # A tool whose scope the caller does not hold is indistinguishable from
+        # an unknown one. Visibility is recomputed here so a scope removed
+        # after discovery is honoured.
         held = set(self.granted_scopes())
         if tool is None or (tool.required_scope is not None and tool.required_scope not in held):
             raise ToolError(ErrorCode.NOT_FOUND, "Unknown tool.")
         if self.is_available is not None and not await self.is_available(name):
-            raise ToolError(ErrorCode.NOT_FOUND, "Unknown tool.")
+            # The caller holds the scope, so the tool's existence is no secret:
+            # say why it cannot run rather than imitating an unknown tool.
+            reason = (
+                await self.unavailable_reason(name) if self.unavailable_reason is not None else None
+            )
+            raise ToolError(
+                ErrorCode.UNAVAILABLE,
+                f"Tool is unavailable: {reason}." if reason else "Tool is currently unavailable.",
+            )
         if any(Draft202012Validator(tool.input_schema).iter_errors(arguments)):
             raise ToolError(
                 ErrorCode.INVALID_ARGUMENTS, "Arguments do not match the tool input schema."
