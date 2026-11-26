@@ -33,11 +33,7 @@ class TestDefault:
         assert SearchPreferences.defaults().sponsorship_policy is SponsorshipPolicy.IGNORE
 
     def test_the_vocabulary_is_closed(self) -> None:
-        assert {policy.value for policy in SponsorshipPolicy} == {
-            "ignore",
-            "require",
-            "prefer",
-        }
+        assert {policy.value for policy in SponsorshipPolicy} == {"ignore", "require", "prefer"}
 
 
 class TestCoercion:

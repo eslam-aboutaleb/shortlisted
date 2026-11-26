@@ -466,9 +466,6 @@ async def test_the_default_policy_is_uncapped():
     log = InMemoryAutopilotLog()
     for _ in range(20):
         await log.record(
-            candidate_id=CANDIDATE,
-            event="submitted",
-            dry_run=False,
-            at=NOW - timedelta(hours=1),
+            candidate_id=CANDIDATE, event="submitted", dry_run=False, at=NOW - timedelta(hours=1)
         )
     await assert_autopilot_allows_submission(policy=policy, log=log, candidate_id=CANDIDATE, at=NOW)

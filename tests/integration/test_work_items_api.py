@@ -12,12 +12,7 @@ from app.application.application.runs import RunRegistry
 from app.domain.common.ids import CandidateId
 from app.domain.ports import Principal
 from app.infrastructure.db.engine import build_engine
-from app.infrastructure.db.models import (
-    Application,
-    ApplicationAnswer,
-    BrowserSession,
-    Job,
-)
+from app.infrastructure.db.models import Application, ApplicationAnswer, BrowserSession, Job
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.middleware.errors import register_exception_handlers
 from app.interfaces.api.routers import applications as applications_router
@@ -101,10 +96,7 @@ async def test_owned_current_interventions_count_page_deduplicate_and_resolve(se
                     candidate_id=owner,
                     application_id=applications[1],
                     target_host="employer.test",
-                    checkpoint={
-                        "phase": "PAUSED",
-                        "intervention_reason": "OTP_REQUIRED",
-                    },
+                    checkpoint={"phase": "PAUSED", "intervention_reason": "OTP_REQUIRED"},
                 )
             )
         async with httpx.AsyncClient(

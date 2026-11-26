@@ -158,9 +158,7 @@ async def test_all_gateway_calls_reserve_before_provider_and_unknown_price_denie
 
     async def invoke():
         if method == "embedding_adapter":
-            from app.infrastructure.embeddings.litellm_embeddings import (
-                LiteLLMEmbeddingProvider,
-            )
+            from app.infrastructure.embeddings.litellm_embeddings import LiteLLMEmbeddingProvider
 
             return await LiteLLMEmbeddingProvider(settings, gateway=gateway).embed_query("hello")
         if method == "embed":
@@ -288,10 +286,7 @@ async def test_model_revocation_blocks_completion_and_embedding_and_records_deni
     async with SqlAlchemyUnitOfWork(engine=ledger.engine) as uow:
         await uow.repositories.tool_connections.upsert(
             ConnectionCapability(
-                ServiceType.MODELS,
-                "Models",
-                ConnectionStatus.DISCONNECTED,
-                enabled=False,
+                ServiceType.MODELS, "Models", ConnectionStatus.DISCONNECTED, enabled=False
             ),
             candidate_id=owner,
         )

@@ -383,10 +383,7 @@ async def test_a_hook_reporting_no_analysis_publishes_the_old_payload() -> None:
 
     await harness.run()
 
-    assert _scored_payload(harness, scorer) == {
-        "job_id": str(scorer.calls[0].id),
-        "score": 77,
-    }
+    assert _scored_payload(harness, scorer) == {"job_id": str(scorer.calls[0].id), "score": 77}
 
 
 async def test_a_hook_whose_details_are_prose_publishes_the_old_payload() -> None:
@@ -396,10 +393,7 @@ async def test_a_hook_whose_details_are_prose_publishes_the_old_payload() -> Non
 
     await harness.run()
 
-    assert _scored_payload(harness, scorer) == {
-        "job_id": str(scorer.calls[0].id),
-        "score": 78,
-    }
+    assert _scored_payload(harness, scorer) == {"job_id": str(scorer.calls[0].id), "score": 78}
 
 
 async def test_a_rubric_with_a_non_mapping_entry_publishes_the_old_payload() -> None:
@@ -410,10 +404,7 @@ async def test_a_rubric_with_a_non_mapping_entry_publishes_the_old_payload() -> 
 
     await harness.run()
 
-    assert _scored_payload(harness, scorer) == {
-        "job_id": str(scorer.calls[0].id),
-        "score": 78,
-    }
+    assert _scored_payload(harness, scorer) == {"job_id": str(scorer.calls[0].id), "score": 78}
 
 
 async def test_without_a_scorer_nothing_is_published_at_all() -> None:

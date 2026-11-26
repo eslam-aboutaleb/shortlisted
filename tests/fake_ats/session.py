@@ -349,10 +349,7 @@ class PlaywrightBrowserSession:
         if members == 0:
             raise PermanentError(
                 "no control on the page answers to this field id",
-                details={
-                    "field_id": field_id,
-                    "url": str(getattr(self.page, "url", "")),
-                },
+                details={"field_id": field_id, "url": str(getattr(self.page, "url", ""))},
             )
         for index in range(members):
             member = group.nth(index)

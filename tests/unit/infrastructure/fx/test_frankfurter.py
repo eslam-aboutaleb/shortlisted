@@ -35,11 +35,7 @@ pytestmark = pytest.mark.unit
 
 #: The currencies the ECB publishes a reference rate for. EGP is not
 #: among them, which is the whole point of the test below.
-ECB_CURRENCIES: dict[str, str] = {
-    "USD": "US Dollar",
-    "GBP": "British Pound",
-    "EUR": "Euro",
-}
+ECB_CURRENCIES: dict[str, str] = {"USD": "US Dollar", "GBP": "British Pound", "EUR": "Euro"}
 
 ECB_BODY: dict[str, Any] = {
     "amount": 1.0,

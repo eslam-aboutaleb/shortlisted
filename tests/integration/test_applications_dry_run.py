@@ -529,9 +529,7 @@ def _entry(harness: Harness, application_id: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def test_a_dry_run_start_ends_the_application_where_nothing_can_submit(
-    harness: Harness,
-) -> None:
+def test_a_dry_run_start_ends_the_application_where_nothing_can_submit(harness: Harness) -> None:
     """`dry_run: true` on the start, and the run stops past review.
 
     The form is filled exactly as an ordinary run fills it - the same
@@ -562,9 +560,7 @@ def test_a_dry_run_start_ends_the_application_where_nothing_can_submit(
     assert harness.opened[0].closed is False
 
 
-def test_submit_after_a_dry_run_is_refused_before_the_vendor_is_clicked(
-    harness: Harness,
-) -> None:
+def test_submit_after_a_dry_run_is_refused_before_the_vendor_is_clicked(harness: Harness) -> None:
     """The gate, as the candidate meets it.
 
     The mode here is `REVIEW_AND_SUBMIT`, which a submit is otherwise allowed
@@ -617,9 +613,7 @@ def test_a_dry_run_reads_back_as_a_dry_run_with_its_evidence(harness: Harness) -
     assert entry is not None
 
 
-def test_an_ordinary_start_is_unchanged_and_answers_dry_run_false(
-    harness: Harness,
-) -> None:
+def test_an_ordinary_start_is_unchanged_and_answers_dry_run_false(harness: Harness) -> None:
     """The discriminating test: no body, no dry run.
 
     A caller that sends nothing gets exactly the run it always got, up to
@@ -715,9 +709,7 @@ def test_a_submit_with_no_run_held_is_refused_too(harness: Harness) -> None:
     assert _row(harness.settings, application_id)["status"] == "DRY_RUN_COMPLETED"
 
 
-def test_a_dry_run_cannot_be_skipped_as_though_the_run_had_failed(
-    harness: Harness,
-) -> None:
+def test_a_dry_run_cannot_be_skipped_as_though_the_run_had_failed(harness: Harness) -> None:
     """`SKIP` is refused out of the dry-run rest state.
 
     A dry run that filled the form and captured the review page did not fail

@@ -10,18 +10,14 @@ from app.application.capabilities.delivery import OperationRunner
 from app.application.capabilities.operations import OperationService
 from app.infrastructure.db.engine import build_engine
 from app.infrastructure.db.models import McpOperationAudit
-from app.infrastructure.db.repositories.sql.capability_operations import (
-    SqlOperationStore,
-)
+from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 from app.infrastructure.observability.mcp import observe_operation
 from app.infrastructure.observability.metrics import render_metrics
 
 pytestmark = pytest.mark.integration
 
 
-async def test_safe_audit_and_bounded_metrics_follow_acceptance_and_completion(
-    settings,
-):
+async def test_safe_audit_and_bounded_metrics_follow_acceptance_and_completion(settings):
     engine = build_engine(settings)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     store = SqlOperationStore(sessions)

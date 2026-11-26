@@ -18,10 +18,7 @@ from app.infrastructure.sources.remoteok import USER_AGENT, RemoteOkSource
 
 pytestmark = pytest.mark.unit
 
-_LEGAL = {
-    "last_updated": 1795707628,
-    "legal": "API Terms of Service: link back to Remote OK.",
-}
+_LEGAL = {"last_updated": 1795707628, "legal": "API Terms of Service: link back to Remote OK."}
 
 
 def _posting(slug: str = "dev-acme-1", **over: object) -> dict[str, object]:

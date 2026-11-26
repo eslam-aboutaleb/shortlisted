@@ -101,11 +101,7 @@ def migrated_db() -> Iterator[str]:
             cwd=backend,
             capture_output=True,
             text=True,
-            env={
-                **os.environ,
-                "APP_ENVIRONMENT": "test",
-                "APP_DATABASE__URL": TEST_DSN,
-            },
+            env={**os.environ, "APP_ENVIRONMENT": "test", "APP_DATABASE__URL": TEST_DSN},
         )
         assert result.returncode == 0, (
             f"alembic upgrade failed on attempt {attempt}:\n{result.stderr[-2000:]}"

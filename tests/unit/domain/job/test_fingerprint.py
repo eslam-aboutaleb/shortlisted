@@ -149,19 +149,13 @@ def test_fallback_by_external_id() -> None:
         company="Acme", title="AI Engineer", location="Berlin", external_id="job-1"
     )
     second = JobFingerprint.by_external_id(
-        company="Acme Inc",
-        title="AI Engineer",
-        location="Berlin, Germany",
-        external_id="job-1",
+        company="Acme Inc", title="AI Engineer", location="Berlin, Germany", external_id="job-1"
     )
     # Location is part of the fallback key: a different location
     # spelling is a different fallback fingerprint.
     assert first != second
     same = JobFingerprint.by_external_id(
-        company="Acme Inc",
-        title="AI Engineer",
-        location="Berlin, Germany",
-        external_id="job-1",
+        company="Acme Inc", title="AI Engineer", location="Berlin, Germany", external_id="job-1"
     )
     assert second == same
 

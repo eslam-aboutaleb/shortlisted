@@ -466,10 +466,7 @@ def test_an_unknown_cadence_has_no_projection() -> None:
     with pytest.raises(PermanentError):
         SalaryInfo.from_parsed(
             _parsed(
-                min=Money.of("100", "USD"),
-                max=None,
-                currency="USD",
-                period=SalaryPeriod.UNKNOWN,
+                min=Money.of("100", "USD"), max=None, currency="USD", period=SalaryPeriod.UNKNOWN
             )
         )
 

@@ -64,9 +64,7 @@ async def test_a_recorded_decision_is_readable_by_the_next_transaction(
     assert stored.reason == "Not the stack I want"
 
 
-async def test_a_decision_is_invisible_to_another_candidate(
-    shared: MemorySession,
-) -> None:
+async def test_a_decision_is_invisible_to_another_candidate(shared: MemorySession) -> None:
     async with PersistentUnitOfWork(shared) as uow:
         await uow.repositories.not_interested.mark(
             NotInterestedDecision(candidate_id=CANDIDATE, job_id=JobId("shared-job"))

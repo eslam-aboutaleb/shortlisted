@@ -25,10 +25,7 @@ from app.application.application.planner import (
     assert_plan_may_submit,
 )
 from app.domain.application_answer.answer import AnswerOrigin, GeneratedAnswer
-from app.domain.application_answer.classification import (
-    ApplicationQuestion,
-    QuestionCategory,
-)
+from app.domain.application_answer.classification import ApplicationQuestion, QuestionCategory
 from app.domain.candidate.career import (
     CandidateProfile,
     CareerFact,

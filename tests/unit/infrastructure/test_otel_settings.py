@@ -95,14 +95,9 @@ def telemetry() -> Iterator[Any]:
     from opentelemetry import trace
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
-        InMemorySpanExporter,
-    )
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-    from app.infrastructure.observability.otel import (
-        TelemetryHandle,
-        _TraceContextBinder,
-    )
+    from app.infrastructure.observability.otel import TelemetryHandle, _TraceContextBinder
 
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
@@ -184,10 +179,7 @@ def test_a_disabled_deployment_does_not_bind_a_trace_id_into_the_log_context() -
     import structlog
 
     with llm_span(
-        configure_telemetry(_settings()),
-        purpose="extraction",
-        model="m",
-        prompt_version="p",
+        configure_telemetry(_settings()), purpose="extraction", model="m", prompt_version="p"
     ):
         assert "otel_trace_id" not in structlog.contextvars.get_contextvars()
 
@@ -197,9 +189,7 @@ def test_a_disabled_deployment_does_not_bind_a_trace_id_into_the_log_context() -
 # ---------------------------------------------------------------------------
 
 
-def test_the_active_trace_id_is_bound_into_the_log_context_for_the_span(
-    telemetry: Any,
-) -> None:
+def test_the_active_trace_id_is_bound_into_the_log_context_for_the_span(telemetry: Any) -> None:
     import structlog
 
     structlog.contextvars.clear_contextvars()
@@ -255,9 +245,7 @@ def test_the_header_trace_id_is_the_span_the_request_recorded(telemetry: Any) ->
     assert {int(response.headers[OTLP_TRACE_HEADER], 16)} == recorded
 
 
-def test_a_streaming_response_carries_it_too_which_is_what_sse_is(
-    telemetry: Any,
-) -> None:
+def test_a_streaming_response_carries_it_too_which_is_what_sse_is(telemetry: Any) -> None:
     """An SSE client holds the *response* open, so the header is the only channel.
 
     A frame-level assertion would need a client that consumes a live stream; the
@@ -290,9 +278,7 @@ def test_a_streaming_response_carries_it_too_which_is_what_sse_is(
     assert response.text.count("event: tick") == 2
 
 
-def test_a_request_span_records_the_path_as_a_shape_and_never_an_id(
-    telemetry: Any,
-) -> None:
+def test_a_request_span_records_the_path_as_a_shape_and_never_an_id(telemetry: Any) -> None:
     """A path segment that is an id is an id, and ids do not leave the box."""
     from fastapi.testclient import TestClient
 

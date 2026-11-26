@@ -56,9 +56,7 @@ async def test_search_reports_provider_failure_without_inventing_results(adapter
         search=AsyncMock(side_effect=RuntimeError("synthetic-private-token")),
     )
     empty = SimpleNamespace(
-        name="empty",
-        is_configured=AsyncMock(return_value=True),
-        search=AsyncMock(return_value=[]),
+        name="empty", is_configured=AsyncMock(return_value=True), search=AsyncMock(return_value=[])
     )
     disabled = SimpleNamespace(
         name="disabled", is_configured=AsyncMock(return_value=False), search=AsyncMock()
@@ -77,9 +75,7 @@ async def test_search_reports_provider_failure_without_inventing_results(adapter
         await tools.execute("search_jobs", {"query": " "})
 
 
-async def test_memory_only_exposes_owned_evidenced_facts_and_saved_preferences(
-    adapters,
-):
+async def test_memory_only_exposes_owned_evidenced_facts_and_saved_preferences(adapters):
     app, factory, tools = adapters
     owner = tools.principal.candidate_id
     evidence = EvidenceSpan("synthetic-cv", EvidenceKind.CV_TEXT, 0, 6, "Python")

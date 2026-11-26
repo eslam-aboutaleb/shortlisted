@@ -119,18 +119,10 @@ class _FakeFactory:
         self.builds: list[dict[str, Any]] = []
 
     def build(
-        self,
-        *,
-        target_host: str,
-        session_id: SessionId,
-        extra_hosts: set[str] | None = None,
+        self, *, target_host: str, session_id: SessionId, extra_hosts: set[str] | None = None
     ) -> _FakeManager:
         self.builds.append(
-            {
-                "target_host": target_host,
-                "session_id": session_id,
-                "extra_hosts": extra_hosts,
-            }
+            {"target_host": target_host, "session_id": session_id, "extra_hosts": extra_hosts}
         )
         return self._manager
 
@@ -147,12 +139,7 @@ class _FakeStorage:
         self, data: bytes, *, content_type: str, owner: CandidateId, prefix: str
     ) -> StoredObject:
         self.put_calls.append(
-            {
-                "size": len(data),
-                "content_type": content_type,
-                "owner": owner,
-                "prefix": prefix,
-            }
+            {"size": len(data), "content_type": content_type, "owner": owner, "prefix": prefix}
         )
         return StoredObject(
             object_id=f"{prefix}/stored-1",

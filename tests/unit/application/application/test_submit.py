@@ -374,9 +374,7 @@ async def test_policy_change_after_approval_blocks_the_click_without_recording_v
 
 
 @pytest.mark.parametrize("field", ["candidate_id", "job_id"])
-async def test_submission_service_rejects_foreign_context_before_reporting_a_duplicate(
-    field,
-):
+async def test_submission_service_rejects_foreign_context_before_reporting_a_duplicate(field):
     store = MemorySession()
     repository = InMemoryApplicationRepository(store)
     await _stored(repository, status=ApplicationStatus.SUBMITTED)

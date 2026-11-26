@@ -244,9 +244,7 @@ def test_company_key_is_idempotent_property(name: str) -> None:
 
 @given(
     name=st.text(
-        alphabet=st.characters(blacklist_categories=("Cs", "Mn")),
-        min_size=1,
-        max_size=30,
+        alphabet=st.characters(blacklist_categories=("Cs", "Mn")), min_size=1, max_size=30
     ),
     suffix=st.sampled_from(
         ["Inc", "LLC", "Ltd", "GmbH", "S.A.", "PLC", "Technologies", "Holdings"]

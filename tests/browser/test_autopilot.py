@@ -247,11 +247,7 @@ async def test_autopilot_types_the_mailbox_code_into_the_real_wall(
     # the code itself - the one part of the mail the run may keep.
     assert [ask["sender_domain"] for ask in mailbox.code_asks] == ["127.0.0.1"]
     assert audit.events == [
-        {
-            "event": "verification_code_used",
-            "detail": {"code": FAKE_OTP},
-            "dry_run": False,
-        }
+        {"event": "verification_code_used", "detail": {"code": FAKE_OTP}, "dry_run": False}
     ]
 
 

@@ -37,11 +37,7 @@ from app.domain.common.errors import BlockedError
 from app.domain.common.ids import CandidateId
 from app.infrastructure.events.bus import InProcessEventBus
 from app.infrastructure.observability.metrics import render_metrics
-from app.workers.applications import (
-    ApplicationDeps,
-    ApplicationRequest,
-    execute_application,
-)
+from app.workers.applications import ApplicationDeps, ApplicationRequest, execute_application
 from app.workers.limits import (
     BrowserSessionLimiter,
     DailyApplicationQuota,

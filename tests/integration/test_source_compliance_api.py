@@ -17,9 +17,7 @@ from app.interfaces.api.routers.deps import get_principal
 pytestmark = pytest.mark.integration
 
 
-async def test_source_administration_is_unsupported_and_not_a_public_write_surface(
-    settings,
-):
+async def test_source_administration_is_unsupported_and_not_a_public_write_surface(settings):
     engine = build_engine(settings)
     registry = SourceRegistry()
     app = create_app(settings=settings, sources=registry)

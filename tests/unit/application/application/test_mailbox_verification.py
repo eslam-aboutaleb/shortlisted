@@ -385,11 +385,7 @@ async def test_autopilot_types_the_mailbox_code_and_walks_on() -> None:
     # code itself - the only part of the mail the run is allowed to keep.
     assert mailbox.code_asks[0]["sender_domain"] == "jobs.example.test"
     assert audit.events == [
-        {
-            "event": "verification_code_used",
-            "detail": {"code": "123456"},
-            "dry_run": False,
-        }
+        {"event": "verification_code_used", "detail": {"code": "123456"}, "dry_run": False}
     ]
 
 

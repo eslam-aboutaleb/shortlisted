@@ -119,9 +119,7 @@ async def test_a_released_slot_can_be_taken_again(store: RedisCounterStore) -> N
     assert await store.take_slot(limit=1, ttl_seconds=60) is True
 
 
-async def test_releasing_past_zero_leaves_no_negative_counter(
-    store: RedisCounterStore,
-) -> None:
+async def test_releasing_past_zero_leaves_no_negative_counter(store: RedisCounterStore) -> None:
     await store.release_slot()
     await store.release_slot()
     assert await store.in_flight() == 0
@@ -138,9 +136,7 @@ async def test_a_taken_slot_carries_a_ttl_so_a_dead_worker_frees_it(
         await client.aclose()
 
 
-async def test_a_slots_ttl_is_the_configured_crash_window(
-    store: RedisCounterStore,
-) -> None:
+async def test_a_slots_ttl_is_the_configured_crash_window(store: RedisCounterStore) -> None:
     from app.workers.limits import DEFAULT_SLOT_TTL_SECONDS
 
     await store.take_slot(limit=1, ttl_seconds=DEFAULT_SLOT_TTL_SECONDS)
@@ -398,10 +394,7 @@ async def test_a_rate_limiter_actually_paces_a_second_request(
 def test_the_policy_is_built_from_settings_and_changes_with_them() -> None:
     one = LimitPolicy.from_settings(_settings(browser={"max_concurrent": 1}))
     four = LimitPolicy.from_settings(_settings(browser={"max_concurrent": 4}))
-    assert (
-        one.max_concurrent_browser_sessions,
-        four.max_concurrent_browser_sessions,
-    ) == (1, 4)
+    assert (one.max_concurrent_browser_sessions, four.max_concurrent_browser_sessions) == (1, 4)
 
     slow = LimitPolicy.from_settings(_settings(discovery={"rate_limit_per_host_rps": 0.5}))
     fast = LimitPolicy.from_settings(_settings(discovery={"rate_limit_per_host_rps": 20.0}))

@@ -80,8 +80,7 @@ async def test_campaign_snapshot_lifecycle_isolation_and_real_discovery(engine):
         assert (await client.get("/campaigns")).json() == []
         assert (
             await client.patch(
-                f"/campaigns/{identity}",
-                json={"status": "CANCELLED", "expected_revision": 1},
+                f"/campaigns/{identity}", json={"status": "CANCELLED", "expected_revision": 1}
             )
         ).status_code == 404
         app.dependency_overrides[get_principal] = lambda: principal
@@ -108,8 +107,7 @@ async def test_campaign_snapshot_lifecycle_isolation_and_real_discovery(engine):
         changes = await asyncio.gather(
             *(
                 client.patch(
-                    f"/campaigns/{identity}",
-                    json={"status": status, "expected_revision": 2},
+                    f"/campaigns/{identity}", json={"status": status, "expected_revision": 2}
                 )
                 for status in ("PAUSED", "CANCELLED")
             )

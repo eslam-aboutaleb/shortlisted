@@ -6,11 +6,7 @@ import pytest
 from tests.integration._persistent_uow import PersistentUnitOfWork
 
 from app.domain.common.errors import BlockedError
-from app.domain.connections.capability import (
-    ConnectionCapability,
-    ConnectionStatus,
-    ServiceType,
-)
+from app.domain.connections.capability import ConnectionCapability, ConnectionStatus, ServiceType
 from app.domain.ports import JobQuery
 from app.infrastructure.db.repositories.in_memory._base import MemorySession
 
@@ -19,10 +15,7 @@ pytestmark = pytest.mark.unit
 
 @pytest.mark.asyncio
 async def test_revocation_blocks_queued_source_calls_and_preserves_other_candidate():
-    from app.application.connections.effective import (
-        EffectiveCapabilityResolver,
-        guard_sources,
-    )
+    from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
 
     shared = MemorySession()
 
@@ -40,18 +33,12 @@ async def test_revocation_blocks_queued_source_calls_and_preserves_other_candida
     async with factory() as uow:
         await uow.repositories.tool_connections.upsert(
             ConnectionCapability(
-                ServiceType.SEARCH,
-                "Search",
-                ConnectionStatus.DISCONNECTED,
-                enabled=False,
+                ServiceType.SEARCH, "Search", ConnectionStatus.DISCONNECTED, enabled=False
             ),
             candidate_id="a",
         )
         await uow.commit()
-    for call in (
-        a.search(JobQuery(keywords=("engineer",))),
-        a.get_job("https://example.test/job"),
-    ):
+    for call in (a.search(JobQuery(keywords=("engineer",))), a.get_job("https://example.test/job")):
         with pytest.raises(BlockedError, match="USER_DISABLED"):
             await call
     assert await a.is_configured() is False
@@ -62,10 +49,7 @@ async def test_revocation_blocks_queued_source_calls_and_preserves_other_candida
 
 @pytest.mark.asyncio
 async def test_provider_revocation_and_scope_restrictions_are_fresh_and_account_scoped():
-    from app.application.connections.effective import (
-        EffectiveCapabilityResolver,
-        guard_sources,
-    )
+    from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
     from app.application.connections.providers import source_provider_id
     from app.domain.connections.capability import ProviderPreference
 

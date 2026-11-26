@@ -431,9 +431,7 @@ class TestListByStatus:
         await _commit(
             session,
             _record(
-                application_id="app-2",
-                created_at=NOW + timedelta(days=1),
-                idempotency_key="key-2",
+                application_id="app-2", created_at=NOW + timedelta(days=1), idempotency_key="key-2"
             ),
         )
         second = await repo.list_by_status(

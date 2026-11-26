@@ -22,9 +22,7 @@ from app.infrastructure.application.preparation import (
     build_prepare_only_engine,
 )
 from app.infrastructure.db.engine import build_engine
-from app.infrastructure.db.repositories.sql.capability_operations import (
-    SqlOperationStore,
-)
+from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.events.bus import InProcessEventBus
 from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
@@ -61,10 +59,7 @@ async def test_prepare_only_operation_saves_review_and_cancels_without_undoing_i
     store = SqlOperationStore(async_sessionmaker(engine, expire_on_commit=False))
     service = OperationService(store)
     commands = PreparationCommands(
-        uow_factory=factory,
-        engine_factory=build,
-        sources=(),
-        ui_base_url="https://career.example",
+        uow_factory=factory, engine_factory=build, sources=(), ui_base_url="https://career.example"
     )
     runner = OperationRunner(store, commands.handlers(), principal=str(owner))
     try:

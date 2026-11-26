@@ -99,10 +99,7 @@ def test_unknown_money_default_reason() -> None:
     small=st.decimals(min_value=Decimal("0"), max_value=Decimal("1000"), places=2, allow_nan=False),
     large=st.decimals(min_value=Decimal("0"), max_value=Decimal("1000"), places=2, allow_nan=False),
     rate=st.decimals(
-        min_value=Decimal("0.000001"),
-        max_value=Decimal("1000"),
-        places=6,
-        allow_nan=False,
+        min_value=Decimal("0.000001"), max_value=Decimal("1000"), places=6, allow_nan=False
     ),
 )
 def test_conversion_is_monotonic(small: Decimal, large: Decimal, rate: Decimal) -> None:
@@ -120,10 +117,7 @@ def test_conversion_is_monotonic(small: Decimal, large: Decimal, rate: Decimal) 
         min_value=Decimal("0"), max_value=Decimal("1000000"), places=2, allow_nan=False
     ),
     rate=st.decimals(
-        min_value=Decimal("0.000001"),
-        max_value=Decimal("1000"),
-        places=6,
-        allow_nan=False,
+        min_value=Decimal("0.000001"), max_value=Decimal("1000"), places=6, allow_nan=False
     ),
 )
 def test_conversion_never_inflates_beyond_half_a_cent(amount: Decimal, rate: Decimal) -> None:
@@ -135,11 +129,7 @@ def test_conversion_never_inflates_beyond_half_a_cent(amount: Decimal, rate: Dec
 
 @hyp_settings(max_examples=100, deadline=None)
 @given(
-    code=st.text(
-        min_size=3,
-        max_size=3,
-        alphabet=st.characters(min_codepoint=65, max_codepoint=90),
-    )
+    code=st.text(min_size=3, max_size=3, alphabet=st.characters(min_codepoint=65, max_codepoint=90))
 )
 def test_validate_currency_accepts_iso_shaped_codes(code: str) -> None:
     assert validate_currency(code) == code

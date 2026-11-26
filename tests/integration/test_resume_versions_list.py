@@ -76,11 +76,7 @@ async def test_owned_lineage_lists_actual_documents_and_tailoring_receipts(setti
             response = await client.get(path)
             assert response.status_code == 200, response.text
             items = response.json()
-            assert [item["id"] for item in items] == [
-                str(original.id),
-                str(child_id),
-                version.id,
-            ]
+            assert [item["id"] for item in items] == [str(original.id), str(child_id), version.id]
             assert [item["selectable"] for item in items] == [True, True, False]
             assert [item["artifact_available"] for item in items] == [True, True, False]
             assert items[1]["parent_resume_id"] == str(original.id)
@@ -98,10 +94,6 @@ async def test_owned_lineage_lists_actual_documents_and_tailoring_receipts(setti
             await storage.delete(stored.object_id, owner=owner)
             items = (await client.get(path)).json()
             assert not any(item["artifact_available"] for item in items)
-            assert [item["id"] for item in items] == [
-                str(original.id),
-                str(child_id),
-                version.id,
-            ]
+            assert [item["id"] for item in items] == [str(original.id), str(child_id), version.id]
     finally:
         await engine.dispose()

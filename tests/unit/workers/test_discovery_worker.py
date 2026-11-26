@@ -378,9 +378,7 @@ def test_a_transient_failure_retries_with_a_growing_backoff() -> None:
         BlockedError("budget", rule="max_applications_per_day"),
     ],
 )
-def test_the_taxonomys_non_retryable_classes_are_never_retried(
-    error: Exception,
-) -> None:
+def test_the_taxonomys_non_retryable_classes_are_never_retried(error: Exception) -> None:
     decision = decide_retry(error, attempt=1, max_attempts=5)
     assert decision.retry is False
     assert decision.countdown is None
@@ -642,9 +640,7 @@ def test_celery_really_re_delivers_a_transient_failure_until_it_succeeds(
     from app.workers import discovery as discovery_module
 
     monkeypatch.setattr(
-        discovery_module,
-        "DiscoveryDeps",
-        type("D", (), {"of": staticmethod(lambda _r: deps)}),
+        discovery_module, "DiscoveryDeps", type("D", (), {"of": staticmethod(lambda _r: deps)})
     )
     monkeypatch.setattr(
         discovery_module,
@@ -872,10 +868,7 @@ def test_a_request_survives_a_json_round_trip_unchanged() -> None:
 
     requests = [
         DiscoveryRequest(
-            candidate_id=CANDIDATE,
-            run_key="run-1",
-            preferences={"roles": ["x"]},
-            trace_id="t-1",
+            candidate_id=CANDIDATE, run_key="run-1", preferences={"roles": ["x"]}, trace_id="t-1"
         ),
         EnrichmentRequest(candidate_id=CANDIDATE, job_url="https://x.test/1", source_name="fake"),
         ScoringRequest(candidate_id=CANDIDATE, job_ids=("a", "b")),
@@ -1001,10 +994,7 @@ def test_the_checkpoint_store_a_worker_writes_through_is_plans() -> None:
 
 def test_the_worker_checkpoints_the_position_the_engine_reported() -> None:
     """A run's resume point is the engine's own `ExecutionCheckpoint` payload."""
-    from app.application.application.interrupts import (
-        ExecutionCheckpoint,
-        ExecutionPhase,
-    )
+    from app.application.application.interrupts import ExecutionCheckpoint, ExecutionPhase
     from app.domain.common.ids import ApplicationId, SessionId
 
     position = ExecutionCheckpoint(

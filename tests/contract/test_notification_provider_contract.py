@@ -277,9 +277,7 @@ def _email_channel(settings: Settings) -> _Channel:
         ),
         attempts=lambda: len(recorder.messages),
         break_next_send=lambda: setattr(
-            recorder,
-            "failure",
-            smtplib.SMTPServerDisconnected("the mail server hung up"),
+            recorder, "failure", smtplib.SMTPServerDisconnected("the mail server hung up")
         ),
         secret=SMTP_CREDENTIAL,
         switched_off=switched_off,
@@ -442,10 +440,7 @@ class TestSmtpEmailProviderSatisfiesTheContract(NotificationProviderContractTest
         return SmtpEmailProvider(_channel_settings(settings), connect=recorder.connect)
 
     async def test_the_configured_host_reaches_the_transport(
-        self,
-        settings: Settings,
-        recorder: _RecordingSmtp,
-        provider_over: SmtpEmailProvider,
+        self, settings: Settings, recorder: _RecordingSmtp, provider_over: SmtpEmailProvider
     ) -> None:
         """`name` is "email" because an SMTP connection was opened - not
         because the class happens to be called that."""
@@ -473,10 +468,7 @@ class TestSmtpEmailProviderSatisfiesTheContract(NotificationProviderContractTest
         """A password sent over an unencrypted connection is a credential
         leaked to the network, so the ordering is part of the promise."""
         await provider_over.send(recipient=RECIPIENT, subject=SUBJECT, body=BODY)
-        assert recorder.events == [
-            "starttls",
-            ("login", SMTP_USERNAME, SMTP_CREDENTIAL),
-        ]
+        assert recorder.events == ["starttls", ("login", SMTP_USERNAME, SMTP_CREDENTIAL)]
         assert SMTP_CREDENTIAL not in str(recorder.messages[-1])
 
     async def test_an_unaddressed_channel_refuses_without_dialling(
@@ -560,9 +552,7 @@ class TestTelegramProviderSatisfiesTheContract(NotificationProviderContractTests
         assert BOT_CREDENTIAL not in str(failure.value)
         assert BOT_CREDENTIAL not in str(getattr(failure.value, "details", None))
 
-    async def test_a_transport_failure_reaches_the_caller_already_translated(
-        self,
-    ) -> None:
+    async def test_a_transport_failure_reaches_the_caller_already_translated(self) -> None:
         """This channel does its own translation, so a caller never sees an
         `httpx` type."""
         self.exchange.failure = httpx.ConnectError("api.telegram.org is unreachable")
@@ -648,9 +638,7 @@ async def test_a_transport_failure_is_classified_before_it_is_reported(
     assert classify_delivery_error(failure.value) is Classification.TRANSIENT
 
 
-async def test_a_failure_raises_rather_than_reporting_a_delivery(
-    channel: _Channel,
-) -> None:
+async def test_a_failure_raises_rather_than_reporting_a_delivery(channel: _Channel) -> None:
     """`send` returning means the channel accepted the message. A channel
     that dropped it quietly would leave the candidate believing a
     notification arrived."""
@@ -659,9 +647,7 @@ async def test_a_failure_raises_rather_than_reporting_a_delivery(
         await channel.provider.send(recipient=RECIPIENT, subject=SUBJECT, body=BODY)
 
 
-async def test_a_refusal_never_carries_the_channel_credential(
-    channel: _Channel,
-) -> None:
+async def test_a_refusal_never_carries_the_channel_credential(channel: _Channel) -> None:
     """The bot token is in the URL path and the SMTP password is in the
     transport's own error text; neither may end up in a message that somebody
     stores, logs or forwards."""
@@ -756,9 +742,7 @@ class _RecordingSleep:
         self.delays.append(seconds)
 
 
-async def _deliver_twice(
-    provider: NotificationProvider,
-) -> tuple[DeliveryResult, DeliveryResult]:
+async def _deliver_twice(provider: NotificationProvider) -> tuple[DeliveryResult, DeliveryResult]:
     """Deliver through an always-failing channel, twice, on two clocks."""
     results: list[DeliveryResult] = []
     for _ in range(2):

@@ -415,9 +415,7 @@ async def test_event_bus_delivers_to_a_subscriber() -> None:
     await __import__("asyncio").sleep(0)
     await bus.publish(
         make_event(
-            EventName.APPLICATION_SUBMITTED,
-            candidate_id=DEFAULT_CANDIDATE_ID,
-            application_id="a1",
+            EventName.APPLICATION_SUBMITTED, candidate_id=DEFAULT_CANDIDATE_ID, application_id="a1"
         )
     )
     await __import__("asyncio").wait_for(task, timeout=2)

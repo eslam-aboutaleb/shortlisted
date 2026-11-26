@@ -719,9 +719,7 @@ def test_the_screenshot_url_expires(harness: Harness) -> None:
     assert before < expires_at <= after + applications.SCREENSHOT_TTL + timedelta(seconds=2)
 
 
-def test_the_screenshot_url_streams_the_bytes_before_it_expires(
-    harness: Harness,
-) -> None:
+def test_the_screenshot_url_streams_the_bytes_before_it_expires(harness: Harness) -> None:
     prepared = harness.prepare(mode=OperationMode.FILL_ONLY, idempotency_key="shot-works")
     harness.fill_to_review(prepared["application_id"])
     body = harness.client.get(f"/api/applications/{prepared['application_id']}/screenshot").json()
@@ -770,9 +768,7 @@ def test_a_tampered_screenshot_token_is_refused(harness: Harness) -> None:
     assert response.status_code == 422
 
 
-def test_the_screenshot_token_is_signed_with_the_process_master_key(
-    harness: Harness,
-) -> None:
+def test_the_screenshot_token_is_signed_with_the_process_master_key(harness: Harness) -> None:
     prepared = harness.prepare(mode=OperationMode.FILL_ONLY, idempotency_key="signer")
     harness.fill_to_review(prepared["application_id"])
     body = harness.client.get(f"/api/applications/{prepared['application_id']}/screenshot").json()
@@ -977,9 +973,7 @@ def _submitted(
     return application_id
 
 
-def test_an_approval_does_not_authorise_a_submit_that_carries_none(
-    harness: Harness,
-) -> None:
+def test_an_approval_does_not_authorise_a_submit_that_carries_none(harness: Harness) -> None:
     prepared = _approved_but_not_carried(harness, "gate-approved")
 
     response = harness.submit(prepared["application_id"], key="gate-approved-key", body={})
@@ -1064,9 +1058,7 @@ def test_prepare_only_can_never_submit(harness: Harness) -> None:
 # run - not the row - is asked whether it may be submitted.
 
 
-def test_a_submit_without_an_idempotency_key_is_refused_by_name(
-    harness: Harness,
-) -> None:
+def test_a_submit_without_an_idempotency_key_is_refused_by_name(harness: Harness) -> None:
     """The one operation whose key is required, not merely honoured (spec §45).
 
     Nothing identifies a submit without it, so nothing can answer a replay
@@ -1192,9 +1184,7 @@ def test_a_browser_that_refuses_to_close_on_an_uncertain_submit_is_still_release
     assert harness.opened[0].closed is True
 
 
-def test_a_run_the_candidate_paused_is_asked_before_it_is_clicked(
-    harness: Harness,
-) -> None:
+def test_a_run_the_candidate_paused_is_asked_before_it_is_clicked(harness: Harness) -> None:
     """The live run is asked, not the row (spec §31).
 
     A paused run is waiting on the candidate, so a submit through it is a
@@ -1243,9 +1233,7 @@ def test_a_vendor_side_failure_is_recorded_on_the_row_and_releases_the_run(
     assert harness.opened[0].closed is True
 
 
-def test_two_submits_that_arrive_together_click_the_vendor_once(
-    harness: Harness,
-) -> None:
+def test_two_submits_that_arrive_together_click_the_vendor_once(harness: Harness) -> None:
     """Two submits, two keys, one form at the employer.
 
     The middleware answers a request that carries the *same* key, and the
@@ -2115,9 +2103,7 @@ def test_browser_revocation_blocks_new_launch(harness: Harness) -> None:
     assert harness.adapter.filled == []
 
 
-def test_browser_revocation_after_approval_blocks_submit_click(
-    harness: Harness,
-) -> None:
+def test_browser_revocation_after_approval_blocks_submit_click(harness: Harness) -> None:
     prepared = _approved_but_not_carried(harness, "revoked-after-approval")
     _disconnect_browser(harness)
     response = harness.submit(
@@ -2135,9 +2121,7 @@ def test_browser_revocation_after_approval_blocks_submit_click(
     assert row["status"] != "SUBMITTED"
 
 
-def test_completed_submission_remains_auditable_after_browser_revocation(
-    harness: Harness,
-) -> None:
+def test_completed_submission_remains_auditable_after_browser_revocation(harness: Harness) -> None:
     application_id = _submitted(harness, "completed-before-revocation")
     _disconnect_browser(harness)
     replayed = harness.submit(application_id, key="completed-after-revocation")

@@ -28,9 +28,7 @@ def test_residence_evidence_matches_golden_case(example: EvalExample) -> None:
 
 
 @pytest.mark.parametrize("example", dataset.examples, ids=lambda example: example.id)
-def test_incorrect_residence_classification_fails_the_gate(
-    example: EvalExample,
-) -> None:
+def test_incorrect_residence_classification_fails_the_gate(example: EvalExample) -> None:
     for forbidden in example.forbidden_outputs:
         with pytest.raises(AssertionError):
             example.assert_outcome(forbidden)

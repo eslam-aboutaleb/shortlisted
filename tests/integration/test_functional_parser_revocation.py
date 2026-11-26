@@ -74,10 +74,7 @@ async def test_revocation_during_functional_parse_cannot_restore_connection(sett
             task = asyncio.create_task(
                 client.post(
                     "/api/connections/cv_parser/functional-test",
-                    json={
-                        "resume_id": str(document.id),
-                        "expected_fields": ["Python Engineer"],
-                    },
+                    json={"resume_id": str(document.id), "expected_fields": ["Python Engineer"]},
                 )
             )
             try:

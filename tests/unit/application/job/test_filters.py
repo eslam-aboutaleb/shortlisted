@@ -429,12 +429,7 @@ async def test_site_only_rejects_a_hybrid_posting() -> None:
 
 
 async def test_other_scopes_keep_hybrid_and_remote_matching() -> None:
-    for scope in (
-        RemoteScope.GLOBAL,
-        RemoteScope.COUNTRY,
-        RemoteScope.REGION,
-        RemoteScope.UNKNOWN,
-    ):
+    for scope in (RemoteScope.GLOBAL, RemoteScope.COUNTRY, RemoteScope.REGION, RemoteScope.UNKNOWN):
         prefs = _prefs(locations=("Cairo",), remote_scope=scope)
         hybrid = _job(remote_type=RemoteType.HYBRID, location=("Cairo",))
         kept, rejected = _apply([hybrid], prefs)

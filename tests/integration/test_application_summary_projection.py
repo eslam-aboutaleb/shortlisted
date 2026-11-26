@@ -20,9 +20,7 @@ from app.interfaces.api.routers.deps import get_principal
 pytestmark = pytest.mark.integration
 
 
-async def test_created_is_not_submitted_and_owned_projection_has_no_n_plus_one(
-    settings,
-):
+async def test_created_is_not_submitted_and_owned_projection_has_no_n_plus_one(settings):
     engine = build_engine(settings)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     candidate, other = str(uuid4()), str(uuid4())

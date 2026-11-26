@@ -643,11 +643,7 @@ async def test_a_subscribed_client_receives_the_discovery_events(
     source = _SlowSource(_postings(), delay=0.0)
     bus = InProcessEventBus()
     app = _build_app(
-        settings,
-        candidate=candidate,
-        source=source,
-        scorer=_FixedScorer(),
-        event_bus=bus,
+        settings, candidate=candidate, source=source, scorer=_FixedScorer(), event_bus=bus
     )
     run_key = f"sse-{uuid.uuid4().hex[:8]}"
     frames: list[str] = []

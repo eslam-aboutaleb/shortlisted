@@ -163,9 +163,7 @@ async def _empty_table(settings: Settings) -> AsyncIterator[None]:
 # ---------------------------------------------------------------------------
 
 
-async def test_a_real_gateway_call_leaves_a_row_in_the_audit_table(
-    settings: Settings,
-) -> None:
+async def test_a_real_gateway_call_leaves_a_row_in_the_audit_table(settings: Settings) -> None:
     """The wiring, end to end: gateway -> recorder hook -> `llm_call_log`.
 
     No recorder is injected. That is the point: if the gateway can attach one by
@@ -281,9 +279,7 @@ async def test_an_injected_recorder_is_used_in_preference_to_the_default(
     assert await _rows(settings) == []
 
 
-async def test_the_candidate_is_recorded_so_the_row_is_someone_s(
-    settings: Settings,
-) -> None:
+async def test_the_candidate_is_recorded_so_the_row_is_someone_s(settings: Settings) -> None:
     """The v1 deployment has one local candidate, so its id is a fact."""
     gateway = LiteLLMGateway(settings)
     gateway._invoke = _FakeTransport()

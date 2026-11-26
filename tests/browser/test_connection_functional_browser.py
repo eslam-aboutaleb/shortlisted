@@ -10,9 +10,7 @@ from app.infrastructure.browser.functional_probe import NativeBrowserFunctionalP
 pytestmark = pytest.mark.browser
 
 
-async def test_functional_browser_inspects_and_fills_fixture_without_submit_or_egress(
-    settings,
-):
+async def test_functional_browser_inspects_and_fills_fixture_without_submit_or_egress(settings):
     authorize = AsyncMock()
     result = await NativeBrowserFunctionalProbe(settings.browser).run(authorize=authorize)
     assert result.success is True

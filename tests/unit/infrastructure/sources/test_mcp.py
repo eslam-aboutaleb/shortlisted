@@ -82,11 +82,7 @@ async def test_search_maps_the_structured_jobs() -> None:
                 "structuredContent": {
                     "jobs": [
                         _posting(),
-                        _posting(
-                            id="ext-2",
-                            title="ML Engineer",
-                            url="https://mcp.example/jobs/2",
-                        ),
+                        _posting(id="ext-2", title="ML Engineer", url="https://mcp.example/jobs/2"),
                     ]
                 }
             }
@@ -110,14 +106,7 @@ async def test_search_maps_the_structured_jobs() -> None:
 async def test_search_reads_json_carried_as_text_content() -> None:
     source, _ = _capturing_source(
         _envelope(
-            {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": json.dumps([_posting(title="Text Posting")]),
-                    }
-                ]
-            }
+            {"content": [{"type": "text", "text": json.dumps([_posting(title="Text Posting")])}]}
         )
     )
 

@@ -20,9 +20,7 @@ from app.interfaces.api.routers.deps import get_principal
 pytestmark = pytest.mark.integration
 
 
-async def test_concurrent_policy_versions_and_revocation_never_restore_old_authority(
-    engine,
-):  # noqa: F811
+async def test_concurrent_policy_versions_and_revocation_never_restore_old_authority(engine):  # noqa: F811
     owner = CandidateId(f"policy-{uuid.uuid4()}")
     app = FastAPI()
     app.include_router(automation.router)
@@ -35,19 +33,14 @@ async def test_concurrent_policy_versions_and_revocation_never_restore_old_autho
             *(
                 client.post(
                     "/automation/policy",
-                    json={
-                        "mode": "REVIEW_EACH",
-                        "roles": [f"Role {i}"],
-                        "schedule": "0 9 * * *",
-                    },
+                    json={"mode": "REVIEW_EACH", "roles": [f"Role {i}"], "schedule": "0 9 * * *"},
                 )
                 for i in range(4)
             )
         )
         assert all(response.status_code == 200 for response in responses)
         versions = sorted(
-            (response.json() for response in responses),
-            key=lambda p: p["policy_version"],
+            (response.json() for response in responses), key=lambda p: p["policy_version"]
         )
         assert [p["policy_version"] for p in versions] == [1, 2, 3, 4]
         async with SqlAlchemyUnitOfWork(engine=engine) as uow:

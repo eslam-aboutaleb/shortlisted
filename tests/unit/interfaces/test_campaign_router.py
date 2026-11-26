@@ -79,8 +79,7 @@ def test_typed_query_snapshot_and_lifecycle_requires_the_current_revision(harnes
     assert resumed["revision"] == 3
     assert (
         client.patch(
-            f"/campaigns/{identity}",
-            json={"status": "CANCELLED", "expected_revision": 3},
+            f"/campaigns/{identity}", json={"status": "CANCELLED", "expected_revision": 3}
         ).status_code
         == 200
     )
@@ -117,9 +116,7 @@ def test_invalid_campaign_cannot_grant_authority_or_use_invented_sources(harness
 async def test_native_campaign_tools_return_json_safe_owned_evidence(harness):
     _, app, factory, owner = harness
     tools = AssistantTools(
-        Request({"type": "http", "app": app}),
-        SimpleNamespace(candidate_id=owner),
-        factory,
+        Request({"type": "http", "app": app}), SimpleNamespace(candidate_id=owner), factory
     )
     created = await tools.execute("create_campaign", {"query": "Python"})
     json.dumps(created)  # Receipts must persist in JSONB without a custom encoder.

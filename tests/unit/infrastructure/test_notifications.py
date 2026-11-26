@@ -35,10 +35,7 @@ import pytest
 
 from app.config.settings import Settings, load_settings
 from app.domain.common.errors import PermanentError, TransientError
-from app.infrastructure.notifications.dispatch import (
-    Classification,
-    classify_delivery_error,
-)
+from app.infrastructure.notifications.dispatch import Classification, classify_delivery_error
 from app.infrastructure.notifications.email import SmtpEmailProvider
 from app.infrastructure.notifications.telegram import (
     TRANSIENT_STATUS,

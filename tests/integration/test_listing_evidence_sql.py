@@ -62,9 +62,7 @@ async def test_owned_refresh_preserves_a_candidate_decision_and_live_exclusions(
     app.dependency_overrides[jobs.get_uow] = factory
     app.dependency_overrides[applications.get_uow] = factory
     tools = AssistantTools(
-        Request({"type": "http", "app": app}),
-        SimpleNamespace(candidate_id=owner),
-        factory,
+        Request({"type": "http", "app": app}), SimpleNamespace(candidate_id=owner), factory
     )
     result = await tools.execute("search_jobs", {"query": "Python"})
     identity = result["jobs"][0]["id"]
@@ -142,11 +140,7 @@ async def test_owned_refresh_preserves_a_candidate_decision_and_live_exclusions(
         before = len(fetched)
         refused = await client.post(
             "/applications/prepare",
-            json={
-                "job_id": identity,
-                "mode": "PREPARE_ONLY",
-                "idempotency_key": str(uuid.uuid4()),
-            },
+            json={"job_id": identity, "mode": "PREPARE_ONLY", "idempotency_key": str(uuid.uuid4())},
         )
         assert refused.status_code == 409, refused.text
         assert len(fetched) == before, (

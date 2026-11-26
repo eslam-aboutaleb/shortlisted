@@ -68,10 +68,7 @@ async def _report(example: EvalExample) -> TruthfulnessReport:
 async def test_the_verdict_matches_the_dataset(example: EvalExample) -> None:
     report = await _report(example)
     example.assert_outcome(
-        {
-            "verdict": report.verdict.value,
-            "unsupported_claims": list(report.unsupported_claims),
-        }
+        {"verdict": report.verdict.value, "unsupported_claims": list(report.unsupported_claims)}
     )
 
 

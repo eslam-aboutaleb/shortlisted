@@ -258,10 +258,7 @@ class TestKeyringRotation:
 
 class TestRotationConfiguration:
     def _settings(self, **overrides: Any) -> Settings:
-        base: dict[str, Any] = {
-            "environment": "test",
-            "security": {"master_key": ROTATED_B64},
-        }
+        base: dict[str, Any] = {"environment": "test", "security": {"master_key": ROTATED_B64}}
         base.update(overrides)
         return Settings(**base)
 

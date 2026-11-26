@@ -180,12 +180,7 @@ class TestForbiddenKeys:
         model invented a key."""
         report = validate_extraction(
             _payload(
-                [
-                    _fact(
-                        "Built a RAG platform with FastAPI and Postgres on GCP.",
-                        gender="male",
-                    )
-                ]
+                [_fact("Built a RAG platform with FastAPI and Postgres on GCP.", gender="male")]
             ),
             cv_text=CV_TEXT,
             resume_id=RESUME_ID,
@@ -252,8 +247,7 @@ class TestEducationRecords:
             _payload(
                 education=[
                     _education(
-                        "Cairo University - BSc Computer Science (2016-2020)",
-                        religion="muslim",
+                        "Cairo University - BSc Computer Science (2016-2020)", religion="muslim"
                     )
                 ]
             ),
@@ -334,10 +328,7 @@ class TestExtractProfileAgent:
         llm = FakeLLMProvider()
         llm.when(purpose="extraction").returns(
             {
-                "candidate": {
-                    "full_name": "Eslam Aboutaleb",
-                    "email": "eslam@example.test",
-                },
+                "candidate": {"full_name": "Eslam Aboutaleb", "email": "eslam@example.test"},
                 "facts": [
                     {
                         "category": "experience",
@@ -396,21 +387,12 @@ class TestExtractProfileAgent:
         llm = FakeLLMProvider()
         llm.when(purpose="extraction").returns(
             {
-                "candidate": {
-                    "full_name": "Eslam Aboutaleb",
-                    "email": "eslam@example.test",
-                },
+                "candidate": {"full_name": "Eslam Aboutaleb", "email": "eslam@example.test"},
                 "facts": [
                     {
                         "category": "experience",
                         "title": "Invented",
-                        "evidence": [
-                            {
-                                "excerpt": "never appeared in the CV",
-                                "start": 0,
-                                "end": 4,
-                            }
-                        ],
+                        "evidence": [{"excerpt": "never appeared in the CV", "start": 0, "end": 4}],
                     }
                 ],
                 "education": [],

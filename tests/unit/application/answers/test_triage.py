@@ -113,10 +113,7 @@ async def test_the_pending_list_is_the_candidates_own(bank: AnswerBank) -> None:
 
     pending = await triage.list_pending()
 
-    assert [entry.question_text for entry in pending] == [
-        "Notice period?",
-        "Desired salary?",
-    ]
+    assert [entry.question_text for entry in pending] == ["Notice period?", "Desired salary?"]
 
 
 async def test_banking_one_writes_an_approved_answer_and_marks_the_entry(
@@ -143,9 +140,7 @@ async def test_banking_carries_the_candidates_own_variants(bank: AnswerBank) -> 
     entry = await store.record(_queue())
 
     saved, _marked = await triage.bank_one(
-        entry.id,
-        answer="One calendar month.",
-        variants=("How much notice do you give?",),
+        entry.id, answer="One calendar month.", variants=("How much notice do you give?",)
     )
 
     assert set(saved.normalized_variants()) == {
@@ -154,9 +149,7 @@ async def test_banking_carries_the_candidates_own_variants(bank: AnswerBank) -> 
     }
 
 
-async def test_an_eeo_question_is_refused_and_stays_in_the_queue(
-    bank: AnswerBank,
-) -> None:
+async def test_an_eeo_question_is_refused_and_stays_in_the_queue(bank: AnswerBank) -> None:
     """The restricted-category gate, on the queue's own write path.
 
     The refusal is the bank's: `AnswerBank.save` refuses EEO before
@@ -165,10 +158,7 @@ async def test_an_eeo_question_is_refused_and_stays_in_the_queue(
     """
     triage, store = _triage(bank)
     entry = await store.record(
-        _queue(
-            text="Which racial group do you identify with?",
-            category=QuestionCategory.EEO,
-        )
+        _queue(text="Which racial group do you identify with?", category=QuestionCategory.EEO)
     )
 
     with pytest.raises(PermanentError) as exc:
@@ -181,9 +171,7 @@ async def test_an_eeo_question_is_refused_and_stays_in_the_queue(
     assert await bank.find_by_question("Which racial group do you identify with?") is None
 
 
-async def test_an_answer_carrying_demographic_content_is_refused(
-    bank: AnswerBank,
-) -> None:
+async def test_an_answer_carrying_demographic_content_is_refused(bank: AnswerBank) -> None:
     """The sensitive-data gate, on the queue's own write path.
 
     Same shape as the restricted category: nothing is written, the
@@ -201,9 +189,7 @@ async def test_an_answer_carrying_demographic_content_is_refused(
     assert await bank.find_by_question("What is your notice period?") is None
 
 
-async def test_an_empty_answer_is_refused_and_stays_in_the_queue(
-    bank: AnswerBank,
-) -> None:
+async def test_an_empty_answer_is_refused_and_stays_in_the_queue(bank: AnswerBank) -> None:
     """The candidate's words, or nothing: a blank answer is not an answer."""
     triage, store = _triage(bank)
     entry = await store.record(_queue())

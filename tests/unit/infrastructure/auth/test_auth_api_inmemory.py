@@ -360,8 +360,7 @@ def test_login_answers_with_a_session_for_the_account_it_names() -> None:
     api = _accounts_api()
     email = _email()
     api.post(
-        "/api/auth/register",
-        json={"email": email, "password": PASSWORD, "display_name": "Salma"},
+        "/api/auth/register", json={"email": email, "password": PASSWORD, "display_name": "Salma"}
     )
 
     response = api.post("/api/auth/login", json={"email": email, "password": PASSWORD})

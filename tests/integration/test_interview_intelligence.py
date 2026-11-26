@@ -47,12 +47,7 @@ from app.application.application.history import (
 )
 from app.config.settings import Settings
 from app.domain.common.ids import CandidateId, JobId
-from app.domain.ports import (
-    ApplicationRecord,
-    ApplicationStatus,
-    JobRecord,
-    OperationMode,
-)
+from app.domain.ports import ApplicationRecord, ApplicationStatus, JobRecord, OperationMode
 from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
 from app.infrastructure.db.engine import build_engine
 from app.infrastructure.db.mappers.answer import ApplicationAnswerRecord
@@ -240,10 +235,7 @@ def _fresh(settings: Settings, **job_kwargs: Any) -> tuple[CandidateId, TestClie
     """
     candidate_id = _stranger()
     client = TestClient(
-        create_app(
-            settings=settings,
-            auth_provider=LocalSingleUserAuth(candidate_id=candidate_id),
-        )
+        create_app(settings=settings, auth_provider=LocalSingleUserAuth(candidate_id=candidate_id))
     )
     return candidate_id, client
 
@@ -539,10 +531,7 @@ def test_a_search_reports_whether_more_pages_exist(settings: Settings, migrated_
         applications=tuple(application for _, application in pairs),
     )
     with TestClient(
-        create_app(
-            settings=settings,
-            auth_provider=LocalSingleUserAuth(candidate_id=candidate_id),
-        )
+        create_app(settings=settings, auth_provider=LocalSingleUserAuth(candidate_id=candidate_id))
     ) as client:
         body = client.get(SEARCH_PATH, params={"q": marker, "limit": 2}).json()
     assert len(body["items"]) == 2

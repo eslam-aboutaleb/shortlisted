@@ -222,10 +222,7 @@ def _parse_example(
 
 def _read_payload(path: Path) -> Mapping[str, Any]:
     if not path.exists():
-        _fail(
-            path,
-            "dataset file is missing; every REQUIRED_BEHAVIOURS entry needs a file",
-        )
+        _fail(path, "dataset file is missing; every REQUIRED_BEHAVIOURS entry needs a file")
     raw_text = path.read_text(encoding="utf-8")
     if not raw_text.strip():
         _fail(path, "dataset file is empty")
@@ -236,10 +233,7 @@ def _read_payload(path: Path) -> Mapping[str, Any]:
     if not isinstance(payload, Mapping):
         _fail(path, "a dataset must be a JSON object")
     if set(payload) != DATASET_KEYS:
-        _fail(
-            path,
-            f"dataset keys must be exactly {sorted(DATASET_KEYS)}, got {sorted(payload)}",
-        )
+        _fail(path, f"dataset keys must be exactly {sorted(DATASET_KEYS)}, got {sorted(payload)}")
     return payload
 
 
@@ -450,9 +444,7 @@ def synthetic_job(
     )
 
 
-def synthetic_resumes(
-    labels: Sequence[str] = SYNTHETIC_RESUME_LABELS,
-) -> tuple[Resume, ...]:
+def synthetic_resumes(labels: Sequence[str] = SYNTHETIC_RESUME_LABELS) -> tuple[Resume, ...]:
     return tuple(
         Resume(
             id=ResumeId(f"resume-synthetic-{index}"),

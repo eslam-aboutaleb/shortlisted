@@ -683,9 +683,7 @@ def test_deleting_a_variant_keeps_the_object_the_original_still_serves(
     assert [row["id"] for row in client.get("/api/resumes").json()] == [resume_id]
 
 
-def test_a_variant_is_deletable_and_then_the_original_is_too(
-    client: TestClient,
-) -> None:
+def test_a_variant_is_deletable_and_then_the_original_is_too(client: TestClient) -> None:
     """A derived document is deletable, which is what frees the original.
 
     The variant carries the derived shape - a label and a parent - and is

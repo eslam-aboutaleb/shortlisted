@@ -380,9 +380,7 @@ def test_a_repeated_key_with_a_different_body_is_refused_as_ambiguous(
     assert different.json()["code"] == "idempotency_key_reuse"
 
 
-def test_a_key_recorded_against_another_operation_is_refused(
-    client: TestClient,
-) -> None:
+def test_a_key_recorded_against_another_operation_is_refused(client: TestClient) -> None:
     from app.infrastructure.db.models import IdempotencyKey as KeyModel
 
     async def _record() -> None:

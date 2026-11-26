@@ -181,9 +181,7 @@ class TestExtractProfileAgentProfileBlock:
         )
         return ExtractProfileAgent(llm=llm, candidate_id=CandidateId("candidate-1"))
 
-    async def test_a_verified_extraction_keeps_the_verified_profile_fields(
-        self,
-    ) -> None:
+    async def test_a_verified_extraction_keeps_the_verified_profile_fields(self) -> None:
         extraction, report = await self._agent().run(resume_id=RESUME_ID, cv_text=CV_TEXT)
 
         assert extraction.profile.full_name == "Eslam Aboutaleb"
@@ -206,16 +204,9 @@ class TestExtractProfileAgentProfileBlock:
         assert extraction.profile.phone is None
         assert extraction.profile.summary is None
         assert extraction.profile.links == ()
-        assert set(report.unverified_profile_fields) >= {
-            "headline",
-            "phone",
-            "summary",
-            "links",
-        }
+        assert set(report.unverified_profile_fields) >= {"headline", "phone", "summary", "links"}
         assert any("absent from the CV" in warning for warning in extraction.warnings)
 
-    async def test_a_scanned_cv_is_still_refused_before_the_model_is_called(
-        self,
-    ) -> None:
+    async def test_a_scanned_cv_is_still_refused_before_the_model_is_called(self) -> None:
         with pytest.raises(PermanentError, match="no text layer"):
             await self._agent().run(resume_id=RESUME_ID, cv_text=CV_TEXT, is_scanned=True)

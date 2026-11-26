@@ -914,10 +914,7 @@ async def test_a_transient_source_that_never_recovers_is_skipped_not_fatal() -> 
     assert summary.sources_skipped == ("transient",)
     # Three attempts, so two backoffs: bounded, not a loop.
     assert len(transient.search_calls) == DEFAULT_SOURCE_ATTEMPTS
-    assert sleeper.delays == [
-        DEFAULT_RETRY_BASE_SECONDS,
-        DEFAULT_RETRY_BASE_SECONDS * 2,
-    ]
+    assert sleeper.delays == [DEFAULT_RETRY_BASE_SECONDS, DEFAULT_RETRY_BASE_SECONDS * 2]
 
     skipped = [event for event in harness.bus.events if event.name == SOURCE_SKIPPED]
     assert len(skipped) == 1
@@ -1000,10 +997,7 @@ async def test_the_retry_jitter_comes_from_the_injected_random_source() -> None:
 
     await harness.run()
 
-    assert sleeper.delays == [
-        DEFAULT_RETRY_BASE_SECONDS / 2,
-        DEFAULT_RETRY_BASE_SECONDS,
-    ]
+    assert sleeper.delays == [DEFAULT_RETRY_BASE_SECONDS / 2, DEFAULT_RETRY_BASE_SECONDS]
 
 
 async def test_the_default_random_source_is_the_system_one() -> None:

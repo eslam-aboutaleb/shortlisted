@@ -110,9 +110,7 @@ async def test_a_batch_bigger_than_the_cache_bound_returns_every_vector(
     assert len(calls) > 1, "a batch this size must be chunked"
 
 
-async def test_every_chunk_stays_below_the_cache_bound(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_every_chunk_stays_below_the_cache_bound(monkeypatch: pytest.MonkeyPatch) -> None:
     """A request larger than the bound evicts what it is still answering for."""
     calls = _install(monkeypatch)
     assert EMBED_MAX_INPUTS < CACHE_MAX_ENTRIES
@@ -232,9 +230,7 @@ async def test_the_cache_bound_is_what_it_was() -> None:
     assert CACHE_MAX_ENTRIES == 4096
 
 
-async def test_a_query_after_a_big_batch_still_works(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_a_query_after_a_big_batch_still_works(monkeypatch: pytest.MonkeyPatch) -> None:
     """`embed_query` is the other reader; it must not be left behind."""
     calls = _install(monkeypatch)
     provider = _provider()

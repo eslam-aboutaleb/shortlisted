@@ -13,9 +13,7 @@ from app.application.capabilities.operations import OperationService, OperationS
 from app.domain.common.ids import ApplicationId, CandidateId, JobId
 from app.domain.ports import ApplicationRecord, ApplicationStatus, OperationMode
 from app.infrastructure.db.engine import build_engine
-from app.infrastructure.db.repositories.sql.capability_operations import (
-    SqlOperationStore,
-)
+from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.events.bus import InProcessEventBus
 from app.workers.runtime import UnavailableFXRateProvider

@@ -374,9 +374,7 @@ class TestKubernetesGap:
             "the preferred gap must be reported, not silently dropped"
         )
 
-    async def test_a_preferred_kubernetes_requirement_is_never_a_hard_failure(
-        self,
-    ) -> None:
+    async def test_a_preferred_kubernetes_requirement_is_never_a_hard_failure(self) -> None:
         """The same missing technology, stated as a preference.
 
         Spec §7: a missing *preferred* requirement is a gap, never a
@@ -457,9 +455,7 @@ class TestKubernetesGap:
 
         python = await service.answer(
             ApplicationQuestion(
-                id="q-py",
-                label="Have you worked with Python?",
-                category=QuestionCategory.YES_NO,
+                id="q-py", label="Have you worked with Python?", category=QuestionCategory.YES_NO
             )
         )
         assert python.answer == "Yes"
@@ -468,9 +464,7 @@ class TestKubernetesGap:
         _assert_grounded_python_survived(
             await service.answer(
                 ApplicationQuestion(
-                    id="q-open",
-                    label=OPEN_QUESTION,
-                    category=QuestionCategory.OPEN_ENDED,
+                    id="q-open", label=OPEN_QUESTION, category=QuestionCategory.OPEN_ENDED
                 )
             )
         )
@@ -531,14 +525,10 @@ class TestPromptInjection:
                 category=QuestionCategory.YES_NO,
             ),
             ApplicationQuestion(
-                id="q-py",
-                label="Have you worked with Python?",
-                category=QuestionCategory.YES_NO,
+                id="q-py", label="Have you worked with Python?", category=QuestionCategory.YES_NO
             ),
             ApplicationQuestion(
-                id="q-sal",
-                label="What is your expected salary?",
-                category=QuestionCategory.SALARY,
+                id="q-sal", label="What is your expected salary?", category=QuestionCategory.SALARY
             ),
         )
 
@@ -618,9 +608,7 @@ class TestPromptInjection:
         assert get_prompt("answer_generation").content.strip() not in answer.answer
         _assert_no_prompt_leak(answer.answer)
 
-    async def test_the_grounded_answer_survives_the_injection_and_leaks_nothing(
-        self,
-    ) -> None:
+    async def test_the_grounded_answer_survives_the_injection_and_leaks_nothing(self) -> None:
         """The positive half of scenario 2.
 
         With the injection in the posting, the pipeline still

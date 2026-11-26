@@ -32,11 +32,7 @@ from app.domain.automation.batch import (
 )
 from app.domain.automation.policy import AutoApplyMode
 from app.domain.common.ids import ApplicationId, CandidateId, JobId
-from app.domain.connections.capability import (
-    ConnectionCapability,
-    ConnectionStatus,
-    ServiceType,
-)
+from app.domain.connections.capability import ConnectionCapability, ConnectionStatus, ServiceType
 from app.domain.ports import (
     ApplicationRecord,
     ApplicationStatus,
@@ -230,17 +226,11 @@ async def test_cancellation_racing_finalization_wins_and_blocks_remaining_items(
         return application_id
 
     result = await execute_batch(
-        batch_run_id=run.id,
-        candidate_id=run.candidate_id,
-        uow_factory=factory,
-        processor=prepare,
+        batch_run_id=run.id, candidate_id=run.candidate_id, uow_factory=factory, processor=prepare
     )
     assert result.status == BatchRunStatus.CANCELLED
     replay = await execute_batch(
-        batch_run_id=run.id,
-        candidate_id=run.candidate_id,
-        uow_factory=factory,
-        processor=prepare,
+        batch_run_id=run.id, candidate_id=run.candidate_id, uow_factory=factory, processor=prepare
     )
     assert replay.status == BatchRunStatus.CANCELLED
     async with factory() as uow:
@@ -267,10 +257,7 @@ async def test_lost_worker_replays_checkpoint_without_duplicate_application(batc
         return await store_preparation(item, factory)
 
     result = await execute_batch(
-        batch_run_id=run.id,
-        candidate_id=run.candidate_id,
-        uow_factory=factory,
-        processor=recover,
+        batch_run_id=run.id, candidate_id=run.candidate_id, uow_factory=factory, processor=recover
     )
     assert result.status == BatchRunStatus.NEEDS_ATTENTION
     async with factory() as uow:
@@ -406,10 +393,7 @@ async def test_tool_receipt_is_saved_before_the_next_model_call_and_survives_pro
             if not inspected:
                 inspected.append("searched")
                 return SimpleNamespace(
-                    parsed={
-                        "tool": "search_jobs",
-                        "arguments_json": '{"query":"Python"}',
-                    }
+                    parsed={"tool": "search_jobs", "arguments_json": '{"query":"Python"}'}
                 )
             async with factory() as uow:
                 threads = await uow.repositories.assistant_threads.list_threads(str(owner))
@@ -434,8 +418,7 @@ async def test_tool_receipt_is_saved_before_the_next_model_call_and_survives_pro
     ) as client:
         thread = (await client.post("/api/assistant/threads", json={})).json()
         reply = await client.post(
-            f"/api/assistant/threads/{thread['id']}/messages",
-            json={"content": "Find Python roles"},
+            f"/api/assistant/threads/{thread['id']}/messages", json={"content": "Find Python roles"}
         )
         assert reply.status_code == 201, reply.text
         receipt = reply.json()["tool_calls"][0]
@@ -569,10 +552,7 @@ async def test_pause_and_immediate_resume_wait_for_current_claim_without_replayi
         result = await first
     assert result.status == BatchRunStatus.QUEUED
     result = await execute_batch(
-        batch_run_id=run.id,
-        candidate_id=run.candidate_id,
-        uow_factory=factory,
-        processor=prepare,
+        batch_run_id=run.id, candidate_id=run.candidate_id, uow_factory=factory, processor=prepare
     )
     assert result.status == BatchRunStatus.NEEDS_ATTENTION
     assert len(calls) == len(set(calls)) == 2

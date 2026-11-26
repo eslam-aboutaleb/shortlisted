@@ -16,9 +16,7 @@ from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 pytestmark = pytest.mark.integration
 
 
-async def test_campaign_cursor_pages_all_owned_records_without_large_snapshots(
-    settings,
-):
+async def test_campaign_cursor_pages_all_owned_records_without_large_snapshots(settings):
     engine = build_engine(settings)
     owner, other = CandidateId(str(uuid4())), CandidateId(str(uuid4()))
     identities = []
@@ -42,10 +40,7 @@ async def test_campaign_cursor_pages_all_owned_records_without_large_snapshots(
         seen = []
         while True:
             page = await list_external_campaigns(
-                uow=SqlAlchemyUnitOfWork(engine=engine),
-                owner=owner,
-                limit=20,
-                cursor=cursor,
+                uow=SqlAlchemyUnitOfWork(engine=engine), owner=owner, limit=20, cursor=cursor
             )
             assert all("preferences" not in row for row in page["campaigns"])
             seen.extend(row["id"] for row in page["campaigns"])
@@ -54,10 +49,7 @@ async def test_campaign_cursor_pages_all_owned_records_without_large_snapshots(
             cursor = page["next_cursor"]
             with pytest.raises(ToolError):
                 await list_external_campaigns(
-                    uow=SqlAlchemyUnitOfWork(engine=engine),
-                    owner=other,
-                    limit=20,
-                    cursor=cursor,
+                    uow=SqlAlchemyUnitOfWork(engine=engine), owner=other, limit=20, cursor=cursor
                 )
         assert seen == sorted(identities) and len(seen) == 61
     finally:

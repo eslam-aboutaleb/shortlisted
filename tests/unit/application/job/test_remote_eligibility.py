@@ -6,10 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.domain.job.remote_eligibility import (
-    EligibilityPolicy,
-    assess_remote_eligibility,
-)
+from app.domain.job.remote_eligibility import EligibilityPolicy, assess_remote_eligibility
 
 NOW = datetime(2026, 10, 27, tzinfo=UTC)
 CASES = json.loads(
@@ -91,9 +88,7 @@ async def test_discovery_filters_before_scoring_and_keeps_candidate_evidence(str
 
     raw = [
         _raw_job(
-            index=i,
-            title=f"AI Engineer eligibility {i}",
-            description_html=case["input"]["text"],
+            index=i, title=f"AI Engineer eligibility {i}", description_html=case["input"]["text"]
         )
         for i, case in enumerate(CASES)
     ]

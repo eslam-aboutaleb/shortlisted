@@ -347,8 +347,7 @@ async def _harness(
 
 async def _stop_policy(tmp_path: Path) -> StopPolicy:
     return StopPolicy(
-        stop_file=str(tmp_path / "STOP"),
-        stop_state_file=str(tmp_path / "state" / "stop.json"),
+        stop_file=str(tmp_path / "STOP"), stop_state_file=str(tmp_path / "state" / "stop.json")
     )
 
 
@@ -371,9 +370,7 @@ async def test_a_stopped_system_refuses_the_submission_with_its_rule(
     assert refused.value.details["trigger"] == "stop_file"
 
 
-async def test_a_stopped_system_touches_neither_the_row_nor_the_vendor(
-    tmp_path: Path,
-) -> None:
+async def test_a_stopped_system_touches_neither_the_row_nor_the_vendor(tmp_path: Path) -> None:
     """A refused submission never reaches the vendor's submit control."""
     harness = await _harness(stop=await _stop_policy(tmp_path))
     (tmp_path / "STOP").touch()
@@ -475,8 +472,7 @@ async def test_the_gate_is_wired_even_when_no_policy_is_injected(
 
     configured = Settings(
         system=SystemSettings(
-            stop_file=str(tmp_path / "STOP"),
-            stop_state_file=str(tmp_path / "state" / "stop.json"),
+            stop_file=str(tmp_path / "STOP"), stop_state_file=str(tmp_path / "state" / "stop.json")
         )
     )
     monkeypatch.setattr("app.application.application.submit.get_settings", lambda: configured)

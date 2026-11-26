@@ -155,15 +155,7 @@ def test_every_other_label_in_the_module_is_already_a_bounded_vocabulary() -> No
     """
     from app.infrastructure.observability import metrics
 
-    target_named = {
-        "host",
-        "url",
-        "hostname",
-        "job_id",
-        "application_id",
-        "path",
-        "domain_name",
-    }
+    target_named = {"host", "url", "hostname", "job_id", "application_id", "path", "domain_name"}
     for metric in (
         metrics.JOBS_DISCOVERED,
         metrics.JOBS_NORMALIZED,

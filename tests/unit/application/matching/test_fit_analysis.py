@@ -471,9 +471,7 @@ async def test_grounded_strengths_survive(fake_llm: Any) -> None:
     assert score.strengths == ("Python backend experience", "FastAPI services")
 
 
-async def test_no_retrieved_facts_yields_no_strengths_or_evidence(
-    fake_llm: Any,
-) -> None:
+async def test_no_retrieved_facts_yields_no_strengths_or_evidence(fake_llm: Any) -> None:
     agent, _ = _agent(fake_llm, [])
     fake_llm.when(purpose="job_matching").returns(dict(VALID_ANALYSIS))
 
@@ -600,9 +598,7 @@ async def test_a_v1_answer_still_validates(fake_llm: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_a_dimension_citing_a_never_retrieved_fact_is_downgraded(
-    fake_llm: Any,
-) -> None:
+async def test_a_dimension_citing_a_never_retrieved_fact_is_downgraded(fake_llm: Any) -> None:
     """A citation nobody retrieved cannot hold up a `supported` tier.
 
     The model asks for the strongest tier on a fact the retriever
@@ -662,9 +658,7 @@ async def test_the_downgrade_costs_the_confidence_the_tier_used_to_buy(
     assert downgraded.confidence < CONFIDENCE_HIGH
 
 
-async def test_a_dimension_citing_retrieved_fact_ids_stays_supported(
-    fake_llm: Any,
-) -> None:
+async def test_a_dimension_citing_retrieved_fact_ids_stays_supported(fake_llm: Any) -> None:
     """A grounded citation is left alone: the ceiling lowers, never raises.
 
     Every dimension cites the one fact the retriever returned, so all
@@ -703,9 +697,7 @@ async def test_a_verbatim_posting_quote_holds_a_supported_tier(fake_llm: Any) ->
     assert score.confidence == pytest.approx(0.81)
 
 
-async def test_a_partly_grounded_citation_is_downgraded_to_partial(
-    fake_llm: Any,
-) -> None:
+async def test_a_partly_grounded_citation_is_downgraded_to_partial(fake_llm: Any) -> None:
     """Half of the citations hold up, so the dimension is `partial`.
 
     One citation is the retrieved fact, the other is a fact nobody
@@ -729,9 +721,7 @@ async def test_a_partly_grounded_citation_is_downgraded_to_partial(
     assert any("fact-kubernetes-fabricated" in note for note in score.explanations)
 
 
-async def test_a_supported_dimension_that_cites_nothing_is_unknown(
-    fake_llm: Any,
-) -> None:
+async def test_a_supported_dimension_that_cites_nothing_is_unknown(fake_llm: Any) -> None:
     """An empty citation list cannot support any tier at all.
 
     The domain says a dimension may only be `supported` when its
@@ -816,11 +806,7 @@ async def test_the_unsupported_claim_penalty_still_applies_to_strengths(
     agent, _ = _agent(fake_llm, [RETRIEVED_FACT])
     analysis = dict(
         VALID_ANALYSIS,
-        strengths=[
-            "Python backend experience",
-            "Kubernetes expertise",
-            "Terraform expertise",
-        ],
+        strengths=["Python backend experience", "Kubernetes expertise", "Terraform expertise"],
         dimension_scores=_rubric_with(
             dimension="cv_match", evidence=["fact-1", "fact-kubernetes-fabricated"]
         ),
@@ -1091,13 +1077,7 @@ def test_the_v2_prompt_asks_for_the_rubric_its_schema_carries() -> None:
         assert dimension in prompt.content
     assert "evidence_tier" in prompt.content
     rubric = prompt.output_schema["properties"]["dimension_scores"]["items"]
-    assert set(rubric["required"]) == {
-        "dimension",
-        "score",
-        "evidence_tier",
-        "evidence",
-        "gaps",
-    }
+    assert set(rubric["required"]) == {"dimension", "score", "evidence_tier", "evidence", "gaps"}
     assert rubric["properties"]["dimension"]["enum"] == [
         "cv_match",
         "target_alignment",
@@ -1110,8 +1090,4 @@ def test_the_v2_prompt_asks_for_the_rubric_its_schema_carries() -> None:
         "minimum": 1,
         "maximum": 5,
     }
-    assert rubric["properties"]["evidence_tier"]["enum"] == [
-        "supported",
-        "partial",
-        "unknown",
-    ]
+    assert rubric["properties"]["evidence_tier"]["enum"] == ["supported", "partial", "unknown"]

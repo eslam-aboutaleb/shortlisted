@@ -787,9 +787,7 @@ class TestReplay:
         assert carry.reads == 1
         assert len(harness.run_store.inserted) == 1
 
-    async def test_a_replay_reports_the_recorded_deficit_without_applying_it(
-        self,
-    ) -> None:
+    async def test_a_replay_reports_the_recorded_deficit_without_applying_it(self) -> None:
         source = FakeSource(jobs=[_raw_job(index=i, company=f"c{i}") for i in range(4)])
         harness = Harness(source)
         first = await harness.run(
