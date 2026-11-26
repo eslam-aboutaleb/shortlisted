@@ -56,7 +56,9 @@ async def test_search_reports_provider_failure_without_inventing_results(adapter
         search=AsyncMock(side_effect=RuntimeError("synthetic-private-token")),
     )
     empty = SimpleNamespace(
-        name="empty", is_configured=AsyncMock(return_value=True), search=AsyncMock(return_value=[])
+        name="empty",
+        is_configured=AsyncMock(return_value=True),
+        search=AsyncMock(return_value=[]),
     )
     disabled = SimpleNamespace(
         name="disabled", is_configured=AsyncMock(return_value=False), search=AsyncMock()
@@ -75,11 +77,15 @@ async def test_search_reports_provider_failure_without_inventing_results(adapter
         await tools.execute("search_jobs", {"query": " "})
 
 
-async def test_memory_only_exposes_owned_evidenced_facts_and_saved_preferences(adapters):
+async def test_memory_only_exposes_owned_evidenced_facts_and_saved_preferences(
+    adapters,
+):
     app, factory, tools = adapters
     owner = tools.principal.candidate_id
     evidence = EvidenceSpan("synthetic-cv", EvidenceKind.CV_TEXT, 0, 6, "Python")
-    fact = CareerFact(FactId("verified"), owner, FactCategory.SKILL, "Python", evidence=(evidence,))
+    fact = CareerFact(
+        FactId("verified"), owner, FactCategory.SKILL, "Python", evidence=(evidence,)
+    )
     preferences = replace(SearchPreferences.defaults(), included_roles=("Python",))
     async with factory() as uow:
         await uow.repositories.candidate_profiles.upsert(
@@ -89,8 +95,12 @@ async def test_memory_only_exposes_owned_evidenced_facts_and_saved_preferences(a
             [
                 fact,
                 replace(fact, id=FactId("withheld"), allowed_for_application=False),
-                replace(fact, id=FactId("unevidenced"), origin=FactOrigin.USER, evidence=()),
-                replace(fact, id=FactId("other-owner"), candidate_id=CandidateId("other")),
+                replace(
+                    fact, id=FactId("unevidenced"), origin=FactOrigin.USER, evidence=()
+                ),
+                replace(
+                    fact, id=FactId("other-owner"), candidate_id=CandidateId("other")
+                ),
             ]
         )
         await uow.repositories.settings.update(owner, preferences, 0)
@@ -122,7 +132,9 @@ async def test_memory_only_exposes_owned_evidenced_facts_and_saved_preferences(a
         {"scopes": ["send-mail"]},
     ],
 )
-async def test_public_configuration_cannot_store_credentials_or_grant_scopes(adapters, payload):
+async def test_public_configuration_cannot_store_credentials_or_grant_scopes(
+    adapters, payload
+):
     app, factory, tools = adapters
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
@@ -154,7 +166,9 @@ async def test_diagnostic_success_requires_an_actual_probe(adapters, service):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
     ) as client:
-        await client.post(f"/api/connections/{service}/configure", json={"enabled": True})
+        await client.post(
+            f"/api/connections/{service}/configure", json={"enabled": True}
+        )
         result = (await client.post(f"/api/connections/{service}/test")).json()
         assert result["success"] is True and result["status"] == "available", result
         stored = next(
@@ -170,8 +184,12 @@ async def test_diagnostic_success_requires_an_actual_probe(adapters, service):
             assert source.search.await_args.args[0].limit == 1
 
 
-@pytest.mark.parametrize("reachable", [None, False, RuntimeError("synthetic-private-token")])
-async def test_failed_model_probe_cannot_claim_a_connection_or_leak_secrets(adapters, reachable):
+@pytest.mark.parametrize(
+    "reachable", [None, False, RuntimeError("synthetic-private-token")]
+)
+async def test_failed_model_probe_cannot_claim_a_connection_or_leak_secrets(
+    adapters, reachable
+):
     app, _, _ = adapters
     probe = AsyncMock(return_value=reachable)
     if isinstance(reachable, Exception):

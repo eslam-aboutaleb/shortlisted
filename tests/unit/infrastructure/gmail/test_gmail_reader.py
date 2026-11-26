@@ -35,7 +35,11 @@ def _gmail_message(message_id: str, sender: str, body: str) -> dict:
                 {"mimeType": "text/html", "body": {"data": ""}},
                 {
                     "mimeType": "text/plain",
-                    "body": {"data": base64.urlsafe_b64encode(body.encode()).decode().rstrip("=")},
+                    "body": {
+                        "data": base64.urlsafe_b64encode(body.encode())
+                        .decode()
+                        .rstrip("=")
+                    },
                 },
             ],
         },
@@ -47,7 +51,9 @@ def _api(messages: list[dict]) -> httpx.MockTransport:
         assert request.headers["Authorization"] == "Bearer test-token"
         if request.url.path.endswith("/messages"):
             assert "from:greenhouse.io" in str(request.url.params["q"])
-            return httpx.Response(200, json={"messages": [{"id": m["id"]} for m in messages]})
+            return httpx.Response(
+                200, json={"messages": [{"id": m["id"]} for m in messages]}
+            )
         message_id = request.url.path.rsplit("/", 1)[-1]
         match = next(m for m in messages if m["id"] == message_id)
         return httpx.Response(200, json=match)
@@ -60,7 +66,11 @@ async def _token() -> str:
 
 
 async def test_a_matching_message_yields_its_code() -> None:
-    messages = [_gmail_message("m1", "no-reply@greenhouse.io", "Your verification code is 482913.")]
+    messages = [
+        _gmail_message(
+            "m1", "no-reply@greenhouse.io", "Your verification code is 482913."
+        )
+    ]
     client = httpx.AsyncClient(transport=_api(messages))
     reader = GmailVerificationReader(token_provider=_token, client=client)
     found = await reader.fetch_code(sender_domain="greenhouse.io", not_before=NOW)
@@ -88,7 +98,9 @@ async def test_the_token_provider_exchanges_the_refresh_token_once_and_caches():
         assert request.url.path == "/token"
         assert b"grant_type=refresh_token" in request.content
         assert b"refresh_token=the-refresh-token" in request.content
-        return httpx.Response(200, json={"access_token": "fresh-token", "expires_in": 3600})
+        return httpx.Response(
+            200, json={"access_token": "fresh-token", "expires_in": 3600}
+        )
 
     from app.infrastructure.email.gmail_reader import GoogleOAuthTokenProvider
 
@@ -108,7 +120,9 @@ async def test_an_expired_cached_token_is_refreshed():
 
     def handler(request: httpx.Request) -> httpx.Response:
         issued["n"] += 1
-        return httpx.Response(200, json={"access_token": f"token-{issued['n']}", "expires_in": 30})
+        return httpx.Response(
+            200, json={"access_token": f"token-{issued['n']}", "expires_in": 30}
+        )
 
     from app.infrastructure.email.gmail_reader import GoogleOAuthTokenProvider
 

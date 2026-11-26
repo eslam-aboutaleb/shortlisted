@@ -152,7 +152,9 @@ def _preferences(**overrides: Any) -> SearchPreferences:
         "remote_scope": RemoteScope.SITE_ONLY,
         "technologies": ("python",),
         "salary_floors": {("EUR", SalaryPeriod.YEAR.value): 80000},
-        "preferred_companies": CompanyFilter(names=("acme",), mode=CompanyMatchMode.SUBSTRING),
+        "preferred_companies": CompanyFilter(
+            names=("acme",), mode=CompanyMatchMode.SUBSTRING
+        ),
         "max_age_days": 14,
     }
     fields.update(overrides)
@@ -184,7 +186,9 @@ async def test_a_perfect_match_scores_the_weighted_sum() -> None:
     ranker = _ranker()
     job = _job()
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: _fit()}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: _fit()}, preferences=_preferences()
+    )
 
     assert len(ranked) == 1
     # 0.35*0.72 + 0.20*0.75 + 0.10 + 0.05 + 0.10 + 0.05
@@ -197,7 +201,9 @@ async def test_a_mismatch_scores_only_the_fit_components() -> None:
     ranker = _ranker()
     job = _mismatch_job()
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: _fit()}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: _fit()}, preferences=_preferences()
+    )
 
     # 0.35*0.72 + 0.20*0.75, and nothing else.
     assert ranked[0].weighted_score == pytest.approx(0.402)
@@ -238,7 +244,9 @@ async def test_custom_weights_are_honoured() -> None:
     )
     job = _job()
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: _fit()}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: _fit()}, preferences=_preferences()
+    )
 
     assert ranked[0].weighted_score == pytest.approx(0.72)
 
@@ -252,7 +260,9 @@ async def test_every_ranked_job_carries_human_readable_reasons() -> None:
     ranker = _ranker()
     job = _job()
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: _fit()}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: _fit()}, preferences=_preferences()
+    )
 
     reasons = ranked[0].reasons
     assert reasons
@@ -272,7 +282,9 @@ async def test_a_mismatch_explains_its_weaknesses() -> None:
     ranker = _ranker()
     job = _mismatch_job()
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: _fit()}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: _fit()}, preferences=_preferences()
+    )
 
     reasons = ranked[0].reasons
     assert any("outside your target roles" in reason for reason in reasons)
@@ -290,7 +302,9 @@ async def test_strengths_and_gaps_are_surfaced() -> None:
         gaps=("Kubernetes",),
     )
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: fit}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: fit}, preferences=_preferences()
+    )
 
     reasons = ranked[0].reasons
     assert any(
@@ -311,7 +325,9 @@ async def test_ranking_orders_by_weighted_score() -> None:
     mismatch = _mismatch_job()
     fits = {perfect.id: _fit(), mismatch.id: _fit()}
 
-    ranked = await ranker.rank(jobs=[mismatch, perfect], fits=fits, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[mismatch, perfect], fits=fits, preferences=_preferences()
+    )
 
     assert [entry.job.id for entry in ranked] == [perfect.id, mismatch.id]
 
@@ -330,7 +346,9 @@ async def test_ties_break_by_posted_at_newest_first() -> None:
     )
     fits = {older.id: _fit(), newer.id: _fit()}
 
-    ranked = await ranker.rank(jobs=[older, newer], fits=fits, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[older, newer], fits=fits, preferences=_preferences()
+    )
 
     # Identical scores: the newer posting ranks first.
     assert [entry.job.id for entry in ranked] == [newer.id, older.id]
@@ -342,7 +360,9 @@ async def test_equal_scores_and_dates_break_by_fingerprint() -> None:
     right = _job(id=JobId("job-b"), fingerprint="fp-b", posted_at=NOW)
     fits = {left.id: _fit(), right.id: _fit()}
 
-    ranked = await ranker.rank(jobs=[right, left], fits=fits, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[right, left], fits=fits, preferences=_preferences()
+    )
 
     # Identical scores and dates: the smaller fingerprint first.
     assert [entry.job.id for entry in ranked] == [left.id, right.id]
@@ -354,7 +374,9 @@ async def test_undated_postings_sort_after_dated_ones() -> None:
     undated = _job(id=JobId("job-b"), fingerprint="fp-b", posted_at=None)
     fits = {dated.id: _fit(), undated.id: _fit()}
 
-    ranked = await ranker.rank(jobs=[undated, dated], fits=fits, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[undated, dated], fits=fits, preferences=_preferences()
+    )
 
     assert [entry.job.id for entry in ranked] == [dated.id, undated.id]
 
@@ -368,7 +390,9 @@ async def test_ranking_is_deterministic_across_runs() -> None:
     second = await _ranker().rank(jobs=jobs, fits=fits, preferences=preferences)
 
     assert [entry.job.id for entry in first] == [entry.job.id for entry in second]
-    assert [entry.weighted_score for entry in first] == [entry.weighted_score for entry in second]
+    assert [entry.weighted_score for entry in first] == [
+        entry.weighted_score for entry in second
+    ]
 
 
 async def test_exploration_is_reproducible_with_a_seed() -> None:
@@ -377,8 +401,12 @@ async def test_exploration_is_reproducible_with_a_seed() -> None:
     fits = {job.id: _fit() for job in jobs}
     preferences = _preferences()
 
-    first = await _ranker(exploration=0.1).rank(jobs=jobs, fits=fits, preferences=preferences)
-    second = await _ranker(exploration=0.1).rank(jobs=jobs, fits=fits, preferences=preferences)
+    first = await _ranker(exploration=0.1).rank(
+        jobs=jobs, fits=fits, preferences=preferences
+    )
+    second = await _ranker(exploration=0.1).rank(
+        jobs=jobs, fits=fits, preferences=preferences
+    )
 
     assert [entry.job.id for entry in first] == [entry.job.id for entry in second]
 
@@ -403,7 +431,9 @@ async def test_hard_failed_postings_are_excluded() -> None:
     job = _job()
     fit = _fit(hard_failures=("missing required technology: python",))
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: fit}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: fit}, preferences=_preferences()
+    )
 
     assert ranked == []
 
@@ -414,7 +444,9 @@ async def test_pruned_postings_are_excluded() -> None:
     job = _job()
     fit = _fit(fit_score=0, confidence=0.0)
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: fit}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: fit}, preferences=_preferences()
+    )
 
     assert ranked == []
 
@@ -424,7 +456,9 @@ async def test_zero_fit_postings_are_excluded() -> None:
     job = _job()
     fit = _fit(fit_score=0, confidence=0.9)
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: fit}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: fit}, preferences=_preferences()
+    )
 
     assert ranked == []
 
@@ -480,7 +514,9 @@ async def test_salary_range_straddling_the_floor_scores_half() -> None:
         }
     )
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: _fit()}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: _fit()}, preferences=_preferences()
+    )
 
     # The salary component is 0.5 instead of 1.0: 0.952 - 0.10*0.5.
     assert ranked[0].weighted_score == pytest.approx(0.902)
@@ -490,7 +526,9 @@ async def test_an_undisclosed_salary_scores_zero() -> None:
     ranker = _ranker()
     job = _job(salary=SalaryInfo())
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: _fit()}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: _fit()}, preferences=_preferences()
+    )
 
     # The salary component is 0.0 instead of 1.0: 0.952 - 0.10.
     assert ranked[0].weighted_score == pytest.approx(0.852)
@@ -503,7 +541,9 @@ async def test_a_remote_posting_matches_any_location_preference() -> None:
         location=("Remote",),
     )
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: _fit()}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: _fit()}, preferences=_preferences()
+    )
 
     assert any("remote work" in reason for reason in ranked[0].reasons)
 
@@ -513,7 +553,9 @@ async def test_an_on_site_posting_outside_the_locations_scores_zero() -> None:
     ranker = _ranker()
     job = _job(remote_type=RemoteType.ONSITE, location=("Paris",))
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: _fit()}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: _fit()}, preferences=_preferences()
+    )
 
     # Only the location component is lost: 0.952 - 0.05.
     assert ranked[0].weighted_score == pytest.approx(0.952 - 0.05)
@@ -524,7 +566,9 @@ async def test_a_remote_posting_suits_any_stated_location() -> None:
     ranker = _ranker()
     job = _job(remote_type=RemoteType.REMOTE, location=("Remote",))
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: _fit()}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: _fit()}, preferences=_preferences()
+    )
 
     assert ranked[0].weighted_score == pytest.approx(0.952)
 
@@ -534,7 +578,9 @@ async def test_freshness_decays_over_the_window() -> None:
     # 7 days into a 14-day window: freshness is 1 - 7/14 = 0.5.
     job = _job(posted_at=NOW - timedelta(days=7))
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: _fit()}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: _fit()}, preferences=_preferences()
+    )
 
     # The freshness component is 0.5 instead of 1.0: 0.952 - 0.05*0.5.
     assert ranked[0].weighted_score == pytest.approx(0.952 - 0.025)
@@ -546,7 +592,9 @@ async def test_no_preferences_stated_leaves_neutral_components() -> None:
     job = _job()
     preferences = SearchPreferences()
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: _fit()}, preferences=preferences)
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: _fit()}, preferences=preferences
+    )
 
     # semantic 0.35*0.72 + required 0.20*0.75
     # + role 0.10*0.5 + seniority 0.05*0.5 + salary 0.10*0.5
@@ -568,7 +616,9 @@ async def test_ranking_persists_job_match_records() -> None:
     ranker = _ranker(store=store)
     job = _job()
 
-    ranked = await ranker.rank(jobs=[job], fits={job.id: _fit()}, preferences=_preferences())
+    ranked = await ranker.rank(
+        jobs=[job], fits={job.id: _fit()}, preferences=_preferences()
+    )
     await session.commit()
 
     assert isinstance(ranked[0], RankedJob)
@@ -595,10 +645,14 @@ async def test_persistence_is_upsert_by_job_id() -> None:
     ranker = _ranker(store=store)
     job = _job()
 
-    await ranker.rank(jobs=[job], fits={job.id: _fit(fit_score=50)}, preferences=_preferences())
+    await ranker.rank(
+        jobs=[job], fits={job.id: _fit(fit_score=50)}, preferences=_preferences()
+    )
     await session.commit()
     # A second run of the same posting replaces the first analysis.
-    await ranker.rank(jobs=[job], fits={job.id: _fit(fit_score=80)}, preferences=_preferences())
+    await ranker.rank(
+        jobs=[job], fits={job.id: _fit(fit_score=80)}, preferences=_preferences()
+    )
     await session.commit()
 
     records = await store.list_for_candidate(candidate_id=CANDIDATE)

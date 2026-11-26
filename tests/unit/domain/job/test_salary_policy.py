@@ -422,7 +422,9 @@ async def test_floors_sharing_a_currency_make_one_fx_call() -> None:
 
 async def test_floors_in_different_currencies_get_one_rate_each() -> None:
     salary = _salary(min="100000", max="100000", currency="USD")
-    fx = FakeFXProvider(rates={("USD", "EGP"): Decimal("48"), ("USD", "GBP"): Decimal("0.79")})
+    fx = FakeFXProvider(
+        rates={("USD", "EGP"): Decimal("48"), ("USD", "GBP"): Decimal("0.79")}
+    )
     await _evaluate(
         salary,
         floors={("EGP", "YEAR"): 4_800_000, ("GBP", "YEAR"): 79_000},

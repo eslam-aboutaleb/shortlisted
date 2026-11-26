@@ -109,7 +109,9 @@ async def test_the_answer_matches_the_dataset(example: EvalExample) -> None:
     _MODEL_FREE_EXAMPLES,
     ids=[item.id for item in _MODEL_FREE_EXAMPLES],
 )
-async def test_a_structured_question_is_answered_without_a_model(example: EvalExample) -> None:
+async def test_a_structured_question_is_answered_without_a_model(
+    example: EvalExample,
+) -> None:
     """Answers that come from the CV are read, not generated."""
     _answer_outcome, llm = await _answer(example)
     assert llm.call_count == 0, (
@@ -127,7 +129,9 @@ async def test_a_grounded_answer_carries_its_evidence(example: EvalExample) -> N
     """`grounded=True` with an empty answer would be a silent system."""
     answer, _llm = await _answer(example)
     assert answer.answer.strip(), f"{example.id}: a grounded answer must not be empty"
-    assert answer.origin.value != "default", f"{example.id}: origin must not be the default"
+    assert answer.origin.value != "default", (
+        f"{example.id}: origin must not be the default"
+    )
 
 
 def test_the_dataset_is_loaded_and_big_enough_to_be_a_suite() -> None:

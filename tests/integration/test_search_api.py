@@ -109,10 +109,14 @@ def _search_runs(settings: Settings, candidate: CandidateId) -> list[dict[str, A
             async with SqlAlchemyUnitOfWork(engine=engine) as uow:
                 rows = (
                     await uow.session.execute(
-                        select(SearchRunModel).where(SearchRunModel.candidate_id == str(candidate))
+                        select(SearchRunModel).where(
+                            SearchRunModel.candidate_id == str(candidate)
+                        )
                     )
                 ).scalars()
-                return [{"run_key": row.run_key, "status": row.status} for row in rows.all()]
+                return [
+                    {"run_key": row.run_key, "status": row.status} for row in rows.all()
+                ]
         finally:
             await engine.dispose()
 
@@ -385,7 +389,9 @@ def test_post_answers_before_the_pipeline_has_searched(harness: Harness) -> None
         response = executor.submit(harness.start, run_key)
         try:
             run = response.result(timeout=15)
-            assert harness.source.batches_served == 0, "the request waited for the source"
+            assert harness.source.batches_served == 0, (
+                "the request waited for the source"
+            )
         finally:
             release.set()
     assert run["run_id"] == run_key
@@ -488,12 +494,16 @@ def test_two_concurrent_posts_with_one_key_produce_one_run(
     """
     candidate = CandidateId(f"search-race-{uuid.uuid4().hex[:12]}")
     source = _SlowSource(_postings(), delay=0.0)
-    app = _build_app(settings, candidate=candidate, source=source, scorer=_FixedScorer())
+    app = _build_app(
+        settings, candidate=candidate, source=source, scorer=_FixedScorer()
+    )
     run_key = f"race-{uuid.uuid4().hex[:8]}"
 
     async def _drive() -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
             await _give_roles(client)
             reference = f"reference-{uuid.uuid4().hex[:8]}"
             await client.post("/api/search", json={"idempotency_key": reference})
@@ -541,10 +551,15 @@ async def _give_roles(client: httpx.AsyncClient) -> None:
     assert stored.status_code == 200, stored.text
 
 
-async def _wait_for_run(client: httpx.AsyncClient, run_key: str) -> list[dict[str, Any]]:
+async def _wait_for_run(
+    client: httpx.AsyncClient, run_key: str
+) -> list[dict[str, Any]]:
     deadline = time.monotonic() + RUN_TIMEOUT
     while time.monotonic() < deadline:
-        items = [dict(item) for item in (await client.get("/api/discovery/runs")).json()["items"]]
+        items = [
+            dict(item)
+            for item in (await client.get("/api/discovery/runs")).json()["items"]
+        ]
         for item in items:
             if item["run_key"] == run_key and not item["in_progress"]:
                 return items
@@ -643,17 +658,25 @@ async def test_a_subscribed_client_receives_the_discovery_events(
     source = _SlowSource(_postings(), delay=0.0)
     bus = InProcessEventBus()
     app = _build_app(
-        settings, candidate=candidate, source=source, scorer=_FixedScorer(), event_bus=bus
+        settings,
+        candidate=candidate,
+        source=source,
+        scorer=_FixedScorer(),
+        event_bus=bus,
     )
     run_key = f"sse-{uuid.uuid4().hex[:8]}"
     frames: list[str] = []
     transport = httpx.ASGITransport(app=app)
     try:
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
             await _give_roles(client)
             collector = asyncio.create_task(_collect_frames(bus, frames))
             await _await_subscription(bus, frames, candidate)
-            started = await client.post("/api/search", json={"idempotency_key": run_key})
+            started = await client.post(
+                "/api/search", json={"idempotency_key": run_key}
+            )
             assert started.status_code == 202
             await _wait_for_run(client, run_key)
             # Let the stream drain what the run published.
@@ -701,7 +724,9 @@ def _event_names(frames: Sequence[str]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def test_background_runs_are_cancelled_on_shutdown(settings: Settings, migrated_db: str) -> None:
+def test_background_runs_are_cancelled_on_shutdown(
+    settings: Settings, migrated_db: str
+) -> None:
     """A run in flight when the process stops must not outlive it.
 
     The lifespan's teardown is where the browser runs are closed; this is the

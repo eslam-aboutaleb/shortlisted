@@ -84,7 +84,8 @@ PROFILE_TEXT = "Python Developer Built Python services Python"
 #: The retrieved evidence window the analyzer sees.
 RETRIEVED = [
     RetrievedChunk(
-        content=f"{fact.title}" + (f" - {fact.description}" if fact.description else ""),
+        content=f"{fact.title}"
+        + (f" - {fact.description}" if fact.description else ""),
         source_type="career_fact",
         source_id=str(fact.id),
         score=1.0,
@@ -170,7 +171,9 @@ class ScriptedEmbeddings:
         self.document_calls.extend(texts)
         return [self._vector(text) for text in texts]
 
-    async def embed_query(self, text: str, *, purpose: str = "embeddings") -> list[float]:
+    async def embed_query(
+        self, text: str, *, purpose: str = "embeddings"
+    ) -> list[float]:
         self.query_calls.append(text)
         return self._vector(text)
 
@@ -208,7 +211,9 @@ def _cascade(
     facts: Sequence[CareerFact] = FACTS,
     threshold: float = DEFAULT_SIMILARITY_THRESHOLD,
 ) -> FitScoringCascade:
-    analyzer = FitAnalysisAgent(fake_llm, FakeRetriever(RETRIEVED), candidate_id=CANDIDATE)
+    analyzer = FitAnalysisAgent(
+        fake_llm, FakeRetriever(RETRIEVED), candidate_id=CANDIDATE
+    )
     return FitScoringCascade(
         analyzer=analyzer,
         embeddings=embeddings,
@@ -285,17 +290,23 @@ async def test_a_leadership_requirement_the_candidate_lacks_is_a_hard_failure(
 async def test_a_leadership_requirement_the_candidate_has_is_not_a_failure(
     fake_llm: FakeLLMProvider,
 ) -> None:
-    facts = (*FACTS, _fact("Tech Lead", description="Led a team of engineers", months=12))
+    facts = (
+        *FACTS,
+        _fact("Tech Lead", description="Led a team of engineers", months=12),
+    )
     retrieved = [
         RetrievedChunk(
-            content=f"{fact.title}" + (f" - {fact.description}" if fact.description else ""),
+            content=f"{fact.title}"
+            + (f" - {fact.description}" if fact.description else ""),
             source_type="career_fact",
             source_id=str(fact.id),
             score=1.0,
         )
         for fact in facts
     ]
-    analyzer = FitAnalysisAgent(fake_llm, FakeRetriever(retrieved), candidate_id=CANDIDATE)
+    analyzer = FitAnalysisAgent(
+        fake_llm, FakeRetriever(retrieved), candidate_id=CANDIDATE
+    )
     embeddings = ScriptedEmbeddings(default=[1.0, 0.0])
     cascade = FitScoringCascade(
         analyzer=analyzer,

@@ -7,7 +7,10 @@ import pytest
 from fastapi import FastAPI, Request
 from tests.unit.application.job.test_discovery import FakeSource, _prefs
 
-from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
+from app.application.connections.effective import (
+    EffectiveCapabilityResolver,
+    guard_sources,
+)
 from app.domain.common.clock import SystemClock, UuidGenerator
 from app.domain.common.errors import BlockedError
 from app.domain.common.ids import CandidateId
@@ -57,16 +60,24 @@ async def test_disable_search_blocks_all_entry_points(settings):
     try:
         async with factory() as uow:
             for candidate in (owner, other):
-                await uow.repositories.settings.update(candidate, _prefs(), expected_version=0)
+                await uow.repositories.settings.update(
+                    candidate, _prefs(), expected_version=0
+                )
             await uow.commit()
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app), base_url="http://test"
         ) as client:
-            assert (await client.post("/api/connections/search/disconnect")).status_code == 200
-            denied = await client.post("/api/search", json={"idempotency_key": str(uuid4())})
+            assert (
+                await client.post("/api/connections/search/disconnect")
+            ).status_code == 200
+            denied = await client.post(
+                "/api/search", json={"idempotency_key": str(uuid4())}
+            )
             assert denied.status_code == 409
             assert denied.json()["code"] == "USER_DISABLED"
-            tools = AssistantTools(Request({"type": "http", "app": app}), current, factory)
+            tools = AssistantTools(
+                Request({"type": "http", "app": app}), current, factory
+            )
             result = await tools.execute("search_jobs", {"query": "engineer"})
             assert result["status"] == "blocked"
             deps = DiscoveryDeps(
@@ -81,14 +92,18 @@ async def test_disable_search_blocks_all_entry_points(settings):
             )
             key = str(uuid4())
             result = await discover(
-                DiscoveryRequest(owner, key, _prefs().to_dict()), deps, run_id=str(uuid4())
+                DiscoveryRequest(owner, key, _prefs().to_dict()),
+                deps,
+                run_id=str(uuid4()),
             )
             assert result.raw == 0
             with pytest.raises(BlockedError, match="USER_DISABLED"):
                 await handle.search(JobQuery(keywords=("engineer",)))
             assert all(not source.search_calls for source in sources)
             current = Principal(other, is_local=True)
-            response = await client.post("/api/search", json={"idempotency_key": str(uuid4())})
+            response = await client.post(
+                "/api/search", json={"idempotency_key": str(uuid4())}
+            )
             assert response.status_code == 202
             held = app.state.discovery_runs.get(other, response.json()["run_key"])
             await held.task
@@ -117,7 +132,10 @@ async def test_queued_worker_engine_observes_browser_revocation(settings, monkey
 
     from tests.unit.application.job.test_discovery import _raw_job
 
-    from app.application.application.execute import ExecutionRequest, StartApplicationUseCase
+    from app.application.application.execute import (
+        ExecutionRequest,
+        StartApplicationUseCase,
+    )
     from app.application.job.discovery import normalize_raw_job
     from app.domain.common.ids import ApplicationId, SessionId
     from app.domain.connections.capability import ConnectionCapability, ConnectionStatus
@@ -139,7 +157,10 @@ async def test_queued_worker_engine_observes_browser_revocation(settings, monkey
     monkeypatch.setattr(applications, "_session_factory", lambda *a, **kw: sessions)
     runtime = replace(
         build_runtime(
-            settings, sources=(), fx_provider=FakeFXRateProvider(), llm=FakeLLMProvider()
+            settings,
+            sources=(),
+            fx_provider=FakeFXRateProvider(),
+            llm=FakeLLMProvider(),
         ),
         uow_factory=factory,
     )
@@ -169,7 +190,10 @@ async def test_queued_worker_engine_observes_browser_revocation(settings, monkey
             async with factory() as writer:
                 await writer.repositories.tool_connections.upsert(
                     ConnectionCapability(
-                        ServiceType.BROWSER, "Browser", ConnectionStatus.DISCONNECTED, enabled=False
+                        ServiceType.BROWSER,
+                        "Browser",
+                        ConnectionStatus.DISCONNECTED,
+                        enabled=False,
                     ),
                     candidate_id=str(owner),
                 )
@@ -192,7 +216,9 @@ async def test_queued_worker_engine_observes_browser_revocation(settings, monkey
         await engine.dispose()
 
 
-async def test_provider_restrictions_are_account_scoped_across_api_assistant_and_worker(settings):
+async def test_provider_restrictions_are_account_scoped_across_api_assistant_and_worker(
+    settings,
+):
     from app.application.connections.providers import source_provider_id
 
     engine = build_engine(settings)
@@ -226,7 +252,9 @@ async def test_provider_restrictions_are_account_scoped_across_api_assistant_and
     try:
         async with factory() as uow:
             for candidate in (owner, other):
-                await uow.repositories.settings.update(candidate, _prefs(), expected_version=0)
+                await uow.repositories.settings.update(
+                    candidate, _prefs(), expected_version=0
+                )
             await uow.commit()
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app), base_url="http://test"
@@ -235,21 +263,36 @@ async def test_provider_restrictions_are_account_scoped_across_api_assistant_and
             assert initial.status_code == 200
             assert len(initial.json()) == 2
             assert all(p["authorized"] and p["revision"] == 0 for p in initial.json())
-            assert all(p["healthy"] is None and not p["operational"] for p in initial.json())
+            assert all(
+                p["healthy"] is None and not p["operational"] for p in initial.json()
+            )
             denied_scope = await client.post(
-                path, json={"enabled": True, "expected_revision": 0, "allowed_scopes": ["submit"]}
+                path,
+                json={
+                    "enabled": True,
+                    "expected_revision": 0,
+                    "allowed_scopes": ["submit"],
+                },
             )
             assert denied_scope.status_code == 422
-            disabled = await client.post(path, json={"enabled": False, "expected_revision": 0})
+            disabled = await client.post(
+                path, json={"enabled": False, "expected_revision": 0}
+            )
             assert disabled.status_code == 200
             assert disabled.json()["reason"] == "PROVIDER_DISABLED"
             assert disabled.json()["revision"] == 1
-            stale = await client.post(path, json={"enabled": True, "expected_revision": 0})
+            stale = await client.post(
+                path, json={"enabled": True, "expected_revision": 0}
+            )
             assert stale.status_code == 409
-            response = await client.post("/api/search", json={"idempotency_key": str(uuid4())})
+            response = await client.post(
+                "/api/search", json={"idempotency_key": str(uuid4())}
+            )
             assert response.status_code == 202
             await app.state.discovery_runs.get(owner, response.json()["run_key"]).task
-            tools = AssistantTools(Request({"type": "http", "app": app}), current, factory)
+            tools = AssistantTools(
+                Request({"type": "http", "app": app}), current, factory
+            )
             result = await tools.execute("search_jobs", {"query": "engineer"})
             assert result["status"] != "blocked"
             deps = DiscoveryDeps(
@@ -263,7 +306,9 @@ async def test_provider_restrictions_are_account_scoped_across_api_assistant_and
                 ids=UuidGenerator(),
             )
             await discover(
-                DiscoveryRequest(owner, str(uuid4()), _prefs().to_dict()), deps, run_id=str(uuid4())
+                DiscoveryRequest(owner, str(uuid4()), _prefs().to_dict()),
+                deps,
+                run_id=str(uuid4()),
             )
             with pytest.raises(BlockedError, match="PROVIDER_DISABLED"):
                 await handle.search(JobQuery(keywords=("engineer",)))
@@ -272,14 +317,18 @@ async def test_provider_restrictions_are_account_scoped_across_api_assistant_and
             current = Principal(other, is_local=True)
             other_list = (await client.get("/api/connections/search/providers")).json()
             assert all(p["authorized"] and p["revision"] == 0 for p in other_list)
-            await guard_sources(sources, EffectiveCapabilityResolver(factory, str(other)))[
-                0
-            ].search(JobQuery(keywords=("engineer",)))
+            await guard_sources(
+                sources, EffectiveCapabilityResolver(factory, str(other))
+            )[0].search(JobQuery(keywords=("engineer",)))
             assert sources[0].search_calls
             current = Principal(owner, is_local=True)
             restricted = await client.post(
                 path,
-                json={"enabled": True, "expected_revision": 1, "allowed_scopes": ["inspect_job"]},
+                json={
+                    "enabled": True,
+                    "expected_revision": 1,
+                    "allowed_scopes": ["inspect_job"],
+                },
             )
             assert restricted.status_code == 200
             assert restricted.json()["allowed_scopes"] == ["inspect_job"]
@@ -289,7 +338,9 @@ async def test_provider_restrictions_are_account_scoped_across_api_assistant_and
                 path, json={"enabled": False, "expected_revision": 2}
             )
             assert disabled_again.status_code == 200
-            restored = await client.post(path, json={"enabled": True, "expected_revision": 3})
+            restored = await client.post(
+                path, json={"enabled": True, "expected_revision": 3}
+            )
             assert restored.status_code == 200
             assert restored.json()["allowed_scopes"] == ["inspect_job"]
             await client.post("/api/connections/search/disconnect")
@@ -302,7 +353,9 @@ async def test_provider_restrictions_are_account_scoped_across_api_assistant_and
         await engine.dispose()
 
 
-async def test_provider_settings_compare_and_swap_prevents_concurrent_lost_updates(settings):
+async def test_provider_settings_compare_and_swap_prevents_concurrent_lost_updates(
+    settings,
+):
     import asyncio
 
     from app.domain.connections.capability import ProviderPreference
@@ -324,8 +377,14 @@ async def test_provider_settings_compare_and_swap_prevents_concurrent_lost_updat
             return changed
 
     try:
-        assert sorted(await asyncio.gather(save(0, True), save(0, False))) == [False, True]
-        assert sorted(await asyncio.gather(save(1, True), save(1, False))) == [False, True]
+        assert sorted(await asyncio.gather(save(0, True), save(0, False))) == [
+            False,
+            True,
+        ]
+        assert sorted(await asyncio.gather(save(1, True), save(1, False))) == [
+            False,
+            True,
+        ]
         async with SqlAlchemyUnitOfWork(engine=engine) as uow:
             current = await uow.repositories.tool_connections.get_provider(
                 ServiceType.SEARCH, "fixture:board", candidate_id=owner
@@ -384,7 +443,9 @@ async def test_tool_discovery_reads_provider_restrictions_for_each_account(setti
             transport=httpx.ASGITransport(app), base_url="http://test"
         ) as client:
             initial = (await client.get("/api/mcp/v1/tools")).json()["tools"]
-            assert {"search_jobs", "verify_job", "list_jobs"} <= {t["name"] for t in initial}
+            assert {"search_jobs", "verify_job", "list_jobs"} <= {
+                t["name"] for t in initial
+            }
             path = f"/api/connections/search/providers/{source_provider_id(source)}/configure"
             assert (
                 await client.post(
@@ -396,10 +457,16 @@ async def test_tool_discovery_reads_provider_restrictions_for_each_account(setti
                     },
                 )
             ).status_code == 200
-            filtered = {t["name"] for t in (await client.get("/api/mcp/v1/tools")).json()["tools"]}
+            filtered = {
+                t["name"]
+                for t in (await client.get("/api/mcp/v1/tools")).json()["tools"]
+            }
             assert "search_jobs" not in filtered and "verify_job" in filtered
             assert "cancel_operation" in filtered and "list_jobs" in filtered
-            caps = {t["name"]: t for t in (await client.get("/api/assistant/capabilities")).json()}
+            caps = {
+                t["name"]: t
+                for t in (await client.get("/api/assistant/capabilities")).json()
+            }
             assert caps["search_jobs"]["state"] == "unavailable"
             assert caps["search_jobs"]["reason"] == "SCOPE_RESTRICTED"
             assert caps["verify_job"]["state"] == "available"
@@ -415,12 +482,16 @@ async def test_tool_discovery_reads_provider_restrictions_for_each_account(setti
             assert not source.search_calls
             current = Principal(other, is_local=True)
             other_tools = {
-                t["name"] for t in (await client.get("/api/mcp/v1/tools")).json()["tools"]
+                t["name"]
+                for t in (await client.get("/api/mcp/v1/tools")).json()["tools"]
             }
             assert "search_jobs" in other_tools
             current = Principal(owner, is_local=True)
             await client.post("/api/connections/search/disconnect")
-            disabled = {t["name"] for t in (await client.get("/api/mcp/v1/tools")).json()["tools"]}
+            disabled = {
+                t["name"]
+                for t in (await client.get("/api/mcp/v1/tools")).json()["tools"]
+            }
             assert not {"search_jobs", "verify_job"} & disabled
             assert {"cancel_operation", "get_operation", "list_jobs"} <= disabled
     finally:

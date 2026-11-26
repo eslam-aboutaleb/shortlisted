@@ -102,7 +102,11 @@ class TestTiers:
         assert analyze_sponsorship(_job(text)).tier is SponsorshipTier.REFUSAL
 
     def test_the_tier_vocabulary_is_closed(self) -> None:
-        assert {tier.value for tier in SponsorshipTier} == {"offer", "refusal", "silence"}
+        assert {tier.value for tier in SponsorshipTier} == {
+            "offer",
+            "refusal",
+            "silence",
+        }
         assert set(SPONSORSHIP_TIER_LABELS) == {"offer", "refusal", "silence"}
 
 
@@ -189,7 +193,9 @@ class TestPrecedence:
 
 class TestCorpus:
     def test_the_requirement_lines_are_read(self) -> None:
-        job = _job("Build the AI platform.", requirements=("Visa sponsorship available",))
+        job = _job(
+            "Build the AI platform.", requirements=("Visa sponsorship available",)
+        )
         assert analyze_sponsorship(job).tier is SponsorshipTier.OFFER
 
     def test_the_title_is_not_part_of_the_corpus(self) -> None:
@@ -198,7 +204,9 @@ class TestCorpus:
         job = _job("Build the AI platform.", title="Visa Sponsorship Coordinator")
         assert analyze_sponsorship(job).tier is SponsorshipTier.SILENCE
 
-    def test_a_refusal_in_the_requirements_overrides_an_offer_in_the_description(self) -> None:
+    def test_a_refusal_in_the_requirements_overrides_an_offer_in_the_description(
+        self,
+    ) -> None:
         job = _job(
             "Visa sponsorship is available.",
             requirements=("You must be authorized to work without sponsorship.",),
@@ -233,14 +241,20 @@ class TestMetricLabels:
     def test_every_label_pair_is_drawn_from_the_closed_vocabularies(self) -> None:
         for tier in SponsorshipTier:
             for policy in SponsorshipPolicy:
-                labels = signal_labels(SponsorshipSignal(tier, "visa sponsorship"), policy)
+                labels = signal_labels(
+                    SponsorshipSignal(tier, "visa sponsorship"), policy
+                )
                 assert labels["tier"] in SPONSORSHIP_TIER_LABELS
                 assert labels["policy"] in SPONSORSHIP_POLICY_LABELS
 
     def test_the_policy_vocabulary_is_the_policy_enum(self) -> None:
-        assert set(SPONSORSHIP_POLICY_LABELS) == {policy.value for policy in SponsorshipPolicy}
+        assert set(SPONSORSHIP_POLICY_LABELS) == {
+            policy.value for policy in SponsorshipPolicy
+        }
         assert SPONSORSHIP_POLICY_LABELS == ("ignore", "require", "prefer")
 
     def test_a_silent_posting_labels_its_tier(self) -> None:
-        labels = signal_labels(SponsorshipSignal(SponsorshipTier.SILENCE), SponsorshipPolicy.IGNORE)
+        labels = signal_labels(
+            SponsorshipSignal(SponsorshipTier.SILENCE), SponsorshipPolicy.IGNORE
+        )
         assert labels == {"tier": "silence", "policy": "ignore"}

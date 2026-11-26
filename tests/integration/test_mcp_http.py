@@ -18,7 +18,9 @@ from app.config.settings import McpServerSettings
 from app.domain.common.ids import CandidateId
 from app.domain.ports import Principal
 from app.infrastructure.auth.mcp_oidc import OidcTokenVerifier
-from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
+from app.infrastructure.db.repositories.sql.capability_operations import (
+    SqlOperationStore,
+)
 from app.infrastructure.db.repositories.sql.mcp_grants import SqlGrantStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.middleware.errors import register_exception_handlers
@@ -72,12 +74,16 @@ async def test_http_signed_clients_link_explicitly_and_revoke_before_effects(set
     app.include_router(mcp_grants.router, prefix="/api")
 
     async def principal(request: Request):
-        return Principal(CandidateId(request.headers.get("x-test-owner", owner)), is_local=True)
+        return Principal(
+            CandidateId(request.headers.get("x-test-owner", owner)), is_local=True
+        )
 
     app.dependency_overrides[get_principal] = principal
     app.dependency_overrides[mcp_grants.get_grant_store] = lambda: grants
     app.dependency_overrides[mcp_facade.get_operation_store] = lambda: operations
-    app.dependency_overrides[mcp_facade.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
+    app.dependency_overrides[mcp_facade.get_uow] = lambda: SqlAlchemyUnitOfWork(
+        engine=engine
+    )
     try:
         for url in _serve(app):
             async with httpx.AsyncClient(base_url=url, follow_redirects=False) as http:
@@ -87,12 +93,16 @@ async def test_http_signed_clients_link_explicitly_and_revoke_before_effects(set
                     'resource_metadata="https://api.example/.well-known/oauth-protected-resource/mcp"'
                     in challenge.headers["www-authenticate"]
                 )
-                metadata = (await http.get("/.well-known/oauth-protected-resource/mcp")).json()
+                metadata = (
+                    await http.get("/.well-known/oauth-protected-resource/mcp")
+                ).json()
                 assert metadata["authorization_servers"] == [ISSUER]
                 refused = await http.post(
                     "/mcp", headers={"Authorization": "Bearer " + credential}, json={}
                 )
-                assert refused.status_code == 401  # A valid token cannot choose a candidate itself.
+                assert (
+                    refused.status_code == 401
+                )  # A valid token cannot choose a candidate itself.
                 linked = await http.post(
                     "/api/mcp/grants",
                     headers={"X-MCP-Link-Token": credential},
@@ -133,7 +143,10 @@ async def test_http_signed_clients_link_explicitly_and_revoke_before_effects(set
                         "params": {
                             "protocolVersion": "2025-11-25",
                             "capabilities": {},
-                            "clientInfo": {"name": "case-insensitive-auth", "version": "1"},
+                            "clientInfo": {
+                                "name": "case-insensitive-auth",
+                                "version": "1",
+                            },
                         },
                     },
                 )
@@ -145,7 +158,9 @@ async def test_http_signed_clients_link_explicitly_and_revoke_before_effects(set
 
             async def sdk_call(access, *, write=False, backend_url=url):
                 async with (
-                    httpx.AsyncClient(headers={"Authorization": "Bearer " + access}) as http,
+                    httpx.AsyncClient(
+                        headers={"Authorization": "Bearer " + access}
+                    ) as http,
                     streamable_http_client(backend_url + "/mcp", http_client=http) as (
                         read,
                         send,
@@ -190,27 +205,35 @@ async def test_http_signed_clients_link_explicitly_and_revoke_before_effects(set
                     "/mcp", headers={"Origin": "https://evil.example"}, json={}
                 )
                 assert bad_origin.status_code == 403
-                bad_host = await http.post("/mcp", headers={"Host": "evil.example"}, json={})
+                bad_host = await http.post(
+                    "/mcp", headers={"Host": "evil.example"}, json={}
+                )
                 assert bad_host.status_code == 421
                 foreign = await http.delete(
                     "/api/mcp/grants/" + grant_id, headers={"x-test-owner": other}
                 )
                 assert foreign.status_code == 404
-                assert (await http.delete("/api/mcp/grants/" + grant_id)).status_code == 200
+                assert (
+                    await http.delete("/api/mcp/grants/" + grant_id)
+                ).status_code == 200
                 from app.application.capabilities.external import ToolError
 
                 with pytest.raises(ToolError, match="revoked"):
                     await require_authority(record, app.state.settings, grants)
                 assert (
                     await http.post(
-                        "/mcp", headers={"Authorization": "Bearer " + credential}, json={}
+                        "/mcp",
+                        headers={"Authorization": "Bearer " + credential},
+                        json={},
                     )
                 ).status_code == 401
                 app.state.settings.mcp_server.hosted_enabled = False
                 assert (await http.post("/mcp", json={})).status_code == 404
                 # Grant management stays available for rollback/revocation.
                 assert (await http.get("/api/mcp/grants")).status_code == 200
-            assert all("authorization" not in request.headers for request in issuer_calls)
+            assert all(
+                "authorization" not in request.headers for request in issuer_calls
+            )
     finally:
         await verifier.aclose()
         await engine.dispose()

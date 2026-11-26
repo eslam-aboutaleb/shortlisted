@@ -89,7 +89,9 @@ class TestCanonicalTitleKey:
         assert first[:80] == second[:80] == "a" * 80
 
     def test_full_width_and_invisible_marks_fold_away(self) -> None:
-        fullwidth = "".join(chr(ord(ch) + 0xFEE0) if " " <= ch <= "~" else ch for ch in "Senior AI")
+        fullwidth = "".join(
+            chr(ord(ch) + 0xFEE0) if " " <= ch <= "~" else ch for ch in "Senior AI"
+        )
         assert canonical_title_key(f"{fullwidth} Engineer") == canonical_title_key(
             "Senior AI Engineer"
         )
@@ -100,11 +102,15 @@ class TestCanonicalUrlKey:
     """URL canonicalization: tracking out, identity kept."""
 
     def test_tracking_parameters_are_dropped(self) -> None:
-        noisy = "https://example.com/jobs/1?utm_source=linkedin&utm_medium=cpc&fbclid=abc"
+        noisy = (
+            "https://example.com/jobs/1?utm_source=linkedin&utm_medium=cpc&fbclid=abc"
+        )
         assert canonical_url_key(noisy) == "https://example.com/jobs/1"
 
     def test_host_and_scheme_are_lowercased(self) -> None:
-        assert canonical_url_key("HTTPS://Example.COM/Jobs/1") == ("https://example.com/Jobs/1")
+        assert canonical_url_key("HTTPS://Example.COM/Jobs/1") == (
+            "https://example.com/Jobs/1"
+        )
 
     def test_query_is_sorted(self) -> None:
         assert canonical_url_key("https://example.com/jobs?b=2&a=1") == (
@@ -135,11 +141,21 @@ class TestJobKey:
 
     def test_same_posting_from_different_sources_dedups(self) -> None:
         postings = [
-            ("Acme Inc.", "Senior AI Engineer", "https://acme.com/jobs/1?utm_source=linkedin"),
-            ("ACME", "SENIOR AI ENGINEER", "https://ACME.com/jobs/1/?fbclid=xyz&gclid=w"),
+            (
+                "Acme Inc.",
+                "Senior AI Engineer",
+                "https://acme.com/jobs/1?utm_source=linkedin",
+            ),
+            (
+                "ACME",
+                "SENIOR AI ENGINEER",
+                "https://ACME.com/jobs/1/?fbclid=xyz&gclid=w",
+            ),
             ("acme", "Senior AI Engineer", "https://acme.com/jobs/1"),
         ]
-        assert len({job_key(company, title, url) for company, title, url in postings}) == 1
+        assert (
+            len({job_key(company, title, url) for company, title, url in postings}) == 1
+        )
 
     def test_alias_company_dedups_with_canonical_name(self) -> None:
         assert job_key("Google", "AI Engineer", "https://google.com/jobs/1") == job_key(
@@ -161,7 +177,11 @@ class TestJobKeyAudit:
 
     def test_groups_duplicates(self) -> None:
         records = [
-            {"company": "Acme Inc.", "title": "AI Engineer", "url": "https://acme.com/1"},
+            {
+                "company": "Acme Inc.",
+                "title": "AI Engineer",
+                "url": "https://acme.com/1",
+            },
             {"company": "ACME", "title": "AI Engineer", "url": "https://acme.com/1"},
             {"company": "Beta", "title": "AI Engineer", "url": "https://acme.com/1"},
         ]
@@ -177,7 +197,13 @@ class TestJobKeyAudit:
 
     def test_rows_carry_the_canonical_keys(self) -> None:
         report = job_key_audit(
-            [{"company": "Acme Inc.", "title": "AI Engineer", "url": "https://acme.com/1"}]
+            [
+                {
+                    "company": "Acme Inc.",
+                    "title": "AI Engineer",
+                    "url": "https://acme.com/1",
+                }
+            ]
         )
         assert report[0]["company_key"] == "acme"
         assert report[0]["title_key"] == DEFAULT_NORMALIZER.normalize_key("AI Engineer")

@@ -208,7 +208,9 @@ class FakeSearchMatrixStore:
         run_key: str,
         entries: Sequence[Mapping[str, Any]],
     ) -> None:
-        self.replacements.append((str(candidate_id), run_key, [dict(entry) for entry in entries]))
+        self.replacements.append(
+            (str(candidate_id), run_key, [dict(entry) for entry in entries])
+        )
 
 
 class FakeJobStore:
@@ -596,7 +598,9 @@ async def test_a_below_floor_salary_is_rejected_at_the_salary_stage() -> None:
     assert events[0].payload["reasons"] == ("below_minimum",)
 
 
-async def test_a_floor_that_could_not_be_checked_is_counted_not_silently_passed() -> None:
+async def test_a_floor_that_could_not_be_checked_is_counted_not_silently_passed() -> (
+    None
+):
     """An unenforceable cross-currency floor must be visible, not invisible.
 
     The posting is KEPT: dropping it because a rate was unavailable would be
@@ -624,7 +628,9 @@ async def test_a_floor_that_could_not_be_checked_is_counted_not_silently_passed(
     assert summary.salary_unverified == 1, "but the floor was never checked"
     # A same-currency floor needs no rate, so it must NOT be counted.
     same_currency = Harness(FakeSource(jobs=[usd]))
-    assert (await same_currency.run(salary_floors={("USD", "YEAR"): 1})).salary_unverified == 0
+    assert (
+        await same_currency.run(salary_floors={("USD", "YEAR"): 1})
+    ).salary_unverified == 0
 
 
 async def test_an_undisclosed_salary_is_rejected_when_disclosure_is_required() -> None:
@@ -646,11 +652,15 @@ async def test_a_stale_fx_rate_is_flagged_never_silently_converted() -> None:
     # rejects the posting, while a stale rate must flag the verdict STALE
     # and let the posting through rather than guess a conversion.
     fresh = Harness(
-        FakeSource(jobs=[_raw_job(index=1, salary_raw="USD 100/month", currency_raw="USD")]),
+        FakeSource(
+            jobs=[_raw_job(index=1, salary_raw="USD 100/month", currency_raw="USD")]
+        ),
         fx_provider=FakeFXRateProvider(age_days=0),
     )
     stale = Harness(
-        FakeSource(jobs=[_raw_job(index=1, salary_raw="USD 100/month", currency_raw="USD")]),
+        FakeSource(
+            jobs=[_raw_job(index=1, salary_raw="USD 100/month", currency_raw="USD")]
+        ),
         fx_provider=FakeFXRateProvider(age_days=30),
     )
 
@@ -705,7 +715,9 @@ async def test_one_refused_posting_costs_only_itself() -> None:
     """A posting the scorer refuses must not discard the cycle's work."""
 
     class RefusingOne(FakeScorer):
-        async def score(self, job: Job, *, preferences: SearchPreferences) -> ScoreOutcome:
+        async def score(
+            self, job: Job, *, preferences: SearchPreferences
+        ) -> ScoreOutcome:
             if job.source_job_id == "ext-0":
                 raise PermanentError("the model refused this posting")
             return await super().score(job, preferences=preferences)
@@ -731,7 +743,9 @@ async def test_a_scorer_that_refuses_everything_fails_the_cycle() -> None:
     """Every posting refused is a systemic failure, not one bad posting."""
 
     class RefusingAll(FakeScorer):
-        async def score(self, job: Job, *, preferences: SearchPreferences) -> ScoreOutcome:
+        async def score(
+            self, job: Job, *, preferences: SearchPreferences
+        ) -> ScoreOutcome:
             raise PermanentError("the model is unavailable")
 
     source = FakeSource(jobs=[_raw_job(index=i) for i in range(3)])
@@ -750,7 +764,9 @@ async def test_a_wired_match_store_receives_the_analyses() -> None:
     """
 
     class AnalysingScorer(FakeScorer):
-        async def score(self, job: Job, *, preferences: SearchPreferences) -> ScoreOutcome:
+        async def score(
+            self, job: Job, *, preferences: SearchPreferences
+        ) -> ScoreOutcome:
             outcome = await super().score(job, preferences=preferences)
             return ScoreOutcome(score=outcome.score, details=dict(SCRIPTED_FIT))
 
@@ -780,7 +796,9 @@ async def test_a_rediscovered_posting_is_analysed_under_its_stored_id() -> None:
     """
 
     class AnalysingScorer(FakeScorer):
-        async def score(self, job: Job, *, preferences: SearchPreferences) -> ScoreOutcome:
+        async def score(
+            self, job: Job, *, preferences: SearchPreferences
+        ) -> ScoreOutcome:
             outcome = await super().score(job, preferences=preferences)
             return ScoreOutcome(score=outcome.score, details=dict(SCRIPTED_FIT))
 
@@ -814,14 +832,18 @@ async def test_a_rediscovered_posting_is_analysed_under_its_stored_id() -> None:
     # And every analysis is keyed by one of those two rows, under the
     # same ids in both cycles — so `job_matches`' unique constraint on
     # `job_id` replaces the analysis instead of orphaning the old one.
-    assert {str(record.job_id) for record in store.records} == {row["id"] for row in rows}
+    assert {str(record.job_id) for record in store.records} == {
+        row["id"] for row in rows
+    }
     assert {str(record.job_id) for record in store.records} == stored_ids_after_first
 
 
 async def test_without_a_match_store_the_analysis_stays_unstored() -> None:
 
     class AnalysingScorer(FakeScorer):
-        async def score(self, job: Job, *, preferences: SearchPreferences) -> ScoreOutcome:
+        async def score(
+            self, job: Job, *, preferences: SearchPreferences
+        ) -> ScoreOutcome:
             return ScoreOutcome(score=80, details=dict(SCRIPTED_FIT))
 
     source = FakeSource(jobs=[_raw_job(index=i) for i in range(2)])
@@ -904,7 +926,9 @@ async def test_a_transient_source_that_never_recovers_is_skipped_not_fatal() -> 
     transient = TransientSource(jobs=[], failures=99)
     working = FakeSource(jobs=[_raw_job(index=1)])
     sleeper = RecordingSleeper()
-    harness = Harness(transient, working, sleeper=sleeper, random_source=PinnedRandom(1.0))
+    harness = Harness(
+        transient, working, sleeper=sleeper, random_source=PinnedRandom(1.0)
+    )
 
     summary = await harness.run()
 
@@ -914,7 +938,10 @@ async def test_a_transient_source_that_never_recovers_is_skipped_not_fatal() -> 
     assert summary.sources_skipped == ("transient",)
     # Three attempts, so two backoffs: bounded, not a loop.
     assert len(transient.search_calls) == DEFAULT_SOURCE_ATTEMPTS
-    assert sleeper.delays == [DEFAULT_RETRY_BASE_SECONDS, DEFAULT_RETRY_BASE_SECONDS * 2]
+    assert sleeper.delays == [
+        DEFAULT_RETRY_BASE_SECONDS,
+        DEFAULT_RETRY_BASE_SECONDS * 2,
+    ]
 
     skipped = [event for event in harness.bus.events if event.name == SOURCE_SKIPPED]
     assert len(skipped) == 1
@@ -948,7 +975,9 @@ async def test_the_backoff_stops_doubling_at_the_ceiling() -> None:
     ]
 
 
-async def test_a_permanent_or_blocked_failure_skips_the_source_without_retrying() -> None:
+async def test_a_permanent_or_blocked_failure_skips_the_source_without_retrying() -> (
+    None
+):
     """The error taxonomy decides: these classes are never blind-retried."""
     for error in (
         PermanentError("the source rejected the request"),
@@ -997,7 +1026,10 @@ async def test_the_retry_jitter_comes_from_the_injected_random_source() -> None:
 
     await harness.run()
 
-    assert sleeper.delays == [DEFAULT_RETRY_BASE_SECONDS / 2, DEFAULT_RETRY_BASE_SECONDS]
+    assert sleeper.delays == [
+        DEFAULT_RETRY_BASE_SECONDS / 2,
+        DEFAULT_RETRY_BASE_SECONDS,
+    ]
 
 
 async def test_the_default_random_source_is_the_system_one() -> None:
@@ -1380,7 +1412,9 @@ async def test_a_filtered_refusal_is_still_counted() -> None:
 
 
 async def test_a_disabled_stage_counts_nothing() -> None:
-    source = FakeSource(jobs=[_sponsorship_job(index=1, text="We offer visa sponsorship.")])
+    source = FakeSource(
+        jobs=[_sponsorship_job(index=1, text="We offer visa sponsorship.")]
+    )
     harness = Harness(source, sponsorship_signals_enabled=False)
 
     summary = await harness.run()

@@ -153,4 +153,7 @@ class TestNoDemographicInference:
             classify_question("What is your highest level of education?")
             is QuestionCategory.EDUCATION
         )
-        assert classify_question("What languages do you speak?") is QuestionCategory.TECHNICAL
+        assert (
+            classify_question("What languages do you speak?")
+            is QuestionCategory.TECHNICAL
+        )

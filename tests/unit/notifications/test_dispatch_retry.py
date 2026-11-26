@@ -113,7 +113,10 @@ def test_every_attempt_number_classifies_the_same_way_as_the_worker_policy(
 
 
 def test_a_permanent_failure_is_permanent_even_on_the_first_attempt() -> None:
-    assert should_retry(PermanentError("unknown recipient"), attempt=1, max_attempts=5) is False
+    assert (
+        should_retry(PermanentError("unknown recipient"), attempt=1, max_attempts=5)
+        is False
+    )
 
 
 def test_a_transient_failure_is_retried_up_to_the_attempt_budget() -> None:
@@ -132,7 +135,10 @@ def test_an_unclassified_error_gets_exactly_one_retry() -> None:
 def test_a_classification_carries_a_code_a_log_line_can_use() -> None:
     """A code, not a message: the message may quote a server response."""
     assert classify_delivery_error(PermanentError("550 no such user")) == "permanent"
-    assert classify_delivery_error(TransientError("421 service not available")) == "transient"
+    assert (
+        classify_delivery_error(TransientError("421 service not available"))
+        == "transient"
+    )
     assert classify_delivery_error(UnknownError("?")) == "unclassified"
     assert classify_delivery_error(RuntimeError("socket closed")) == "unclassified"
 
@@ -156,7 +162,9 @@ async def test_a_permanent_failure_sends_exactly_one_attempt() -> None:
 
 async def test_a_blocked_send_sends_exactly_one_attempt() -> None:
     provider = _AlwaysFails(BlockedError("compliance refuses this channel"))
-    result = await _dispatcher(provider).deliver(recipient="a@b.test", subject="s", body="b")
+    result = await _dispatcher(provider).deliver(
+        recipient="a@b.test", subject="s", body="b"
+    )
     assert provider.attempts == 1
     assert result.outcome is DeliveryOutcome.PERMANENT_FAILURE
 
@@ -221,7 +229,9 @@ async def test_the_backoff_grows_with_the_attempt() -> None:
 
 async def test_a_delivery_that_succeeds_is_recorded_once() -> None:
     provider = _Succeeds()
-    result = await _dispatcher(provider).deliver(recipient="a@b.test", subject="s", body="b")
+    result = await _dispatcher(provider).deliver(
+        recipient="a@b.test", subject="s", body="b"
+    )
     assert provider.attempts == 1
     assert result.outcome is DeliveryOutcome.SENT
     assert result.attempts == 1

@@ -217,7 +217,9 @@ def test_shortlisting_twice_is_idempotent(settings: Settings, migrated_db: str) 
     assert _stored_status(settings, state.job) is JobStatus.SHORTLISTED
 
 
-def test_un_shortlisting_returns_the_job_to_scored(settings: Settings, migrated_db: str) -> None:
+def test_un_shortlisting_returns_the_job_to_scored(
+    settings: Settings, migrated_db: str
+) -> None:
     with _world(settings, JobStatus.SHORTLISTED) as state:
         response = state.client.delete(f"/api/jobs/{state.job.id}/shortlist")
 
@@ -239,7 +241,9 @@ def test_un_shortlisting_a_job_that_is_not_shortlisted_is_idempotent(
     assert _stored_status(settings, state.job) is JobStatus.SCORED
 
 
-def test_shortlist_then_un_shortlist_round_trips(settings: Settings, migrated_db: str) -> None:
+def test_shortlist_then_un_shortlist_round_trips(
+    settings: Settings, migrated_db: str
+) -> None:
     with _world(settings, JobStatus.SCORED) as state:
         state.client.post(f"/api/jobs/{state.job.id}/shortlist")
         removed = state.client.delete(f"/api/jobs/{state.job.id}/shortlist")
@@ -285,7 +289,9 @@ def test_shortlisting_a_terminal_job_is_refused_with_the_reason(
     assert _stored_status(settings, state.job) is blocked
 
 
-def test_the_refusal_reason_is_a_job_status_value(settings: Settings, migrated_db: str) -> None:
+def test_the_refusal_reason_is_a_job_status_value(
+    settings: Settings, migrated_db: str
+) -> None:
     """The reason is a `JobStatus`, so a client can render it without a table."""
     with _world(settings, JobStatus.REJECTED) as state:
         response = state.client.post(f"/api/jobs/{state.job.id}/shortlist")
@@ -294,7 +300,9 @@ def test_the_refusal_reason_is_a_job_status_value(settings: Settings, migrated_d
     assert set(response.json()["reasons"]) <= vocabulary
 
 
-@pytest.mark.parametrize("blocked", [JobStatus.REJECTED, JobStatus.EXPIRED, JobStatus.WITHDRAWN])
+@pytest.mark.parametrize(
+    "blocked", [JobStatus.REJECTED, JobStatus.EXPIRED, JobStatus.WITHDRAWN]
+)
 def test_a_refused_job_cannot_be_un_shortlisted_either(
     settings: Settings, migrated_db: str, blocked: JobStatus
 ) -> None:

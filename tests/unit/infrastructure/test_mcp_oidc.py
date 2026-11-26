@@ -17,14 +17,19 @@ RESOURCE = "https://api.example/mcp"
 
 def _issuer_fixture():
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    public = {**json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())), "kid": "one"}
+    public = {
+        **json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())),
+        "kid": "one",
+    }
     calls = []
 
     def transport(request):
         calls.append(request)
         assert "authorization" not in request.headers
         if request.url.path.endswith("openid-configuration"):
-            return httpx.Response(200, json={"issuer": ISSUER, "jwks_uri": ISSUER + "/keys"})
+            return httpx.Response(
+                200, json={"issuer": ISSUER, "jwks_uri": ISSUER + "/keys"}
+            )
         return httpx.Response(200, json={"keys": [public]})
 
     def token(**overrides):
@@ -50,7 +55,10 @@ async def test_resource_token_identity_and_cached_jwks():
     try:
         for _ in range(2):
             identity = await verifier.verify(token())
-            assert identity.subject == "owned-subject" and identity.client_id == "sdk-client"
+            assert (
+                identity.subject == "owned-subject"
+                and identity.client_id == "sdk-client"
+            )
             assert identity.scopes == {"jobs:read", "discovery:write"}
         assert len(calls) == 2
     finally:
@@ -84,7 +92,10 @@ async def test_symmetric_or_oversized_token_does_not_fetch_metadata():
     transport, _, calls = _issuer_fixture()
     verifier = OidcTokenVerifier(ISSUER, RESOURCE, transport=transport)
     try:
-        for token in [jwt.encode({"sub": "x"}, "x" * 32, algorithm="HS256"), "x" * 16385]:
+        for token in [
+            jwt.encode({"sub": "x"}, "x" * 32, algorithm="HS256"),
+            "x" * 16385,
+        ]:
             with pytest.raises(ToolError):
                 await verifier.verify(token)
         assert calls == []
@@ -122,7 +133,9 @@ async def test_discovery_cannot_redirect_key_fetch(metadata):
         calls.append(request)
         return httpx.Response(200, json=metadata)
 
-    verifier = OidcTokenVerifier(ISSUER, RESOURCE, transport=httpx.MockTransport(respond))
+    verifier = OidcTokenVerifier(
+        ISSUER, RESOURCE, transport=httpx.MockTransport(respond)
+    )
     try:
         with pytest.raises(ToolError):
             await verifier.verify(token())

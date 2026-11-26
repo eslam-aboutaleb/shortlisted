@@ -31,13 +31,18 @@ from app.interfaces.mcp.http import install_hosted_mcp
 pytestmark = pytest.mark.integration
 
 
-async def test_typescript_sdk_discovers_oidc_and_exchanges_pkce_without_token_passthrough(settings):
+async def test_typescript_sdk_discovers_oidc_and_exchanges_pkce_without_token_passthrough(
+    settings,
+):
     node = shutil.which("node")
     clients = BACKEND.parent / "tests/mcp_clients"
     if not node or not (clients / "node_modules/@modelcontextprotocol/sdk").exists():
         pytest.skip("Install pinned TypeScript SDK client")
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    jwk = {**json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())), "kid": "fixture"}
+    jwk = {
+        **json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())),
+        "kid": "fixture",
+    }
     owner, subject = str(uuid4()), str(uuid4())
     codes, exchanges, discovery = {}, [], []
     issuer_url, resource = "", ""
@@ -74,7 +79,9 @@ async def test_typescript_sdk_discovers_oidc_and_exchanges_pkce_without_token_pa
         code = str(uuid4())
         codes[code] = args
         return RedirectResponse(
-            args["redirect_uri"] + "?" + urlencode({"code": code, "state": args["state"]}),
+            args["redirect_uri"]
+            + "?"
+            + urlencode({"code": code, "state": args["state"]}),
             status_code=302,
         )
 
@@ -85,7 +92,9 @@ async def test_typescript_sdk_discovers_oidc_and_exchanges_pkce_without_token_pa
         if args is None:
             raise HTTPException(400, "invalid_grant")
         challenge = (
-            base64.urlsafe_b64encode(hashlib.sha256(str(form["code_verifier"]).encode()).digest())
+            base64.urlsafe_b64encode(
+                hashlib.sha256(str(form["code_verifier"]).encode()).digest()
+            )
             .decode()
             .rstrip("=")
         )
@@ -141,7 +150,9 @@ async def test_typescript_sdk_discovers_oidc_and_exchanges_pkce_without_token_pa
     )
     api.state.mcp_transport = install_hosted_mcp(api)
     api.dependency_overrides[mcp_grants.get_grant_store] = lambda: grants
-    api.dependency_overrides[mcp_facade.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
+    api.dependency_overrides[mcp_facade.get_uow] = lambda: SqlAlchemyUnitOfWork(
+        engine=engine
+    )
     verifier = None
     try:
         for issuer_url in _serve(issuer):
@@ -160,7 +171,10 @@ async def test_typescript_sdk_discovers_oidc_and_exchanges_pkce_without_token_pa
                     datetime.now(UTC) + timedelta(minutes=5),
                 )
                 await grants.link(
-                    owner, identity, identity.scopes, datetime.now(UTC) + timedelta(days=1)
+                    owner,
+                    identity,
+                    identity.scopes,
+                    datetime.now(UTC) + timedelta(days=1),
                 )
                 result = await asyncio.to_thread(
                     subprocess.run,

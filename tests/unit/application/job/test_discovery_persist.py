@@ -30,8 +30,12 @@ from app.domain.job_search.preferences import SearchLimits, SearchPreferences
 from app.domain.ports import JobQuery, RawJob
 from app.infrastructure.db.repositories.in_memory._base import MemorySession
 from app.infrastructure.db.repositories.in_memory.job_store import InMemoryJobStore
-from app.infrastructure.db.repositories.in_memory.search_matrix import InMemorySearchMatrixStore
-from app.infrastructure.db.repositories.in_memory.search_run import InMemorySearchRunStore
+from app.infrastructure.db.repositories.in_memory.search_matrix import (
+    InMemorySearchMatrixStore,
+)
+from app.infrastructure.db.repositories.in_memory.search_run import (
+    InMemorySearchRunStore,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -144,8 +148,11 @@ async def _run(
         candidate_id=CANDIDATE,
         preferences=SearchPreferences(
             included_roles=("Engineer",),
-            limits=limits or SearchLimits(discover=50, shortlist=25, prepare=10, submit=5),
-            salary_floors={("EGP", "YEAR"): 300000} if salary_floors is None else salary_floors,
+            limits=limits
+            or SearchLimits(discover=50, shortlist=25, prepare=10, submit=5),
+            salary_floors={("EGP", "YEAR"): 300000}
+            if salary_floors is None
+            else salary_floors,
         ),
         run_key=run_key,
     )
@@ -176,7 +183,9 @@ async def test_a_run_with_no_unverified_floor_stores_zero() -> None:
     session = MemorySession()
     store = InMemorySearchRunStore(session)
 
-    await _run(_Source(1, salary_raw="EGP 30,000/month"), run_store=store, salary_floors={})
+    await _run(
+        _Source(1, salary_raw="EGP 30,000/month"), run_store=store, salary_floors={}
+    )
     await session.commit()
 
     stored = await store.find_run(candidate_id=CANDIDATE, run_key=RUN_KEY)

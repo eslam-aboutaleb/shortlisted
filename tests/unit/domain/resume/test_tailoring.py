@@ -250,7 +250,11 @@ class TestNoveltyGuardCoversShortTokens:
 
         with pytest.raises(PermanentError) as exc_info:
             validate_operations(
-                (Reword(block_id=_NO_SHORT_TOKEN_BLOCK.id, replacement_text=replacement),),
+                (
+                    Reword(
+                        block_id=_NO_SHORT_TOKEN_BLOCK.id, replacement_text=replacement
+                    ),
+                ),
                 {_NO_SHORT_TOKEN_BLOCK.id: _NO_SHORT_TOKEN_BLOCK},
             )
 
@@ -315,10 +319,14 @@ class TestApplyOperations:
             heading="EXPERIENCE",
             text="Senior Engineer at Acme\n- First bullet\n- Second bullet",
         )
-        operations = (ReorderBullets(block_id="block-1", bullet_ids=("block-1:1", "block-1:0")),)
+        operations = (
+            ReorderBullets(block_id="block-1", bullet_ids=("block-1:1", "block-1:0")),
+        )
         validate_operations(operations, {"block-1": block})
         result = apply_operations((block,), operations)
-        assert result[0].text == ("Senior Engineer at Acme\n- Second bullet\n- First bullet")
+        assert result[0].text == (
+            "Senior Engineer at Acme\n- Second bullet\n- First bullet"
+        )
 
     def test_emphasize_project_marks_the_block_without_changing_words(self) -> None:
         block = ContentBlock(id="block-1", heading="PROJECTS", text="- RAG chatbot")
@@ -364,7 +372,9 @@ class TestValidateClaims:
         assert report.violations == ()
 
     def test_a_changed_number_is_a_violation(self) -> None:
-        report = validate_claims("Managed a team of 5 engineers", "Managed a team of 10 engineers")
+        report = validate_claims(
+            "Managed a team of 5 engineers", "Managed a team of 10 engineers"
+        )
         assert not report.valid
         assert [violation.claim for violation in report.violations] == ["10"]
 
@@ -379,7 +389,9 @@ class TestValidateClaims:
         assert report.valid
 
     def test_reordering_preserves_the_claim_multiset(self) -> None:
-        report = validate_claims("5 years at Acme and 1000 users", "1000 users and 5 years at Acme")
+        report = validate_claims(
+            "5 years at Acme and 1000 users", "1000 users and 5 years at Acme"
+        )
         assert report.valid
 
     def test_a_repeated_number_may_only_be_repeated_as_often(self) -> None:

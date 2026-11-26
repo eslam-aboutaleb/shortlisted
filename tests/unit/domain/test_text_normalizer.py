@@ -38,7 +38,11 @@ def test_normalize_is_idempotent_on_repeats(text: str) -> None:
 
 
 @hyp_settings(max_examples=200, deadline=None)
-@given(text=st.text(alphabet=st.characters(blacklist_categories=("Cs",)), min_size=0, max_size=120))
+@given(
+    text=st.text(
+        alphabet=st.characters(blacklist_categories=("Cs",)), min_size=0, max_size=120
+    )
+)
 def test_normalize_is_idempotent_property(text: str) -> None:
     """normalize(normalize(x)) == normalize(x) for arbitrary unicode.
 
@@ -117,10 +121,16 @@ def test_normalize_company_drops_suffixes(raw: str, expected: str) -> None:
 def test_normalize_company_collapses_forms_but_keeps_distinct_holders() -> None:
     normalizer = TextNormalizer()
     # Corporate suffixes are noise for dedup, so they must not split a company.
-    assert normalizer.normalize_company("Acme") == normalizer.normalize_company("Acme Corp")
+    assert normalizer.normalize_company("Acme") == normalizer.normalize_company(
+        "Acme Corp"
+    )
     # Genuinely different employers stay different.
-    assert normalizer.normalize_company("Globex") != normalizer.normalize_company("Globexal")
-    assert normalizer.normalize_company("Acme") != normalizer.normalize_company("Globex")
+    assert normalizer.normalize_company("Globex") != normalizer.normalize_company(
+        "Globexal"
+    )
+    assert normalizer.normalize_company("Acme") != normalizer.normalize_company(
+        "Globex"
+    )
 
 
 def test_tokens_preserve_order_and_dedupe() -> None:
@@ -128,7 +138,9 @@ def test_tokens_preserve_order_and_dedupe() -> None:
 
 
 def test_tokens_can_drop_stopwords() -> None:
-    assert TextNormalizer(remove_stopwords=True).tokens("the best engineer in the world") == [
+    assert TextNormalizer(remove_stopwords=True).tokens(
+        "the best engineer in the world"
+    ) == [
         "best",
         "engineer",
         "world",
@@ -137,9 +149,9 @@ def test_tokens_can_drop_stopwords() -> None:
 
 def test_similarity_key_ignores_missing_parts() -> None:
     normalizer = TextNormalizer()
-    assert normalizer.similarity_key("Acme", None, "Engineer") == normalizer.similarity_key(
-        "acme", "  ", "engineer"
-    )
+    assert normalizer.similarity_key(
+        "Acme", None, "Engineer"
+    ) == normalizer.similarity_key("acme", "  ", "engineer")
 
 
 def test_stable_hash_separates_parts() -> None:

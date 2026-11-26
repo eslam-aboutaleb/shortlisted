@@ -29,7 +29,9 @@ async def test_residence_scope_policy_paging_and_invalidation(settings):
     app = FastAPI()
     register_exception_handlers(app)
     app.include_router(jobs.router, prefix="/api")
-    app.dependency_overrides[get_principal] = lambda: Principal(CandidateId(owner), is_local=True)
+    app.dependency_overrides[get_principal] = lambda: Principal(
+        CandidateId(owner), is_local=True
+    )
     app.dependency_overrides[jobs.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
     rows = [values_for(case, candidate_id=owner) for case in CASES]
     try:
@@ -48,7 +50,8 @@ async def test_residence_scope_policy_paging_and_invalidation(settings):
             while True:
                 page = (
                     await client.get(
-                        "/api/jobs", params={**params, **({"cursor": cursor} if cursor else {})}
+                        "/api/jobs",
+                        params={**params, **({"cursor": cursor} if cursor else {})},
                     )
                 ).json()
                 seen.extend(item["title"][:3] for item in page["items"])
@@ -58,16 +61,24 @@ async def test_residence_scope_policy_paging_and_invalidation(settings):
             assert set(seen) == {"E02", "E03", "E10"}
             assert (
                 await client.get(
-                    "/api/jobs", params={**params, "cursor": cursor, "eligibility_country": "DE"}
+                    "/api/jobs",
+                    params={**params, "cursor": cursor, "eligibility_country": "DE"},
                 )
             ).status_code == 422
             germany = (
                 await client.get(
-                    "/api/jobs", params={**params, "limit": 50, "eligibility_country": "DE"}
+                    "/api/jobs",
+                    params={**params, "limit": 50, "eligibility_country": "DE"},
                 )
             ).json()
-            assert {item["title"][:3] for item in germany["items"]} == {"E02", "E03", "E07"}
-            review = (await client.get("/api/jobs", params={"eligibility_country": "EG"})).json()
+            assert {item["title"][:3] for item in germany["items"]} == {
+                "E02",
+                "E03",
+                "E07",
+            }
+            review = (
+                await client.get("/api/jobs", params={"eligibility_country": "EG"})
+            ).json()
             assert len(review["items"]) == 8
             assert (
                 next(i for i in review["items"] if i["title"].startswith("E06"))[
@@ -82,14 +93,18 @@ async def test_residence_scope_policy_paging_and_invalidation(settings):
                     .values(description_text="Changed posting")
                 )
                 old = values_for(
-                    CASES[2], candidate_id=owner, now=datetime.now(UTC) - timedelta(days=2)
+                    CASES[2],
+                    candidate_id=owner,
+                    now=datetime.now(UTC) - timedelta(days=2),
                 )
                 await session.execute(
                     update(Job)
                     .where(Job.id == rows[2]["id"])
                     .values(raw_source_data=old["raw_source_data"])
                 )
-            after = (await client.get("/api/jobs", params={**params, "limit": 50})).json()
+            after = (
+                await client.get("/api/jobs", params={**params, "limit": 50})
+            ).json()
             assert [item["title"][:3] for item in after["items"]] == ["E10"]
             assert (
                 await client.get("/api/jobs", params={"eligibility_country": "ZZ"})
@@ -128,11 +143,15 @@ async def test_strict_saved_policy_blocks_unknown_even_with_high_fit(settings):
                 _raw_job(description_html="Remote, CET overlap"),
                 id_generator=UuidGenerator(),
             )
-            record = job_to_record(job, candidate_id=owner, discovered_at=datetime.now(UTC))
+            record = job_to_record(
+                job, candidate_id=owner, discovered_at=datetime.now(UTC)
+            )
             # A fit score is deliberately not an input to the eligibility guard.
             stored = await uow.repositories.jobs.upsert(record)
             with pytest.raises(NeedsUserActionError) as blocked:
-                await enforce_saved_exclusions(record_to_job(stored), candidate_id=owner, uow=uow)
+                await enforce_saved_exclusions(
+                    record_to_job(stored), candidate_id=owner, uow=uow
+                )
             assert blocked.value.details["remote_eligibility"]["status"] == "UNKNOWN"
     finally:
         await engine.dispose()

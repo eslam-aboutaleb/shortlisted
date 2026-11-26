@@ -37,7 +37,9 @@ def app_client() -> TestClient:
         for job_id in ["job-uuid-1", "job-uuid-2", "job-uuid-3"]
     ]
     app.dependency_overrides[automation.get_uow] = lambda: PersistentUnitOfWork(shared)
-    app.dependency_overrides[automation.get_task_uow] = lambda: lambda: PersistentUnitOfWork(shared)
+    app.dependency_overrides[automation.get_task_uow] = lambda: (
+        lambda: PersistentUnitOfWork(shared)
+    )
 
     with TestClient(app) as client:
         yield client
@@ -67,7 +69,9 @@ def test_e2e_automation_policy_workflow(app_client: TestClient) -> None:
     assert policy["policy_version"] == 1
     assert policy["mode"] == "PREPARE_ONLY"
     assert policy["is_active"] is True
-    assert policy["allows_auto_submit"] is False  # BATCH_CONFIRMED never unattended auto-submits
+    assert (
+        policy["allows_auto_submit"] is False
+    )  # BATCH_CONFIRMED never unattended auto-submits
 
     # 4. Modifying policy creates version 2
     update_req = {

@@ -130,7 +130,10 @@ def test_only_review_and_submit_and_autopilot_are_submitting_modes() -> None:
     # AUTOPILOT's addition was the deliberate widening the allow-list
     # demands: the mode carries its own guardrails in the submission
     # controller (opt-in config, daily cap, audit log, dry-run).
-    assert frozenset({OperationMode.REVIEW_AND_SUBMIT, OperationMode.AUTOPILOT}) == SUBMITTING_MODES
+    assert (
+        frozenset({OperationMode.REVIEW_AND_SUBMIT, OperationMode.AUTOPILOT})
+        == SUBMITTING_MODES
+    )
     assert not mode_allows_submission(OperationMode.PREPARE_ONLY)
     assert mode_allows_submission(OperationMode.REVIEW_AND_SUBMIT)
     assert mode_allows_submission(OperationMode.AUTOPILOT)
@@ -225,7 +228,10 @@ def test_a_prepare_only_run_cannot_cross_the_submission_gate() -> None:
     """
     status = _run_to_review()
 
-    assert next_status(status, ApplicationEvent.USER_APPROVED) is ApplicationStatus.SUBMITTING
+    assert (
+        next_status(status, ApplicationEvent.USER_APPROVED)
+        is ApplicationStatus.SUBMITTING
+    )
     with pytest.raises(PermanentError, match="PREPARE_ONLY"):
         assert_mode_allows_submission(OperationMode.PREPARE_ONLY)
 

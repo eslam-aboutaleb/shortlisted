@@ -91,10 +91,14 @@ class RecordingRepository:
     def __init__(self, session: MemorySession) -> None:
         self._inner = InMemoryApplicationRepository(session)
         self._session = session
-        self.cas_calls: list[tuple[str, ApplicationStatus, str, Mapping[str, Any] | None]] = []
+        self.cas_calls: list[
+            tuple[str, ApplicationStatus, str, Mapping[str, Any] | None]
+        ] = []
         self.cas_wins = True
 
-    async def get_by_id(self, application_id: ApplicationId) -> ApplicationRecord | None:
+    async def get_by_id(
+        self, application_id: ApplicationId
+    ) -> ApplicationRecord | None:
         return await self._inner.get_by_id(application_id)
 
     async def create(self, record: ApplicationRecord) -> ApplicationRecord:
@@ -130,7 +134,9 @@ class RecordingRepository:
         evidence: Mapping[str, Any],
         error: str,
     ) -> None:
-        await self._inner.record_failure_evidence(application_id, evidence=evidence, error=error)
+        await self._inner.record_failure_evidence(
+            application_id, evidence=evidence, error=error
+        )
 
 
 class RecordingStateMachine:
@@ -140,7 +146,9 @@ class RecordingStateMachine:
         self._repository = repository
         self.applied: list[Event] = []
 
-    async def transition(self, application_id: ApplicationId, event: Event) -> ApplicationStatus:
+    async def transition(
+        self, application_id: ApplicationId, event: Event
+    ) -> ApplicationStatus:
         self.applied.append(event)
         record = await self._repository.get_by_id(application_id)
         assert record is not None
@@ -347,7 +355,8 @@ async def _harness(
 
 async def _stop_policy(tmp_path: Path) -> StopPolicy:
     return StopPolicy(
-        stop_file=str(tmp_path / "STOP"), stop_state_file=str(tmp_path / "state" / "stop.json")
+        stop_file=str(tmp_path / "STOP"),
+        stop_state_file=str(tmp_path / "state" / "stop.json"),
     )
 
 
@@ -370,7 +379,9 @@ async def test_a_stopped_system_refuses_the_submission_with_its_rule(
     assert refused.value.details["trigger"] == "stop_file"
 
 
-async def test_a_stopped_system_touches_neither_the_row_nor_the_vendor(tmp_path: Path) -> None:
+async def test_a_stopped_system_touches_neither_the_row_nor_the_vendor(
+    tmp_path: Path,
+) -> None:
     """A refused submission never reaches the vendor's submit control."""
     harness = await _harness(stop=await _stop_policy(tmp_path))
     (tmp_path / "STOP").touch()
@@ -394,7 +405,9 @@ async def test_a_stop_refusal_is_published_even_though_nothing_was_sent(
     with pytest.raises(BlockedError):
         await harness.use_case.execute(harness.request)
 
-    stopped = [event for event in harness.bus.published if event.name == "system.stopped"]
+    stopped = [
+        event for event in harness.bus.published if event.name == "system.stopped"
+    ]
     assert len(stopped) == 1
     assert stopped[0].payload == {"trigger": "stop_file"}
     assert stopped[0].candidate_id == CANDIDATE
@@ -432,7 +445,9 @@ async def test_an_application_the_vendor_already_has_answers_as_a_duplicate(
     decision this system is being asked to make now, so the stop gate does
     not turn it into a refusal.
     """
-    harness = await _harness(status=ApplicationStatus.SUBMITTED, stop=await _stop_policy(tmp_path))
+    harness = await _harness(
+        status=ApplicationStatus.SUBMITTED, stop=await _stop_policy(tmp_path)
+    )
     (tmp_path / "STOP").touch()
 
     outcome = await harness.use_case.execute(harness.request)
@@ -472,10 +487,13 @@ async def test_the_gate_is_wired_even_when_no_policy_is_injected(
 
     configured = Settings(
         system=SystemSettings(
-            stop_file=str(tmp_path / "STOP"), stop_state_file=str(tmp_path / "state" / "stop.json")
+            stop_file=str(tmp_path / "STOP"),
+            stop_state_file=str(tmp_path / "state" / "stop.json"),
         )
     )
-    monkeypatch.setattr("app.application.application.submit.get_settings", lambda: configured)
+    monkeypatch.setattr(
+        "app.application.application.submit.get_settings", lambda: configured
+    )
     get_settings.cache_clear()
     (tmp_path / "STOP").touch()
 

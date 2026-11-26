@@ -22,7 +22,11 @@ def test_typed_country_and_remote_search_do_not_invent_an_office_or_clear_saved_
         excluded_companies=CompanyFilter(names=("Excluded Employer",)),
         salary_floors={("USD", "YEAR"): 80000},
     )
-    criteria = {"roles": ["Python"], "workplace_types": ["REMOTE"], "eligibility_country": "EG"}
+    criteria = {
+        "roles": ["Python"],
+        "workplace_types": ["REMOTE"],
+        "eligibility_country": "EG",
+    }
     effective = search_preferences(
         saved, query="Find remote Python roles accepting Egypt", criteria=criteria
     )
@@ -40,12 +44,17 @@ def test_typed_country_and_remote_search_do_not_invent_an_office_or_clear_saved_
 
 def test_query_order_uses_named_terms_before_recency_and_never_invents_a_fit_score():
     ids = SequentialGenerator("query")
-    matching = normalize_raw_job(_raw_job(index=1, title="Python Engineer"), id_generator=ids)
+    matching = normalize_raw_job(
+        _raw_job(index=1, title="Python Engineer"), id_generator=ids
+    )
     newest = normalize_raw_job(_raw_job(index=2, title="Designer"), id_generator=ids)
     newest = replace(newest, posted_at=NOW)
-    older = replace(matching, id="older", fingerprint="older", posted_at=NOW - timedelta(days=2))
+    older = replace(
+        matching, id="older", fingerprint="older", posted_at=NOW - timedelta(days=2)
+    )
     ranked = JobRanker.rank_by_query(
-        [newest, older, matching], preferences=SearchPreferences(included_roles=("Python",))
+        [newest, older, matching],
+        preferences=SearchPreferences(included_roles=("Python",)),
     )
     assert [entry.job.id for entry in ranked] == [matching.id, older.id, newest.id]
     assert ranked[0].matched_terms == ("python",)
@@ -68,7 +77,13 @@ def test_query_order_uses_named_terms_before_recency_and_never_invents_a_fit_sco
             None,
             "current_employer_or_domain_exclusion",
         ),
-        ("refreshed", "confirmed", "Allowed", "$1000 per year", "salary_below_saved_constraint"),
+        (
+            "refreshed",
+            "confirmed",
+            "Allowed",
+            "$1000 per year",
+            "salary_below_saved_constraint",
+        ),
     ],
 )
 async def test_hard_vetoes_are_separate_from_unknown_personal_authorization(
@@ -88,7 +103,9 @@ async def test_hard_vetoes_are_separate_from_unknown_personal_authorization(
         },
     )
     preferences = SearchPreferences(salary_floors={("USD", "YEAR"): 80000})
-    current = replace(preferences, excluded_companies=CompanyFilter(names=("Excluded Employer",)))
+    current = replace(
+        preferences, excluded_companies=CompanyFilter(names=("Excluded Employer",))
+    )
     result = await review_search_listing(
         job,
         preferences=preferences,

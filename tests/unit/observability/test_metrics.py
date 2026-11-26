@@ -119,8 +119,12 @@ def test_labelling_by_a_raw_host_is_refused_rather_than_ignored() -> None:
 
 
 def test_a_decision_is_counted_under_its_bucket() -> None:
-    SOURCE_COMPLIANCE_DECISIONS.labels(domain=host_bucket("jobs.example.com"), verdict="allowed")
-    SOURCE_COMPLIANCE_DECISIONS.labels(domain=host_bucket("careers.example.com"), verdict="allowed")
+    SOURCE_COMPLIANCE_DECISIONS.labels(
+        domain=host_bucket("jobs.example.com"), verdict="allowed"
+    )
+    SOURCE_COMPLIANCE_DECISIONS.labels(
+        domain=host_bucket("careers.example.com"), verdict="allowed"
+    )
     series = [
         line
         for line in _compliance_series()
@@ -155,7 +159,15 @@ def test_every_other_label_in_the_module_is_already_a_bounded_vocabulary() -> No
     """
     from app.infrastructure.observability import metrics
 
-    target_named = {"host", "url", "hostname", "job_id", "application_id", "path", "domain_name"}
+    target_named = {
+        "host",
+        "url",
+        "hostname",
+        "job_id",
+        "application_id",
+        "path",
+        "domain_name",
+    }
     for metric in (
         metrics.JOBS_DISCOVERED,
         metrics.JOBS_NORMALIZED,

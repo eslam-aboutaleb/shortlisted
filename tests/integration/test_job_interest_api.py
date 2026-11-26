@@ -68,7 +68,9 @@ T0 = datetime(2026, 5, 1, tzinfo=UTC)
 #: names the settings key itself, so pointing it elsewhere moves this file's
 #: schema, its rows and its readers together; the default is the compose
 #: database, exactly as `conftest.py` resolves it.
-_PORT = os.environ.get("POSTGRES_PORT") or os.environ.get("APP_DATABASE__PORT") or "5432"
+_PORT = (
+    os.environ.get("POSTGRES_PORT") or os.environ.get("APP_DATABASE__PORT") or "5432"
+)
 TEST_DSN = os.environ.get(
     "APP_TEST__DATABASE_URL",
     os.environ.get(
@@ -101,7 +103,11 @@ def migrated_db() -> Iterator[str]:
             cwd=backend,
             capture_output=True,
             text=True,
-            env={**os.environ, "APP_ENVIRONMENT": "test", "APP_DATABASE__URL": TEST_DSN},
+            env={
+                **os.environ,
+                "APP_ENVIRONMENT": "test",
+                "APP_DATABASE__URL": TEST_DSN,
+            },
         )
         assert result.returncode == 0, (
             f"alembic upgrade failed on attempt {attempt}:\n{result.stderr[-2000:]}"
@@ -140,7 +146,9 @@ def _job(
     )
 
 
-def _match(candidate: CandidateId, job: JobRecord, *, weighted_score: float) -> JobMatchRecord:
+def _match(
+    candidate: CandidateId, job: JobRecord, *, weighted_score: float
+) -> JobMatchRecord:
     """The stored fit analysis the dashboard's ranking reads."""
     return JobMatchRecord(
         candidate_id=candidate,
@@ -186,7 +194,9 @@ def _store(
     asyncio.run(_run())
 
 
-def _read(settings: Settings, candidate_id: CandidateId, job_id: JobId) -> tuple[Any, Any]:
+def _read(
+    settings: Settings, candidate_id: CandidateId, job_id: JobId
+) -> tuple[Any, Any]:
     """The posting's stored status and its stored decision, from the database.
 
     Read in their own engine and loop, so what is asserted is what the
@@ -273,7 +283,9 @@ def _world(
         lifespan=_lifespan,
     )
     app.router.routes = [
-        route for route in app.router.routes if getattr(route, "path", "") not in OWNED_PATHS
+        route
+        for route in app.router.routes
+        if getattr(route, "path", "") not in OWNED_PATHS
     ]
     app.include_router(dashboard_router.router, prefix=API_PREFIX)
 
@@ -328,7 +340,9 @@ def test_marking_a_posting_not_interested_records_the_decision(
     assert stored_status is JobStatus.SCORED
 
 
-def test_a_blank_reason_is_stored_as_no_reason(settings: Settings, migrated_db: str) -> None:
+def test_a_blank_reason_is_stored_as_no_reason(
+    settings: Settings, migrated_db: str
+) -> None:
     candidate = _candidate()
     job = _job(candidate, 1)
     with _world(settings, (job,), candidate=candidate) as state:
@@ -347,7 +361,9 @@ def test_a_blank_reason_is_stored_as_no_reason(settings: Settings, migrated_db: 
     }
 
 
-def test_marking_twice_keeps_one_stored_decision(settings: Settings, migrated_db: str) -> None:
+def test_marking_twice_keeps_one_stored_decision(
+    settings: Settings, migrated_db: str
+) -> None:
     candidate = _candidate()
     job = _job(candidate, 1)
     with _world(settings, (job,), candidate=candidate) as state:
@@ -448,7 +464,9 @@ def test_a_dismissed_posting_is_excluded_from_the_dashboard_recommendations(
     ) as state:
         recommended = {row["job_id"] for row in state.dashboard()["recommendations"]}
         state.mark(strong.id)
-        after_dismissal = {row["job_id"] for row in state.dashboard()["recommendations"]}
+        after_dismissal = {
+            row["job_id"] for row in state.dashboard()["recommendations"]
+        }
         state.undo(strong.id)
         after_undo = {row["job_id"] for row in state.dashboard()["recommendations"]}
 
@@ -498,7 +516,9 @@ def test_another_candidates_job_cannot_be_dismissed_or_restored(
     assert stored_status is JobStatus.SCORED
 
 
-def test_the_pair_is_unique_in_the_database(settings: Settings, migrated_db: str) -> None:
+def test_the_pair_is_unique_in_the_database(
+    settings: Settings, migrated_db: str
+) -> None:
     """One decision per candidate and posting, enforced by Postgres.
 
     The rows are inserted under the constraint rather than through the

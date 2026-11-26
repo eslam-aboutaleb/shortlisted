@@ -26,12 +26,18 @@ async def test_manual_fact_creation_preserves_provenance_and_ownership(settings)
     app.include_router(profile.router, prefix="/api")
     register_exception_handlers(app)
     app.dependency_overrides[get_principal] = lambda: current
-    app.dependency_overrides[profile.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
+    app.dependency_overrides[profile.get_uow] = lambda: SqlAlchemyUnitOfWork(
+        engine=engine
+    )
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app), base_url="http://test"
         ) as client:
-            body = {"category": "skill", "title": "Python", "statement": "I build Python services."}
+            body = {
+                "category": "skill",
+                "title": "Python",
+                "statement": "I build Python services.",
+            }
             for forged in (
                 {"origin": "cv"},
                 {"evidence": [{"source_id": "foreign"}]},
@@ -54,7 +60,9 @@ async def test_manual_fact_creation_preserves_provenance_and_ownership(settings)
                 )
                 assert (
                     stored_facts
-                    and not CareerKnowledgeBase(candidate_id=owner, facts=tuple(stored_facts)).facts
+                    and not CareerKnowledgeBase(
+                        candidate_id=owner, facts=tuple(stored_facts)
+                    ).facts
                 )
             path = f"/api/profile/facts/{identity}"
             assert (await client.get(path)).json() == fact
@@ -72,7 +80,9 @@ async def test_manual_fact_creation_preserves_provenance_and_ownership(settings)
                 )
                 assert [
                     str(item.id)
-                    for item in CareerKnowledgeBase(candidate_id=owner, facts=tuple(reviewed)).facts
+                    for item in CareerKnowledgeBase(
+                        candidate_id=owner, facts=tuple(reviewed)
+                    ).facts
                 ] == [identity]
             assert (await client.delete(path)).status_code == 204
             assert (await client.get(path)).status_code == 404

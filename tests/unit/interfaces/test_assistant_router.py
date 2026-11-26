@@ -68,7 +68,9 @@ def test_post_message_and_receive_assistant_reply(client: TestClient) -> None:
         "role": "USER",
         "provenance": "USER_AUTHORITATIVE",
     }
-    msg_resp = client.post(f"/api/assistant/threads/{thread_id}/messages", json=msg_payload)
+    msg_resp = client.post(
+        f"/api/assistant/threads/{thread_id}/messages", json=msg_payload
+    )
     assert msg_resp.status_code == 201
     reply_data = msg_resp.json()
 
@@ -88,7 +90,9 @@ def test_post_message_and_receive_assistant_reply(client: TestClient) -> None:
 
 
 def test_delete_thread(client: TestClient) -> None:
-    create_resp = client.post("/api/assistant/threads", json={"title": "Temporary Chat"})
+    create_resp = client.post(
+        "/api/assistant/threads", json={"title": "Temporary Chat"}
+    )
     thread_id = create_resp.json()["id"]
 
     del_resp = client.delete(f"/api/assistant/threads/{thread_id}")

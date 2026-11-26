@@ -194,7 +194,9 @@ async def _read_call(
         LLMCallLogModel.purpose == purpose,
     )
     if application_id is not None:
-        statement = statement.where(LLMCallLogModel.application_id == uuid.UUID(application_id))
+        statement = statement.where(
+            LLMCallLogModel.application_id == uuid.UUID(application_id)
+        )
     engine = _engine(settings)
     try:
         async with SqlAlchemyUnitOfWork(engine=engine) as uow:
@@ -211,7 +213,9 @@ async def test_an_llm_call_is_persisted_with_its_cost_and_latency(
     """The row is what a cost report reads; the numbers have to be in it."""
     row = await _record_call(
         settings,
-        usage=LLMUsage(prompt_tokens=1200, completion_tokens=340, cost_usd=Decimal("0.0142")),
+        usage=LLMUsage(
+            prompt_tokens=1200, completion_tokens=340, cost_usd=Decimal("0.0142")
+        ),
         latency_ms=812,
         schema_valid=True,
     )
@@ -286,7 +290,9 @@ async def test_a_call_with_no_finish_reason_records_none(
     settings: Settings, migrated_db: str
 ) -> None:
     """The gateway's hook passes no finish reason, and none is invented."""
-    row = await _record_call(settings, prompt_version=f"pv-no-finish-{uuid.uuid4().hex}")
+    row = await _record_call(
+        settings, prompt_version=f"pv-no-finish-{uuid.uuid4().hex}"
+    )
     assert row.finish_reason is None
 
 
@@ -329,9 +335,13 @@ async def test_a_malformed_id_in_the_metadata_does_not_cost_the_row(
     assert row.trace_id == "b" * 32
 
 
-async def test_a_call_with_no_usage_is_still_recorded(settings: Settings, migrated_db: str) -> None:
+async def test_a_call_with_no_usage_is_still_recorded(
+    settings: Settings, migrated_db: str
+) -> None:
     """A failed call has no token counts; the row must exist anyway."""
-    row = await _record_call(settings, prompt_version=f"pv-no-usage-{uuid.uuid4().hex}", usage=None)
+    row = await _record_call(
+        settings, prompt_version=f"pv-no-usage-{uuid.uuid4().hex}", usage=None
+    )
     assert row.prompt_tokens == 0
     assert row.completion_tokens == 0
     assert row.cost_usd == Decimal("0.000000")
@@ -361,7 +371,9 @@ _RUN_SALT = uuid.uuid4().hex[:8]
 
 
 def _event_candidate() -> CandidateId:
-    return CandidateId(f"{_RUN_SALT}-{next(_EVENT_CANDIDATES):04d}-3333-4333-8333-333333333333")
+    return CandidateId(
+        f"{_RUN_SALT}-{next(_EVENT_CANDIDATES):04d}-3333-4333-8333-333333333333"
+    )
 
 
 def _event(name: str = "application.submitted", **kwargs: Any) -> DomainEvent:
@@ -405,7 +417,9 @@ async def _record_event(
             rows = (
                 (
                     await _session_of(uow).execute(
-                        select(WorkflowEventModel).where(WorkflowEventModel.workflow_id == run_id)
+                        select(WorkflowEventModel).where(
+                            WorkflowEventModel.workflow_id == run_id
+                        )
                     )
                 )
                 .scalars()
@@ -428,7 +442,9 @@ async def test_a_domain_event_is_persisted_against_a_run(
     assert rows[0].payload["stage"] == "submit"
 
 
-async def test_a_replayed_event_is_written_once(settings: Settings, migrated_db: str) -> None:
+async def test_a_replayed_event_is_written_once(
+    settings: Settings, migrated_db: str
+) -> None:
     """A crash-and-retry must not turn one fact into two rows."""
     event = _event(occurred_at=NOW)
     first, rows_after_first = await _record_event(settings, event)
@@ -444,8 +460,12 @@ async def test_two_different_events_on_one_run_are_both_kept(
 ) -> None:
     """Deduplication must not collapse genuinely distinct facts."""
     run_id = await _run_for(settings, _event())
-    await _record_event(settings, _event("application.ready_for_review"), workflow_id=run_id)
-    _, rows = await _record_event(settings, _event("application.submitted"), workflow_id=run_id)
+    await _record_event(
+        settings, _event("application.ready_for_review"), workflow_id=run_id
+    )
+    _, rows = await _record_event(
+        settings, _event("application.submitted"), workflow_id=run_id
+    )
     assert len(rows) == 2
     assert {row.name for row in rows} == {
         "application.ready_for_review",
@@ -517,18 +537,27 @@ def test_an_idempotency_key_is_stable_for_the_same_event() -> None:
 def test_an_idempotency_key_differs_when_the_event_differs() -> None:
     base = idempotency_key_for(_event(occurred_at=NOW, candidate_id=_KEY_CANDIDATE))
     assert (
-        idempotency_key_for(_event(occurred_at=NOW, candidate_id=_KEY_CANDIDATE, trace_id="d" * 32))
-        != base
-    )
-    assert (
         idempotency_key_for(
-            _event(occurred_at=NOW, candidate_id=_KEY_CANDIDATE, payload={"stage": "review"})
+            _event(occurred_at=NOW, candidate_id=_KEY_CANDIDATE, trace_id="d" * 32)
         )
         != base
     )
     assert (
         idempotency_key_for(
-            _event(occurred_at=datetime(2026, 3, 2, tzinfo=UTC), candidate_id=_KEY_CANDIDATE)
+            _event(
+                occurred_at=NOW,
+                candidate_id=_KEY_CANDIDATE,
+                payload={"stage": "review"},
+            )
+        )
+        != base
+    )
+    assert (
+        idempotency_key_for(
+            _event(
+                occurred_at=datetime(2026, 3, 2, tzinfo=UTC),
+                candidate_id=_KEY_CANDIDATE,
+            )
         )
         != base
     )
@@ -671,7 +700,9 @@ def test_an_sse_frame_publishes_the_trace_id_of_the_event_it_carries() -> None:
     frames = asyncio.run(_drive())
     assert any(trace_id in frame for frame in frames)
     assert any(
-        line.startswith(f"id: {trace_id}") for frame in frames for line in frame.splitlines()
+        line.startswith(f"id: {trace_id}")
+        for frame in frames
+        for line in frame.splitlines()
     )
     assert any("notification.sent" in frame for frame in frames)
     # The first two frames are the reconnect advice and the greeting, so the
@@ -729,7 +760,9 @@ def test_the_redactor_leaves_an_ordinary_message_alone() -> None:
 
 def test_a_sensitive_field_name_drops_its_value_whatever_it_looks_like() -> None:
     """`token` and `otp` are dropped by name, so their value's shape is moot."""
-    redacted = Redactor().mapping({"token": "123456:SUPERSECRETTOKEN", "purpose": "extraction"})
+    redacted = Redactor().mapping(
+        {"token": "123456:SUPERSECRETTOKEN", "purpose": "extraction"}
+    )
     assert redacted["token"] == REDACTION_PLACEHOLDER
     assert redacted["purpose"] == "extraction"
 

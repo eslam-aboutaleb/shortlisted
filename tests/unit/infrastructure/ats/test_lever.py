@@ -64,7 +64,9 @@ class TestLeverCanHandle:
 
 
 class TestLeverExtraction:
-    async def test_extraction_produces_the_application_form_contract(self, fake_ats: str) -> None:
+    async def test_extraction_produces_the_application_form_contract(
+        self, fake_ats: str
+    ) -> None:
         form = await LeverAdapter().extract_form(
             await _page(fake_ats, "/lever/apply"), step_index=0
         )
@@ -101,7 +103,9 @@ class TestLeverExtraction:
 
     async def test_the_confirmation_page_is_detected(self, fake_ats: str) -> None:
         assert (
-            await LeverAdapter().detect_submission(await _page(fake_ats, "/lever/submitted"))
+            await LeverAdapter().detect_submission(
+                await _page(fake_ats, "/lever/submitted")
+            )
             is True
         )
 

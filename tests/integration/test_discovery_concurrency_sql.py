@@ -41,7 +41,9 @@ async def test_two_uncommitted_searches_share_one_job_identity(engine):  # noqa:
     entered = asyncio.Event()
 
     def observe_insert(conn, cursor, statement, parameters, context, executemany):
-        if statement.startswith("INSERT INTO jobs") and "Second search" in str(parameters):
+        if statement.startswith("INSERT INTO jobs") and "Second search" in str(
+            parameters
+        ):
             entered.set()
 
     async def second_search():
@@ -153,12 +155,16 @@ async def test_http_shortlist_cannot_overwrite_new_details_or_a_terminal_state(
         await release.wait()
         return await original(self, *args, **kwargs)
 
-    monkeypatch.setattr(SqlJobRepository, "compare_and_set_status", wait_before_status_write)
+    monkeypatch.setattr(
+        SqlJobRepository, "compare_and_set_status", wait_before_status_write
+    )
     app = FastAPI()
     app.include_router(jobs.router)
     register_exception_handlers(app)
     app.dependency_overrides[jobs.get_uow] = factory
-    app.dependency_overrides[get_principal] = lambda: Principal(candidate_id=owner, is_local=True)
+    app.dependency_overrides[get_principal] = lambda: Principal(
+        candidate_id=owner, is_local=True
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -178,14 +184,16 @@ async def test_http_shortlist_cannot_overwrite_new_details_or_a_terminal_state(
         finally:
             release.set()
         result = await response
-        assert result.status_code == (409 if competing_status is JobStatus.APPLIED else 200), (
-            result.text
-        )
+        assert result.status_code == (
+            409 if competing_status is JobStatus.APPLIED else 200
+        ), result.text
     async with factory() as check:
         current = await check.repositories.jobs.get(job.id, candidate_id=owner)
         assert current.description_text == "New source details"
         assert current.status is (
-            JobStatus.APPLIED if competing_status is JobStatus.APPLIED else JobStatus.SHORTLISTED
+            JobStatus.APPLIED
+            if competing_status is JobStatus.APPLIED
+            else JobStatus.SHORTLISTED
         )
 
 
@@ -214,8 +222,12 @@ async def test_native_rediscovery_keeps_a_dismissal_and_its_original_owned_id(en
         assert dismissed.status_code == 200, dismissed.text
         result = await tools.execute("search_jobs", {"query": "Python"})
         assert identity not in {entry["id"] for entry in result["jobs"]}
-        excluded = next(entry for entry in result["excluded_jobs"] if entry["id"] == identity)
+        excluded = next(
+            entry for entry in result["excluded_jobs"] if entry["id"] == identity
+        )
         assert "candidate_not_interested" in excluded["excluded_reasons"]
         saved = (await client.get(f"/jobs/{identity}")).json()
         assert saved["not_interested"]["reason"] == "Not for me"
-        assert saved["search_review"]["excluded_reasons"] == ["candidate_not_interested"]
+        assert saved["search_review"]["excluded_reasons"] == [
+            "candidate_not_interested"
+        ]

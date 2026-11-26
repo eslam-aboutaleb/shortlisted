@@ -6,7 +6,11 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from tests.integration.test_jobs_api import _job
-from tests.unit.application.resume.test_render import _FakeRenderer, _FakeStorage, _FakeValidator
+from tests.unit.application.resume.test_render import (
+    _FakeRenderer,
+    _FakeStorage,
+    _FakeValidator,
+)
 from tests.unit.application.resume.test_tailoring import _CV_TEXT, _document
 
 from app.application.capabilities.delivery import OperationRunner
@@ -15,14 +19,18 @@ from app.application.capabilities.resumes import ResumeCommands
 from app.domain.common.ids import CandidateId, ResumeId
 from app.domain.resume import extract_blocks
 from app.infrastructure.db.engine import build_engine
-from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
+from app.infrastructure.db.repositories.sql.capability_operations import (
+    SqlOperationStore,
+)
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
 
 pytestmark = pytest.mark.integration
 
 
-async def test_resume_commands_validate_ownership_replay_and_preserve_original(settings):
+async def test_resume_commands_validate_ownership_replay_and_preserve_original(
+    settings,
+):
     engine = build_engine(settings)
     owner = CandidateId(str(uuid4()))
     resume = replace(_document(), id=ResumeId(str(uuid4())), candidate_id=owner)
@@ -41,13 +49,21 @@ async def test_resume_commands_validate_ownership_replay_and_preserve_original(s
     llm = FakeLLMProvider(
         default_response={
             "assessments": [
-                {"requirement_id": "required-1", "status": "supported", "evidence_quote": "Python"},
+                {
+                    "requirement_id": "required-1",
+                    "status": "supported",
+                    "evidence_quote": "Python",
+                },
             ]
         }
     )
     renderer, storage = _FakeRenderer(), _FakeStorage()
     commands = ResumeCommands(
-        uow_factory=factory, llm=llm, storage=storage, renderer=renderer, validator=_FakeValidator()
+        uow_factory=factory,
+        llm=llm,
+        storage=storage,
+        renderer=renderer,
+        validator=_FakeValidator(),
     )
     runner = OperationRunner(store, commands.handlers(), principal=str(owner))
     try:
@@ -70,7 +86,11 @@ async def test_resume_commands_validate_ownership_replay_and_preserve_original(s
             {
                 "rationale": "Reorder existing evidence only.",
                 "operations": [
-                    {"type": "reword", "block_id": block.id, "replacement_text": block.text},
+                    {
+                        "type": "reword",
+                        "block_id": block.id,
+                        "replacement_text": block.text,
+                    },
                 ],
             }
         )
@@ -87,7 +107,9 @@ async def test_resume_commands_validate_ownership_replay_and_preserve_original(s
             )
             assert original.text == _CV_TEXT and saved.id != original.id
             assert (
-                await uow.repositories.resumes.get(saved.id, candidate_id=CandidateId(str(uuid4())))
+                await uow.repositories.resumes.get(
+                    saved.id, candidate_id=CandidateId(str(uuid4()))
+                )
                 is None
             )
         assert storage.objects and renderer.calls

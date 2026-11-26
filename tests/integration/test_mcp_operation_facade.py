@@ -12,7 +12,9 @@ from app.config.settings import McpServerSettings
 from app.domain.common.ids import CandidateId
 from app.domain.ports import Principal
 from app.infrastructure.db.engine import build_engine
-from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
+from app.infrastructure.db.repositories.sql.capability_operations import (
+    SqlOperationStore,
+)
 from app.interfaces.api.routers import mcp_facade
 from app.interfaces.api.routers.deps import get_principal
 
@@ -38,7 +40,9 @@ async def test_owned_operation_acceptance_replay_and_cancellation(settings):
     app.state.settings = settings.model_copy(update={"mcp_server": config})
     app.state.sources = SourceRegistry()
     app.state.sources.register_job_source(FakeSource([]))
-    app.dependency_overrides[mcp_facade.get_uow] = lambda: SqlAlchemyUnitOfWork(engine=engine)
+    app.dependency_overrides[mcp_facade.get_uow] = lambda: SqlAlchemyUnitOfWork(
+        engine=engine
+    )
     app.include_router(mcp_facade.router, prefix="/api")
     app.dependency_overrides[get_principal] = lambda: Principal(owner, is_local=True)
     app.dependency_overrides[mcp_facade.get_operation_store] = lambda: store
@@ -49,31 +53,45 @@ async def test_owned_operation_acceptance_replay_and_cancellation(settings):
 
             async def call(tool, arguments):
                 return (
-                    await client.post(f"/api/mcp/v1/tools/{tool}", json={"arguments": arguments})
+                    await client.post(
+                        f"/api/mcp/v1/tools/{tool}", json={"arguments": arguments}
+                    )
                 ).json()
 
-            accepted = await call("search_jobs", {"query": "Python", "idempotency_key": "same"})
+            accepted = await call(
+                "search_jobs", {"query": "Python", "idempotency_key": "same"}
+            )
             assert accepted["status"] == "accepted" and accepted["operation_id"]
             identity = accepted["operation_id"]
-            replay = await call("search_jobs", {"query": "Python", "idempotency_key": "same"})
-            assert replay["operation_id"] == identity and replay["data"]["replayed"] is True
-            assert (await call("search_jobs", {"query": "Go", "idempotency_key": "same"}))["error"][
-                "code"
-            ] == "conflict"
+            replay = await call(
+                "search_jobs", {"query": "Python", "idempotency_key": "same"}
+            )
+            assert (
+                replay["operation_id"] == identity
+                and replay["data"]["replayed"] is True
+            )
+            assert (
+                await call("search_jobs", {"query": "Go", "idempotency_key": "same"})
+            )["error"]["code"] == "conflict"
             assert (await call("get_operation", {"operation_id": identity}))["data"][
                 "state"
             ] == "queued"
             stopped = await call("cancel_operation", {"operation_id": identity})
-            assert stopped["data"]["stopped"] is True and stopped["data"]["state"] == "cancelled"
+            assert (
+                stopped["data"]["stopped"] is True
+                and stopped["data"]["state"] == "cancelled"
+            )
             foreign, _ = await service.start(str(uuid4()), "search_jobs", "same", {})
             for tool in ["get_operation", "cancel_operation"]:
                 assert (await call(tool, {"operation_id": foreign.id}))["error"][
                     "code"
                 ] == "not_found"
             config.discovery_enabled = False
-            assert (await call("search_jobs", {"query": "Python", "idempotency_key": "disabled"}))[
-                "error"
-            ]["code"] == "not_found"
+            assert (
+                await call(
+                    "search_jobs", {"query": "Python", "idempotency_key": "disabled"}
+                )
+            )["error"]["code"] == "not_found"
             # Disabling new acceptance does not erase accepted work or its cancellation surface.
             assert (await call("get_operation", {"operation_id": identity}))["data"][
                 "state"
@@ -122,14 +140,20 @@ async def test_campaign_command_replay_and_shared_rest_inspection(settings):
                 "source_names": ["fixture"],
             }
             started = (
-                await client.post("/api/mcp/v1/tools/create_campaign", json={"arguments": args})
+                await client.post(
+                    "/api/mcp/v1/tools/create_campaign", json={"arguments": args}
+                )
             ).json()
             assert started["status"] == "accepted"
             runner = OperationRunner(
-                store, CampaignCommands(factory, ("fixture",)).handlers(), principal=str(owner)
+                store,
+                CampaignCommands(factory, ("fixture",)).handlers(),
+                principal=str(owner),
             )
             assert await runner.run_once()
-            saved = await OperationService(store).get(str(owner), started["operation_id"])
+            saved = await OperationService(store).get(
+                str(owner), started["operation_id"]
+            )
             assert saved.state is OperationState.SUCCEEDED
             identity = saved.result["campaign_id"]
             rest = (await client.get(f"/api/campaigns/{identity}")).json()
@@ -144,9 +168,14 @@ async def test_campaign_command_replay_and_shared_rest_inspection(settings):
             assert external["preferences"]["included_roles"] == ["Python"]
             assert external["submission_authorized"] is False
             replay = (
-                await client.post("/api/mcp/v1/tools/create_campaign", json={"arguments": args})
+                await client.post(
+                    "/api/mcp/v1/tools/create_campaign", json={"arguments": args}
+                )
             ).json()
-            assert replay["operation_id"] == started["operation_id"] and replay["data"]["replayed"]
+            assert (
+                replay["operation_id"] == started["operation_id"]
+                and replay["data"]["replayed"]
+            )
             assert not await runner.run_once()
             app.dependency_overrides[get_principal] = lambda: Principal(
                 CandidateId(str(uuid4())), is_local=True

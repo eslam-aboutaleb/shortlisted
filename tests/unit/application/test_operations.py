@@ -32,8 +32,12 @@ def _service(clock: Clock | None = None) -> tuple[OperationService, Clock]:
 
 async def test_identical_retry_returns_the_original_operation() -> None:
     service, _ = _service()
-    first, replayed_first = await service.start("alice", "search_jobs", "k1", {"query": "python"})
-    again, replayed = await service.start("alice", "search_jobs", "k1", {"query": "python"})
+    first, replayed_first = await service.start(
+        "alice", "search_jobs", "k1", {"query": "python"}
+    )
+    again, replayed = await service.start(
+        "alice", "search_jobs", "k1", {"query": "python"}
+    )
     assert (replayed_first, replayed) == (False, True)
     assert again.id == first.id
 
@@ -45,7 +49,9 @@ async def test_argument_order_does_not_change_identity() -> None:
     assert replayed and a.id == b.id
 
 
-async def test_same_key_with_changed_payload_is_a_conflict_and_keeps_the_original() -> None:
+async def test_same_key_with_changed_payload_is_a_conflict_and_keeps_the_original() -> (
+    None
+):
     service, _ = _service()
     first, _ = await service.start("alice", "search_jobs", "k1", {"query": "python"})
     with pytest.raises(ToolError) as caught:
@@ -103,7 +109,9 @@ async def test_state_machine_rejects_illegal_and_terminal_transitions() -> None:
     service, _ = _service()
     record, _ = await service.start("alice", "t", "k", {})
     with pytest.raises(ToolError):
-        await service.transition("alice", record.id, OperationState.SUCCEEDED)  # queued -> done
+        await service.transition(
+            "alice", record.id, OperationState.SUCCEEDED
+        )  # queued -> done
     await service.transition("alice", record.id, OperationState.RUNNING)
     done = await service.transition(
         "alice", record.id, OperationState.SUCCEEDED, result={"jobs": 3}
@@ -134,7 +142,9 @@ async def test_cancelling_a_finished_operation_preserves_its_result() -> None:
     service, _ = _service()
     record, _ = await service.start("alice", "t", "k", {})
     await service.transition("alice", record.id, OperationState.RUNNING)
-    await service.transition("alice", record.id, OperationState.SUCCEEDED, result={"ok": True})
+    await service.transition(
+        "alice", record.id, OperationState.SUCCEEDED, result={"ok": True}
+    )
     outcome = await service.cancel("alice", record.id)
     assert outcome["state"] == "succeeded" and outcome["result"] == {"ok": True}
 
@@ -186,7 +196,10 @@ async def test_cancellation_revision_prevents_stale_worker_from_erasing_request(
 async def test_uncertain_effect_is_not_a_retryable_failure():
     from app.application.capabilities.external import failure
 
-    assert failure(ErrorCode.UNCERTAIN_OUTCOME, "Reconcile first.")["error"]["retryable"] is False
+    assert (
+        failure(ErrorCode.UNCERTAIN_OUTCOME, "Reconcile first.")["error"]["retryable"]
+        is False
+    )
 
 
 async def test_refreshing_trusted_oauth_authority_does_not_change_client_replay_identity():
@@ -210,11 +223,16 @@ async def test_refreshing_trusted_oauth_authority_does_not_change_client_replay_
         },
     )
     assert repeated and replay.id == first.id
-    assert replay.arguments == first.arguments  # Accepted work retains its original authority.
+    assert (
+        replay.arguments == first.arguments
+    )  # Accepted work retains its original authority.
 
 
 async def test_cancellation_after_an_effect_retains_its_checkpoint_receipt():
-    from app.application.capabilities.delivery import OperationCancelledError, OperationContext
+    from app.application.capabilities.delivery import (
+        OperationCancelledError,
+        OperationContext,
+    )
 
     store = InMemoryOperationStore()
     service = OperationService(store)
@@ -249,7 +267,10 @@ async def test_revocation_after_an_effect_retains_its_checkpoint_receipt():
 
 
 async def test_cancellation_revision_race_preserves_both_receipt_and_stop_request():
-    from app.application.capabilities.delivery import OperationCancelledError, OperationContext
+    from app.application.capabilities.delivery import (
+        OperationCancelledError,
+        OperationContext,
+    )
 
     class RacingStore(InMemoryOperationStore):
         raced = False
@@ -268,4 +289,8 @@ async def test_cancellation_revision_race_preserves_both_receipt_and_stop_reques
     with pytest.raises(OperationCancelledError):
         await OperationContext(store, running).checkpoint({"artifact_id": "saved"})
     final = await service.get("alice", accepted.id)
-    assert store.raced and final.cancel_requested and final.result == {"artifact_id": "saved"}
+    assert (
+        store.raced
+        and final.cancel_requested
+        and final.result == {"artifact_id": "saved"}
+    )

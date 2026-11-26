@@ -48,7 +48,9 @@ loaded_behaviour = dataset.behaviour
 DEFAULT_MAX_REVISIONS = 3
 
 #: Examples whose loop was never constructed: the flag-off default.
-_DISABLED_EXAMPLES = tuple(item for item in dataset.examples if not item.input.get("enabled", True))
+_DISABLED_EXAMPLES = tuple(
+    item for item in dataset.examples if not item.input.get("enabled", True)
+)
 
 #: Every outcome the loop can end on. Pinned so a new terminal state has to be
 #: decided on here rather than discovered on a dashboard.
@@ -61,7 +63,9 @@ _ALL_OUTCOMES = {
 }
 
 
-async def _review(example: EvalExample) -> tuple[ReviewLoop, GeneratedAnswer, FakeLLMProvider]:
+async def _review(
+    example: EvalExample,
+) -> tuple[ReviewLoop, GeneratedAnswer, FakeLLMProvider]:
     """Run the example's scripted conversation through the real loop."""
     data = example.input
     llm = FakeLLMProvider()
@@ -138,7 +142,9 @@ async def test_a_disabled_loop_costs_nothing(example: EvalExample) -> None:
 def test_the_dataset_is_loaded_and_big_enough_to_be_a_suite() -> None:
     assert len(dataset.examples) >= MIN_EXAMPLES
     pinned = {
-        output["outcome"] for example in dataset.examples for output in example.acceptable_outputs
+        output["outcome"]
+        for example in dataset.examples
+        for output in example.acceptable_outputs
     }
     assert pinned == _ALL_OUTCOMES, (
         f"the dataset must pin every terminal outcome; missing={sorted(_ALL_OUTCOMES - pinned)}"

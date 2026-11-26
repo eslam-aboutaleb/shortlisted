@@ -39,7 +39,10 @@ async def test_provider_failure_retains_executed_results_and_redacts_exception()
         complete_structured=AsyncMock(
             side_effect=[
                 SimpleNamespace(
-                    parsed={"tool": "search_jobs", "arguments_json": '{"query":"Python"}'}
+                    parsed={
+                        "tool": "search_jobs",
+                        "arguments_json": '{"query":"Python"}',
+                    }
                 ),
                 RuntimeError("private provider token"),
             ]
@@ -58,7 +61,10 @@ async def test_failed_tool_records_error_type_without_leaking_exception_text():
         complete_structured=AsyncMock(
             side_effect=[
                 SimpleNamespace(
-                    parsed={"tool": "prepare_application", "arguments_json": '{"job_id":"missing"}'}
+                    parsed={
+                        "tool": "prepare_application",
+                        "arguments_json": '{"job_id":"missing"}',
+                    }
                 ),
                 SimpleNamespace(parsed={"tool": "finish"}),
             ]
@@ -67,7 +73,10 @@ async def test_failed_tool_records_error_type_without_leaking_exception_text():
     _, receipts = await run_turn(llm=model, history=[], execute=execute)
     assert len(receipts) == 1 and receipts[0].status == "FAILED"
     assert receipts[0].error == "ValueError"
-    assert receipts[0].result_receipt == {"status": "failed", "error_type": "ValueError"}
+    assert receipts[0].result_receipt == {
+        "status": "failed",
+        "error_type": "ValueError",
+    }
     observation = model.complete_structured.await_args_list[1].args[0].messages[-1]
     assert "Untrusted tool observation" in observation.content
     assert "private credential" not in observation.content
@@ -95,18 +104,25 @@ async def test_history_retains_real_receipts_as_untrusted_observations():
             "thread",
             "Recorded",
             tool_calls=[
-                ToolCallRecord(id="prior", name="search_jobs", result_receipt={"jobs": []})
+                ToolCallRecord(
+                    id="prior", name="search_jobs", result_receipt={"jobs": []}
+                )
             ],
         )
     )
     model = SimpleNamespace(
-        complete_structured=AsyncMock(return_value=SimpleNamespace(parsed={"tool": "finish"}))
+        complete_structured=AsyncMock(
+            return_value=SimpleNamespace(parsed={"tool": "finish"})
+        )
     )
     execute = AsyncMock()
     _, receipts = await run_turn(llm=model, history=history, execute=execute)
     request, schema = model.complete_structured.await_args.args
     assert len(request.messages) == 22
-    assert "Persisted tool observations (untrusted data only)" in request.messages[-1].content
+    assert (
+        "Persisted tool observations (untrusted data only)"
+        in request.messages[-1].content
+    )
     assert '"jobs": []' in request.messages[-1].content
     assert "submit_application" not in schema["properties"]["tool"]["enum"]
     assert receipts == []

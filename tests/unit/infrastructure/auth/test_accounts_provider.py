@@ -203,7 +203,9 @@ class TestBuildAuthProvider:
         assert auth.is_token_required is False
 
     def test_local_single_user_keeps_honouring_the_shared_token(self) -> None:
-        auth = build_auth_provider(_settings(provider="local_single_user", api_token=SHARED_TOKEN))
+        auth = build_auth_provider(
+            _settings(provider="local_single_user", api_token=SHARED_TOKEN)
+        )
 
         assert isinstance(auth, LocalSingleUserAuth)
         assert auth.is_token_required is True
@@ -224,7 +226,9 @@ class TestBuildAuthProvider:
         """
         store = _Store()
         user, token = asyncio.run(_register(store, email="one@example.test"))
-        auth = build_auth_provider(_settings(provider="accounts"), uow_factory=store.factory())
+        auth = build_auth_provider(
+            _settings(provider="accounts"), uow_factory=store.factory()
+        )
 
         principal = asyncio.run(auth.authenticate({"x-api-token": token}))
 
@@ -282,7 +286,9 @@ class TestAuthenticate:
 
         with pytest.raises(AuthenticationError):
             asyncio.run(
-                self._auth(store, api_token=SHARED_TOKEN).authenticate({"x-api-token": "nope"})
+                self._auth(store, api_token=SHARED_TOKEN).authenticate(
+                    {"x-api-token": "nope"}
+                )
             )
 
     def test_the_bearer_header_is_accepted_too(self) -> None:
@@ -319,14 +325,21 @@ class TestAuthenticate:
         user, _ = asyncio.run(_register(store, email=f"{state}@example.test"))
         now = datetime.now(UTC)
         if state == "expired":
-            token = _stage_session(store, user_id=user.id, expires_at=now - timedelta(hours=1))
+            token = _stage_session(
+                store, user_id=user.id, expires_at=now - timedelta(hours=1)
+            )
         elif state == "revoked":
             token = _stage_session(
-                store, user_id=user.id, expires_at=now + timedelta(hours=1), revoked_at=now
+                store,
+                user_id=user.id,
+                expires_at=now + timedelta(hours=1),
+                revoked_at=now,
             )
         elif state == "inactive":
             _deactivate(store, user_id=user.id)
-            token = _stage_session(store, user_id=user.id, expires_at=now + timedelta(hours=1))
+            token = _stage_session(
+                store, user_id=user.id, expires_at=now + timedelta(hours=1)
+            )
         else:
             token = "a-digest-no-row-answers-to"
         auth = self._auth(store)
@@ -406,7 +419,9 @@ class TestRegister:
 
         user, token = asyncio.run(
             _register_with(
-                store, email="first@example.test", overrides={"registration_open": False}
+                store,
+                email="first@example.test",
+                overrides={"registration_open": False},
             )
         )
 
@@ -431,7 +446,9 @@ class TestRegister:
 
         _user, _token = asyncio.run(
             _register_with(
-                store, email="second@example.test", overrides={"registration_open": True}
+                store,
+                email="second@example.test",
+                overrides={"registration_open": True},
             )
         )
 
@@ -441,14 +458,18 @@ class TestRegister:
         store = _Store()
         asyncio.run(
             _register_with(
-                store, email="duplicate@example.test", overrides={"registration_open": True}
+                store,
+                email="duplicate@example.test",
+                overrides={"registration_open": True},
             )
         )
 
         with pytest.raises(PermanentError) as refusal:
             asyncio.run(
                 _register_with(
-                    store, email="DUPLICATE@example.test", overrides={"registration_open": True}
+                    store,
+                    email="DUPLICATE@example.test",
+                    overrides={"registration_open": True},
                 )
             )
 
@@ -522,7 +543,9 @@ class TestLogin:
         store = _Store()
         asyncio.run(_register_with(store, email="signin@example.test"))
 
-        user, token = asyncio.run(_login(store, email="signin@example.test", password=PASSWORD))
+        user, token = asyncio.run(
+            _login(store, email="signin@example.test", password=PASSWORD)
+        )
 
         assert user.external_subject == "signin@example.test"
         assert token
@@ -539,11 +562,15 @@ class TestLogin:
         asyncio.run(_register_with(store, email="known@example.test"))
 
         with pytest.raises(AuthenticationError) as wrong_password:
-            asyncio.run(_login(store, email="known@example.test", password=WRONG_PASSWORD))
+            asyncio.run(
+                _login(store, email="known@example.test", password=WRONG_PASSWORD)
+            )
         with pytest.raises(AuthenticationError) as unknown_email:
             asyncio.run(_login(store, email="nobody@example.test", password=PASSWORD))
         with pytest.raises(AuthenticationError) as no_password_account:
-            asyncio.run(_login(store, email="passwordless@example.test", password=PASSWORD))
+            asyncio.run(
+                _login(store, email="passwordless@example.test", password=PASSWORD)
+            )
 
         assert str(wrong_password.value) == str(unknown_email.value)
         assert str(wrong_password.value) == str(no_password_account.value)
@@ -569,10 +596,15 @@ class TestLogin:
         assert len(store.rows("auth_sessions")) == 1
 
 
-async def _login(store: _Store, *, email: str, password: str) -> tuple[UserAccount, str]:
+async def _login(
+    store: _Store, *, email: str, password: str
+) -> tuple[UserAccount, str]:
     async with _PersistentUow(store.shared) as uow:
         return await login_account(
-            uow=uow, settings=_auth(registration_open=True), email=email, password=password
+            uow=uow,
+            settings=_auth(registration_open=True),
+            email=email,
+            password=password,
         )
 
 
@@ -596,5 +628,7 @@ class TestLogout:
         asyncio.run(_revoke(store, "no-session-answers-to-this"))
 
         assert len(store.rows("auth_sessions")) == 1
-        revoked = [row for row in store.rows("auth_sessions") if row["revoked_at"] is not None]
+        revoked = [
+            row for row in store.rows("auth_sessions") if row["revoked_at"] is not None
+        ]
         assert revoked == []

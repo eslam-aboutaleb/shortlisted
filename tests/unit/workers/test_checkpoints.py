@@ -80,7 +80,11 @@ class _RecordingSession:
     ) -> _Result:
         self.statements.append(str(statement))
         compiled = statement.compile()
-        bound = {key: value for key, value in compiled.params.items() if not key.startswith("__")}
+        bound = {
+            key: value
+            for key, value in compiled.params.items()
+            if not key.startswith("__")
+        }
         self.parameters.append(bound)
         return _Result(self._results.pop(0) if self._results else [])
 
@@ -92,7 +96,9 @@ class _RecordingSession:
         return "\n".join(self.statements)
 
 
-def _checkpoint(*, step_index: int, phase: ExecutionPhase, url: str) -> ExecutionCheckpoint:
+def _checkpoint(
+    *, step_index: int, phase: ExecutionPhase, url: str
+) -> ExecutionCheckpoint:
     return ExecutionCheckpoint(
         application_id=APPLICATION_ID,
         session_id=SESSION_ID,
@@ -126,7 +132,9 @@ def _workflow_run_row(**overrides: Any) -> Any:
     return WorkflowRunModel(**{**defaults, **overrides})
 
 
-def _workflow_event_row(*, name: str, payload: dict[str, Any], step_index: int = 0) -> Any:
+def _workflow_event_row(
+    *, name: str, payload: dict[str, Any], step_index: int = 0
+) -> Any:
     from app.infrastructure.db.models import WorkflowEvent as WorkflowEventModel
 
     return WorkflowEventModel(
@@ -168,7 +176,9 @@ def test_status_vocabulary_matches_the_workflow_runs_check_constraint() -> None:
         for constraint in WorkflowRunModel.__table__.constraints
         if isinstance(constraint, CheckConstraint)
     }
-    assert declared == {"status IN ('PENDING','RUNNING','PAUSED','SUCCEEDED','FAILED','CANCELLED')"}
+    assert declared == {
+        "status IN ('PENDING','RUNNING','PAUSED','SUCCEEDED','FAILED','CANCELLED')"
+    }
     assert set(WORKFLOW_RUN_STATUSES) == {
         "PENDING",
         "RUNNING",
@@ -189,10 +199,14 @@ async def test_a_paused_run_writes_its_position_through_the_checkpoint_store() -
     session = _RecordingSession(_workflow_run_row())
     store = _store(session, checkpoints)
 
-    position = _checkpoint(step_index=2, phase=ExecutionPhase.PAUSED, url="https://ats.test/step-2")
+    position = _checkpoint(
+        step_index=2, phase=ExecutionPhase.PAUSED, url="https://ats.test/step-2"
+    )
     await store.checkpoint("33333333-3333-3333-3333-333333333333", position)
 
-    stored = await checkpoints.load(application_id=APPLICATION_ID, session_id=SESSION_ID)
+    stored = await checkpoints.load(
+        application_id=APPLICATION_ID, session_id=SESSION_ID
+    )
     assert stored is not None
     assert stored.step_index == 2
     assert stored.url == "https://ats.test/step-2"
@@ -204,12 +218,16 @@ async def test_marking_a_run_paused_records_the_reason_and_the_status() -> None:
     session = _RecordingSession(row)
     store = _store(session)
 
-    await store.mark_paused("33333333-3333-3333-3333-333333333333", reason="OTP_REQUIRED")
+    await store.mark_paused(
+        "33333333-3333-3333-3333-333333333333", reason="OTP_REQUIRED"
+    )
 
     assert row.status == STATUS_PAUSED
     assert row.is_paused is True
     assert row.pause_reason == "OTP_REQUIRED"
-    assert row.finished_at is None, "a paused run is not finished; it has somewhere to resume"
+    assert row.finished_at is None, (
+        "a paused run is not finished; it has somewhere to resume"
+    )
 
 
 async def test_a_paused_run_adds_an_event_naming_the_reason() -> None:
@@ -229,8 +247,12 @@ async def test_a_paused_run_adds_an_event_naming_the_reason() -> None:
 
 
 def test_the_resume_point_is_the_last_checkpoint_event_not_the_first() -> None:
-    first = _checkpoint(step_index=0, phase=ExecutionPhase.OPENED, url="https://ats.test/step-0")
-    third = _checkpoint(step_index=3, phase=ExecutionPhase.FILLED, url="https://ats.test/step-3")
+    first = _checkpoint(
+        step_index=0, phase=ExecutionPhase.OPENED, url="https://ats.test/step-0"
+    )
+    third = _checkpoint(
+        step_index=3, phase=ExecutionPhase.FILLED, url="https://ats.test/step-3"
+    )
     events = [
         {"name": CHECKPOINT_EVENT, "payload": first.to_payload()},
         {"name": "application.status_changed", "payload": {"event": "start_preparing"}},
@@ -249,10 +271,14 @@ def test_a_run_with_no_checkpoint_event_has_nothing_to_resume_from() -> None:
     assert resume_point_from_events(events) is None
 
 
-async def test_resuming_a_run_reads_the_position_back_from_the_checkpoint_column() -> None:
+async def test_resuming_a_run_reads_the_position_back_from_the_checkpoint_column() -> (
+    None
+):
     """The event log is an index; the column the store writes is the truth."""
     checkpoints = InMemorySessionCheckpointStore()
-    position = _checkpoint(step_index=1, phase=ExecutionPhase.FILLED, url="https://ats.test/step-1")
+    position = _checkpoint(
+        step_index=1, phase=ExecutionPhase.FILLED, url="https://ats.test/step-1"
+    )
     await checkpoints.save(position)
     session = _RecordingSession(
         _workflow_event_row(name=CHECKPOINT_EVENT, payload=position.to_payload())
@@ -269,7 +295,9 @@ async def test_resuming_a_run_reads_the_position_back_from_the_checkpoint_column
 async def test_resuming_reports_nothing_when_the_checkpoint_column_was_purged() -> None:
     """Retention deletes the column; the run must then be unresumable, not wrong."""
     checkpoints = InMemorySessionCheckpointStore()
-    position = _checkpoint(step_index=4, phase=ExecutionPhase.FILLED, url="https://ats.test/step-4")
+    position = _checkpoint(
+        step_index=4, phase=ExecutionPhase.FILLED, url="https://ats.test/step-4"
+    )
     session = _RecordingSession(
         _workflow_event_row(name=CHECKPOINT_EVENT, payload=position.to_payload())
     )
@@ -278,7 +306,9 @@ async def test_resuming_reports_nothing_when_the_checkpoint_column_was_purged() 
     assert await store.resume_point("33333333-3333-3333-3333-333333333333") is None
 
 
-async def test_a_corrupt_stored_checkpoint_refuses_to_resume_rather_than_guessing() -> None:
+async def test_a_corrupt_stored_checkpoint_refuses_to_resume_rather_than_guessing() -> (
+    None
+):
     broken = {"application_id": str(APPLICATION_ID)}
     session = _RecordingSession(
         _workflow_event_row(name=CHECKPOINT_EVENT, payload={"checkpoint": broken})
@@ -338,7 +368,9 @@ async def test_finishing_a_failed_run_records_the_code_and_never_the_message() -
 
     assert row.status == STATUS_FAILED
     assert row.finished_at == NOW
-    assert row.error == "transient", "the taxonomy code, not a message that may carry a posting"
+    assert row.error == "transient", (
+        "the taxonomy code, not a message that may carry a posting"
+    )
     added = [item for item in session.added if type(item).__name__ == "WorkflowEvent"]
     assert added[0].payload == {"attempt": 2}
 

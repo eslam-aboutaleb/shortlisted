@@ -142,7 +142,9 @@ def _build_client(
     # The in-memory repositories are the only persistence right
     # now, so cross-request state (the list/variant/render
     # chain) lives in one shared session.
-    app.dependency_overrides[resumes.get_uow] = lambda: _PersistentUnitOfWork(shared_session)
+    app.dependency_overrides[resumes.get_uow] = lambda: _PersistentUnitOfWork(
+        shared_session
+    )
     app.dependency_overrides[resumes.get_storage] = lambda: storage
     app.dependency_overrides[resumes.get_parser] = lambda: CompositeDocumentParser()
     # The real renderer and validator: Chromium is installed in
@@ -157,7 +159,9 @@ class _RealAtsValidator:
     """The production validator, adapted to the application port."""
 
     async def validate(self, pdf_bytes: bytes, *, filename: str) -> dict[str, object]:
-        report = await asyncio.to_thread(validate_ats_artifact, pdf_bytes, filename=filename)
+        report = await asyncio.to_thread(
+            validate_ats_artifact, pdf_bytes, filename=filename
+        )
         return report.as_dict()
 
 
@@ -210,7 +214,9 @@ def _tailor(shared_session: MemorySession, resume_id: str) -> None:
     async def _run() -> None:
         async with _PersistentUnitOfWork(shared_session) as uow:
             blocks = extract_blocks(CV_TEXT)
-            experience = next(block for block in blocks if block.heading == "EXPERIENCE")
+            experience = next(
+                block for block in blocks if block.heading == "EXPERIENCE"
+            )
             await tailor_resume(
                 uow=uow,
                 request=TailoringRequest(
@@ -394,7 +400,9 @@ def test_the_rendered_pdf_carries_the_tailored_text(
     # The tailored text was rendered, not the raw upload: the
     # experience bullets were reordered by the tailoring, so
     # the last bullet now leads.
-    parsed = asyncio.run(PdfDocumentParser().parse(response.content, filename="resume.pdf"))
+    parsed = asyncio.run(
+        PdfDocumentParser().parse(response.content, filename="resume.pdf")
+    )
     assert parsed.text
     assert parsed.text.index("Mentored three engineers") < parsed.text.index(
         "Designed the job-matching"

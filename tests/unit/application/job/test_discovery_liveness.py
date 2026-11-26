@@ -144,7 +144,9 @@ class FakeSearchMatrixStore:
         run_key: str,
         entries: Sequence[Mapping[str, Any]],
     ) -> None:
-        self.replacements.append((str(candidate_id), run_key, [dict(entry) for entry in entries]))
+        self.replacements.append(
+            (str(candidate_id), run_key, [dict(entry) for entry in entries])
+        )
 
 
 class FakeJobStore:
@@ -314,7 +316,9 @@ async def test_a_dead_posting_is_dropped_before_scoring() -> None:
     # Dropped from the shortlist, the store and the scorer.
     assert summary.shortlisted == 1
     assert list(summary.shortlist) == scorer.calls
-    assert [job.job_url for job in summary.shortlist] == ["https://example.com/jobs/live"]
+    assert [job.job_url for job in summary.shortlist] == [
+        "https://example.com/jobs/live"
+    ]
     assert len(harness.job_store.saved) == 1
     assert [job.job_url for job in harness.job_store.saved[0][1]] == [
         "https://example.com/jobs/live"
@@ -456,7 +460,9 @@ async def test_a_dead_posting_is_dropped_before_the_shortlist_cap() -> None:
         liveness=probe,
     )
 
-    summary = await harness.run(limits=SearchLimits(discover=50, shortlist=3, prepare=10, submit=5))
+    summary = await harness.run(
+        limits=SearchLimits(discover=50, shortlist=3, prepare=10, submit=5)
+    )
 
     assert summary.liveness_dropped == 1
     assert summary.shortlisted == 3

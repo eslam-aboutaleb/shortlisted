@@ -45,7 +45,9 @@ _NOW = datetime(2024, 6, 1, 12, 0, tzinfo=UTC)
 #: same question reworded, `_NEAR` is the same question with words dropped,
 #: and `_UNRELATED` shares one word and asks something else.
 _BANKED = "Describe your experience with Python"
-_BANKED_ANSWER = "Six years of Python, mostly FastAPI services on Google Cloud Platform."
+_BANKED_ANSWER = (
+    "Six years of Python, mostly FastAPI services on Google Cloud Platform."
+)
 _NEAR_LABEL = "What interests you about this role?"
 _NEAR_ANSWER = "I want to work on retrieval systems at scale."
 _NEAR = "What interests you about this position?"
@@ -170,7 +172,9 @@ def llm() -> FakeLLMProvider:
 
 
 class TestReuse:
-    async def test_a_banked_answer_is_reused_without_a_model(self, llm: FakeLLMProvider) -> None:
+    async def test_a_banked_answer_is_reused_without_a_model(
+        self, llm: FakeLLMProvider
+    ) -> None:
         pipeline = _Pipeline(llm)
         await pipeline.save(_BANKED, _BANKED_ANSWER, field_kind=FieldKind.TEXTAREA)
         answer = await pipeline.ask("Describe your Python experience?")
@@ -180,7 +184,9 @@ class TestReuse:
         assert answer.origin is AnswerOrigin.FACT
         assert llm.call_count == 0
 
-    async def test_the_banked_answer_carries_its_evidence(self, llm: FakeLLMProvider) -> None:
+    async def test_the_banked_answer_carries_its_evidence(
+        self, llm: FakeLLMProvider
+    ) -> None:
         pipeline = _Pipeline(llm)
         await pipeline.save(
             _BANKED,
@@ -217,14 +223,23 @@ class TestReuse:
         at_home = await same_place.ask("Describe your Python experience?")
         assert at_home.needs_user_review is False
 
-    async def test_an_unrelated_question_reaches_the_model(self, llm: FakeLLMProvider) -> None:
+    async def test_an_unrelated_question_reaches_the_model(
+        self, llm: FakeLLMProvider
+    ) -> None:
         llm.when(purpose="answer_generation").returns(
-            {"answer": "Python 3.11, and 3.12 in the newest services.", "confidence": 0.8}
+            {
+                "answer": "Python 3.11, and 3.12 in the newest services.",
+                "confidence": 0.8,
+            }
         )
         pipeline = _Pipeline(
             llm,
             knowledge=_knowledge(
-                _fact("fact-1", "Python Developer", "Python services on Google Cloud Platform")
+                _fact(
+                    "fact-1",
+                    "Python Developer",
+                    "Python services on Google Cloud Platform",
+                )
             ),
         )
         await pipeline.save(_BANKED, _BANKED_ANSWER)
@@ -242,7 +257,11 @@ class TestReuse:
         pipeline = _Pipeline(
             llm,
             knowledge=_knowledge(
-                _fact("fact-1", "Python Developer", "Python services on Google Cloud Platform")
+                _fact(
+                    "fact-1",
+                    "Python Developer",
+                    "Python services on Google Cloud Platform",
+                )
             ),
             with_bank=False,
         )
@@ -275,16 +294,29 @@ class TestReuse:
 
 
 class TestEvidenceTier:
-    async def test_a_near_exact_fact_title_leads_the_evidence(self, llm: FakeLLMProvider) -> None:
+    async def test_a_near_exact_fact_title_leads_the_evidence(
+        self, llm: FakeLLMProvider
+    ) -> None:
         """The deterministic evidence tier, before keyword overlap: a fact
         whose own title the question restates is the best evidence there is,
         and it costs nothing to find."""
         llm.when(purpose="answer_generation").returns(
-            {"answer": "I designed and shipped the retrieval pipeline.", "confidence": 0.9}
+            {
+                "answer": "I designed and shipped the retrieval pipeline.",
+                "confidence": 0.9,
+            }
         )
         facts = (
-            _fact("fact-1", "Backend Engineer", "Built a RAG platform with FastAPI and GCP"),
-            _fact("fact-2", "RAG platform at Acme", "Designed and shipped the retrieval pipeline"),
+            _fact(
+                "fact-1",
+                "Backend Engineer",
+                "Built a RAG platform with FastAPI and GCP",
+            ),
+            _fact(
+                "fact-2",
+                "RAG platform at Acme",
+                "Designed and shipped the retrieval pipeline",
+            ),
         )
         pipeline = _Pipeline(llm, knowledge=_knowledge(*facts), with_bank=False)
         answer = await pipeline.ask("Describe the RAG platform at Acme")
@@ -297,8 +329,16 @@ class TestEvidenceTier:
             {"answer": "FastAPI and GCP, mostly.", "confidence": 0.9}
         )
         facts = (
-            _fact("fact-1", "Backend Engineer", "Built a RAG platform with FastAPI and GCP"),
-            _fact("fact-2", "RAG platform at Acme", "Designed and shipped the retrieval pipeline"),
+            _fact(
+                "fact-1",
+                "Backend Engineer",
+                "Built a RAG platform with FastAPI and GCP",
+            ),
+            _fact(
+                "fact-2",
+                "RAG platform at Acme",
+                "Designed and shipped the retrieval pipeline",
+            ),
         )
         pipeline = _Pipeline(llm, knowledge=_knowledge(*facts), with_bank=False)
         answer = await pipeline.ask("Describe your FastAPI and GCP work")

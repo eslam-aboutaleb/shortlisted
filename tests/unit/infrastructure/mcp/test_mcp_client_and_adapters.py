@@ -37,7 +37,8 @@ def server():
     async def execute(name, arguments):
         if name == "broken_tool":
             return mcp_types.CallToolResult(
-                isError=True, content=[mcp_types.TextContent(type="text", text="provider-failed")]
+                isError=True,
+                content=[mcp_types.TextContent(type="text", text="provider-failed")],
             )
         return {"id": arguments["job_id"], "status": "open"}
 
@@ -67,7 +68,10 @@ def client_for(server):
 async def test_sdk_initializes_discovers_and_executes_actual_fixture_tool(server):
     client = client_for(server)
     assert (await client.initialize())["reachable"]
-    assert {tool.name for tool in await client.list_tools()} == {"read_job", "broken_tool"}
+    assert {tool.name for tool in await client.list_tools()} == {
+        "read_job",
+        "broken_tool",
+    }
     assert await client.call_tool("read_job", {"job_id": "owned-1"}, is_read=True) == {
         "id": "owned-1",
         "status": "open",
@@ -117,7 +121,11 @@ async def test_mutation_transport_failure_is_uncertain_and_never_retried(server)
 )
 def test_endpoint_configuration_rejects_unsafe_destinations(endpoint):
     with pytest.raises(PermanentError):
-        McpClient(endpoint, candidate_id="alice", allowed_hosts=frozenset({"tools.example.com"}))
+        McpClient(
+            endpoint,
+            candidate_id="alice",
+            allowed_hosts=frozenset({"tools.example.com"}),
+        )
 
 
 async def test_unknown_read_annotation_cannot_enable_retries(server):
@@ -173,7 +181,9 @@ def test_page_success_or_generic_thank_you_is_not_submission_evidence():
     assert not bridge.verify_submission_evidence({}, evidence)["verified"]
 
 
-async def test_playwright_mcp_is_unavailable_until_session_binding_is_implemented(server):
+async def test_playwright_mcp_is_unavailable_until_session_binding_is_implemented(
+    server,
+):
     adapter = PlaywrightMcpAdapter(client_for(server), "unproven-session")
     with pytest.raises(PermanentError, match="not implemented"):
         await adapter.navigate("https://employer.example")

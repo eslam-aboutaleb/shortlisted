@@ -106,7 +106,9 @@ async def test_a_slot_taken_by_one_connection_is_not_available_to_another(
 async def test_the_cap_is_enforced_by_the_counter_not_by_the_caller() -> None:
     for cap in (1, 2, 5):
         memory = InMemoryCounterStore()
-        granted = [await memory.take_slot(limit=cap, ttl_seconds=60) for _ in range(cap + 3)]
+        granted = [
+            await memory.take_slot(limit=cap, ttl_seconds=60) for _ in range(cap + 3)
+        ]
         assert sum(granted) == cap
         assert await memory.in_flight() == cap
 
@@ -119,7 +121,9 @@ async def test_a_released_slot_can_be_taken_again(store: RedisCounterStore) -> N
     assert await store.take_slot(limit=1, ttl_seconds=60) is True
 
 
-async def test_releasing_past_zero_leaves_no_negative_counter(store: RedisCounterStore) -> None:
+async def test_releasing_past_zero_leaves_no_negative_counter(
+    store: RedisCounterStore,
+) -> None:
     await store.release_slot()
     await store.release_slot()
     assert await store.in_flight() == 0
@@ -136,13 +140,17 @@ async def test_a_taken_slot_carries_a_ttl_so_a_dead_worker_frees_it(
         await client.aclose()
 
 
-async def test_a_slots_ttl_is_the_configured_crash_window(store: RedisCounterStore) -> None:
+async def test_a_slots_ttl_is_the_configured_crash_window(
+    store: RedisCounterStore,
+) -> None:
     from app.workers.limits import DEFAULT_SLOT_TTL_SECONDS
 
     await store.take_slot(limit=1, ttl_seconds=DEFAULT_SLOT_TTL_SECONDS)
     client = _client(store)
     try:
-        assert await client.ttl(BROWSER_SLOTS_KEY) == pytest.approx(DEFAULT_SLOT_TTL_SECONDS, abs=5)
+        assert await client.ttl(BROWSER_SLOTS_KEY) == pytest.approx(
+            DEFAULT_SLOT_TTL_SECONDS, abs=5
+        )
     finally:
         await client.aclose()
 
@@ -215,7 +223,9 @@ async def test_a_second_limiter_over_the_same_redis_waits_for_the_first(
     assert second.waits == 1
     assert second.rejections == 1
     assert second.peak_in_flight == 0
-    assert first.waits == 0, "the holder never waited, so it is the one that got the slot"
+    assert first.waits == 0, (
+        "the holder never waited, so it is the one that got the slot"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -266,7 +276,10 @@ async def test_the_quota_key_expires_with_the_utc_day(store: RedisCounterStore) 
     await quota.consume(CANDIDATE)
     client = _client(store)
     try:
-        keys = [key async for key in client.scan_iter(match="job-agent:quota:applications:*")]
+        keys = [
+            key
+            async for key in client.scan_iter(match="job-agent:quota:applications:*")
+        ]
         assert len(keys) == 1
         assert keys[0].decode().endswith("2026-05-20")
         assert await client.ttl(keys[0]) == pytest.approx(14 * 3600, abs=30)
@@ -287,7 +300,9 @@ async def test_a_refusal_does_not_leave_the_counter_over_the_cap(
     assert await store.bump(key="probe", ttl_seconds=60) == 1
     client = _client(store)
     try:
-        keys = [k async for k in client.scan_iter(match="job-agent:quota:applications:*")]
+        keys = [
+            k async for k in client.scan_iter(match="job-agent:quota:applications:*")
+        ]
         key = next(iter(keys))
     finally:
         await client.aclose()
@@ -394,10 +409,17 @@ async def test_a_rate_limiter_actually_paces_a_second_request(
 def test_the_policy_is_built_from_settings_and_changes_with_them() -> None:
     one = LimitPolicy.from_settings(_settings(browser={"max_concurrent": 1}))
     four = LimitPolicy.from_settings(_settings(browser={"max_concurrent": 4}))
-    assert (one.max_concurrent_browser_sessions, four.max_concurrent_browser_sessions) == (1, 4)
+    assert (
+        one.max_concurrent_browser_sessions,
+        four.max_concurrent_browser_sessions,
+    ) == (1, 4)
 
-    slow = LimitPolicy.from_settings(_settings(discovery={"rate_limit_per_host_rps": 0.5}))
-    fast = LimitPolicy.from_settings(_settings(discovery={"rate_limit_per_host_rps": 20.0}))
+    slow = LimitPolicy.from_settings(
+        _settings(discovery={"rate_limit_per_host_rps": 0.5})
+    )
+    fast = LimitPolicy.from_settings(
+        _settings(discovery={"rate_limit_per_host_rps": 20.0})
+    )
     assert slow.host_interval_seconds == pytest.approx(2.0)
     assert fast.host_interval_seconds == pytest.approx(0.05)
 

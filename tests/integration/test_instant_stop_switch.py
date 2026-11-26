@@ -37,7 +37,11 @@ from app.domain.common.errors import BlockedError
 from app.domain.common.ids import CandidateId
 from app.infrastructure.events.bus import InProcessEventBus
 from app.infrastructure.observability.metrics import render_metrics
-from app.workers.applications import ApplicationDeps, ApplicationRequest, execute_application
+from app.workers.applications import (
+    ApplicationDeps,
+    ApplicationRequest,
+    execute_application,
+)
 from app.workers.limits import (
     BrowserSessionLimiter,
     DailyApplicationQuota,
@@ -104,7 +108,9 @@ class _WorkspaceGate:
         self.inside = asyncio.Event()
         self.entered = 0
 
-    def workspace(self, request: ApplicationRequest) -> AbstractAsyncContextManager[Any]:
+    def workspace(
+        self, request: ApplicationRequest
+    ) -> AbstractAsyncContextManager[Any]:
         del request
         return _HeldWorkspace(self)
 
@@ -136,7 +142,9 @@ class _RefusingWorkspace:
     def __init__(self) -> None:
         self.entered = 0
 
-    def workspace(self, request: ApplicationRequest) -> AbstractAsyncContextManager[Any]:
+    def workspace(
+        self, request: ApplicationRequest
+    ) -> AbstractAsyncContextManager[Any]:
         del request
 
         @contextlib.asynccontextmanager
@@ -226,15 +234,21 @@ async def test_a_stop_file_landing_mid_queue_blocks_the_next_attempt(
     quota = DailyApplicationQuota(
         InMemoryCounterStore(), policy=LimitPolicy(max_applications_per_day=5)
     )
-    deps = _deps(settings=settings, workspace=gate, bus=bus, limiter=limiter, quota=quota)
+    deps = _deps(
+        settings=settings, workspace=gate, bus=bus, limiter=limiter, quota=quota
+    )
 
-    in_flight = asyncio.create_task(execute_application(_request(), deps, run_id="run-in-flight"))
+    in_flight = asyncio.create_task(
+        execute_application(_request(), deps, run_id="run-in-flight")
+    )
     await gate.inside.wait()
     assert limiter.in_flight == 1, "the in-flight attempt holds the one browser slot"
 
     _arm(stop_file)  # the operator's `touch`, landing while the run is open
 
-    next_up = asyncio.create_task(execute_application(_request(), deps, run_id="run-next"))
+    next_up = asyncio.create_task(
+        execute_application(_request(), deps, run_id="run-next")
+    )
     answer: BlockedError | None = None
     try:
         try:
@@ -312,7 +326,8 @@ async def test_a_refused_delivery_is_counted_under_its_trigger(tmp_path: Path) -
     series = [
         line
         for line in render_metrics()[0].decode().splitlines()
-        if line.startswith("jobagent_system_stops_total{") and 'trigger="stop_file"' in line
+        if line.startswith("jobagent_system_stops_total{")
+        and 'trigger="stop_file"' in line
     ]
     assert series, "a refused attempt is counted, under the trigger that refused it"
     assert float(series[0].rsplit(" ", 1)[1]) >= 1

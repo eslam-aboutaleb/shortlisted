@@ -39,7 +39,9 @@ def client() -> TestClient:
         for job_id in ["job-101", "job-102"]
     ]
     app.dependency_overrides[automation.get_uow] = lambda: PersistentUnitOfWork(shared)
-    app.dependency_overrides[automation.get_task_uow] = lambda: lambda: PersistentUnitOfWork(shared)
+    app.dependency_overrides[automation.get_task_uow] = lambda: (
+        lambda: PersistentUnitOfWork(shared)
+    )
 
     with TestClient(app) as test_client:
         yield test_client

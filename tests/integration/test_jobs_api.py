@@ -134,7 +134,9 @@ def _job(
         salary_max=original.max if original is not None else None,
         salary_currency=original.currency if original is not None else None,
         salary_period=(
-            original.period.value if original is not None else SalaryPeriod.UNKNOWN.value
+            original.period.value
+            if original is not None
+            else SalaryPeriod.UNKNOWN.value
         ),
         status=status,
         posted_at=_at(index) - timedelta(days=1),
@@ -183,7 +185,9 @@ def _candidate() -> CandidateId:
     return CandidateId(f"jobs-api-{uuid.uuid4().hex[:12]}")
 
 
-def _seed(settings: Settings, records: list[JobRecord], matches: list[JobMatchRecord]) -> None:
+def _seed(
+    settings: Settings, records: list[JobRecord], matches: list[JobMatchRecord]
+) -> None:
     """Insert jobs and match rows in their own engine, in their own loop.
 
     A test cannot reuse the app's engine: `TestClient` owns the loop the
@@ -344,7 +348,9 @@ def test_a_job_with_no_stored_analysis_is_listed_with_a_null_score(
 ) -> None:
     candidate = _candidate()
     scored = _job(candidate, 1, title="Scored Engineer")
-    unscored = _job(candidate, 2, title="Unscored Engineer", status=JobStatus.DISCOVERED)
+    unscored = _job(
+        candidate, 2, title="Unscored Engineer", status=JobStatus.DISCOVERED
+    )
     match = _match(candidate, scored, score=70, weighted=0.5)
     with _world(settings, [scored, unscored], [match], candidate) as state:
         rows = {row["id"]: row for row in state.list_jobs()["items"]}
@@ -378,7 +384,9 @@ def test_the_list_filters_by_source(settings: Settings, migrated_db: str) -> Non
     assert [row["id"] for row in rows] == [str(lever.id)]
 
 
-def test_the_list_searches_title_and_company(settings: Settings, migrated_db: str) -> None:
+def test_the_list_searches_title_and_company(
+    settings: Settings, migrated_db: str
+) -> None:
     candidate = _candidate()
     python = _job(candidate, 1, title="Python Engineer")
     unrelated = _job(candidate, 2, title="Warehouse Picker")
@@ -405,7 +413,9 @@ def test_an_unknown_job_id_is_a_404(settings: Settings, migrated_db: str) -> Non
 # ---------------------------------------------------------------------------
 
 
-def test_another_candidates_job_never_resolves(settings: Settings, migrated_db: str) -> None:
+def test_another_candidates_job_never_resolves(
+    settings: Settings, migrated_db: str
+) -> None:
     candidate = _candidate()
     mine = _job(candidate, 1, title="My Job")
     also_mine = _job(candidate, 2, title="Also Mine")
@@ -428,7 +438,9 @@ def test_a_candidate_cannot_widen_the_scope_with_a_parameter(
     with _world(settings, [mine], [], candidate) as state:
         state.act_as(_candidate())
         listing = state.list_jobs(candidate_id=str(candidate))
-        response = state.client.get(f"/api/jobs/{mine.id}", params={"candidate_id": str(candidate)})
+        response = state.client.get(
+            f"/api/jobs/{mine.id}", params={"candidate_id": str(candidate)}
+        )
 
     assert listing["items"] == []
     assert response.status_code == 404

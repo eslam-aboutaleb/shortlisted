@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.application.capabilities.external import ErrorCode, ToolError
 from app.application.capabilities.operations import OperationService, OperationState
 from app.infrastructure.db.engine import build_engine
-from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
+from app.infrastructure.db.repositories.sql.capability_operations import (
+    SqlOperationStore,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -26,18 +28,25 @@ async def operation_store(settings):
         await engine.dispose()
 
 
-async def test_concurrent_requests_and_new_process_store_keep_one_identity(operation_store):
+async def test_concurrent_requests_and_new_process_store_keep_one_identity(
+    operation_store,
+):
     store, sessions = operation_store
     principal = str(uuid4())
     service = OperationService(store)
     results = await asyncio.gather(
-        *(service.start(principal, "search_jobs", "same", {"query": "Python"}) for _ in range(20))
+        *(
+            service.start(principal, "search_jobs", "same", {"query": "Python"})
+            for _ in range(20)
+        )
     )
     assert len({record.id for record, _ in results}) == 1
     assert sum(not replayed for _, replayed in results) == 1
     first = results[0][0]
     restarted = OperationService(SqlOperationStore(sessions))
-    again, replayed = await restarted.start(principal, "search_jobs", "same", {"query": "Python"})
+    again, replayed = await restarted.start(
+        principal, "search_jobs", "same", {"query": "Python"}
+    )
     assert replayed and again.id == first.id
     with pytest.raises(ToolError) as conflict:
         await restarted.start(principal, "search_jobs", "same", {"query": "Go"})
@@ -47,14 +56,18 @@ async def test_concurrent_requests_and_new_process_store_keep_one_identity(opera
     assert foreign.value.code is ErrorCode.NOT_FOUND
 
 
-async def test_expired_terminal_key_renews_once_and_old_result_survives(operation_store):
+async def test_expired_terminal_key_renews_once_and_old_result_survives(
+    operation_store,
+):
     store, _ = operation_store
     principal = str(uuid4())
     now = datetime.now(UTC)
     service = OperationService(store, now=lambda: now)
     first, _ = await service.start(principal, "t", "k", {})
     await service.transition(principal, first.id, OperationState.RUNNING)
-    await service.transition(principal, first.id, OperationState.SUCCEEDED, result={"jobs": 3})
+    await service.transition(
+        principal, first.id, OperationState.SUCCEEDED, result={"jobs": 3}
+    )
     now += timedelta(days=2)
     results = await asyncio.gather(
         *(service.start(principal, "t", "k", {"new": True}) for _ in range(10))
@@ -66,7 +79,9 @@ async def test_expired_terminal_key_renews_once_and_old_result_survives(operatio
 
 
 @pytest.mark.parametrize("uncertain", [False, True])
-async def test_expired_active_or_uncertain_identity_is_never_repeated(operation_store, uncertain):
+async def test_expired_active_or_uncertain_identity_is_never_repeated(
+    operation_store, uncertain
+):
     store, _ = operation_store
     principal = str(uuid4())
     now = datetime.now(UTC)
@@ -95,7 +110,9 @@ async def test_worker_cannot_overwrite_a_concurrent_cancellation(operation_store
     assert (await service.get(principal, first.id)).cancel_requested is True
 
 
-async def test_queued_commands_survive_restart_and_concurrent_delivery_claims_once(operation_store):
+async def test_queued_commands_survive_restart_and_concurrent_delivery_claims_once(
+    operation_store,
+):
     store, sessions = operation_store
     principal = str(uuid4())
     service = OperationService(store)
@@ -144,12 +161,19 @@ async def test_expired_worker_claim_requires_reconciliation_and_never_replays_ef
 async def test_unregistered_worker_tools_are_never_claimed(operation_store):
     store, _ = operation_store
     principal = str(uuid4())
-    accepted, _ = await OperationService(store).start(principal, "unregistered_fixture", "k", {})
-    assert await store.claim_next(tools=("different_fixture",), now=datetime.now(UTC)) is None
+    accepted, _ = await OperationService(store).start(
+        principal, "unregistered_fixture", "k", {}
+    )
+    assert (
+        await store.claim_next(tools=("different_fixture",), now=datetime.now(UTC))
+        is None
+    )
     assert (await store.get(principal, accepted.id)).state is OperationState.QUEUED
 
 
-async def test_runner_disconnect_restart_duplicate_delivery_and_saved_checkpoint(operation_store):
+async def test_runner_disconnect_restart_duplicate_delivery_and_saved_checkpoint(
+    operation_store,
+):
     from app.application.capabilities.delivery import OperationRunner
 
     store, sessions = operation_store
@@ -173,7 +197,9 @@ async def test_runner_disconnect_restart_duplicate_delivery_and_saved_checkpoint
     assert not await runners[0].run_once()
 
 
-async def test_runner_provider_failure_is_uncertain_and_does_not_echo_exception(operation_store):
+async def test_runner_provider_failure_is_uncertain_and_does_not_echo_exception(
+    operation_store,
+):
     from app.application.capabilities.delivery import OperationRunner
 
     store, _ = operation_store
@@ -181,7 +207,9 @@ async def test_runner_provider_failure_is_uncertain_and_does_not_echo_exception(
     accepted, _ = await OperationService(store).start(principal, tool, "k", {})
 
     async def handler(context):
-        await context.checkpoint({"run_key": context.record.id, "phase": "provider_started"})
+        await context.checkpoint(
+            {"run_key": context.record.id, "phase": "provider_started"}
+        )
         raise RuntimeError("private-provider-token")
 
     runner = OperationRunner(store, {tool: handler})

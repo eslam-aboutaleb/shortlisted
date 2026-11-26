@@ -130,7 +130,9 @@ def _build_client(settings: Settings, storage: LocalStorage) -> TestClient:
     # are the only persistence right now, so cross-request
     # state (the dedupe guarantee) lives here.
     shared_session = MemorySession()
-    app.dependency_overrides[resumes.get_uow] = lambda: PersistentUnitOfWork(shared_session)
+    app.dependency_overrides[resumes.get_uow] = lambda: PersistentUnitOfWork(
+        shared_session
+    )
     app.dependency_overrides[resumes.get_storage] = lambda: storage
     app.dependency_overrides[resumes.get_parser] = lambda: CompositeDocumentParser()
     return TestClient(app)
@@ -154,7 +156,9 @@ def client(settings: Settings, storage_root: Path, cipher: AesGcmCipher) -> Test
 
 
 @pytest.fixture
-def strict_client(settings: Settings, storage_root: Path, cipher: AesGcmCipher) -> TestClient:
+def strict_client(
+    settings: Settings, storage_root: Path, cipher: AesGcmCipher
+) -> TestClient:
     """A client whose upload cap is 1 MiB, for the oversize test."""
     tight = settings.model_copy(deep=True)
     tight.storage.max_upload_mb = 1
@@ -327,7 +331,9 @@ def test_an_extraction_failure_is_listed_and_a_retry_clears_it(
     storage = LocalStorage(root=storage_root, cipher=cipher)
     app = create_app(settings)
     shared_session = MemorySession()
-    app.dependency_overrides[resumes.get_uow] = lambda: PersistentUnitOfWork(shared_session)
+    app.dependency_overrides[resumes.get_uow] = lambda: PersistentUnitOfWork(
+        shared_session
+    )
     app.dependency_overrides[resumes.get_storage] = lambda: storage
     app.dependency_overrides[resumes.get_parser] = lambda: CompositeDocumentParser()
     client = TestClient(app)
@@ -532,12 +538,16 @@ def test_a_resume_with_a_version_cannot_be_replaced(client: TestClient) -> None:
         files={"file": ("cv.txt", CV_BYTES, "text/plain")},
     )
     resume_id = uploaded.json()["id"]
-    version = client.post(f"/api/resumes/{resume_id}/versions", json={"label": "General AI"})
+    version = client.post(
+        f"/api/resumes/{resume_id}/versions", json={"label": "General AI"}
+    )
     assert version.status_code == 201
 
     response = client.put(
         f"/api/resumes/{resume_id}",
-        files={"file": ("new-cv.pdf", _make_pdf(CV_TEXT.splitlines()), "application/pdf")},
+        files={
+            "file": ("new-cv.pdf", _make_pdf(CV_TEXT.splitlines()), "application/pdf")
+        },
     )
     assert response.status_code == 409
     body = response.json()
@@ -638,7 +648,9 @@ def test_an_oversize_replace_is_rejected_with_413(strict_client: TestClient) -> 
 # --- deletion ---------------------------------------------------------------
 
 
-def test_deleting_a_resume_removes_it_and_its_blob(client: TestClient, storage_root: Path) -> None:
+def test_deleting_a_resume_removes_it_and_its_blob(
+    client: TestClient, storage_root: Path
+) -> None:
     uploaded = client.post(
         "/api/resumes",
         files={"file": ("cv.txt", CV_BYTES, "text/plain")},
@@ -667,7 +679,9 @@ def test_deleting_a_variant_keeps_the_object_the_original_still_serves(
         files={"file": ("cv.txt", CV_BYTES, "text/plain")},
     )
     resume_id = uploaded.json()["id"]
-    version = client.post(f"/api/resumes/{resume_id}/versions", json={"label": "General AI"})
+    version = client.post(
+        f"/api/resumes/{resume_id}/versions", json={"label": "General AI"}
+    )
     assert version.status_code == 201
     variant_id = version.json()["id"]
 
@@ -683,7 +697,9 @@ def test_deleting_a_variant_keeps_the_object_the_original_still_serves(
     assert [row["id"] for row in client.get("/api/resumes").json()] == [resume_id]
 
 
-def test_a_variant_is_deletable_and_then_the_original_is_too(client: TestClient) -> None:
+def test_a_variant_is_deletable_and_then_the_original_is_too(
+    client: TestClient,
+) -> None:
     """A derived document is deletable, which is what frees the original.
 
     The variant carries the derived shape - a label and a parent - and is
@@ -696,7 +712,9 @@ def test_a_variant_is_deletable_and_then_the_original_is_too(client: TestClient)
         files={"file": ("cv.txt", CV_BYTES, "text/plain")},
     )
     resume_id = uploaded.json()["id"]
-    version = client.post(f"/api/resumes/{resume_id}/versions", json={"label": "Backend Focus"})
+    version = client.post(
+        f"/api/resumes/{resume_id}/versions", json={"label": "Backend Focus"}
+    )
     assert version.status_code == 201
     assert version.json()["kind"] == "variant"
     assert version.json()["label"] == "Backend Focus"
@@ -712,7 +730,9 @@ def test_a_resume_with_a_version_cannot_be_deleted(client: TestClient) -> None:
         files={"file": ("cv.txt", CV_BYTES, "text/plain")},
     )
     resume_id = uploaded.json()["id"]
-    version = client.post(f"/api/resumes/{resume_id}/versions", json={"label": "General AI"})
+    version = client.post(
+        f"/api/resumes/{resume_id}/versions", json={"label": "General AI"}
+    )
     assert version.status_code == 201
 
     response = client.delete(f"/api/resumes/{resume_id}")

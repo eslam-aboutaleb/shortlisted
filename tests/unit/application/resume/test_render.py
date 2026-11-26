@@ -115,11 +115,15 @@ class _FakeRenderer:
         self.calls: list[tuple[str, list[str]]] = []
         self.docx_calls: list[tuple[str, list[str]]] = []
 
-    async def render_pdf(self, blocks: tuple[Any, ...], *, title: str = "Resume") -> bytes:
+    async def render_pdf(
+        self, blocks: tuple[Any, ...], *, title: str = "Resume"
+    ) -> bytes:
         self.calls.append((title, [block.text for block in blocks]))
         return self.pdf_bytes
 
-    async def render_docx(self, blocks: tuple[Any, ...], *, title: str = "Resume") -> bytes:
+    async def render_docx(
+        self, blocks: tuple[Any, ...], *, title: str = "Resume"
+    ) -> bytes:
         self.docx_calls.append((title, [block.text for block in blocks]))
         return b"PK\x03\x04 rendered"
 
@@ -162,7 +166,9 @@ def _tailoring_request(document: ResumeDocument) -> TailoringRequest:
     )
 
 
-async def _seed_tailored_version(uow: InMemoryUnitOfWork, document: ResumeDocument) -> None:
+async def _seed_tailored_version(
+    uow: InMemoryUnitOfWork, document: ResumeDocument
+) -> None:
     """Tailor the document once, so a version exists to render."""
     blocks = extract_blocks(_CV_TEXT)
     experience = next(block for block in blocks if block.heading == "EXPERIENCE")
@@ -243,7 +249,9 @@ class TestRenderResumePdf:
             # rendered experience block leads with the last bullet.
             title, rendered = renderer.calls[0]
             assert title == "cv.pdf"
-            experience = next(text for text in rendered if "Mentored three engineers" in text)
+            experience = next(
+                text for text in rendered if "Mentored three engineers" in text
+            )
             assert experience.index("Mentored three engineers") < experience.index(
                 "Designed the job-matching"
             )

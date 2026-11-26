@@ -42,7 +42,9 @@ from app.domain.matching.fit_score import (
 from app.domain.matching.ports import JobMatchRecord, JobMatchRepository
 from app.infrastructure.db.models import JobMatch as JobMatchModel
 from app.infrastructure.db.repositories.in_memory._base import MemorySession
-from app.infrastructure.db.repositories.in_memory.job_match import InMemoryJobMatchRepository
+from app.infrastructure.db.repositories.in_memory.job_match import (
+    InMemoryJobMatchRepository,
+)
 from app.infrastructure.db.repositories.sql.job_match import _to_model, _to_record
 
 pytestmark = pytest.mark.unit
@@ -132,7 +134,9 @@ async def _ranked_record(**overrides: Any) -> JobMatchRecord:
     return record
 
 
-async def test_the_persisted_record_carries_the_rubric_as_the_analysis_reported_it() -> None:
+async def test_the_persisted_record_carries_the_rubric_as_the_analysis_reported_it() -> (
+    None
+):
     record = await _ranked_record()
 
     stored = record.components["dimension_scores"]
@@ -161,7 +165,8 @@ async def test_the_rubric_survives_the_mapper_round_trip_a_row_goes_through() ->
 
     assert restored.components == record.components
     restored_rubric = [
-        DimensionScore.from_dict(entry) for entry in restored.components["dimension_scores"]
+        DimensionScore.from_dict(entry)
+        for entry in restored.components["dimension_scores"]
     ]
     assert restored_rubric == list(_rubric())
     # The rest of the projection is untouched by the round trip.

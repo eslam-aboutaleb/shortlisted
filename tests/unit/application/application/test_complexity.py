@@ -83,7 +83,9 @@ def _score(*fields: ApplicationField, signals: ATSSignals | None = None) -> int:
     return estimate_complexity(_form(*fields), signals).score
 
 
-def _estimate(*fields: ApplicationField, signals: ATSSignals | None = None) -> ComplexityEstimate:
+def _estimate(
+    *fields: ApplicationField, signals: ATSSignals | None = None
+) -> ComplexityEstimate:
     return estimate_complexity(_form(*fields), signals)
 
 
@@ -158,7 +160,9 @@ def test_a_long_form_question_raises_the_score_and_a_short_one_does_not() -> Non
     assert _score(*BASELINE, bounded) == 3
     # A bound the parser cannot read is not evidence of a long answer,
     # so only the custom-question signal fires.
-    assert _estimate(*BASELINE, unusable_bound).raised_by == (ComplexitySignal.CUSTOM_QUESTIONS,)
+    assert _estimate(*BASELINE, unusable_bound).raised_by == (
+        ComplexitySignal.CUSTOM_QUESTIONS,
+    )
 
 
 def test_only_documents_beyond_the_cv_count_as_extra_work() -> None:
@@ -225,7 +229,9 @@ def test_an_assessment_raises_the_score_twice(kind: AssessmentKind) -> None:
 
 
 def test_a_standard_flow_declares_no_assessment_and_needs_nobody() -> None:
-    estimate = _estimate(*BASELINE, signals=ATSSignals(assessment=AssessmentKind.STANDARD))
+    estimate = _estimate(
+        *BASELINE, signals=ATSSignals(assessment=AssessmentKind.STANDARD)
+    )
 
     assert estimate.score == MIN_COMPLEXITY
     assert not estimate.requires_user_intervention
@@ -273,7 +279,9 @@ def test_an_out_of_range_estimate_is_rejected_at_construction() -> None:
 
 
 def test_the_estimate_explains_itself_for_the_review_screen() -> None:
-    estimate = _estimate(*BASELINE, signals=ATSSignals(requires_account=True, has_captcha=True))
+    estimate = _estimate(
+        *BASELINE, signals=ATSSignals(requires_account=True, has_captcha=True)
+    )
 
     assert estimate.explain() == (
         "ACCOUNT_CREATION: an account must be created (+1)",
@@ -294,13 +302,17 @@ def test_an_unknown_ceiling_admits_everything() -> None:
     worst = ComplexityEstimate(score=MAX_COMPLEXITY)
 
     assert is_within_ceiling(worst, _preferences(ComplexityBand.UNKNOWN))
-    assert enforce_complexity_ceiling(worst, _preferences(ComplexityBand.UNKNOWN)) is worst
+    assert (
+        enforce_complexity_ceiling(worst, _preferences(ComplexityBand.UNKNOWN)) is worst
+    )
 
 
 def test_a_simple_ceiling_rejects_a_complex_application() -> None:
     simple = ComplexityEstimate(
         score=2,
-        signals=(WeightedSignal(ComplexitySignal.CAPTCHA, 1, "a challenge must be solved"),),
+        signals=(
+            WeightedSignal(ComplexitySignal.CAPTCHA, 1, "a challenge must be solved"),
+        ),
     )
     heavy = ComplexityEstimate(score=4)
 
@@ -319,7 +331,9 @@ def test_a_moderate_ceiling_admits_a_questionnaire_and_rejects_a_process() -> No
 def test_the_ceiling_refusal_names_the_reason() -> None:
     estimate = ComplexityEstimate(
         score=5,
-        signals=(WeightedSignal(ComplexitySignal.ASSESSMENT, 2, "a coding_challenge step"),),
+        signals=(
+            WeightedSignal(ComplexitySignal.ASSESSMENT, 2, "a coding_challenge step"),
+        ),
     )
 
     with pytest.raises(PermanentError) as exc:
@@ -345,7 +359,9 @@ def test_the_ceiling_is_decidable_from_metadata_alone() -> None:
         _field("Upload your cover letter", FieldKind.FILE),
         _field("Address", step=1),
     )
-    estimate = _estimate(*fields, signals=ATSSignals(requires_account=True, has_captcha=True))
+    estimate = _estimate(
+        *fields, signals=ATSSignals(requires_account=True, has_captcha=True)
+    )
 
     assert estimate.score == MAX_COMPLEXITY
     with pytest.raises(PermanentError, match="above the candidate's ceiling"):

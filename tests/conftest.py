@@ -49,7 +49,9 @@ def _integration_database_environment() -> Iterator[None]:
         "APP_TEST__DATABASE_URL",
         f"postgresql+asyncpg://jobagent:jobagent@127.0.0.1:{port}/jobagent",
     )
-    sync_dsn = os.environ.get("APP_TEST__DATABASE_SYNC_URL", dsn.replace("+asyncpg", "+psycopg"))
+    sync_dsn = os.environ.get(
+        "APP_TEST__DATABASE_SYNC_URL", dsn.replace("+asyncpg", "+psycopg")
+    )
     with pytest.MonkeyPatch.context() as patch:
         for key in [key for key in os.environ if key.startswith("APP_")]:
             patch.delenv(key, raising=False)
@@ -107,7 +109,9 @@ def isolated_environment(
         if request.node.get_closest_marker("integration"):
             monkeypatch.setenv("APP_DATABASE__URL", test_dsn)
             monkeypatch.setenv("APP_DATABASE__SYNC_URL", test_sync_dsn)
-        monkeypatch.setenv("APP_SECURITY__MASTER_KEY", "test-only-master-key-not-a-secret")
+        monkeypatch.setenv(
+            "APP_SECURITY__MASTER_KEY", "test-only-master-key-not-a-secret"
+        )
     yield
 
 
@@ -158,7 +162,11 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
     fixtures (the migration runner) need them.
     """
     tmp_path = tmp_path_factory.mktemp("settings")
-    port = os.environ.get("POSTGRES_PORT") or os.environ.get("APP_DATABASE__PORT") or "5432"
+    port = (
+        os.environ.get("POSTGRES_PORT")
+        or os.environ.get("APP_DATABASE__PORT")
+        or "5432"
+    )
     return load_settings(
         _env_file=None,
         environment="test",

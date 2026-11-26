@@ -136,7 +136,9 @@ def _request() -> ProfileRequest:
 
 async def _read_resume(session: MemorySession) -> ResumeDocument:
     async with _SharedUnitOfWork(session) as uow:
-        document = await uow.repositories.resumes.get(RESUME_ID, candidate_id=DEFAULT_CANDIDATE_ID)
+        document = await uow.repositories.resumes.get(
+            RESUME_ID, candidate_id=DEFAULT_CANDIDATE_ID
+        )
     assert document is not None
     return document
 

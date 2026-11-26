@@ -57,17 +57,23 @@ async def test_campaign_snapshot_lifecycle_isolation_and_real_discovery(engine):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
-        created = await client.post("/campaigns", json={"query": "Python", "roles": ["Python"]})
+        created = await client.post(
+            "/campaigns", json={"query": "Python", "roles": ["Python"]}
+        )
         assert created.status_code == 201, created.text
         data = created.json()
         identity = data["id"]
         assert data["preferences"]["locations"] == ["Egypt"]
-        assert data["preferences"]["excluded_companies"]["names"] == ["Excluded Employer"]
+        assert data["preferences"]["excluded_companies"]["names"] == [
+            "Excluded Employer"
+        ]
         assert data["submission_authorized"] is False
         assert (await client.get(f"/campaigns/{identity}")).json() == data
         assert (await client.get("/campaigns")).json() == [data]
         assert (
-            await client.post("/campaigns", json={"query": "X", "source_names": ["fake"]})
+            await client.post(
+                "/campaigns", json={"query": "X", "source_names": ["fake"]}
+            )
         ).status_code == 422
         assert (
             await client.post("/campaigns", json={"query": "X", "user_approved": True})
@@ -80,7 +86,8 @@ async def test_campaign_snapshot_lifecycle_isolation_and_real_discovery(engine):
         assert (await client.get("/campaigns")).json() == []
         assert (
             await client.patch(
-                f"/campaigns/{identity}", json={"status": "CANCELLED", "expected_revision": 1}
+                f"/campaigns/{identity}",
+                json={"status": "CANCELLED", "expected_revision": 1},
             )
         ).status_code == 404
         app.dependency_overrides[get_principal] = lambda: principal
@@ -96,7 +103,9 @@ async def test_campaign_snapshot_lifecycle_isolation_and_real_discovery(engine):
             await uow.commit()
         request = Request({"type": "http", "app": app, "method": "POST", "path": "/"})
         tools = AssistantTools(request, SimpleNamespace(candidate_id=owner), factory)
-        result = await tools.execute("search_jobs", {"query": "Unrelated", "campaign_id": identity})
+        result = await tools.execute(
+            "search_jobs", {"query": "Unrelated", "campaign_id": identity}
+        )
         assert result["status"] == "completed"
         assert result["matches_found"] == 1
         assert result["campaign_id"] == identity
@@ -107,12 +116,15 @@ async def test_campaign_snapshot_lifecycle_isolation_and_real_discovery(engine):
         changes = await asyncio.gather(
             *(
                 client.patch(
-                    f"/campaigns/{identity}", json={"status": status, "expected_revision": 2}
+                    f"/campaigns/{identity}",
+                    json={"status": status, "expected_revision": 2},
                 )
                 for status in ("PAUSED", "CANCELLED")
             )
         )
         assert sorted(response.status_code for response in changes) == [200, 409]
-        blocked = await tools.execute("search_jobs", {"query": "Python", "campaign_id": identity})
+        blocked = await tools.execute(
+            "search_jobs", {"query": "Python", "campaign_id": identity}
+        )
         assert blocked["status"] == "blocked"
         assert blocked["jobs"] == []

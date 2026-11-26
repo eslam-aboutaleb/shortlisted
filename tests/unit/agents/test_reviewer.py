@@ -108,7 +108,10 @@ class TestTheCall:
 
         messages = call.request.messages
         assert messages[0].role == "system"
-        assert messages[0].content == get_prompt("reviewer", version=PROMPT_VERSION).content
+        assert (
+            messages[0].content
+            == get_prompt("reviewer", version=PROMPT_VERSION).content
+        )
 
     async def test_the_question_and_the_draft_are_tagged_as_untrusted(
         self, fake_llm: FakeLLMProvider
@@ -132,7 +135,9 @@ class TestTheCall:
     ) -> None:
         _script(fake_llm, _ACCEPTED)
         facts = (
-            _fact("fact-1", "Backend Engineer", "Built RAG services with FastAPI on GCP"),
+            _fact(
+                "fact-1", "Backend Engineer", "Built RAG services with FastAPI on GCP"
+            ),
             _fact("fact-2", "FastAPI", "FastAPI services", organization=None),
         )
         await _review(fake_llm, facts=facts)
@@ -155,7 +160,9 @@ class TestTheCall:
             await _review(fake_llm, draft_answer="   ")
         assert fake_llm.call_count == 0
 
-    async def test_no_facts_means_nothing_can_be_verified(self, fake_llm: FakeLLMProvider) -> None:
+    async def test_no_facts_means_nothing_can_be_verified(
+        self, fake_llm: FakeLLMProvider
+    ) -> None:
         with pytest.raises(TransientError):
             await _review(fake_llm, facts=())
         assert fake_llm.call_count == 0
@@ -174,12 +181,16 @@ class TestTheCheck:
         with pytest.raises(PermanentError):
             await _review(fake_llm)
 
-    async def test_an_unparsable_response_is_transient(self, fake_llm: FakeLLMProvider) -> None:
+    async def test_an_unparsable_response_is_transient(
+        self, fake_llm: FakeLLMProvider
+    ) -> None:
         _script(fake_llm, "not json")
         with pytest.raises(TransientError):
             await _review(fake_llm)
 
-    async def test_an_invented_evidence_id_is_refused(self, fake_llm: FakeLLMProvider) -> None:
+    async def test_an_invented_evidence_id_is_refused(
+        self, fake_llm: FakeLLMProvider
+    ) -> None:
         """The check the schema cannot make.
 
         A fact id the candidate's CV does not contain is fabricated provenance:
@@ -200,7 +211,9 @@ class TestTheCheck:
             },
         )
         with pytest.raises(PermanentError):
-            await _review(fake_llm, draft_answer="I ran production Kubernetes clusters.")
+            await _review(
+                fake_llm, draft_answer="I ran production Kubernetes clusters."
+            )
 
     async def test_an_unsupported_claim_is_allowed_to_cite_nothing(
         self, fake_llm: FakeLLMProvider
@@ -220,7 +233,9 @@ class TestTheCheck:
                 "iterations": 1,
             },
         )
-        result = await _review(fake_llm, draft_answer="I ran production Kubernetes clusters.")
+        result = await _review(
+            fake_llm, draft_answer="I ran production Kubernetes clusters."
+        )
         assert result.claims == [
             ReviewClaim(
                 text="ran production Kubernetes clusters",

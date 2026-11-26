@@ -56,7 +56,9 @@ JOB_ID = JobId("88888888-8888-4888-8888-888888888888")
 SESSION_ID = SessionId("session-engine-mailbox")
 NOW = datetime(2026, 7, 1, 10, 0, tzinfo=UTC)
 APPLY_URL = "https://jobs.example.test/acme/apply"
-CODE = VerificationCode(code="123456", sender="noreply@jobs.example.test", received_at=NOW)
+CODE = VerificationCode(
+    code="123456", sender="noreply@jobs.example.test", received_at=NOW
+)
 VERIFY_URL = "https://jobs.example.test/verify?token=abc"
 
 
@@ -133,7 +135,9 @@ class _ScriptedAdapter:
     async def fill_field(self, page: Any, field: ApplicationField, answer: str) -> None:
         self.filled.append((field.field_id, answer))
 
-    async def fill_unresolved(self, page: Any, field: ApplicationField, answer: str) -> None:
+    async def fill_unresolved(
+        self, page: Any, field: ApplicationField, answer: str
+    ) -> None:
         self.filled.append((field.field_id, answer))
 
     async def navigate_next(self, page: Any) -> bool:
@@ -216,7 +220,9 @@ class _MemoryCheckpoints:
     async def save(self, checkpoint: ExecutionCheckpoint) -> None:
         self.saved.append(checkpoint)
 
-    async def load(self, *, application_id: Any, session_id: Any) -> ExecutionCheckpoint | None:
+    async def load(
+        self, *, application_id: Any, session_id: Any
+    ) -> ExecutionCheckpoint | None:
         return self.saved[-1] if self.saved else None
 
 
@@ -238,13 +244,17 @@ class _FakeMailbox:
         not_before: datetime,
         max_messages: int = 10,
     ) -> VerificationCode | None:
-        self.code_asks.append({"sender_domain": sender_domain, "not_before": not_before})
+        self.code_asks.append(
+            {"sender_domain": sender_domain, "not_before": not_before}
+        )
         return self._code
 
     async def fetch_links(
         self, *, sender_domain: str, not_before: datetime, max_messages: int = 10
     ) -> list[str]:
-        self.link_asks.append({"sender_domain": sender_domain, "not_before": not_before})
+        self.link_asks.append(
+            {"sender_domain": sender_domain, "not_before": not_before}
+        )
         return list(self._links)
 
 
@@ -267,7 +277,9 @@ class _RecordingAuditLog:
     ) -> None:
         self.events.append({"event": event, "detail": detail or {}, "dry_run": dry_run})
 
-    async def count_today(self, *, candidate_id: CandidateId, event: str, at: datetime) -> int:
+    async def count_today(
+        self, *, candidate_id: CandidateId, event: str, at: datetime
+    ) -> int:
         return 0
 
 
@@ -281,7 +293,9 @@ class _Harness:
     audit: _RecordingAuditLog
     mailbox: _FakeMailbox
 
-    async def execute(self, application_id: ApplicationId, *, mode: OperationMode) -> Any:
+    async def execute(
+        self, application_id: ApplicationId, *, mode: OperationMode
+    ) -> Any:
         request = ExecutionRequest(
             application_id=application_id,
             candidate_id=CANDIDATE,
@@ -385,7 +399,11 @@ async def test_autopilot_types_the_mailbox_code_and_walks_on() -> None:
     # code itself - the only part of the mail the run is allowed to keep.
     assert mailbox.code_asks[0]["sender_domain"] == "jobs.example.test"
     assert audit.events == [
-        {"event": "verification_code_used", "detail": {"code": "123456"}, "dry_run": False}
+        {
+            "event": "verification_code_used",
+            "detail": {"code": "123456"},
+            "dry_run": False,
+        }
     ]
 
 
@@ -442,7 +460,9 @@ async def test_no_code_in_the_mailbox_is_still_a_pause() -> None:
 async def test_two_verification_links_are_a_pause_not_a_guess() -> None:
     """Ambiguity stops the run; it never picks one of two links."""
     audit = _RecordingAuditLog()
-    mailbox = _FakeMailbox(links=(VERIFY_URL, "https://jobs.example.test/verify?token=def"))
+    mailbox = _FakeMailbox(
+        links=(VERIFY_URL, "https://jobs.example.test/verify?token=def")
+    )
     harness = _engine(
         reasons=[InterruptReason.EMAIL_VERIFICATION_REQUIRED, None],
         mailbox=mailbox,

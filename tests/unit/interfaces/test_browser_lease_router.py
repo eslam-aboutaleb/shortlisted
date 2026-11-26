@@ -27,14 +27,18 @@ def client() -> TestClient:
     app.dependency_overrides[get_principal] = lambda: PRINCIPAL
 
     shared = MemorySession()
-    app.dependency_overrides[browser_lease.get_uow] = lambda: PersistentUnitOfWork(shared)
+    app.dependency_overrides[browser_lease.get_uow] = lambda: PersistentUnitOfWork(
+        shared
+    )
 
     with TestClient(app) as test_client:
         yield test_client
 
 
 @pytest.mark.parametrize("suffix", ["", "/takeover", "/handback"])
-def test_foreign_or_missing_application_cannot_get_a_lease(client: TestClient, suffix: str) -> None:
+def test_foreign_or_missing_application_cannot_get_a_lease(
+    client: TestClient, suffix: str
+) -> None:
     url = f"/api/applications/not-owned/browser/lease{suffix}"
     response = client.get(url) if not suffix else client.post(url, json={})
     assert response.status_code == 404

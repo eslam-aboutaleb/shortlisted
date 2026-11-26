@@ -57,14 +57,18 @@ async def test_a_recorded_decision_is_readable_by_the_next_transaction(
         await uow.commit()
 
     async with PersistentUnitOfWork(shared) as uow:
-        stored = await uow.repositories.not_interested.get(JobId("job-1"), candidate_id=CANDIDATE)
+        stored = await uow.repositories.not_interested.get(
+            JobId("job-1"), candidate_id=CANDIDATE
+        )
 
     assert stored is not None
     assert stored.job_id == JobId("job-1")
     assert stored.reason == "Not the stack I want"
 
 
-async def test_a_decision_is_invisible_to_another_candidate(shared: MemorySession) -> None:
+async def test_a_decision_is_invisible_to_another_candidate(
+    shared: MemorySession,
+) -> None:
     async with PersistentUnitOfWork(shared) as uow:
         await uow.repositories.not_interested.mark(
             NotInterestedDecision(candidate_id=CANDIDATE, job_id=JobId("shared-job"))
@@ -72,8 +76,12 @@ async def test_a_decision_is_invisible_to_another_candidate(shared: MemorySessio
         await uow.commit()
 
     async with PersistentUnitOfWork(shared) as uow:
-        foreign = await uow.repositories.not_interested.get(JobId("shared-job"), candidate_id=OTHER)
-        marked = await uow.repositories.not_interested.marked_job_ids(OTHER, [JobId("shared-job")])
+        foreign = await uow.repositories.not_interested.get(
+            JobId("shared-job"), candidate_id=OTHER
+        )
+        marked = await uow.repositories.not_interested.marked_job_ids(
+            OTHER, [JobId("shared-job")]
+        )
 
     # Somebody else's dismissal must read as an ordinary posting, never
     # as data the reader is allowed to see.
@@ -101,7 +109,9 @@ async def test_marking_twice_keeps_one_decision_with_the_first_instant(
         await uow.commit()
 
     async with PersistentUnitOfWork(shared) as uow:
-        stored = await uow.repositories.not_interested.get(JobId("job-1"), candidate_id=CANDIDATE)
+        stored = await uow.repositories.not_interested.get(
+            JobId("job-1"), candidate_id=CANDIDATE
+        )
         rows = shared.committed.get("job_not_interested", [])
 
     assert first.decided_at == DECIDED_AT
@@ -127,11 +137,15 @@ async def test_unmarking_removes_the_decision_and_reports_what_happened(
         removed = await uow.repositories.not_interested.unmark(
             JobId("job-1"), candidate_id=CANDIDATE
         )
-        again = await uow.repositories.not_interested.unmark(JobId("job-1"), candidate_id=CANDIDATE)
+        again = await uow.repositories.not_interested.unmark(
+            JobId("job-1"), candidate_id=CANDIDATE
+        )
         await uow.commit()
 
     async with PersistentUnitOfWork(shared) as uow:
-        stored = await uow.repositories.not_interested.get(JobId("job-1"), candidate_id=CANDIDATE)
+        stored = await uow.repositories.not_interested.get(
+            JobId("job-1"), candidate_id=CANDIDATE
+        )
 
     assert removed is True
     # Undoing an undo is not a failure: the endpoint is a toggle a UI
@@ -150,11 +164,15 @@ async def test_unmarking_another_candidates_decision_removes_nothing(
         await uow.commit()
 
     async with PersistentUnitOfWork(shared) as uow:
-        removed = await uow.repositories.not_interested.unmark(JobId("job-1"), candidate_id=OTHER)
+        removed = await uow.repositories.not_interested.unmark(
+            JobId("job-1"), candidate_id=OTHER
+        )
         await uow.commit()
 
     async with PersistentUnitOfWork(shared) as uow:
-        stored = await uow.repositories.not_interested.get(JobId("job-1"), candidate_id=CANDIDATE)
+        stored = await uow.repositories.not_interested.get(
+            JobId("job-1"), candidate_id=CANDIDATE
+        )
 
     assert removed is False
     assert stored is not None

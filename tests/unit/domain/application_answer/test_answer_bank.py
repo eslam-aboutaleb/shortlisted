@@ -280,7 +280,8 @@ class TestSemanticSearch:
         assert len(matches) == 2
         assert all(match.answer.is_approved for match in matches)
         assert all(
-            match.answer.answer != "I have 10 years of Rust experience." for match in matches
+            match.answer.answer != "I have 10 years of Rust experience."
+            for match in matches
         )
 
     async def test_company_specific_answers_are_flagged_for_adaptation(

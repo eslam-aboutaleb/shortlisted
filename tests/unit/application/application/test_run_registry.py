@@ -119,7 +119,9 @@ def test_removing_an_unknown_application_is_not_an_error() -> None:
 
 
 async def test_close_all_closes_every_session() -> None:
-    registry, sessions = _registry_with(RecordingSession(), RecordingSession(), RecordingSession())
+    registry, sessions = _registry_with(
+        RecordingSession(), RecordingSession(), RecordingSession()
+    )
 
     await registry.close_all()
 

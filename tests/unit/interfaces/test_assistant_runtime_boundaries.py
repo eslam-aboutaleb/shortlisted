@@ -51,7 +51,9 @@ async def test_argument_schema_refuses_model_generated_authority_and_retains_pri
             "thread",
             "Recorded",
             tool_calls=[
-                ToolCallRecord(id="previous", name="search_jobs", result_receipt={"jobs": []})
+                ToolCallRecord(
+                    id="previous", name="search_jobs", result_receipt={"jobs": []}
+                )
             ],
         )
     ]
@@ -109,7 +111,9 @@ async def test_disconnect_while_model_is_in_flight_prevents_its_next_tool_call()
         )
     )
     enabled = AsyncMock(side_effect=[True, False])
-    text, receipts = await run_turn(llm=model, history=[], execute=execute, can_continue=enabled)
+    text, receipts = await run_turn(
+        llm=model, history=[], execute=execute, can_continue=enabled
+    )
     execute.assert_not_awaited()
     assert "disconnected before" in text and receipts == []
 

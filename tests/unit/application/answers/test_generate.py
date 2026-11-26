@@ -97,9 +97,13 @@ class TestNumericPrecision:
         knowledge = _knowledge(
             _fact("fact-1", "Python Developer", "Wrote Python services", months=18)
         )
-        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
+        service = AnswerGenerationService(
+            llm=fake_llm, knowledge=knowledge, profile=_profile()
+        )
 
-        answer = await service.answer(_question("Years of Python?", QuestionCategory.NUMERIC))
+        answer = await service.answer(
+            _question("Years of Python?", QuestionCategory.NUMERIC)
+        )
 
         assert answer.answer == "1.5 years"
         assert answer.grounded is True
@@ -113,9 +117,13 @@ class TestNumericPrecision:
         knowledge = _knowledge(
             _fact("fact-1", "Python Developer", "Wrote Python services", months=36)
         )
-        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
+        service = AnswerGenerationService(
+            llm=fake_llm, knowledge=knowledge, profile=_profile()
+        )
 
-        answer = await service.answer(_question("Years of Python?", QuestionCategory.NUMERIC))
+        answer = await service.answer(
+            _question("Years of Python?", QuestionCategory.NUMERIC)
+        )
 
         assert answer.answer == "3"
 
@@ -125,9 +133,13 @@ class TestNumericPrecision:
         knowledge = _knowledge(
             _fact("fact-1", "Python Developer", "Wrote Python services", months=30)
         )
-        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
+        service = AnswerGenerationService(
+            llm=fake_llm, knowledge=knowledge, profile=_profile()
+        )
 
-        answer = await service.answer(_question("Years of Python?", QuestionCategory.NUMERIC))
+        answer = await service.answer(
+            _question("Years of Python?", QuestionCategory.NUMERIC)
+        )
 
         assert answer.answer == "2.5 years"
 
@@ -139,29 +151,45 @@ class TestNumericPrecision:
         knowledge = _knowledge(
             _fact("fact-1", "Python Developer", "Wrote Python services", months=17)
         )
-        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
+        service = AnswerGenerationService(
+            llm=fake_llm, knowledge=knowledge, profile=_profile()
+        )
 
-        answer = await service.answer(_question("Years of Python?", QuestionCategory.NUMERIC))
+        answer = await service.answer(
+            _question("Years of Python?", QuestionCategory.NUMERIC)
+        )
 
         assert answer.answer == "17 months"
 
-    async def test_under_a_year_is_answered_in_months(self, fake_llm: FakeLLMProvider) -> None:
+    async def test_under_a_year_is_answered_in_months(
+        self, fake_llm: FakeLLMProvider
+    ) -> None:
         knowledge = _knowledge(
             _fact("fact-1", "Python Developer", "Wrote Python services", months=6)
         )
-        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
+        service = AnswerGenerationService(
+            llm=fake_llm, knowledge=knowledge, profile=_profile()
+        )
 
-        answer = await service.answer(_question("Years of Python?", QuestionCategory.NUMERIC))
+        answer = await service.answer(
+            _question("Years of Python?", QuestionCategory.NUMERIC)
+        )
 
         assert answer.answer == "6 months"
 
     async def test_an_undated_fact_is_still_routed_to_the_user(
         self, fake_llm: FakeLLMProvider
     ) -> None:
-        knowledge = _knowledge(_fact("fact-1", "Python Developer", "Wrote Python services"))
-        service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())
+        knowledge = _knowledge(
+            _fact("fact-1", "Python Developer", "Wrote Python services")
+        )
+        service = AnswerGenerationService(
+            llm=fake_llm, knowledge=knowledge, profile=_profile()
+        )
 
-        answer = await service.answer(_question("Years of Python?", QuestionCategory.NUMERIC))
+        answer = await service.answer(
+            _question("Years of Python?", QuestionCategory.NUMERIC)
+        )
 
         assert answer.needs_user_review is True
         assert answer.origin is AnswerOrigin.DEFAULT
@@ -173,9 +201,13 @@ class TestClassificationFallback:
     async def test_an_unknown_question_without_a_classifier_is_routed_to_the_user(
         self, fake_llm: FakeLLMProvider
     ) -> None:
-        service = AnswerGenerationService(llm=fake_llm, knowledge=_knowledge(), profile=_profile())
+        service = AnswerGenerationService(
+            llm=fake_llm, knowledge=_knowledge(), profile=_profile()
+        )
 
-        answer = await service.answer(_question("xyzzy plugh?", QuestionCategory.UNKNOWN))
+        answer = await service.answer(
+            _question("xyzzy plugh?", QuestionCategory.UNKNOWN)
+        )
 
         assert answer.needs_user_review is True
         assert answer.origin is AnswerOrigin.DEFAULT
@@ -186,7 +218,9 @@ class TestClassificationFallback:
     ) -> None:
         fake_llm.when(purpose="classification").returns({"category": "technical"})
         knowledge = _knowledge(
-            _fact("fact-1", "Python", "Wrote Python services", category=FactCategory.SKILL)
+            _fact(
+                "fact-1", "Python", "Wrote Python services", category=FactCategory.SKILL
+            )
         )
         service = AnswerGenerationService(
             llm=fake_llm,
@@ -195,7 +229,9 @@ class TestClassificationFallback:
             classifier=classification_fallback(fake_llm),
         )
 
-        answer = await service.answer(_question("xyzzy plugh?", QuestionCategory.UNKNOWN))
+        answer = await service.answer(
+            _question("xyzzy plugh?", QuestionCategory.UNKNOWN)
+        )
 
         # The model named a category, so the matching strategy answered from
         # the CV alone - the classifier only routes, it never writes.
@@ -217,7 +253,9 @@ class TestClassificationFallback:
             classifier=classification_fallback(fake_llm),
         )
 
-        answer = await service.answer(_question("xyzzy plugh?", QuestionCategory.UNKNOWN))
+        answer = await service.answer(
+            _question("xyzzy plugh?", QuestionCategory.UNKNOWN)
+        )
 
         assert answer.category is QuestionCategory.UNKNOWN
         assert answer.needs_user_review is True
@@ -234,7 +272,9 @@ class TestClassificationFallback:
             classifier=classification_fallback(fake_llm),
         )
 
-        answer = await service.answer(_question("First name?", QuestionCategory.PERSONAL))
+        answer = await service.answer(
+            _question("First name?", QuestionCategory.PERSONAL)
+        )
 
         assert answer.answer == "Eslam"
         assert fake_llm.call_count == 0
@@ -253,7 +293,9 @@ class TestClassificationFallback:
             classifier=classification_fallback(fake_llm),
         )
 
-        answer = await service.answer(_question("xyzzy plugh?", QuestionCategory.UNKNOWN))
+        answer = await service.answer(
+            _question("xyzzy plugh?", QuestionCategory.UNKNOWN)
+        )
 
         assert answer.answer == "Prefer not to answer"
         assert answer.needs_user_review is True

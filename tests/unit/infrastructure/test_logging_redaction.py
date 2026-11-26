@@ -84,7 +84,9 @@ class TestShapeBasedRedaction:
 
 
 class TestFieldNameBasedRedaction:
-    def test_a_sensitive_field_is_dropped_whatever_its_value(self, redactor: Redactor) -> None:
+    def test_a_sensitive_field_is_dropped_whatever_its_value(
+        self, redactor: Redactor
+    ) -> None:
         """A short opaque value under `token` matches no shape, so the name is
         the only thing that can catch it."""
         assert redactor.value("token", "abc123") == REDACTION_PLACEHOLDER
@@ -143,7 +145,9 @@ class TestMessages:
         assert FAKE_OPENAI_KEY not in str(messages[0])
 
     def test_a_message_dict_is_redacted(self, redactor: Redactor) -> None:
-        messages = redactor.messages([{"role": "user", "content": f"key {FAKE_OPENAI_KEY}"}])
+        messages = redactor.messages(
+            [{"role": "user", "content": f"key {FAKE_OPENAI_KEY}"}]
+        )
 
         assert FAKE_OPENAI_KEY not in messages[0]["content"]
 
@@ -178,7 +182,9 @@ class TestExtraPatterns:
 
 
 class TestOrdering:
-    def test_a_redaction_marker_is_not_itself_rewritten(self, redactor: Redactor) -> None:
+    def test_a_redaction_marker_is_not_itself_rewritten(
+        self, redactor: Redactor
+    ) -> None:
         """The specific patterns run first, so the `name=` marker they leave
         behind survives the later name-shaped patterns."""
         result = redactor.text(f"password={FAKE_OPENAI_KEY}")

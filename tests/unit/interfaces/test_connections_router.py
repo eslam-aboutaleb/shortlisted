@@ -116,7 +116,11 @@ def test_basic_parser_probe_does_not_verify_workflow(client: TestClient) -> None
     client.post("/api/connections/cv_parser/configure", json={"enabled": True})
     response = client.post("/api/connections/cv_parser/test")
     assert response.json()["success"] is True
-    cap = next(x for x in client.get("/api/connections").json() if x["service_type"] == "cv_parser")
+    cap = next(
+        x
+        for x in client.get("/api/connections").json()
+        if x["service_type"] == "cv_parser"
+    )
     assert cap["healthy"] is True
     assert cap["operational"] is False
     assert cap["status"] != "connected"
@@ -131,17 +135,23 @@ def test_no_adapter_cannot_become_connected(client: TestClient) -> None:
     assert cap["reason"] == "NO_ADAPTER"
 
 
-def test_proxy_model_gateway_is_configured_without_a_local_provider_key(client, settings):
+def test_proxy_model_gateway_is_configured_without_a_local_provider_key(
+    client, settings
+):
     from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
 
     client.app.state.settings = settings.model_copy(
         update={
-            "llm": settings.llm.model_copy(update={"gateway_mode": "proxy", "api_key": ""}),
+            "llm": settings.llm.model_copy(
+                update={"gateway_mode": "proxy", "api_key": ""}
+            ),
         }
     )
     client.app.state.llm = FakeLLMProvider()
     cap = next(
-        row for row in client.get("/api/connections").json() if row["service_type"] == "models"
+        row
+        for row in client.get("/api/connections").json()
+        if row["service_type"] == "models"
     )
     assert cap["configured"] is True
     assert cap["authorized"] is True

@@ -111,7 +111,9 @@ class TestRepr:
 
 class TestNormalizeHeaders:
     def test_a_mapping_is_flattened_to_strings(self) -> None:
-        assert normalize_headers({"X-API-Token": CONFIGURED}) == {"X-API-Token": CONFIGURED}
+        assert normalize_headers({"X-API-Token": CONFIGURED}) == {
+            "X-API-Token": CONFIGURED
+        }
 
     def test_an_empty_object_stays_empty(self) -> None:
         assert normalize_headers(None) == {}

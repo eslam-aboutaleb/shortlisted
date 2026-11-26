@@ -84,7 +84,9 @@ def _candidate(**overrides: Any) -> dict[str, Any]:
 
 class TestProfileFieldsAreVerified:
     def test_a_profile_field_the_cv_contains_is_verified_and_kept(self) -> None:
-        report = validate_extraction(_payload(_candidate()), cv_text=CV_TEXT, resume_id=RESUME_ID)
+        report = validate_extraction(
+            _payload(_candidate()), cv_text=CV_TEXT, resume_id=RESUME_ID
+        )
 
         assert set(report.verified_profile_fields) >= {
             "full_name",
@@ -99,7 +101,9 @@ class TestProfileFieldsAreVerified:
         """The headline is filled into an ATS as the candidate's own title, so a
         model-composed one is an unverified claim about them."""
         report = validate_extraction(
-            _payload(_candidate(headline="Principal Architect of Distributed Platforms")),
+            _payload(
+                _candidate(headline="Principal Architect of Distributed Platforms")
+            ),
             cv_text=CV_TEXT,
             resume_id=RESUME_ID,
         )
@@ -108,18 +112,26 @@ class TestProfileFieldsAreVerified:
         assert "headline" not in report.verified_profile_fields
 
     def test_phone_summary_and_links_absent_from_the_cv_are_reported(self) -> None:
-        report = validate_extraction(_payload(_candidate()), cv_text=CV_TEXT, resume_id=RESUME_ID)
+        report = validate_extraction(
+            _payload(_candidate()), cv_text=CV_TEXT, resume_id=RESUME_ID
+        )
 
         assert set(report.unverified_profile_fields) >= {"phone", "summary", "links"}
 
     def test_the_drop_is_surfaced_as_a_warning(self) -> None:
-        report = validate_extraction(_payload(_candidate()), cv_text=CV_TEXT, resume_id=RESUME_ID)
+        report = validate_extraction(
+            _payload(_candidate()), cv_text=CV_TEXT, resume_id=RESUME_ID
+        )
 
         assert any("absent from the CV" in warning for warning in report.warnings)
 
     def test_matching_tolerates_case_and_spacing_differences(self) -> None:
         report = validate_extraction(
-            _payload(_candidate(full_name="eslam   aboutaleb", headline="senior backend engineer")),
+            _payload(
+                _candidate(
+                    full_name="eslam   aboutaleb", headline="senior backend engineer"
+                )
+            ),
             cv_text=CV_TEXT,
             resume_id=RESUME_ID,
         )
@@ -137,7 +149,9 @@ class TestProfileFieldsAreVerified:
         assert report.warnings == ()
 
     def test_the_report_records_both_lists_in_as_dict(self) -> None:
-        report = validate_extraction(_payload(_candidate()), cv_text=CV_TEXT, resume_id=RESUME_ID)
+        report = validate_extraction(
+            _payload(_candidate()), cv_text=CV_TEXT, resume_id=RESUME_ID
+        )
 
         as_dict = report.as_dict()
         assert "headline" in as_dict["verified_profile_fields"]
@@ -181,8 +195,12 @@ class TestExtractProfileAgentProfileBlock:
         )
         return ExtractProfileAgent(llm=llm, candidate_id=CandidateId("candidate-1"))
 
-    async def test_a_verified_extraction_keeps_the_verified_profile_fields(self) -> None:
-        extraction, report = await self._agent().run(resume_id=RESUME_ID, cv_text=CV_TEXT)
+    async def test_a_verified_extraction_keeps_the_verified_profile_fields(
+        self,
+    ) -> None:
+        extraction, report = await self._agent().run(
+            resume_id=RESUME_ID, cv_text=CV_TEXT
+        )
 
         assert extraction.profile.full_name == "Eslam Aboutaleb"
         assert extraction.profile.email == "eslam@example.com"
@@ -204,9 +222,18 @@ class TestExtractProfileAgentProfileBlock:
         assert extraction.profile.phone is None
         assert extraction.profile.summary is None
         assert extraction.profile.links == ()
-        assert set(report.unverified_profile_fields) >= {"headline", "phone", "summary", "links"}
+        assert set(report.unverified_profile_fields) >= {
+            "headline",
+            "phone",
+            "summary",
+            "links",
+        }
         assert any("absent from the CV" in warning for warning in extraction.warnings)
 
-    async def test_a_scanned_cv_is_still_refused_before_the_model_is_called(self) -> None:
+    async def test_a_scanned_cv_is_still_refused_before_the_model_is_called(
+        self,
+    ) -> None:
         with pytest.raises(PermanentError, match="no text layer"):
-            await self._agent().run(resume_id=RESUME_ID, cv_text=CV_TEXT, is_scanned=True)
+            await self._agent().run(
+                resume_id=RESUME_ID, cv_text=CV_TEXT, is_scanned=True
+            )

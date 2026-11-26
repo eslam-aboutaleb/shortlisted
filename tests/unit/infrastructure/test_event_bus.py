@@ -66,7 +66,9 @@ class TestEventVocabulary:
 class TestInProcessEventBus:
     async def test_publish_records_the_event(self) -> None:
         bus = InProcessEventBus()
-        event = make_event(EventName.JOB_DISCOVERED, candidate_id=CANDIDATE, job_id=JobId("job-1"))
+        event = make_event(
+            EventName.JOB_DISCOVERED, candidate_id=CANDIDATE, job_id=JobId("job-1")
+        )
 
         await bus.publish(event)
 
@@ -138,7 +140,10 @@ class TestInProcessEventBus:
     async def test_a_full_queue_drops_for_that_subscriber_only(self) -> None:
         """A stalled SSE client must never stall the publisher."""
         bus = InProcessEventBus(queue_size=1)
-        events = [make_event(EventName.JOB_DISCOVERED, candidate_id=CANDIDATE) for _ in range(3)]
+        events = [
+            make_event(EventName.JOB_DISCOVERED, candidate_id=CANDIDATE)
+            for _ in range(3)
+        ]
 
         # No consumer: the first event fills the queue, the rest are dropped.
         for event in events:
@@ -167,7 +172,9 @@ class TestInProcessEventBus:
         first = make_event(EventName.JOB_DISCOVERED, candidate_id=CANDIDATE)
         await bus.publish(first)
         for _ in range(5):
-            await bus.publish(make_event(EventName.JOB_DISCOVERED, candidate_id=CANDIDATE))
+            await bus.publish(
+                make_event(EventName.JOB_DISCOVERED, candidate_id=CANDIDATE)
+            )
         await asyncio.sleep(0)
 
         assert first in drained, "the reading subscriber still received the event"
@@ -248,7 +255,9 @@ class TestFromDict:
 
     def test_a_missing_timestamp_becomes_now(self) -> None:
         """A payload with no timestamp still produces a usable event."""
-        restored = _from_dict({"name": EventName.JOB_DISCOVERED, "candidate_id": str(CANDIDATE)})
+        restored = _from_dict(
+            {"name": EventName.JOB_DISCOVERED, "candidate_id": str(CANDIDATE)}
+        )
 
         assert restored.occurred_at.tzinfo is not None
         assert restored.occurred_at <= datetime.now(UTC)

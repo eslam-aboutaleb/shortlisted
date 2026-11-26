@@ -45,7 +45,9 @@ _NOT_EVEN_CLOSE = "What is your notice period?"
 #: A question the near band refuses, which a same-kind bonus lifts over it.
 _BELOW_THE_BAND = "Python years of experience"
 
-_BANKED_ANSWER = "Six years of Python, mostly FastAPI services on Google Cloud Platform."
+_BANKED_ANSWER = (
+    "Six years of Python, mostly FastAPI services on Google Cloud Platform."
+)
 
 
 class MemoryAnswerBankRepository:
@@ -141,7 +143,11 @@ def holder() -> _Bank:
 class TestAliasTier:
     async def test_an_alias_is_answered_by_name(self, holder: _Bank) -> None:
         await holder.save(variants=("Tell us about your Python work",))
-        for label in (_BANKED, _BANKED.upper(), "  describe your EXPERIENCE with python  "):
+        for label in (
+            _BANKED,
+            _BANKED.upper(),
+            "  describe your EXPERIENCE with python  ",
+        ):
             match = await holder.answers.find_deterministic(label)
             assert match is not None, label
             assert match.answer.answer == _BANKED_ANSWER
@@ -153,10 +159,14 @@ class TestAliasTier:
         assert match is not None
         assert match.answer.answer == _BANKED_ANSWER
 
-    async def test_a_restricted_answer_is_never_the_alias_answer(self, holder: _Bank) -> None:
+    async def test_a_restricted_answer_is_never_the_alias_answer(
+        self, holder: _Bank
+    ) -> None:
         """A category the bank refuses to store could still be injected by a
         repository, and a demographic answer is never served by name."""
-        await holder.raw(holder.banked_answer("What is your race?", category=QuestionCategory.EEO))
+        await holder.raw(
+            holder.banked_answer("What is your race?", category=QuestionCategory.EEO)
+        )
         assert await holder.answers.find_deterministic("What is your race?") is None
 
     async def test_a_pending_answer_is_never_answered(self, holder: _Bank) -> None:
@@ -165,9 +175,13 @@ class TestAliasTier:
 
 
 class TestFuzzyTier:
-    async def test_a_near_exact_question_is_reused_as_it_stands(self, holder: _Bank) -> None:
+    async def test_a_near_exact_question_is_reused_as_it_stands(
+        self, holder: _Bank
+    ) -> None:
         await holder.save(field_kind=FieldKind.TEXTAREA)
-        match = await holder.answers.fuzzy_find(_NEAR_EXACT, field_kind=FieldKind.TEXTAREA)
+        match = await holder.answers.fuzzy_find(
+            _NEAR_EXACT, field_kind=FieldKind.TEXTAREA
+        )
         assert match is not None
         assert match.answer.question == _BANKED
         assert match.needs_adaptation is False
@@ -179,7 +193,9 @@ class TestFuzzyTier:
         assert match.answer.question == _NEAR_LABEL
         assert match.needs_adaptation is True
 
-    async def test_a_question_that_only_shares_a_word_is_not_a_match(self, holder: _Bank) -> None:
+    async def test_a_question_that_only_shares_a_word_is_not_a_match(
+        self, holder: _Bank
+    ) -> None:
         await holder.save()
         assert await holder.answers.fuzzy_find(_SHARES_A_WORD) is None
         assert await holder.answers.fuzzy_find(_NOT_EVEN_CLOSE) is None
@@ -198,7 +214,9 @@ class TestFuzzyTier:
         assert match is not None
         assert match.answer.question == "Do you know Java?"
         assert match.needs_adaptation is True
-        assert FuzzyTier().scorer.score("java", "JavaScript") == pytest.approx(57.14, abs=0.01)
+        assert FuzzyTier().scorer.score("java", "JavaScript") == pytest.approx(
+            57.14, abs=0.01
+        )
 
     async def test_the_best_matching_answer_wins(self, holder: _Bank) -> None:
         await holder.save(question=_BANKED, answer="Six years.")
@@ -209,21 +227,31 @@ class TestFuzzyTier:
 
     async def test_a_variant_can_be_the_matching_label(self, holder: _Bank) -> None:
         await holder.save(variants=("What interests you about this role?",))
-        match = await holder.answers.fuzzy_find("What interests you about this position?")
+        match = await holder.answers.fuzzy_find(
+            "What interests you about this position?"
+        )
         assert match is not None
         assert match.answer.question == _BANKED
 
-    async def test_a_restricted_answer_is_excluded_before_matching(self, holder: _Bank) -> None:
+    async def test_a_restricted_answer_is_excluded_before_matching(
+        self, holder: _Bank
+    ) -> None:
         await holder.raw(
-            holder.banked_answer("Have you ever been convicted?", category=QuestionCategory.LEGAL)
+            holder.banked_answer(
+                "Have you ever been convicted?", category=QuestionCategory.LEGAL
+            )
         )
         assert await holder.answers.fuzzy_find("Have you ever been convicted?") is None
 
-    async def test_a_pending_answer_is_excluded_before_matching(self, holder: _Bank) -> None:
+    async def test_a_pending_answer_is_excluded_before_matching(
+        self, holder: _Bank
+    ) -> None:
         await holder.raw(holder.banked_answer(_BANKED, approved=False))
         assert await holder.answers.fuzzy_find(_NEAR_EXACT) is None
 
-    async def test_an_answer_for_another_employer_is_flagged(self, holder: _Bank) -> None:
+    async def test_an_answer_for_another_employer_is_flagged(
+        self, holder: _Bank
+    ) -> None:
         await holder.save(company="Acme")
         elsewhere = await holder.answers.fuzzy_find(_NEAR_EXACT, company="Beta")
         assert elsewhere is not None
@@ -246,10 +274,14 @@ class TestFieldKindPreference:
         )
         preferring = _Bank(preference)
         await preferring.save(question=_BELOW_THE_BAND, field_kind=FieldKind.TEXTAREA)
-        same_kind = await preferring.answers.fuzzy_find(_NEAR_LABEL, field_kind=FieldKind.TEXTAREA)
+        same_kind = await preferring.answers.fuzzy_find(
+            _NEAR_LABEL, field_kind=FieldKind.TEXTAREA
+        )
         assert same_kind is not None
         assert same_kind.needs_adaptation is True
-        other_kind = await preferring.answers.fuzzy_find(_NEAR_LABEL, field_kind=FieldKind.TEXT)
+        other_kind = await preferring.answers.fuzzy_find(
+            _NEAR_LABEL, field_kind=FieldKind.TEXT
+        )
         assert other_kind is None
         unknown_kind = await preferring.answers.fuzzy_find(_NEAR_LABEL)
         assert unknown_kind is None
@@ -263,7 +295,9 @@ class TestFieldKindPreference:
         await preferring.save(
             question=_BELOW_THE_BAND, answer="Six years.", field_kind=FieldKind.TEXTAREA
         )
-        preferred = await preferring.answers.fuzzy_find(_NEAR, field_kind=FieldKind.TEXTAREA)
+        preferred = await preferring.answers.fuzzy_find(
+            _NEAR, field_kind=FieldKind.TEXTAREA
+        )
         assert preferred is not None
         assert preferred.answer.answer == "Six years."
         unpreferred = await preferring.answers.fuzzy_find(_NEAR)
@@ -272,14 +306,18 @@ class TestFieldKindPreference:
 
 
 class TestSearchTierOrder:
-    async def test_a_confident_match_skips_the_embedding_call(self, holder: _Bank) -> None:
+    async def test_a_confident_match_skips_the_embedding_call(
+        self, holder: _Bank
+    ) -> None:
         await holder.save(field_kind=FieldKind.TEXTAREA)
         matches = await holder.answers.search(_NEAR_EXACT)
         assert [match.answer.question for match in matches] == [_BANKED]
         assert holder.repository.search_similar_calls == 0
         assert holder.embeddings.calls == []
 
-    async def test_a_near_match_still_reaches_semantic_retrieval(self, holder: _Bank) -> None:
+    async def test_a_near_match_still_reaches_semantic_retrieval(
+        self, holder: _Bank
+    ) -> None:
         """The tier can only ever save a call: a match it is not confident
         about leaves the ranked candidates the caller would have got."""
         await holder.save(question=_NEAR_LABEL, field_kind=FieldKind.TEXT)

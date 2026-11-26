@@ -47,10 +47,14 @@ async def seed():
                     if global_cases
                     else f"List semantics role {index}",
                     "company": "PaginationFixture" if global_cases else "Example Labs",
-                    "company_normalized": "paginationfixture" if global_cases else "example labs",
+                    "company_normalized": "paginationfixture"
+                    if global_cases
+                    else "example labs",
                     "description_text": "Synthetic list fixture",
                 }
-                await connection.execute(insert(Job).values(**job_values).on_conflict_do_nothing())
+                await connection.execute(
+                    insert(Job).values(**job_values).on_conflict_do_nothing()
+                )
                 receipt = {
                     "text": "Synthetic employer confirmed this application",
                     "url": "http://127.0.0.1:18931/greenhouse/confirmation",
@@ -79,10 +83,14 @@ async def seed():
                     insert(Application)
                     .values(**values)
                     .on_conflict_do_update(
-                        index_elements=["id"], set_={k: v for k, v in values.items() if k != "id"}
+                        index_elements=["id"],
+                        set_={k: v for k, v in values.items() if k != "id"},
                     )
                 )
-                result[status] = {"application_id": str(application), "job_id": str(job)}
+                result[status] = {
+                    "application_id": str(application),
+                    "job_id": str(job),
+                }
         print(json.dumps(result))
     finally:
         await engine.dispose()

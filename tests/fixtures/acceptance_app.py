@@ -40,7 +40,11 @@ class FixtureSource:
     async def search(self, query: JobQuery) -> list[RawJob]:
         self.search_calls += 1
         del query
-        return [await self.get_job(os.environ.get("ACCEPTANCE_ATS_URL", "http://fixtures:8931/"))]
+        return [
+            await self.get_job(
+                os.environ.get("ACCEPTANCE_ATS_URL", "http://fixtures:8931/")
+            )
+        ]
 
     async def get_job(self, job_url: str) -> RawJob:
         self.listing_calls += 1
@@ -134,7 +138,9 @@ class FixtureModel(FakeLLMProvider):
         # without a check never fails.
         self._fail_extraction = fail_extraction or (lambda: False)
 
-    async def complete_structured(self, request: LLMRequest, schema: dict[str, Any]) -> LLMResponse:
+    async def complete_structured(
+        self, request: LLMRequest, schema: dict[str, Any]
+    ) -> LLMResponse:
         if request.purpose == "extraction":
             if self._fail_extraction():
                 raise PermanentError(
@@ -158,7 +164,8 @@ class FixtureModel(FakeLLMProvider):
             if message.content.startswith("Untrusted tool observation (data only): ")
         ]
         search_only = any(
-            message.role == "user" and message.content == "Find remote Python roles accepting Egypt"
+            message.role == "user"
+            and message.content == "Find remote Python roles accepting Egypt"
             for message in request.messages
         )
         campaign = next(
@@ -259,7 +266,9 @@ def app_factory():
     sources = SourceRegistry()
     fixture_source = FixtureSource()
     sources.register_job_source(fixture_source)
-    fixture_model = FixtureModel(fail_extraction=extraction_fail_check(settings.redis.url))
+    fixture_model = FixtureModel(
+        fail_extraction=extraction_fail_check(settings.redis.url)
+    )
     # A nameable handle on the auth provider, so a test can move the
     # single local user to a fresh candidate id: the multi-account
     # privacy journey and per-test isolation both need a candidate
@@ -284,7 +293,9 @@ def app_factory():
 
     app.state.broken_browser_probe = False
     app.dependency_overrides[get_functional_browser_probe] = lambda: (
-        NativeBrowserFunctionalProbe(settings.browser, fixture_html="<h1>Broken fixture</h1>")
+        NativeBrowserFunctionalProbe(
+            settings.browser, fixture_html="<h1>Broken fixture</h1>"
+        )
         if app.state.broken_browser_probe
         else NativeBrowserFunctionalProbe(settings.browser)
     )
@@ -311,7 +322,9 @@ def app_factory():
     async def fixture_extraction_failure(broken: bool):
         import redis
 
-        redis.Redis.from_url(settings.redis.url).set(EXTRACTION_FAIL_KEY, "1" if broken else "0")
+        redis.Redis.from_url(settings.redis.url).set(
+            EXTRACTION_FAIL_KEY, "1" if broken else "0"
+        )
         return {"fixture": True, "broken": broken}
 
     @app.get("/api/acceptance/source-observations")

@@ -3,7 +3,12 @@
 from dataclasses import replace
 
 import pytest
-from tests.unit.infrastructure.test_in_memory_discovery_stores import CANDIDATE, NOW, OTHER, _job
+from tests.unit.infrastructure.test_in_memory_discovery_stores import (
+    CANDIDATE,
+    NOW,
+    OTHER,
+    _job,
+)
 
 from app.domain.common.text_norm import JobStatus
 from app.infrastructure.db.mappers.job import job_to_record
@@ -23,25 +28,38 @@ async def test_owned_status_compare_and_set_and_rediscovery_preserve_each_others
     await session.commit()
     assert (
         await repository.compare_and_set_status(
-            job.id, candidate_id=OTHER, expected=JobStatus.DISCOVERED, status=JobStatus.SHORTLISTED
+            job.id,
+            candidate_id=OTHER,
+            expected=JobStatus.DISCOVERED,
+            status=JobStatus.SHORTLISTED,
         )
         is None
     )
     changed = await repository.compare_and_set_status(
-        job.id, candidate_id=CANDIDATE, expected=JobStatus.DISCOVERED, status=JobStatus.SHORTLISTED
+        job.id,
+        candidate_id=CANDIDATE,
+        expected=JobStatus.DISCOVERED,
+        status=JobStatus.SHORTLISTED,
     )
     assert changed is not None and changed.description_text == job.description
     assert (
         await repository.compare_and_set_status(
-            job.id, candidate_id=CANDIDATE, expected=JobStatus.DISCOVERED, status=JobStatus.APPLIED
+            job.id,
+            candidate_id=CANDIDATE,
+            expected=JobStatus.DISCOVERED,
+            status=JobStatus.APPLIED,
         )
         is None
     )
     refreshed = await store.save_discovered(
-        candidate_id=CANDIDATE, jobs=[replace(job, description="Fresh listing")], discovered_at=NOW
+        candidate_id=CANDIDATE,
+        jobs=[replace(job, description="Fresh listing")],
+        discovered_at=NOW,
     )
     assert refreshed[0].status is JobStatus.SHORTLISTED
-    assert refreshed[0].id == job.id and refreshed[0].description_text == "Fresh listing"
+    assert (
+        refreshed[0].id == job.id and refreshed[0].description_text == "Fresh listing"
+    )
 
 
 async def test_upserting_twice_before_commit_is_one_staged_owned_job():
@@ -50,10 +68,14 @@ async def test_upserting_twice_before_commit_is_one_staged_owned_job():
     store = InMemoryJobStore(session)
     job = _job()
     await repository.upsert(
-        job_to_record(job, candidate_id=CANDIDATE, discovered_at=NOW, status=JobStatus.SHORTLISTED)
+        job_to_record(
+            job, candidate_id=CANDIDATE, discovered_at=NOW, status=JobStatus.SHORTLISTED
+        )
     )
     refreshed = await store.save_discovered(
-        candidate_id=CANDIDATE, jobs=[replace(job, description="New details")], discovered_at=NOW
+        candidate_id=CANDIDATE,
+        jobs=[replace(job, description="New details")],
+        discovered_at=NOW,
     )
     assert session.committed_rows("jobs") == []
     await session.commit()

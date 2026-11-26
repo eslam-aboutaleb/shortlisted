@@ -14,7 +14,9 @@ from app.infrastructure.db.repositories.sql.mcp_grants import SqlGrantStore
 pytestmark = pytest.mark.integration
 
 
-async def test_explicit_link_cannot_be_taken_by_another_account_and_revocation_is_fresh(settings):
+async def test_explicit_link_cannot_be_taken_by_another_account_and_revocation_is_fresh(
+    settings,
+):
     engine = build_engine(settings)
     owner, other = str(uuid4()), str(uuid4())
     now = datetime.now(UTC)
@@ -28,11 +30,16 @@ async def test_explicit_link_cannot_be_taken_by_another_account_and_revocation_i
     store = SqlGrantStore(async_sessionmaker(engine, expire_on_commit=False))
     try:
         linked = await store.link(
-            owner, identity, frozenset({"jobs:read", "resumes:write"}), now + timedelta(days=1)
+            owner,
+            identity,
+            frozenset({"jobs:read", "resumes:write"}),
+            now + timedelta(days=1),
         )
         assert linked.authorize(identity) == {"jobs:read"}
         with pytest.raises(ToolError, match="already linked"):
-            await store.link(other, identity, frozenset({"jobs:read"}), now + timedelta(days=1))
+            await store.link(
+                other, identity, frozenset({"jobs:read"}), now + timedelta(days=1)
+            )
         assert await store.get(other, linked.id) is None
         assert not await store.revoke(other, linked.id)
         assert await store.revoke(owner, linked.id)
@@ -77,16 +84,22 @@ async def test_request_quota_is_atomic_across_store_instances(settings):
 
 async def test_accepted_queue_limit_allows_replay_but_bounds_new_work(settings):
     from app.application.capabilities.operations import OperationService
-    from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
+    from app.infrastructure.db.repositories.sql.capability_operations import (
+        SqlOperationStore,
+    )
 
     engine = build_engine(settings)
-    store = SqlOperationStore(async_sessionmaker(engine, expire_on_commit=False), max_active=2)
+    store = SqlOperationStore(
+        async_sessionmaker(engine, expire_on_commit=False), max_active=2
+    )
     service = OperationService(store)
     owner = str(uuid4())
     try:
         first, _ = await service.start(owner, "search_jobs", "first", {"query": "one"})
         await service.start(owner, "search_jobs", "second", {"query": "two"})
-        replay, repeated = await service.start(owner, "search_jobs", "first", {"query": "one"})
+        replay, repeated = await service.start(
+            owner, "search_jobs", "first", {"query": "one"}
+        )
         assert repeated and replay.id == first.id
         with pytest.raises(ToolError, match="accepted-work limit"):
             await service.start(owner, "search_jobs", "third", {"query": "three"})

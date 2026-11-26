@@ -151,7 +151,9 @@ class _AuthApi:
                 yield uow
 
         app.dependency_overrides[auth_router.get_uow] = _entered_uow
-        app.dependency_overrides[profile_router.get_uow] = lambda: _PersistentUow(self.shared)
+        app.dependency_overrides[profile_router.get_uow] = lambda: _PersistentUow(
+            self.shared
+        )
         self.client = TestClient(app)
 
     def get(self, path: str, **kwargs: Any) -> Any:
@@ -215,7 +217,9 @@ def test_an_anonymous_caller_learns_that_this_deployment_needs_a_credential() ->
     }
 
 
-def test_the_session_route_is_the_one_endpoint_a_refused_credential_does_not_close() -> None:
+def test_the_session_route_is_the_one_endpoint_a_refused_credential_does_not_close() -> (
+    None
+):
     """A 401 here would hide the difference between "sign in" and "broken".
 
     The caller asking this question is the one caller with no credential, so a
@@ -241,11 +245,13 @@ def test_the_shared_token_bypass_still_yields_the_local_candidate() -> None:
 
 def test_the_bearer_header_is_accepted_as_well_as_the_api_token() -> None:
     api = _accounts_api()
-    token = api.post("/api/auth/register", json={"email": _email(), "password": PASSWORD}).json()[
-        "token"
-    ]
+    token = api.post(
+        "/api/auth/register", json={"email": _email(), "password": PASSWORD}
+    ).json()["token"]
 
-    response = api.get("/api/profile/facts", headers={"Authorization": f"Bearer {token}"})
+    response = api.get(
+        "/api/profile/facts", headers={"Authorization": f"Bearer {token}"}
+    )
 
     assert response.status_code == 200, response.text
 
@@ -279,7 +285,9 @@ def test_the_token_answers_for_the_account_it_was_issued_to() -> None:
         "/api/auth/register", json={"email": _email(), "password": PASSWORD}
     ).json()
 
-    response = api.get("/api/auth/session", headers={"X-API-Token": registered["token"]})
+    response = api.get(
+        "/api/auth/session", headers={"X-API-Token": registered["token"]}
+    )
 
     assert response.status_code == 200, response.text
     body = response.json()
@@ -295,7 +303,9 @@ def test_a_second_account_is_refused_when_registration_is_closed() -> None:
     api = _accounts_api()
     api.post("/api/auth/register", json={"email": _email(), "password": PASSWORD})
 
-    response = api.post("/api/auth/register", json={"email": _email(), "password": PASSWORD})
+    response = api.post(
+        "/api/auth/register", json={"email": _email(), "password": PASSWORD}
+    )
 
     assert response.status_code == 403, response.text
     body = response.json()
@@ -308,16 +318,22 @@ def test_an_address_already_registered_is_refused_while_registration_is_open() -
     email = _email()
     api.post("/api/auth/register", json={"email": email, "password": PASSWORD})
 
-    response = api.post("/api/auth/register", json={"email": email.upper(), "password": PASSWORD})
+    response = api.post(
+        "/api/auth/register", json={"email": email.upper(), "password": PASSWORD}
+    )
 
     assert response.status_code == 422, response.text
     assert response.json()["code"] == "permanent"
 
 
-def test_a_password_below_the_deployments_floor_is_refused_before_anything_is_written() -> None:
+def test_a_password_below_the_deployments_floor_is_refused_before_anything_is_written() -> (
+    None
+):
     api = _accounts_api(registration_open=True, min_password_length=16)
 
-    response = api.post("/api/auth/register", json={"email": _email(), "password": "too-short"})
+    response = api.post(
+        "/api/auth/register", json={"email": _email(), "password": "too-short"}
+    )
 
     assert response.status_code == 422, response.text
     assert "at least 16 characters" in response.json()["detail"]
@@ -340,7 +356,9 @@ def test_nothing_is_stored_in_the_form_the_caller_holds_it() -> None:
     live session, so the token itself must not appear anywhere in either row.
     """
     api = _accounts_api()
-    body = api.post("/api/auth/register", json={"email": _email(), "password": PASSWORD}).json()
+    body = api.post(
+        "/api/auth/register", json={"email": _email(), "password": PASSWORD}
+    ).json()
 
     users = api.rows("users")
     sessions = api.rows("auth_sessions")
@@ -360,7 +378,8 @@ def test_login_answers_with_a_session_for_the_account_it_names() -> None:
     api = _accounts_api()
     email = _email()
     api.post(
-        "/api/auth/register", json={"email": email, "password": PASSWORD, "display_name": "Salma"}
+        "/api/auth/register",
+        json={"email": email, "password": PASSWORD, "display_name": "Salma"},
     )
 
     response = api.post("/api/auth/login", json={"email": email, "password": PASSWORD})
@@ -386,8 +405,12 @@ def test_a_wrong_password_and_an_unknown_email_are_the_same_answer() -> None:
     email = _email()
     api.post("/api/auth/register", json={"email": email, "password": PASSWORD})
 
-    wrong_password = api.post("/api/auth/login", json={"email": email, "password": WRONG_PASSWORD})
-    unknown_email = api.post("/api/auth/login", json={"email": _email(), "password": PASSWORD})
+    wrong_password = api.post(
+        "/api/auth/login", json={"email": email, "password": WRONG_PASSWORD}
+    )
+    unknown_email = api.post(
+        "/api/auth/login", json={"email": _email(), "password": PASSWORD}
+    )
 
     assert wrong_password.status_code == 401, wrong_password.text
     assert unknown_email.status_code == 401, unknown_email.text
@@ -403,9 +426,9 @@ def test_a_wrong_password_and_an_unknown_email_are_the_same_answer() -> None:
 
 def test_logout_kills_the_session_it_was_presented_with() -> None:
     api = _accounts_api()
-    token = api.post("/api/auth/register", json={"email": _email(), "password": PASSWORD}).json()[
-        "token"
-    ]
+    token = api.post(
+        "/api/auth/register", json={"email": _email(), "password": PASSWORD}
+    ).json()["token"]
 
     revoked = api.post("/api/auth/logout", headers={"X-API-Token": token})
 
@@ -424,7 +447,9 @@ def test_logout_is_auth_required_like_every_other_protected_route() -> None:
     """
     api = _accounts_api()
 
-    response = api.post("/api/auth/logout", headers={"X-API-Token": "not-a-real-session-token"})
+    response = api.post(
+        "/api/auth/logout", headers={"X-API-Token": "not-a-real-session-token"}
+    )
 
     assert response.status_code == 401, response.text
     assert response.json()["code"] == "authentication_required"
@@ -434,7 +459,10 @@ def test_logout_leaves_the_shared_token_alone() -> None:
     """The bypass resolves to a principal with no session row to mark."""
     api = _accounts_api(api_token=SHARED_TOKEN)
 
-    assert api.post("/api/auth/logout", headers={"X-API-Token": SHARED_TOKEN}).status_code == 204
+    assert (
+        api.post("/api/auth/logout", headers={"X-API-Token": SHARED_TOKEN}).status_code
+        == 204
+    )
     after = api.get("/api/profile/facts", headers={"X-API-Token": SHARED_TOKEN})
 
     assert after.status_code == 200, after.text
@@ -483,8 +511,12 @@ def test_the_protected_endpoint_serves_the_account_that_signed_in() -> None:
 
 def test_another_accounts_profile_is_not_reachable_with_a_valid_session() -> None:
     api = _accounts_api(registration_open=True)
-    mine = api.post("/api/auth/register", json={"email": _email(), "password": PASSWORD}).json()
-    theirs = api.post("/api/auth/register", json={"email": _email(), "password": PASSWORD}).json()
+    mine = api.post(
+        "/api/auth/register", json={"email": _email(), "password": PASSWORD}
+    ).json()
+    theirs = api.post(
+        "/api/auth/register", json={"email": _email(), "password": PASSWORD}
+    ).json()
     api.seed_profile(CandidateId(theirs["candidate_id"]), full_name="Someone Else")
 
     response = api.get("/api/profile", headers={"X-API-Token": mine["token"]})
@@ -501,13 +533,15 @@ def test_a_revoked_session_is_the_same_refusal_as_an_unknown_token() -> None:
     this file exists: the row is revoked directly, then the request is made.
     """
     api = _accounts_api()
-    token = api.post("/api/auth/register", json={"email": _email(), "password": PASSWORD}).json()[
-        "token"
-    ]
+    token = api.post(
+        "/api/auth/register", json={"email": _email(), "password": PASSWORD}
+    ).json()["token"]
     api.revoke_every_session()
 
     revoked = api.get("/api/profile/facts", headers={"X-API-Token": token})
-    unknown = api.get("/api/profile/facts", headers={"X-API-Token": "no-session-answers-to-this"})
+    unknown = api.get(
+        "/api/profile/facts", headers={"X-API-Token": "no-session-answers-to-this"}
+    )
 
     assert revoked.status_code == 401
     assert unknown.status_code == 401
@@ -534,14 +568,18 @@ def test_an_anonymous_request_in_local_mode_is_a_401_not_a_409() -> None:
 
 
 def test_a_wrong_shared_token_in_local_mode_is_a_401() -> None:
-    response = _local_api().get("/api/profile/facts", headers={"X-API-Token": WRONG_SHARED_TOKEN})
+    response = _local_api().get(
+        "/api/profile/facts", headers={"X-API-Token": WRONG_SHARED_TOKEN}
+    )
 
     assert response.status_code == 401, response.text
     assert response.json()["code"] == "authentication_required"
 
 
 def test_the_right_shared_token_serves_the_only_candidate() -> None:
-    response = _local_api().get("/api/profile/facts", headers={"X-API-Token": SHARED_TOKEN})
+    response = _local_api().get(
+        "/api/profile/facts", headers={"X-API-Token": SHARED_TOKEN}
+    )
 
     assert response.status_code == 200, response.text
     assert response.json() == []
