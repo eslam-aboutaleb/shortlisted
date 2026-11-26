@@ -354,7 +354,12 @@ def _extract_with_pdftotext(pdf_bytes: bytes) -> str:
         return ""
     if result.returncode != 0:
         return ""
-    return result.stdout.decode("utf-8", errors="replace")
+    text = result.stdout.decode("utf-8", errors="replace")
+    # pdftotext separates pages with form feeds, so a PDF
+    # without a text layer still yields "\x0c". Collapse
+    # that to the documented empty text: the caller
+    # decides what empty means.
+    return text if text.strip() else ""
 
 
 def _phone_appears(phone: str | None, text: str) -> bool:
