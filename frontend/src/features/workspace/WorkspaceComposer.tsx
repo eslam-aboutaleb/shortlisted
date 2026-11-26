@@ -1,16 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Mic, Pause, Play, Send, Square, X } from "@/components/ui/icons";
+import { Mic, Send } from "@/components/ui/icons";
 
 interface WorkspaceComposerProps {
   onSendMessage: (content: string) => Promise<boolean>;
-  onStopAudio?: () => void;
-  onPauseCampaign?: () => void;
-  onResumeCampaign?: () => void;
-  onCancelCampaign?: () => void;
-  isRunning?: boolean;
-  isPaused?: boolean;
-  isPlayingAudio?: boolean;
-  activeResumeName?: string | null;
   placeholder?: string;
   disabled?: boolean;
   draftKey?: string;
@@ -18,15 +10,7 @@ interface WorkspaceComposerProps {
 
 export function WorkspaceComposer({
   onSendMessage,
-  onStopAudio,
-  onPauseCampaign,
-  onResumeCampaign,
-  onCancelCampaign,
-  isRunning = false,
-  isPaused = false,
-  isPlayingAudio = false,
-  activeResumeName,
-  placeholder = "Message the assistant or steer your campaign...",
+  placeholder = "Message the assistant...",
   disabled = false,
   draftKey,
 }: WorkspaceComposerProps) {
@@ -72,30 +56,6 @@ export function WorkspaceComposer({
   };
   return (
     <div className="border-t border-border-subtle bg-raised p-3 sm:p-4">
-      {isRunning ? (
-        <div
-          role="region"
-          aria-label="Campaign run steering"
-          className="mb-3 flex flex-wrap items-center gap-2 text-xs"
-        >
-          <span role="status">{isPaused ? "Campaign Paused" : "Campaign Running"}</span>
-          {isPaused && onResumeCampaign ? (
-            <button type="button" onClick={onResumeCampaign}>
-              <Play className="size-4" /> Resume run
-            </button>
-          ) : null}
-          {!isPaused && onPauseCampaign ? (
-            <button type="button" onClick={onPauseCampaign}>
-              <Pause className="size-4" /> Pause run
-            </button>
-          ) : null}
-          {onCancelCampaign ? (
-            <button type="button" onClick={onCancelCampaign}>
-              <X className="size-4" /> Cancel run
-            </button>
-          ) : null}
-        </div>
-      ) : null}
       <button
         type="button"
         disabled={!draft || isSubmitting}
@@ -113,16 +73,6 @@ export function WorkspaceComposer({
       >
         Clear drafts on this device
       </button>
-      {isPlayingAudio && onStopAudio ? (
-        <button type="button" onClick={onStopAudio}>
-          <Square className="size-4" /> Stop audio
-        </button>
-      ) : null}
-      {activeResumeName ? (
-        <p className="mb-2 text-xs">
-          Selected CV: <span>{activeResumeName}</span>
-        </p>
-      ) : null}
       <div className="flex items-end gap-2">
         <textarea
           ref={textarea}
