@@ -637,3 +637,40 @@ describe("settings — the instant stop switch", () => {
     expect(banner).toHaveTextContent(/only removing that file clears this one/i);
   });
 });
+
+describe("settings — residence eligibility", () => {
+  it("sends the country the candidate lives in, upper-cased, with the policy", async () => {
+    const patches: SettingsPayload[] = [];
+    server.use(...settingsHandlers({ patches }));
+    const user = userEvent.setup();
+    await renderSettings();
+
+    const country = await screen.findByLabelText(/country you live in/i);
+    await user.clear(country);
+    await user.type(country, "eg");
+    await user.click(screen.getByRole("button", { name: /save preferences/i }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toMatchObject({ eligibility_country: "EG" });
+  });
+
+  it("sends null when the field is emptied, which skips the residence check", async () => {
+    const patches: SettingsPayload[] = [];
+    server.use(
+      ...settingsHandlers({
+        patches,
+        settings: { ...settings(), eligibility_country: "EG" },
+      }),
+    );
+    const user = userEvent.setup();
+    await renderSettings();
+
+    const country = await screen.findByLabelText(/country you live in/i);
+    expect(country).toHaveValue("EG");
+    await user.clear(country);
+    await user.click(screen.getByRole("button", { name: /save preferences/i }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]?.eligibility_country).toBeNull();
+  });
+});

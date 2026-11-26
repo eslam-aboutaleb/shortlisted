@@ -313,6 +313,52 @@ export function SettingsPage() {
                 </SelectContent>
               </Select>
             </div>
+            <div className="mt-4 max-w-sm">
+              <label
+                htmlFor="settings-eligibility-country"
+                className="mb-1 block text-sm font-medium"
+              >
+                Country you live in (ISO code, e.g. EG)
+              </label>
+              <Input
+                id="settings-eligibility-country"
+                value={draft.eligibility_country ?? ""}
+                maxLength={2}
+                placeholder="EG"
+                onChange={(event) => {
+                  const value = event.target.value.trim().toUpperCase();
+                  update({ eligibility_country: value === "" ? null : value });
+                }}
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Remote postings that exclude this country are dropped. Leave empty to skip
+                the residence check.
+              </p>
+            </div>
+            <div className="mt-4 max-w-sm">
+              <label
+                htmlFor="settings-eligibility-policy"
+                className="mb-1 block text-sm font-medium"
+              >
+                When a posting does not say where it hires
+              </label>
+              <Select
+                value={draft.eligibility_policy ?? "ALLOW_UNKNOWN_FOR_REVIEW"}
+                onValueChange={(value) => update({ eligibility_policy: String(value) })}
+              >
+                <SelectTrigger id="settings-eligibility-policy">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALLOW_UNKNOWN_FOR_REVIEW">
+                    Keep it for my review
+                  </SelectItem>
+                  <SelectItem value="STRICT_VERIFIED">
+                    Drop it unless eligibility is verified
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </section>
 
           <CheckboxGroup
