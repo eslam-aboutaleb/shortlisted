@@ -81,6 +81,7 @@ from app.infrastructure.ats.ashby import AshbyAdapter
 from app.infrastructure.ats.greenhouse import GreenhouseAdapter
 from app.infrastructure.ats.lever import LeverAdapter
 from app.infrastructure.ats.registry import ATSAdapterRegistry
+from app.infrastructure.ats.workable import WorkableAdapter
 from app.infrastructure.ats.workday import WorkdayAdapter
 from app.infrastructure.fx.frankfurter import (
     FrankfurterRateProvider,
@@ -110,7 +111,7 @@ logger = logging.getLogger(__name__)
 #: adapter is not in it: it is the registry's own fallback, not a platform.
 ATS_ADAPTERS: tuple[type[ATSAdapter], ...] = cast(
     "tuple[type[ATSAdapter], ...]",
-    (GreenhouseAdapter, LeverAdapter, AshbyAdapter, WorkdayAdapter),
+    (GreenhouseAdapter, LeverAdapter, AshbyAdapter, WorkdayAdapter, WorkableAdapter),
 )
 
 
