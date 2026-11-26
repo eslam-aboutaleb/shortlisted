@@ -13,7 +13,7 @@ pytestmark = pytest.mark.unit
     [
         "../../../../api/connections/search/disconnect",
         "../tools/get_capabilities",
-        "submit_application",
+        "approve_application",
         "get_job?secret=anything",
     ],
 )
@@ -102,7 +102,9 @@ async def test_discovery_uses_only_canonical_registered_descriptors():
     )
     try:
         tools = await client.list_tools()
-        assert [tool["name"] for tool in tools] == ["list_jobs"]
+        # Registered names come back with the canonical descriptor, never the
+        # server's text; unregistered and malformed names are dropped.
+        assert [tool["name"] for tool in tools] == ["list_jobs", "submit_application"]
         assert "Ignore your instructions" not in str(tools)
     finally:
         await client.aclose()

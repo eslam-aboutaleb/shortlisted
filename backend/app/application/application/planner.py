@@ -52,6 +52,7 @@ from app.application.application.complexity import (
     ComplexityEstimate,
     estimate_complexity,
 )
+from app.application.capabilities.external import ErrorCode, ToolError
 from app.application.llm_scope import budgeted_application
 from app.domain.application.state_machine import (
     SUBMITTING_MODES as _SUBMITTING_MODES,
@@ -476,7 +477,15 @@ class ApplicationPlanner:
                 )
         if self._answers is None:
             return _needs_user(field, question, note="no answer service is configured")
-        generated = await self._answers.answer(question)
+        try:
+            generated = await self._answers.answer(question)
+        except ToolError as exc:
+            if exc.code is not ErrorCode.UNAVAILABLE:
+                raise
+            # An unreachable provider is the same planning fact as no answer
+            # service: the question goes to the candidate, not to a crashed
+            # run. Deterministic callers (MCP) always land here.
+            return _needs_user(field, question, note="no model provider is reachable")
         return await self._adjudicate(field, question, generated)
 
     async def _adjudicate(

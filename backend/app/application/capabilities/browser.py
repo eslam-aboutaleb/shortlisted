@@ -1,7 +1,10 @@
-"""Optional assistance on an existing API-owned, explicitly fill-only browser.
+"""Optional assistance on an existing API-owned, explicitly human-driven browser.
 
-The external caller cannot widen prepare-only or review-and-submit authority,
-create an employer session, supply credentials, approve, or submit.
+The external caller cannot widen prepare-only authority, create an employer
+session, supply credentials, or approve anything. Filling a review-and-submit
+run is allowed because the engine stops at review either way; the click
+itself belongs to `submit_application` in `apply.py`, which re-asks every
+guard the web journey asks.
 """
 
 from collections.abc import Awaitable, Callable
@@ -73,10 +76,10 @@ class ManagedBrowserCommands:
             )
             if record is None:
                 raise ToolError(ErrorCode.NOT_FOUND, "No such application.")
-            if record.mode is not OperationMode.FILL_ONLY:
+            if record.mode not in {OperationMode.FILL_ONLY, OperationMode.REVIEW_AND_SUBMIT}:
                 raise ToolError(
                     ErrorCode.POLICY_BLOCKED,
-                    "Select an explicit fill-only run in the web UI first.",
+                    "Select an explicit fill-only or review-and-submit run in the web UI first.",
                 )
             await context.checkpoint(
                 {
@@ -208,6 +211,6 @@ class ManagedBrowserCommands:
                 "approved": False,
                 "submitted": False,
                 "requires_human_review": True,
-                "mode": OperationMode.FILL_ONLY.value,
+                "mode": record.mode.value,
             },
         )

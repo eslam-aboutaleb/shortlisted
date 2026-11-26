@@ -23,11 +23,23 @@ def _dispatcher(scopes: list[str]) -> ExternalDispatcher:
     return ExternalDispatcher(granted_scopes=lambda: scopes, handlers={"list_jobs": _jobs})
 
 
-def test_catalog_never_grants_approval_or_submission() -> None:
-    assert all(not tool.annotations.destructive for tool in CATALOG)
-    assert next(t for t in CATALOG if t.name == "search_jobs").annotations.open_world
+def test_catalog_submission_is_gated_and_approval_is_never_a_tool() -> None:
+    """Submission exists, and only behind its own scope and a fresh confirmation.
+
+    There is no `approve_application`: approval is an act bound to the exact
+    snapshot the caller reviewed (confirm + a fresh preview token), never a
+    stored permission a tool could reuse. The one tool that changes an
+    employer's state is marked destructive so clients render it that way.
+    """
     names = {tool.name for tool in CATALOG}
-    assert not names & {"approve_application", "submit_application"}
+    assert "approve_application" not in names
+    destructive = {tool.name for tool in CATALOG if tool.annotations.destructive}
+    assert destructive == {"submit_application"}
+    submit = next(t for t in CATALOG if t.name == "submit_application")
+    assert submit.required_scope == "applications:submit"
+    assert submit.input_schema["properties"]["confirm"] == {"type": "boolean", "enum": [True]}
+    assert {"confirm", "preview_token"} <= set(submit.input_schema["required"])
+    assert next(t for t in CATALOG if t.name == "search_jobs").annotations.open_world
 
 
 def test_schemas_reject_unexpected_fields_and_identity_arguments() -> None:
@@ -124,6 +136,9 @@ async def test_each_scope_exposes_only_its_own_tools() -> None:
         "list_applications",
         "inspect_application",
         "get_application_review",
+        "list_application_answers",
+        "get_application_preview",
+        "get_application_confirmation",
     }
     assert await names(
         [
@@ -137,6 +152,8 @@ async def test_each_scope_exposes_only_its_own_tools() -> None:
             "campaigns:write",
             "resumes:write",
             "applications:prepare",
+            "applications:write",
+            "applications:submit",
             "browser:write",
         ]
     ) == {t.name for t in CATALOG} - {"get_capabilities"}

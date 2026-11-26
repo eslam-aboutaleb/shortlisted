@@ -16,11 +16,12 @@ from app.application.application.interrupts import HmacTokenSigner
 from app.application.capabilities.browser import ManagedBrowserCommands
 from app.application.capabilities.delivery import (
     OperationContext,
+    OperationHandler,
     OperationOutcome,
     OperationRunner,
 )
 from app.application.capabilities.external import ErrorCode, ToolError
-from app.application.capabilities.model import OperationModel, UnavailableModel
+from app.application.capabilities.model import UnavailableModel
 from app.application.capabilities.operations import (
     OperationRecord,
     OperationService,
@@ -36,6 +37,7 @@ from app.infrastructure.db.repositories.sql.mcp_grants import SqlGrantStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.observability.mcp import observe_operation
 from app.interfaces.api.routers import applications
+from app.interfaces.mcp.apply import DeterministicApplyCommands
 from app.workers.mcp_operations import require_authority
 
 logger = logging.getLogger(__name__)
@@ -58,13 +60,21 @@ class ApiBrowserConsumer:
         async def acquire(application: str, candidate: str) -> bool:
             return await self.lease.acquire(application, candidate, self.owner_id)
 
+        async def release(application: str, candidate: str) -> None:
+            await self.lease.release(application, candidate, self.owner_id)
+
         async def engine(
             work: UnitOfWork, job: Any, owner: CandidateId, context: OperationContext
         ) -> Any:
             async def authorize() -> None:
                 await context.check_cancelled()
 
-            llm = getattr(api.state, "llm", None)
+            # Over MCP the caller is the reasoner: it reads the plan and
+            # answers every question itself, so a fill must never call the
+            # app's model. A configured gateway without credentials would
+            # otherwise turn an ordinary fill into a provider crash, and even
+            # a working one would silently spend the app's model budget on a
+            # path the operator runs through their own client.
             return await applications._engine(
                 uow=cast(SqlAlchemyUnitOfWork, work),
                 request=Request({"type": "http", "app": api, "headers": []}),
@@ -72,9 +82,7 @@ class ApiBrowserConsumer:
                 candidate_id=owner,
                 target_host=applications._host_of(job.apply_url or ""),
                 additional_authorize=authorize,
-                llm_override=OperationModel(llm, context, uow_factory)
-                if llm
-                else UnavailableModel(),
+                llm_override=UnavailableModel(),
             )
 
         commands = ManagedBrowserCommands(
@@ -88,6 +96,18 @@ class ApiBrowserConsumer:
             ),
             ui_base_url=api.state.settings.mcp_server.ui_base_url,
         )
+        apply_commands = DeterministicApplyCommands(
+            uow_factory=uow_factory,
+            registry=registry,
+            engine_factory=engine,
+            acquire=acquire,
+            release=release,
+            signer=HmacTokenSigner(api.state.settings.security.master_key.encode()),
+            db_engine=self.engine,
+            request_factory=lambda: Request({"type": "http", "app": api, "headers": []}),
+            ui_base_url=api.state.settings.mcp_server.ui_base_url,
+        )
+        handlers = {**commands.handlers(), **apply_commands.handlers()}
 
         async def authorize(record: OperationRecord) -> None:
             await require_authority(record, api.state.settings, SqlGrantStore(self.sessions))
@@ -98,7 +118,11 @@ class ApiBrowserConsumer:
 
         async def dispatch(context: OperationContext) -> OperationOutcome:
             try:
-                return await commands.run(context)
+                handler: OperationHandler = handlers[context.record.tool]
+                result = await handler(context)
+                if isinstance(result, OperationOutcome):
+                    return result
+                return OperationOutcome(OperationState.SUCCEEDED, result)
             except (Exception, asyncio.CancelledError):
                 record = await context.service.get(context.record.principal, context.record.id)
                 if (record.result or {}).get("browser_session_id") and not await self.close_bound(
@@ -111,7 +135,7 @@ class ApiBrowserConsumer:
 
         self.runner = OperationRunner(
             self.store,
-            dict.fromkeys(commands.handlers(), dispatch),
+            dict.fromkeys(handlers, dispatch),
             authorize=authorize,
             observe=observe_operation,
         )

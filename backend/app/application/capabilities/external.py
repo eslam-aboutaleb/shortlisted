@@ -216,6 +216,7 @@ def command_tool(
     required: list[str],
     *,
     read_only: bool = False,
+    destructive: bool = False,
     open_world: bool = False,
 ) -> ExternalTool:
     return ExternalTool(
@@ -229,7 +230,9 @@ def command_tool(
             "required": required,
             "additionalProperties": False,
         },
-        annotations=ToolAnnotations(read_only=read_only, open_world=open_world),
+        annotations=ToolAnnotations(
+            read_only=read_only, destructive=destructive, open_world=open_world
+        ),
     )
 
 
@@ -396,6 +399,97 @@ CATALOG += tuple(
         open_world=True,
     )
     for name in ["fill_application", "pause_application", "resume_application"]
+)
+
+#: Answers the deterministic apply path carries: the caller's own words, keyed by
+#: the plan's field ids. Nothing here is generated; every value is stored as the
+#: candidate's own (origin MANUAL, edited_by_user), the only origin the
+#: submission checklist accepts.
+ANSWERS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "minProperties": 1,
+    "maxProperties": 100,
+    "additionalProperties": {"type": "string", "maxLength": 2000},
+}
+
+CATALOG += (
+    command_tool(
+        "open_application",
+        "applications:write",
+        "Queue a deterministic open of an owned job's application form: create the "
+        "application, extract the form and stop. No answers are invented - "
+        "unanswered questions come back for the caller to answer with "
+        "answer_application, and review_and_submit mode still submits nothing "
+        "until submit_application is called with a confirmed preview.",
+        {
+            "idempotency_key": KEY_SCHEMA,
+            "job_id": ID_SCHEMA,
+            "mode": {"type": "string", "enum": ["fill_only", "review_and_submit"]},
+            "url": {"type": "string", "maxLength": 2048},
+            "user_answers": ANSWERS_SCHEMA,
+        },
+        ["idempotency_key", "job_id"],
+        open_world=True,
+    ),
+    command_tool(
+        "list_application_answers",
+        "applications:read",
+        "List the persisted answers of an owned application with their origins.",
+        {"application_id": ID_SCHEMA},
+        ["application_id"],
+        read_only=True,
+    ),
+    command_tool(
+        "answer_application",
+        "applications:write",
+        "Record the caller's answers as the candidate's own (origin MANUAL, "
+        "edited_by_user). fill_application types exactly these values.",
+        {"application_id": ID_SCHEMA, "answers": ANSWERS_SCHEMA},
+        ["application_id", "answers"],
+    ),
+    command_tool(
+        "get_application_preview",
+        "applications:read",
+        "Build the final submission snapshot from the owned plan and the live "
+        "employer form, and mint the short-lived preview_token that binds "
+        "submit_application to exactly these values.",
+        {"application_id": ID_SCHEMA, "resume_id": ID_SCHEMA},
+        ["application_id"],
+        read_only=True,
+    ),
+    command_tool(
+        "submit_application",
+        "applications:submit",
+        "Queue the submit click for an owned review_and_submit application. "
+        "Requires confirm: true and the preview_token from a fresh "
+        "get_application_preview; a form that changed since that snapshot is "
+        "refused. Every MCP fill is a dry run, so the first call fills the "
+        "form for real and answers needs_user_action: preview what was "
+        "actually filled and call again with the new token - the click only "
+        "ever lands on values the caller confirmed. The mode ladder, the "
+        "submission checklist, the serialised click and the compare-and-set "
+        "status change all apply unchanged.",
+        {
+            "idempotency_key": KEY_SCHEMA,
+            "application_id": ID_SCHEMA,
+            "confirm": {"type": "boolean", "enum": [True]},
+            "preview_token": {"type": "string", "minLength": 1, "maxLength": 4096},
+            "eeo_legal": {"type": "string", "enum": ["approved", "skipped"]},
+            "notes": {"type": "string", "maxLength": 2000},
+            "resume_id": ID_SCHEMA,
+        },
+        ["idempotency_key", "application_id", "confirm", "preview_token"],
+        destructive=True,
+        open_world=True,
+    ),
+    command_tool(
+        "get_application_confirmation",
+        "applications:read",
+        "Read an owned application's final status and submission evidence.",
+        {"application_id": ID_SCHEMA},
+        ["application_id"],
+        read_only=True,
+    ),
 )
 
 TOOLS_BY_NAME = {tool.name: tool for tool in CATALOG}
