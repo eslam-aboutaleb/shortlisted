@@ -5,7 +5,8 @@ with a machine-readable rejection code. `HardFilterChain`
 composes them in the spec §67 order — freshness, company
 exclusion, employment type, location and remote scope,
 seniority floor, minimum experience, required
-technologies, complexity ceiling — and reports every
+technologies, included-role relevance, complexity ceiling —
+and reports every
 reason a job was rejected, so the UI can answer "why
 was this excluded" without guessing. The sponsorship
 policy is composed last, and is the one filter that is
@@ -51,6 +52,7 @@ from app.domain.job_search.preferences import (
     SponsorshipPolicy,
 )
 from app.domain.job_search.sponsorship import SponsorshipTier, analyze_sponsorship
+from app.domain.resume.selection import _ROLE_FAMILIES
 
 
 class FilterReason(StrEnum):
@@ -65,6 +67,7 @@ class FilterReason(StrEnum):
     SENIORITY_BELOW_FLOOR = "seniority_below_floor"
     EXPERIENCE_BELOW_MINIMUM = "experience_below_minimum"
     MISSING_TECHNOLOGY = "missing_technology"
+    OUTSIDE_INCLUDED_ROLES = "outside_included_roles"
     COMPLEXITY_ABOVE_CEILING = "complexity_above_ceiling"
     SPONSORSHIP_REFUSED = "sponsorship_refused"
 
@@ -429,6 +432,40 @@ class TechnologyFilter(Specification):
         return all(_mentions(technology, corpus) for technology in self.technologies)
 
 
+@dataclass(frozen=True)
+class IncludedRoleFilter(Specification):
+    """The posting must be plausibly one of the included roles.
+
+    A source without server-side query support returns its whole
+    board, and ranking alone cannot repair that: without this gate
+    every fresh, well-located posting is kept no matter how far from
+    the search it is ("WordPress Developer" saved by an "AI engineer"
+    search).
+
+    A posting passes when its title or skills share at least one
+    normalized token with an included role, or when both sides land
+    in the same role family, so "machine learning" passes an "ml"
+    search. Matching is token-based, never substring: "ai" does not
+    match "SCAILE". The corpus is the title and skills - the role a
+    posting *is*, not a word that happens to appear in its body.
+    Inert when no roles are included, matching the chain's "empty
+    preference is no constraint" rule.
+    """
+
+    included_roles: tuple[str, ...]
+
+    @property
+    def reason(self) -> str:
+        return FilterReason.OUTSIDE_INCLUDED_ROLES
+
+    def is_satisfied_by(self, job: Job) -> bool:
+        if not self.included_roles:
+            return True
+        wanted = _role_tokens(self.included_roles)
+        posting = _role_tokens((job.title, *job.skills))
+        return bool(wanted & posting or _role_families(wanted) & _role_families(posting))
+
+
 #: Complexity signals, most severe first: a posting
 #: carrying any marker of a band is that band. A posting
 #: with no signal is `MODERATE` — the middle band — so a
@@ -596,6 +633,7 @@ class HardFilterChain:
             SeniorityFilter(prefs.seniority_levels),
             ExperienceFilter(prefs.min_experience_years),
             TechnologyFilter(prefs.technologies),
+            IncludedRoleFilter(prefs.included_roles),
             ComplexityFilter(prefs.complexity_ceiling),
             SponsorshipFilter(prefs.sponsorship_policy, enabled=self.sponsorship_signals_enabled),
         )
@@ -641,6 +679,19 @@ def _stated_minimum_years(job: Job) -> int:
     return max(years, default=0)
 
 
+def _role_tokens(values: Iterable[str]) -> frozenset[str]:
+    """The normalized token set of role names or posting fields."""
+    tokens: set[str] = set()
+    for value in values:
+        tokens.update(_NORMALIZER.tokens(value))
+    return frozenset(tokens)
+
+
+def _role_families(tokens: frozenset[str]) -> frozenset[str]:
+    """The role families `tokens` touch, for synonym-level recall."""
+    return frozenset(family for family, keywords in _ROLE_FAMILIES.items() if tokens & keywords)
+
+
 def _technology_corpus(job: Job) -> tuple[str, ...]:
     """The posting's technology tokens, normalized."""
     text = " ".join((job.description, *job.skills, *job.requirements, *job.preferred_requirements))
@@ -677,6 +728,7 @@ __all__ = [
     "FilterReason",
     "FreshnessFilter",
     "HardFilterChain",
+    "IncludedRoleFilter",
     "LocationFilter",
     "Rejection",
     "SeniorityFilter",
