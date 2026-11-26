@@ -78,3 +78,47 @@ async def test_a_mailbox_of_other_peoples_mail_yields_nothing() -> None:
     found = await reader.fetch_code(sender_domain="greenhouse.io", not_before=NOW)
     assert found is None
     await client.aclose()
+
+
+async def test_the_token_provider_exchanges_the_refresh_token_once_and_caches():
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        assert request.url.path == "/token"
+        assert b"grant_type=refresh_token" in request.content
+        assert b"refresh_token=the-refresh-token" in request.content
+        return httpx.Response(200, json={"access_token": "fresh-token", "expires_in": 3600})
+
+    from app.infrastructure.email.gmail_reader import GoogleOAuthTokenProvider
+
+    provider = GoogleOAuthTokenProvider(
+        client_id="client-id",
+        client_secret="client-secret",
+        refresh_token="the-refresh-token",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    assert await provider() == "fresh-token"
+    assert await provider() == "fresh-token"
+    assert len(calls) == 1
+
+
+async def test_an_expired_cached_token_is_refreshed():
+    issued = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        issued["n"] += 1
+        return httpx.Response(200, json={"access_token": f"token-{issued['n']}", "expires_in": 30})
+
+    from app.infrastructure.email.gmail_reader import GoogleOAuthTokenProvider
+
+    provider = GoogleOAuthTokenProvider(
+        client_id="client-id",
+        client_secret="client-secret",
+        refresh_token="the-refresh-token",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    assert await provider() == "token-1"
+    # expires_in under the 60-second early-refresh margin counts as expired
+    assert await provider() == "token-2"
+    assert issued["n"] == 2
