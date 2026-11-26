@@ -225,6 +225,11 @@ if (!window.localStorage) {
   });
 }
 
+// jsdom has `scrollTo` but throws "not implemented" when it is called,
+// which is what the router's scroll restoration does on every completed
+// navigation, so it is replaced rather than conditionally stubbed.
+window.scrollTo = () => {};
+
 // jsdom implements neither of these, and Radix primitives call both.
 beforeEach(() => {
   if (!window.matchMedia) {
