@@ -94,6 +94,7 @@ from app.infrastructure.sources.compliance import CompliancePolicy, SourceMode
 from app.infrastructure.sources.lever import LeverSource
 from app.infrastructure.sources.mcp import MCPSource
 from app.infrastructure.sources.registry import SourceRegistry
+from app.infrastructure.sources.remoteok import RemoteOkSource
 from app.infrastructure.sources.remotive import RemotiveSource
 from app.infrastructure.sources.serpapi import SerpApiGoogleJobsSource
 from app.infrastructure.sources.teamtailor import TeamtailorSource
@@ -350,6 +351,8 @@ def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
         sources.append(build_remotive_source(settings))
     if settings.sources.arbeitnow.enabled:
         sources.append(build_arbeitnow_source(settings))
+    if settings.sources.remoteok.enabled:
+        sources.append(build_remoteok_source(settings))
     serpapi = build_serpapi_source(settings)
     if serpapi is not None:
         sources.append(serpapi)
@@ -504,6 +507,15 @@ def build_arbeitnow_source(
     `build_configured_sources` before this is called.
     """
     return ArbeitnowSource(client=client)
+
+
+def build_remoteok_source(
+    settings: Settings,  # noqa: ARG001 - kept for builder symmetry
+    *,
+    client: httpx.AsyncClient | None = None,
+) -> RemoteOkSource:
+    """The board-wide `RemoteOkSource`, gated on `APP_SOURCES__REMOTEOK__ENABLED`."""
+    return RemoteOkSource(client=client)
 
 
 def build_serpapi_source(
@@ -842,6 +854,7 @@ __all__ = [
     "build_job_scorer",
     "build_lever_sources",
     "build_mcp_source",
+    "build_remoteok_source",
     "build_remotive_source",
     "build_serpapi_source",
     "build_source_registry",
