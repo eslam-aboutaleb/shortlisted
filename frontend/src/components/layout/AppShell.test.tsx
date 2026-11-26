@@ -1,7 +1,7 @@
 /** App shell: landmarks, navigation, active route, keyboard reachability. */
 
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
@@ -36,26 +36,46 @@ afterEach(() => {
   server.resetHandlers();
   // The token and the session are module state, so a sign-in in one test
   // would otherwise still be in force when the next one renders.
-  clearToken();
-  setSession(ANONYMOUS);
+  // The shell is still mounted here (cleanup runs in the setup file's
+  // afterEach, after this one), so the store reset notifies a live
+  // subscriber: wrap it in act like any other state update.
+  act(() => {
+    clearToken();
+    setSession(ANONYMOUS);
+  });
 });
 
-function renderAt(path: string) {
+async function renderAt(path: string) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   const router = createAppRouter();
   const history = createMemoryHistory({ initialEntries: [path] });
-  return render(
+  const result = render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} history={history} />
     </QueryClientProvider>,
   );
+  // The router finishes loading the route asynchronously after the
+  // synchronous render; flush that work inside act so the state updates
+  // it schedules are part of the test rather than a stray render.
+  await act(async () => {
+    await router.load();
+    // The shell's own effects and the mocked session fetch settle a
+    // few macrotasks behind the route load, and the suite's first
+    // render pays the one-time initialisation on top.
+    for (let i = 0; i < 10; i += 1) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    }
+  });
+  return result;
 }
 
 describe("app shell", () => {
   it("renders every primary navigation item", async () => {
-    renderAt("/");
+    await renderAt("/");
     const nav = await screen.findByRole("navigation", { name: "Primary" });
     for (const label of [
       "Dashboard",
@@ -72,7 +92,7 @@ describe("app shell", () => {
   });
 
   it("marks the active route with aria-current, not colour alone", async () => {
-    renderAt("/jobs");
+    await renderAt("/jobs");
     const active = await screen.findAllByRole("link", { name: "Jobs" });
     expect(active[0]).toHaveAttribute("aria-current", "page");
     expect(screen.getAllByRole("link", { name: "Dashboard" })[0]).not.toHaveAttribute(
@@ -81,14 +101,22 @@ describe("app shell", () => {
   });
 
   it("exposes banner, navigation and main landmarks", async () => {
-    renderAt("/");
-    expect(await screen.findByRole("banner")).toBeInTheDocument();
+    await renderAt("/");
+    // The shell's banner is the page's one banner landmark, but
+    // dom-accessibility-api maps every <header> to the banner role -
+    // including page headers inside <main> - so the singular query races
+    // the page's content and loses whenever it has rendered. Name the
+    // shell's own banner instead: the one holding the brand link.
+    const banner = (await screen.findAllByRole("banner")).find(
+      (element) => within(element).queryByRole("link", { name: /job agent/i }) !== null,
+    );
+    expect(banner).toBeDefined();
     expect(screen.getAllByRole("navigation").length).toBeGreaterThan(0);
     expect(screen.getByRole("main")).toBeInTheDocument();
   });
 
   it("offers a skip link that targets the main region", async () => {
-    renderAt("/");
+    await renderAt("/");
     const skip = await screen.findByRole("link", { name: /skip to main content/i });
     expect(skip).toHaveAttribute("href", "#main-content");
     expect(document.getElementById("main-content")).toBe(screen.getByRole("main"));
@@ -96,7 +124,7 @@ describe("app shell", () => {
 
   it("navigates on link activation", async () => {
     const user = userEvent.setup();
-    renderAt("/");
+    await renderAt("/");
     await user.click((await screen.findAllByRole("link", { name: "Settings" }))[0]!);
     await waitFor(() =>
       expect(
@@ -107,20 +135,20 @@ describe("app shell", () => {
 
   it("keyboard-reaches navigation without a pointer", async () => {
     const user = userEvent.setup();
-    renderAt("/");
+    await renderAt("/");
     await user.tab();
     // The skip link comes first so it is the first stop.
     expect(document.activeElement).toHaveTextContent(/skip to main content/i);
   });
 
-  it("never announces a pause the system did not act on", () => {
+  it("never announces a pause the system did not act on", async () => {
     // The control used to flip to "Resume agent" and announce "Pause
     // requested" while nothing anywhere paused anything — a claim the
     // system had not earned. Until the real queue flags exist, the shell
     // must not offer a live pause control: any control it does offer has
     // to be disabled and say why, and nothing on the page may report a
     // pause nothing acted on.
-    renderAt("/");
+    await renderAt("/");
     const pause = screen.queryByRole("button", { name: /pause agent/i });
     if (pause !== null) {
       expect(pause).toBeDisabled();
@@ -130,7 +158,7 @@ describe("app shell", () => {
   });
 
   it("keeps routine agent activity out of the permanent header", async () => {
-    renderAt("/");
+    await renderAt("/");
     await waitFor(() =>
       expect(document.querySelector('header[role="banner"]')).toBeInTheDocument(),
     );
@@ -138,7 +166,7 @@ describe("app shell", () => {
   });
 
   it("offers no sign-out control on the default single-user deployment", async () => {
-    renderAt("/");
+    await renderAt("/");
     await waitFor(() =>
       expect(document.querySelector('header[role="banner"]')).toBeInTheDocument(),
     );
@@ -164,7 +192,7 @@ describe("app shell", () => {
     // working from the same settled store.
     await loadAuthSession();
     const user = userEvent.setup();
-    renderAt("/");
+    await renderAt("/");
 
     await user.click(await screen.findByRole("button", { name: /sign out/i }));
 
@@ -216,7 +244,7 @@ describe("app shell", () => {
       candidate_id: "user-1",
       display_name: "Candidate",
     });
-    renderAt("/");
+    await renderAt("/");
 
     // The shell must not leave someone on a page whose every read is refused
     // until they happen to click something: the form that can fix it is where
@@ -240,7 +268,7 @@ describe("page states", () => {
   it("shows the postings rather than a blank page", async () => {
     // The jobs page reads a real list now, so "not blank" means the
     // postings are on screen rather than an empty-state heading.
-    renderAt("/jobs");
+    await renderAt("/jobs");
     expect(
       await screen.findByRole("heading", { name: "Senior Backend Engineer" }),
     ).toBeInTheDocument();
@@ -252,7 +280,7 @@ describe("page states", () => {
         HttpResponse.json({ items: [], next_cursor: null, has_more: false }),
       ),
     );
-    renderAt("/jobs");
+    await renderAt("/jobs");
     expect(await screen.findByText(/no jobs discovered/i)).toBeInTheDocument();
   });
 
@@ -305,7 +333,7 @@ describe("page states", () => {
         ),
       ),
     );
-    renderAt("/");
+    await renderAt("/");
     expect(
       await screen.findByText(/api is not healthy/i, undefined, { timeout: 5_000 }),
     ).toBeInTheDocument();
