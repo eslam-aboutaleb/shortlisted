@@ -14,8 +14,6 @@ from typing import Any, ClassVar
 
 import pytest
 import structlog
-from tests.unit.infrastructure.ats.conftest import FORM_HTML, FakePage
-
 from app.domain.ats.form import ResolutionStrategy
 from app.domain.common.errors import PermanentError
 from app.domain.ports import (
@@ -28,6 +26,8 @@ from app.infrastructure.ats.base import (
     BaseATSAdapter,
     guard_selector,
 )
+
+from tests.unit.infrastructure.ats.conftest import FORM_HTML, FakePage
 
 
 def _field(**overrides: Any) -> ApplicationField:
@@ -138,7 +138,9 @@ async def test_generated_ids_are_never_used_as_selectors() -> None:
 async def test_a_platform_selector_is_the_guarded_last_resort() -> None:
     class _PlatformAdapter(BaseATSAdapter):
         name = "platform"
-        FIELD_SELECTORS: ClassVar[dict[str, str]] = {"first_name": "#application_first_name"}
+        FIELD_SELECTORS: ClassVar[dict[str, str]] = {
+            "first_name": "#application_first_name"
+        }
 
     page = FakePage(FORM_HTML)
     page.will_find("locator", "#application_first_name")
@@ -155,7 +157,9 @@ async def test_the_extraction_selector_hint_is_tried_after_the_platform_map() ->
     page.will_find("locator", ".custom-widget input")
     adapter = BaseATSAdapter()
 
-    resolution = await adapter.resolve_field(page, _field(selector=".custom-widget input"))
+    resolution = await adapter.resolve_field(
+        page, _field(selector=".custom-widget input")
+    )
 
     assert resolution.strategy is ResolutionStrategy.CSS
 
@@ -185,14 +189,18 @@ async def test_every_fallback_step_is_logged() -> None:
     with structlog.testing.capture_logs() as logs:
         await adapter.resolve_field(page, _field())
 
-    fallbacks = [entry for entry in logs if entry.get("event") == "ats.selector.fallback"]
+    fallbacks = [
+        entry for entry in logs if entry.get("event") == "ats.selector.fallback"
+    ]
     assert [entry["strategy"] for entry in fallbacks] == [
         "label",
         "aria_role",
         "label_partial",
         "placeholder",
     ]
-    resolved = [entry for entry in logs if entry.get("event") == "ats.selector.resolved"]
+    resolved = [
+        entry for entry in logs if entry.get("event") == "ats.selector.resolved"
+    ]
     assert len(resolved) == 1
     assert resolved[0]["strategy"] == "name"
     assert resolved[0]["field_id"] == "first_name"
@@ -205,7 +213,9 @@ async def test_an_unresolved_field_is_logged_with_its_attempts() -> None:
     with structlog.testing.capture_logs() as logs:
         await adapter.resolve_field(page, _field())
 
-    unresolved = [entry for entry in logs if entry.get("event") == "ats.selector.unresolved"]
+    unresolved = [
+        entry for entry in logs if entry.get("event") == "ats.selector.unresolved"
+    ]
     assert len(unresolved) == 1
     assert unresolved[0]["attempts"] == [
         "label",
@@ -250,7 +260,9 @@ def test_reasonable_selectors_pass_the_guard() -> None:
         assert guard_selector(selector) == selector
 
 
-async def test_a_deep_platform_selector_is_rejected_before_it_reaches_the_page() -> None:
+async def test_a_deep_platform_selector_is_rejected_before_it_reaches_the_page() -> (
+    None
+):
     class _BadAdapter(BaseATSAdapter):
         name = "bad"
         FIELD_SELECTORS: ClassVar[dict[str, str]] = {
@@ -287,7 +299,9 @@ async def test_a_select_field_is_filled_by_option_value() -> None:
         page, _field(label="Employment type", kind=FieldKind.SELECT), "full_time"
     )
 
-    assert page.actions == [("select_option", "get_by_label('Employment type')", "full_time")]
+    assert page.actions == [
+        ("select_option", "get_by_label('Employment type')", "full_time")
+    ]
 
 
 async def test_a_checkbox_is_checked_or_unchecked_by_the_answer() -> None:
@@ -343,7 +357,9 @@ async def test_an_unknown_field_is_never_guessed() -> None:
     adapter = BaseATSAdapter()
 
     with pytest.raises(PermanentError):
-        await adapter.fill_field(page, _field(label="Mystery", kind=FieldKind.UNKNOWN), "x")
+        await adapter.fill_field(
+            page, _field(label="Mystery", kind=FieldKind.UNKNOWN), "x"
+        )
 
     assert page.actions == []
 
@@ -445,8 +461,48 @@ async def test_navigate_next_clicks_the_next_button() -> None:
 
 
 async def test_navigate_next_without_a_next_button_is_a_no_op() -> None:
-    html = '<html><body><form><button type="submit">Submit</button></form></body></html>'
+    html = (
+        '<html><body><form><button type="submit">Submit</button></form></body></html>'
+    )
     page = FakePage(html)
 
     assert await BaseATSAdapter().navigate_next(page) is False
     assert page.actions == []
+
+
+async def test_card_fields_are_a_payment_interrupt_not_a_form() -> None:
+    html = (
+        '<html><body><form><label for="cc">Card number</label>'
+        '<input id="cc" autocomplete="cc-number"></form></body></html>'
+    )
+    assert await BaseATSAdapter().detect_auth_requirement(FakePage(html)) is (
+        InterruptReason.PAYMENT_REQUIRED
+    )
+
+
+async def test_a_passport_upload_is_an_id_interrupt_not_a_resume_field() -> None:
+    html = (
+        '<html><body><form><label for="doc">Upload your passport</label>'
+        '<input id="doc" type="file"></form></body></html>'
+    )
+    assert await BaseATSAdapter().detect_auth_requirement(FakePage(html)) is (
+        InterruptReason.ID_UPLOAD_REQUIRED
+    )
+
+
+async def test_a_plain_resume_upload_is_not_an_id_interrupt() -> None:
+    html = (
+        '<html><body><form><label for="cv">Upload your resume</label>'
+        '<input id="cv" type="file"></form></body></html>'
+    )
+    assert await BaseATSAdapter().detect_auth_requirement(FakePage(html)) is None
+
+
+async def test_a_verify_your_email_wall_is_an_email_verification_interrupt() -> None:
+    html = (
+        "<html><body><h1>Check your inbox</h1>"
+        "<p>We sent you a link by email to verify your account.</p></body></html>"
+    )
+    assert await BaseATSAdapter().detect_auth_requirement(FakePage(html)) is (
+        InterruptReason.EMAIL_VERIFICATION_REQUIRED
+    )
