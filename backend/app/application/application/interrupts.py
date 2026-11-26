@@ -127,6 +127,15 @@ _REASON_PROMPTS: Final[dict[InterruptReason, str]] = {
     InterruptReason.APPROVAL_REQUIRED: "Review and approve this application before it is sent.",
     InterruptReason.LOGIN_REQUIRED: "Sign in to the site in the browser window, then resume.",
     InterruptReason.UNKNOWN_QUESTION: "Answer the question the site asked, then resume.",
+    InterruptReason.EMAIL_VERIFICATION_REQUIRED: (
+        "The site emailed a verification link or code; confirm it, then resume."
+    ),
+    InterruptReason.PAYMENT_REQUIRED: (
+        "The site is asking for payment; the application stops here."
+    ),
+    InterruptReason.ID_UPLOAD_REQUIRED: (
+        "The site is asking for an identity document; upload it yourself, then resume."
+    ),
 }
 
 

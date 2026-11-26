@@ -104,7 +104,7 @@ CAPABILITIES: Final[tuple[ToolCapability, ...]] = (
 #: later is refused here until somebody deliberately widens this set,
 #: instead of silently gaining a browser it was never granted.
 FILLING_MODES: Final[frozenset[OperationMode]] = frozenset(
-    {OperationMode.FILL_ONLY, OperationMode.REVIEW_AND_SUBMIT}
+    {OperationMode.FILL_ONLY, OperationMode.REVIEW_AND_SUBMIT, OperationMode.AUTOPILOT}
 )
 
 
@@ -152,6 +152,17 @@ def choose_next_tool(context: WorkflowContext) -> ToolDecision:  # noqa: PLR0911
             return ToolDecision(
                 capability=_capability(ToolName.SUBMIT_APPLICATION),
                 reason="the candidate approved the review and the mode permits submission",
+            )
+        if context.mode is OperationMode.AUTOPILOT:
+            # The approval AUTOPILOT waives is the per-application one; the
+            # guardrails that replace it live in the submission controller,
+            # not here, so this policy cannot waive them too.
+            return ToolDecision(
+                capability=_capability(ToolName.SUBMIT_APPLICATION),
+                reason=(
+                    "AUTOPILOT mode submits without a per-application approval; "
+                    "the submission controller's guardrails apply"
+                ),
             )
         if context.mode is OperationMode.FILL_ONLY:
             # FILL_ONLY's own reason: the mode fills the form and stops, so

@@ -38,7 +38,7 @@ DOTENV_PATH = REPO_ROOT / ".env"
 
 Environment = Literal["local", "test", "ci", "production"]
 LogFormat = Literal["json", "console"]
-ApplicationMode = Literal["PREPARE_ONLY", "REVIEW_AND_SUBMIT"]
+ApplicationMode = Literal["PREPARE_ONLY", "REVIEW_AND_SUBMIT", "AUTOPILOT"]
 FXProviderName = Literal["frankfurter", "exchangeratehost", "openexchangerates", "manual"]
 StorageBackend = Literal["local", "s3"]
 LLMGatewayMode = Literal["litellm", "proxy"]
@@ -566,6 +566,39 @@ class ApplicationSettings(_Group):
     snapshot_enabled: bool = True
 
 
+class AutopilotSettings(_Group):
+    """The opt-in autonomous mode. Every default keeps it off.
+
+    * ``enabled`` is the master switch: without it no run may carry
+      ``AUTOPILOT``, whatever the API or a task asks for.
+    * ``daily_cap`` bounds submissions the mode may make per candidate
+      per day, independently of the general quota. ``None`` - the
+      default - leaves the mode uncapped; set a number to bound it.
+    * ``dry_run`` defaults true: an autopilot run navigates and fills
+      for real but replaces the submit click with an audit entry,
+      until the candidate turns it off.
+    * ``gmail_verification_enabled`` + ``gmail_address`` allow the
+      verification-code reader: read-only Gmail access, searched only
+      for mail from the ATS sender domain in the minutes after a
+      signup or verification prompt. Mail content is never stored;
+      only the extracted code lands in the audit log.
+    * ``gmail_client_id`` / ``gmail_client_secret`` / ``gmail_refresh_token``
+      are the candidate's own OAuth credential, from the one consent
+      screen they ran in their browser. All three are required for the
+      reader to be wired; an empty one is the same as the feature off.
+    """
+
+    enabled: bool = False
+    daily_cap: int | None = Field(default=None, ge=1, le=100)
+    dry_run: bool = True
+    gmail_verification_enabled: bool = False
+    gmail_address: str = ""
+    gmail_client_id: str = ""
+    gmail_client_secret: str = ""
+    gmail_refresh_token: str = ""
+    verification_code_ttl_seconds: int = Field(default=300, ge=60, le=3600)
+
+
 class SystemSettings(_Group):
     """The instant kill switch (spec §59, plan 31).
 
@@ -860,6 +893,7 @@ class Settings(BaseSettings):
     sse: SSESettings = Field(default_factory=SSESettings)
     discovery: DiscoverySettings = Field(default_factory=DiscoverySettings)
     applications: ApplicationSettings = Field(default_factory=ApplicationSettings)
+    autopilot: AutopilotSettings = Field(default_factory=AutopilotSettings)
     system: SystemSettings = Field(default_factory=SystemSettings)
     test: TestSettings = Field(default_factory=TestSettings)
     sources: SourcesSettings = Field(default_factory=SourcesSettings)
