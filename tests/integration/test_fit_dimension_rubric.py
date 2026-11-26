@@ -241,7 +241,9 @@ def _rank_and_store(
     return asyncio.run(_run())
 
 
-def _store_legacy_match(settings: Settings, candidate: CandidateId, posting: Job) -> None:
+def _store_legacy_match(
+    settings: Settings, candidate: CandidateId, posting: Job
+) -> None:
     """Write a match row with the pre-rubric `components` shape, by hand."""
 
     async def _run() -> None:
@@ -288,11 +290,14 @@ def test_a_scored_posting_persists_the_rubric_and_reads_it_back(
     assert stored is not None
     assert stored.score == 74
     # The column carries the rubric, not a flattened summary of it.
-    assert stored.components["dimension_scores"] == [dimension.to_dict() for dimension in _rubric()]
+    assert stored.components["dimension_scores"] == [
+        dimension.to_dict() for dimension in _rubric()
+    ]
     # And the read path hands the value objects back: a projection nobody
     # can read is the defect this closes, not a new feature.
     assert [
-        DimensionScore.from_dict(entry) for entry in stored.components["dimension_scores"]
+        DimensionScore.from_dict(entry)
+        for entry in stored.components["dimension_scores"]
     ] == list(_rubric())
     # The rest of the projection rides along untouched.
     assert stored.components["breakdown"]
@@ -300,7 +305,9 @@ def test_a_scored_posting_persists_the_rubric_and_reads_it_back(
     assert stored.strengths == ("Python in production",)
 
 
-def test_a_v1_analysis_persists_an_empty_rubric(settings: Settings, migrated_db: str) -> None:
+def test_a_v1_analysis_persists_an_empty_rubric(
+    settings: Settings, migrated_db: str
+) -> None:
     """A match from an analysis with no rubric stores none, not a template."""
     candidate = _candidate()
     posting = _posting()
@@ -357,7 +364,9 @@ def _world(
         yield client
 
 
-def test_the_jobs_api_serves_the_stored_rubric(settings: Settings, migrated_db: str) -> None:
+def test_the_jobs_api_serves_the_stored_rubric(
+    settings: Settings, migrated_db: str
+) -> None:
     """The detail a review screen reads: every dimension, tier and citation."""
     candidate = _candidate()
     posting = _posting()
@@ -371,12 +380,18 @@ def test_the_jobs_api_serves_the_stored_rubric(settings: Settings, migrated_db: 
     served = detail["fit_dimension_scores"]
     assert [entry["dimension"] for entry in served] == [d.dimension for d in _rubric()]
     assert [entry["score"] for entry in served] == [d.score for d in _rubric()]
-    assert [entry["evidence_tier"] for entry in served] == [d.evidence_tier for d in _rubric()]
-    assert [entry["evidence"] for entry in served] == [list(d.evidence) for d in _rubric()]
+    assert [entry["evidence_tier"] for entry in served] == [
+        d.evidence_tier for d in _rubric()
+    ]
+    assert [entry["evidence"] for entry in served] == [
+        list(d.evidence) for d in _rubric()
+    ]
     assert [entry["gaps"] for entry in served] == [list(d.gaps) for d in _rubric()]
 
 
-def test_the_listing_serves_the_rubric_too(settings: Settings, migrated_db: str) -> None:
+def test_the_listing_serves_the_rubric_too(
+    settings: Settings, migrated_db: str
+) -> None:
     candidate = _candidate()
     posting = _posting()
     _seed(settings, [_job(candidate, posting)])
@@ -391,7 +406,9 @@ def test_the_listing_serves_the_rubric_too(settings: Settings, migrated_db: str)
     assert row["fit_dimension_scores"][0]["evidence_tier"] == EVIDENCE_SUPPORTED
 
 
-def test_a_posting_nobody_analysed_has_no_rubric(settings: Settings, migrated_db: str) -> None:
+def test_a_posting_nobody_analysed_has_no_rubric(
+    settings: Settings, migrated_db: str
+) -> None:
     """No analysis means no rubric. Five dimensions would be a fabrication."""
     candidate = _candidate()
     posting = _posting()

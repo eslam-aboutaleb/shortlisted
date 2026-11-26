@@ -77,7 +77,9 @@ async def test_redis_redelivery_after_worker_loss_keeps_one_application_per_job(
     try:
         first = worker()
         producer.send_task(
-            "baseline.prepare", args=[str(run.id), str(run.candidate_id), barrier], queue=queue
+            "baseline.prepare",
+            args=[str(run.id), str(run.candidate_id), barrier],
+            queue=queue,
         )
         deadline = time.monotonic() + 20
         while not broker.exists(barrier + ":entered"):
@@ -117,7 +119,9 @@ async def test_redis_redelivery_after_worker_loss_keeps_one_application_per_job(
                     await asyncio.to_thread(process.wait, timeout=5)
         for output in files:
             output.close()
-        broker.delete(queue, barrier + ":entered", barrier + ":released", barrier + ":continue")
+        broker.delete(
+            queue, barrier + ":entered", barrier + ":released", barrier + ":continue"
+        )
         broker.close()
         producer.close()
 
@@ -153,12 +157,16 @@ async def test_acceptance_worker_consumes_a_real_production_preparation_batch(
                 **os.environ,
                 "PYTHONPATH": str(ROOT / "backend") + os.pathsep + str(ROOT),
                 "APP_DATABASE__URL": migrated_database,
-                "APP_DATABASE__SYNC_URL": migrated_database.replace("+asyncpg", "+psycopg"),
+                "APP_DATABASE__SYNC_URL": migrated_database.replace(
+                    "+asyncpg", "+psycopg"
+                ),
                 "APP_QUEUE__REDIS_URL": broker_url,
             },
         )
         try:
-            producer.send_task(TASK_NAME, args=[str(run.id), str(run.candidate_id)], queue=queue)
+            producer.send_task(
+                TASK_NAME, args=[str(run.id), str(run.candidate_id)], queue=queue
+            )
             deadline = time.monotonic() + 30
             while True:
                 async with factory() as uow:
@@ -179,7 +187,8 @@ async def test_acceptance_worker_consumes_a_real_production_preparation_batch(
                 assert len(applications.items) == 2
                 assert all(item.application_id is not None for item in items)
                 assert all(
-                    record.mode == OperationMode.PREPARE_ONLY for record in applications.items
+                    record.mode == OperationMode.PREPARE_ONLY
+                    for record in applications.items
                 )
                 assert current.succeeded == 0
         finally:
@@ -191,6 +200,8 @@ async def test_acceptance_worker_consumes_a_real_production_preparation_batch(
                     process.kill()
                     await asyncio.wait_for(process.wait(), timeout=5)
             producer.close()
-            broker = Redis.from_url(broker_url, socket_connect_timeout=2, socket_timeout=2)
+            broker = Redis.from_url(
+                broker_url, socket_connect_timeout=2, socket_timeout=2
+            )
             broker.delete(queue)
             broker.close()

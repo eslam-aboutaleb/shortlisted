@@ -261,7 +261,9 @@ def _world(
     app.dependency_overrides[answer_bank.get_cipher] = _cipher
     state["cipher"] = _cipher()
     with TestClient(app) as client:
-        yield Harness(app=app, client=client, candidate=candidate, cipher=state["cipher"])
+        yield Harness(
+            app=app, client=client, candidate=candidate, cipher=state["cipher"]
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -308,7 +310,9 @@ def test_another_candidates_answers_never_appear(settings: Settings) -> None:
         assert state.answers() == []
 
 
-def test_a_company_specific_answer_marks_itself_for_adaptation(settings: Settings) -> None:
+def test_a_company_specific_answer_marks_itself_for_adaptation(
+    settings: Settings,
+) -> None:
     candidate = _candidate()
     bespoke = _answer(candidate, question="Why Acme?", approved=True, company="Acme")
 
@@ -347,7 +351,9 @@ def test_posting_an_answer_banks_it_approved(settings: Settings) -> None:
     assert listed[0]["variants"] == ["How much notice do you give?"]
 
 
-def test_posting_an_unapproved_answer_is_refused_by_the_bank(settings: Settings) -> None:
+def test_posting_an_unapproved_answer_is_refused_by_the_bank(
+    settings: Settings,
+) -> None:
     """Spec §32: nothing becomes reusable without an explicit approval."""
     candidate = _candidate()
 
@@ -369,7 +375,9 @@ def test_posting_an_unapproved_answer_is_refused_by_the_bank(settings: Settings)
     assert state.answers() == []
 
 
-def test_posting_an_eeo_answer_is_refused_with_the_rule_named(settings: Settings) -> None:
+def test_posting_an_eeo_answer_is_refused_with_the_rule_named(
+    settings: Settings,
+) -> None:
     candidate = _candidate()
 
     with _world(settings, candidate=candidate) as state:
@@ -417,9 +425,15 @@ def test_patching_an_answer_records_the_approval_once(settings: Settings) -> Non
     pending = _answer(candidate, question="Notice period?")
 
     with _world(settings, candidate=candidate, answers=(pending,)) as state:
-        first = state.client.patch(f"/api/answer-bank/{pending.id}", json={"approved": True})
-        second = state.client.patch(f"/api/answer-bank/{pending.id}", json={"approved": True})
-        withdrawn = state.client.patch(f"/api/answer-bank/{pending.id}", json={"approved": False})
+        first = state.client.patch(
+            f"/api/answer-bank/{pending.id}", json={"approved": True}
+        )
+        second = state.client.patch(
+            f"/api/answer-bank/{pending.id}", json={"approved": True}
+        )
+        withdrawn = state.client.patch(
+            f"/api/answer-bank/{pending.id}", json={"approved": False}
+        )
 
     assert first.status_code == 200
     assert first.json()["approved"] is True
@@ -429,12 +443,16 @@ def test_patching_an_answer_records_the_approval_once(settings: Settings) -> Non
     assert withdrawn.json()["approved"] is False
 
 
-def test_patching_an_edits_the_answer_through_the_sensitive_scan(settings: Settings) -> None:
+def test_patching_an_edits_the_answer_through_the_sensitive_scan(
+    settings: Settings,
+) -> None:
     candidate = _candidate()
     saved = _answer(candidate, question="Notice period?", approved=True)
 
     with _world(settings, candidate=candidate, answers=(saved,)) as state:
-        edited = state.client.patch(f"/api/answer-bank/{saved.id}", json={"answer": "Two weeks."})
+        edited = state.client.patch(
+            f"/api/answer-bank/{saved.id}", json={"answer": "Two weeks."}
+        )
         refused = state.client.patch(
             f"/api/answer-bank/{saved.id}", json={"answer": "I am 45 years old."}
         )
@@ -467,7 +485,9 @@ def test_patching_a_foreign_answer_is_a_404_not_a_leak(settings: Settings) -> No
     foreign = _answer(theirs, question="Their notice period?")
 
     with _world(settings, candidate=mine, answers=(foreign,)) as state:
-        response = state.client.patch(f"/api/answer-bank/{foreign.id}", json={"approved": True})
+        response = state.client.patch(
+            f"/api/answer-bank/{foreign.id}", json={"approved": True}
+        )
 
     assert response.status_code == 404
     assert response.json()["code"] == "answer_bank"
@@ -507,7 +527,10 @@ def test_the_queue_lists_the_questions_nobody_has_answered(settings: Settings) -
     with _world(settings, candidate=candidate, queue=(first, second)) as state:
         entries = state.entries()
 
-    assert [entry["question"] for entry in entries] == ["Notice period?", "Desired salary?"]
+    assert [entry["question"] for entry in entries] == [
+        "Notice period?",
+        "Desired salary?",
+    ]
     assert entries[0]["category"] == "open_ended"
     assert entries[0]["field_type"] == "TEXTAREA"
     assert entries[0]["application_id"] == str(APPLICATION)
@@ -576,7 +599,9 @@ def test_banking_a_queued_question_closes_it(settings: Settings) -> None:
     assert payload["entry"]["question"] == "What is your notice period?"
     # The entry left the queue, and the answer arrived in the bank.
     assert after == []
-    assert [row["canonical_question"] for row in answers] == ["What is your notice period?"]
+    assert [row["canonical_question"] for row in answers] == [
+        "What is your notice period?"
+    ]
 
 
 def test_banking_an_eeo_question_is_refused_and_it_stays_in_the_queue(
@@ -600,7 +625,9 @@ def test_banking_an_eeo_question_is_refused_and_it_stays_in_the_queue(
     assert response.status_code == 422
     assert "EEO" in response.json()["detail"]
     # A refusal is a reason to try again, not a reason to forget.
-    assert [entry["question"] for entry in entries] == ["Which racial group do you identify with?"]
+    assert [entry["question"] for entry in entries] == [
+        "Which racial group do you identify with?"
+    ]
     assert answers == []
 
 
@@ -621,7 +648,9 @@ def test_banking_a_question_twice_is_refused(settings: Settings) -> None:
     assert "waiting in the queue" in second.json()["detail"]
 
 
-def test_banking_an_answer_the_scan_refuses_stays_in_the_queue(settings: Settings) -> None:
+def test_banking_an_answer_the_scan_refuses_stays_in_the_queue(
+    settings: Settings,
+) -> None:
     candidate = _candidate()
     queued = _queued(candidate, text_="What is your notice period?")
 
@@ -689,7 +718,9 @@ def test_the_answer_bank_paths_are_served_not_scaffolded(settings: Settings) -> 
 
     with _world(settings, candidate=candidate, answers=(saved,)) as state:
         listed = state.client.get("/api/answer-bank")
-        patched = state.client.patch(f"/api/answer-bank/{saved.id}", json={"approved": True})
+        patched = state.client.patch(
+            f"/api/answer-bank/{saved.id}", json={"approved": True}
+        )
         posted = state.client.post(
             "/api/answer-bank",
             json={

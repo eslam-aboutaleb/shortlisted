@@ -54,7 +54,9 @@ def _document(text: str = _CV) -> ResumeDocument:
     )
 
 
-def _job(*, requirements: tuple[str, ...], preferred: tuple[str, ...] = ()) -> JobRecord:
+def _job(
+    *, requirements: tuple[str, ...], preferred: tuple[str, ...] = ()
+) -> JobRecord:
     return JobRecord(
         id=JobId(str(uuid.uuid4())),
         candidate_id=_CANDIDATE,
@@ -109,7 +111,9 @@ _GOOD = {
 }
 
 
-async def _record(uow: InMemoryUnitOfWork, job: JobRecord, items: list[dict[str, Any]]) -> Any:
+async def _record(
+    uow: InMemoryUnitOfWork, job: JobRecord, items: list[dict[str, Any]]
+) -> Any:
     return await record_host_rating(
         uow=uow,
         candidate_id=_CANDIDATE,
@@ -120,7 +124,9 @@ async def _record(uow: InMemoryUnitOfWork, job: JobRecord, items: list[dict[str,
 
 
 class TestHostRating:
-    async def test_the_task_carries_cv_criteria_and_rubric_and_calls_no_model(self) -> None:
+    async def test_the_task_carries_cv_criteria_and_rubric_and_calls_no_model(
+        self,
+    ) -> None:
         job = _job(requirements=_REQS, preferred=("Terraform",))
         async with _seed(job) as uow:
             task = await prepare_host_rating(
@@ -128,7 +134,11 @@ class TestHostRating:
             )
         assert task["untrusted_resume_text"] == _CV
         criteria: Any = task["criteria"]
-        assert [c["id"] for c in criteria] == ["required-1", "required-2", "preferred-1"]
+        assert [c["id"] for c in criteria] == [
+            "required-1",
+            "required-2",
+            "preferred-1",
+        ]
         assert task["rubric"] and task["assessment_schema"] and task["next_step"]
 
     async def test_valid_assessments_are_scored_locally(self) -> None:
@@ -141,15 +151,22 @@ class TestHostRating:
     async def test_a_quote_that_is_not_in_the_cv_is_rejected(self) -> None:
         job = _job(requirements=_REQS)
         items = _assessments(
-            **{**_GOOD, "required-2": ("supported", "Ran Kubernetes clusters for 5 years")}
+            **{
+                **_GOOD,
+                "required-2": ("supported", "Ran Kubernetes clusters for 5 years"),
+            }
         )
         async with _seed(job) as uow:
-            with pytest.raises(PermanentError, match="not present in the source resume"):
+            with pytest.raises(
+                PermanentError, match="not present in the source resume"
+            ):
                 await _record(uow, job, items)
 
     async def test_an_unsupported_status_with_a_quote_is_rejected(self) -> None:
         job = _job(requirements=_REQS)
-        items = _assessments(**{**_GOOD, "required-2": ("not_found", "Python and FastAPI")})
+        items = _assessments(
+            **{**_GOOD, "required-2": ("not_found", "Python and FastAPI")}
+        )
         async with _seed(job) as uow:
             with pytest.raises(PermanentError, match="unsupported"):
                 await _record(uow, job, items)
@@ -164,10 +181,14 @@ class TestHostRating:
     async def test_a_repeated_or_unknown_criterion_is_rejected(self) -> None:
         job = _job(requirements=_REQS)
         async with _seed(job) as uow:
-            repeated = _assessments(**_GOOD) + _assessments(**{"required-1": _GOOD["required-1"]})
+            repeated = _assessments(**_GOOD) + _assessments(
+                **{"required-1": _GOOD["required-1"]}
+            )
             with pytest.raises(PermanentError, match="repeated"):
                 await _record(uow, job, repeated)
-            unknown = _assessments(**_GOOD) + _assessments(**{"required-9": ("not_found", "")})
+            unknown = _assessments(**_GOOD) + _assessments(
+                **{"required-9": ("not_found", "")}
+            )
             with pytest.raises(PermanentError, match="unknown"):
                 await _record(uow, job, unknown)
 
@@ -195,13 +216,19 @@ class TestHostRating:
 
 
 class TestServerSideRatingIsUnchanged:
-    async def test_a_scripted_model_gives_the_same_rating_as_the_host_path(self) -> None:
+    async def test_a_scripted_model_gives_the_same_rating_as_the_host_path(
+        self,
+    ) -> None:
         job = _job(requirements=_REQS)
         llm = FakeLLMProvider()
         llm.when(purpose="tailoring").returns({"assessments": _assessments(**_GOOD)})
         async with _seed(job) as uow:
             server = await rate_resume_for_job(
-                uow=uow, llm=llm, candidate_id=_CANDIDATE, resume_id=_RESUME, job_id=job.id
+                uow=uow,
+                llm=llm,
+                candidate_id=_CANDIDATE,
+                resume_id=_RESUME,
+                job_id=job.id,
             )
             host = await _record(uow, job, _assessments(**_GOOD))
         assert server == host

@@ -245,7 +245,9 @@ def test_a_tracking_key_is_dropped_in_any_case(key: str, value: str) -> None:
 
 @given(pairs=st.lists(st.tuples(_IDENTITY_KEY, _IDENTITY_VALUE), max_size=6))
 @_GIVEN
-def test_the_canonical_form_never_loses_an_identity_parameter(pairs: list[tuple[str, str]]) -> None:
+def test_the_canonical_form_never_loses_an_identity_parameter(
+    pairs: list[tuple[str, str]],
+) -> None:
     """Rule: every non-tracking parameter survives canonicalization.
 
     Direction matters: this is a subset assertion, so a canonicalizer
@@ -257,14 +259,20 @@ def test_the_canonical_form_never_loses_an_identity_parameter(pairs: list[tuple[
     canonical = canonicalize_url(url)
     surviving = _query_pairs(canonical)
     for key, value in pairs:
-        assert (key, value) in surviving, f"{key}={value} was dropped from {canonical!r}"
+        assert (key, value) in surviving, (
+            f"{key}={value} was dropped from {canonical!r}"
+        )
 
 
 @given(
-    pairs=st.lists(st.tuples(st.one_of(_IDENTITY_KEY, _TRACKING_KEY), _IDENTITY_VALUE), max_size=6)
+    pairs=st.lists(
+        st.tuples(st.one_of(_IDENTITY_KEY, _TRACKING_KEY), _IDENTITY_VALUE), max_size=6
+    )
 )
 @_GIVEN
-def test_exactly_the_tracking_parameters_are_dropped(pairs: list[tuple[str, str]]) -> None:
+def test_exactly_the_tracking_parameters_are_dropped(
+    pairs: list[tuple[str, str]],
+) -> None:
     """Rule: the surviving query is the sorted non-tracking parameters.
 
     The precise form of "tracking parameters are dropped": no parameter
@@ -273,7 +281,9 @@ def test_exactly_the_tracking_parameters_are_dropped(pairs: list[tuple[str, str]
     """
     url = _build("https", "example.com", "/jobs/1", pairs)
     canonical = canonicalize_url(url)
-    expected = sorted((key, value) for key, value in pairs if key.lower() not in TRACKING_PARAMS)
+    expected = sorted(
+        (key, value) for key, value in pairs if key.lower() not in TRACKING_PARAMS
+    )
     assert _query_pairs(canonical) == expected
     assert urlsplit(canonical).query == urlencode(expected, doseq=True)
 
@@ -356,7 +366,8 @@ def test_equivalent_spellings_collapse_to_one_canonical_form(
         f"{scheme}://{host}{path}" + (f"?{query}" if query else ""),
         f"{scheme.upper()}://{host.upper()}{path}/" + (f"?{query}" if query else ""),
         f"{scheme}://{host}{path}" + (f"?{query}" if query else "") + "#apply",
-        f"{scheme}://{host}{path}?utm_source=linkedin&fbclid=x" + (f"&{query}" if query else ""),
+        f"{scheme}://{host}{path}?utm_source=linkedin&fbclid=x"
+        + (f"&{query}" if query else ""),
         f"{scheme}://{host}{path}"
         + (f"?{urlencode(list(reversed(pairs)), doseq=True)}" if pairs else ""),
     )
@@ -440,7 +451,9 @@ def test_ipv6_literals_keep_their_brackets_and_port(
     path=_path,
 )
 @_GIVEN
-def test_ipv6_hex_case_folds_but_the_address_does_not(groups: list[int], path: str) -> None:
+def test_ipv6_hex_case_folds_but_the_address_does_not(
+    groups: list[int], path: str
+) -> None:
     """Rule: two spellings of one IPv6 address collapse on case alone.
 
     This is the boundary of the canonicalizer: hex case folds because the
@@ -451,7 +464,9 @@ def test_ipv6_hex_case_folds_but_the_address_does_not(groups: list[int], path: s
     """
     lower = "[" + ":".join(f"{group:04x}" for group in groups) + "]"
     upper = lower.upper()
-    assert canonicalize_url(f"http://{lower}/{path}") == canonicalize_url(f"http://{upper}/{path}")
+    assert canonicalize_url(f"http://{lower}/{path}") == canonicalize_url(
+        f"http://{upper}/{path}"
+    )
 
 
 def test_an_ipv6_literal_is_not_recompressed() -> None:
@@ -498,7 +513,9 @@ _XFAIL_BRACKET = (
 
 @pytest.mark.xfail(strict=True, reason=_XFAIL_BRACKET)
 @given(
-    bracket=st.sampled_from(["[", "]", "[]", "[::1", "[v1.fe80::a+en1]", "[[", "][", "[:]"]),
+    bracket=st.sampled_from(
+        ["[", "]", "[]", "[::1", "[v1.fe80::a+en1]", "[[", "][", "[:]"]
+    ),
     path=_path,
 )
 @_GIVEN_XFAIL

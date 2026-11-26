@@ -39,7 +39,10 @@ def test_a_posting_the_cv_barely_mentions_is_dropped_with_the_numbers() -> None:
 def test_skills_match_on_word_boundaries() -> None:
     job = _with_skills(("java", "go", "sql"))
     result = screen_job(
-        job, "I know JavaScript, Django and PostgreSQL.", excluded_companies=(), min_coverage=0.3
+        job,
+        "I know JavaScript, Django and PostgreSQL.",
+        excluded_companies=(),
+        min_coverage=0.3,
     )
     assert result.matched == ()
 
@@ -60,7 +63,11 @@ def test_too_few_keywords_never_drop() -> None:
 
 def test_a_posting_with_no_short_skills_needs_judgement_not_a_drop() -> None:
     job = replace(
-        _job(requirements=("Ten years of building distributed systems at scale in production",)),
+        _job(
+            requirements=(
+                "Ten years of building distributed systems at scale in production",
+            )
+        ),
         skills=(),
     )
     result = screen_job(job, _CV, excluded_companies=(), min_coverage=0.3)
@@ -90,7 +97,10 @@ async def test_screen_jobs_ranks_survivors_and_reports_unknown_ids() -> None:
 async def test_bad_arguments_are_refused() -> None:
     job = _with_skills(("python",))
     async with _seed(job) as uow:
-        for kwargs in ({"job_ids": []}, {"job_ids": [str(job.id)], "min_coverage": 2.0}):
+        for kwargs in (
+            {"job_ids": []},
+            {"job_ids": [str(job.id)], "min_coverage": 2.0},
+        ):
             with pytest.raises(PermanentError):
                 await screen_jobs(
                     uow=uow,

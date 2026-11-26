@@ -11,7 +11,9 @@ from app.interfaces.mcp.http import hosted_lifespan
 
 
 @pytest.mark.parametrize("protected", [False, True])
-async def test_hosted_requires_a_protected_account_boundary_before_discovery(settings, protected):
+async def test_hosted_requires_a_protected_account_boundary_before_discovery(
+    settings, protected
+):
     api = FastAPI()
     api.state.settings = settings.model_copy(
         update={
@@ -24,7 +26,9 @@ async def test_hosted_requires_a_protected_account_boundary_before_discovery(set
             )
         }
     )
-    api.state.auth = LocalSingleUserAuth(api_token="fixture-account-token" if protected else "")
+    api.state.auth = LocalSingleUserAuth(
+        api_token="fixture-account-token" if protected else ""
+    )
     entered = []
 
     class Transport:

@@ -41,7 +41,9 @@ pytestmark = pytest.mark.unit
 REVIEW_STANDING = (ApplicationStatus.PREPARING, ApplicationStatus.READY_FOR_REVIEW)
 
 
-def _reaches(status: ApplicationStatus, events: tuple[ApplicationEvent, ...]) -> ApplicationStatus:
+def _reaches(
+    status: ApplicationStatus, events: tuple[ApplicationEvent, ...]
+) -> ApplicationStatus:
     """Where `events` leave an application that started in `status`."""
     for event in events:
         status = next_status(status, event)
@@ -83,7 +85,9 @@ def test_only_the_dry_run_verb_produces_the_dry_run_status() -> None:
         for event, target in events.items()
         if target is ApplicationStatus.DRY_RUN_COMPLETED
     ]
-    assert landing == [(status, ApplicationEvent.DRY_RUN_COMPLETED) for status in REVIEW_STANDING]
+    assert landing == [
+        (status, ApplicationEvent.DRY_RUN_COMPLETED) for status in REVIEW_STANDING
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -163,7 +167,9 @@ def test_the_one_edge_out_of_a_dry_run_returns_it_to_the_queue() -> None:
         ApplicationStatus.DISCOVERED
     )
     assert is_terminal(ApplicationStatus.DRY_RUN_COMPLETED) is False
-    assert allowed_events(ApplicationStatus.DRY_RUN_COMPLETED) == (ApplicationEvent.RETRY,)
+    assert allowed_events(ApplicationStatus.DRY_RUN_COMPLETED) == (
+        ApplicationEvent.RETRY,
+    )
 
 
 def test_a_dry_run_is_reachable_from_discovered() -> None:
@@ -181,4 +187,6 @@ def test_a_dry_run_is_reachable_from_discovered() -> None:
         ApplicationEvent.START_PREPARING,
         ApplicationEvent.DRY_RUN_COMPLETED,
     )
-    assert _reaches(ApplicationStatus.DISCOVERED, path) is (ApplicationStatus.DRY_RUN_COMPLETED)
+    assert _reaches(ApplicationStatus.DISCOVERED, path) is (
+        ApplicationStatus.DRY_RUN_COMPLETED
+    )

@@ -152,7 +152,9 @@ def bus() -> InProcessEventBus:
 
 
 @pytest.fixture
-async def browser_session(fake_ats: str, tmp_path: Path) -> AsyncIterator[PlaywrightBrowserSession]:
+async def browser_session(
+    fake_ats: str, tmp_path: Path
+) -> AsyncIterator[PlaywrightBrowserSession]:
     """A real Chromium session, pointed at the fake ATS and nothing else.
 
     The allow-list is built from the port the fake ATS actually bound, so the
@@ -353,7 +355,9 @@ async def test_prepare_only_produces_a_plan_without_a_browser(
 ) -> None:
     """`PREPARE_ONLY` plans from the form it was handed and stops at review."""
     start, _fill = use_cases
-    request = _request(OperationMode.PREPARE_ONLY, fake_ats, resume, form=_step_one_form())
+    request = _request(
+        OperationMode.PREPARE_ONLY, fake_ats, resume, form=_step_one_form()
+    )
 
     outcome = await start.execute(request)
 
@@ -414,7 +418,9 @@ async def test_a_run_walks_both_steps_and_stops_on_the_review_page(
     started = await start.execute(request)
     assert started.opened_browser is True
     assert started.pause is None
-    outcome = await fill.execute(replace(request, status=started.status), run=started.run)
+    outcome = await fill.execute(
+        replace(request, status=started.status), run=started.run
+    )
 
     assert outcome.is_at_review
     assert outcome.status is ApplicationStatus.READY_FOR_REVIEW
@@ -595,7 +601,9 @@ async def test_a_filled_form_is_never_submitted_by_the_engine(
     for mode in (OperationMode.FILL_ONLY, OperationMode.REVIEW_AND_SUBMIT):
         _script(fake_llm, claims=[SUPPORTED_CLAIM])
         start, fill = use_cases
-        request = _request(mode, fake_ats, resume, application_id=_application_for(mode))
+        request = _request(
+            mode, fake_ats, resume, application_id=_application_for(mode)
+        )
 
         _started, outcome = await _start_and_fill(start, fill, request)
 
@@ -653,7 +661,9 @@ async def test_a_position_is_checkpointed_after_every_phase(
 
     _started, outcome = await _start_and_fill(start, fill, request)
 
-    assert [(checkpoint.step_index, checkpoint.phase) for checkpoint in checkpoints.history] == [
+    assert [
+        (checkpoint.step_index, checkpoint.phase) for checkpoint in checkpoints.history
+    ] == [
         (0, ExecutionPhase.OPENED),
         (0, ExecutionPhase.FILLED),
         (1, ExecutionPhase.NAVIGATED),
@@ -684,7 +694,9 @@ async def test_events_report_progress_and_never_carry_an_answer(
     """An audit trail is readable: ids, reasons and provenance, never answers."""
     _script(fake_llm, claims=[SUPPORTED_CLAIM])
     start, fill = use_cases
-    request = _request(OperationMode.REVIEW_AND_SUBMIT, fake_ats, resume, trace_id="trace-7")
+    request = _request(
+        OperationMode.REVIEW_AND_SUBMIT, fake_ats, resume, trace_id="trace-7"
+    )
 
     await _start_and_fill(start, fill, request)
 
@@ -736,7 +748,9 @@ async def _start_and_fill(
     the transition table rather than quietly papered over.
     """
     started = await start.execute(request)
-    outcome = await fill.execute(replace(request, status=started.status), run=started.run)
+    outcome = await fill.execute(
+        replace(request, status=started.status), run=started.run
+    )
     return started, outcome
 
 
@@ -785,7 +799,9 @@ async def test_real_browser_takeover_excludes_agent_actions_and_handback_spends_
     start, fill = use_cases
     execution = _request(OperationMode.FILL_ONLY, fake_ats, resume)
     started = await start.execute(execution)
-    outcome = await fill.execute(replace(execution, status=started.status), run=started.run)
+    outcome = await fill.execute(
+        replace(execution, status=started.status), run=started.run
+    )
     assert outcome.status == ApplicationStatus.READY_FOR_REVIEW
     now = datetime.now(UTC)
     record = ApplicationRecord(
@@ -810,7 +826,9 @@ async def test_real_browser_takeover_excludes_agent_actions_and_handback_spends_
             job_to_record(execution.job, candidate_id=CANDIDATE, discovered_at=now)
         )
         await uow.repositories.applications.create(record)
-        await applications._persist_plan(uow, record=record, plan=outcome.plan, ids=id_generator)
+        await applications._persist_plan(
+            uow, record=record, plan=outcome.plan, ids=id_generator
+        )
         await uow.commit()
     registry = RunRegistry()
     registry.put(APPLICATION, RunEntry(run=started.run, outcome=outcome))
@@ -821,7 +839,9 @@ async def test_real_browser_takeover_excludes_agent_actions_and_handback_spends_
 
     from app.infrastructure.browser.execution_lease import SqlBrowserExecutionLease
 
-    monkeypatch.setattr(SqlBrowserExecutionLease, "acquire", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        SqlBrowserExecutionLease, "acquire", AsyncMock(return_value=True)
+    )
     monkeypatch.setattr(SqlBrowserExecutionLease, "release", AsyncMock())
     app.state.settings = settings
     app.state.run_registry = registry
@@ -842,7 +862,9 @@ async def test_real_browser_takeover_excludes_agent_actions_and_handback_spends_
     monkeypatch.setattr(applications, "_engine", engine)
     monkeypatch.setattr(applications, "get_clock", lambda: frozen_clock)
     monkeypatch.setattr(
-        applications, "get_signer", lambda request: HmacTokenSigner(b"browser-suite-signing-key")
+        applications,
+        "get_signer",
+        lambda request: HmacTokenSigner(b"browser-suite-signing-key"),
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -857,7 +879,9 @@ async def test_real_browser_takeover_excludes_agent_actions_and_handback_spends_
             body = {"token": token} if action == "resume" else {}
             denied = await client.post(path + "/" + action, json=body)
             assert denied.status_code == 409, denied.text
-        handed_back = await client.post(path + "/browser/lease/handback", json={"verified": True})
+        handed_back = await client.post(
+            path + "/browser/lease/handback", json={"verified": True}
+        )
         assert handed_back.status_code == 200, handed_back.text
         assert handed_back.json()["checkpoint_verification_status"] == "VERIFIED"
         replay = await client.post(path + "/resume", json={"token": token})

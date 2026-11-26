@@ -158,7 +158,9 @@ class TestRenderResumeDocx:
         data = render_resume_docx(_blocks(), title="Jane Candidate")
         document = Document(io.BytesIO(data))
         bullets = [
-            paragraph for paragraph in document.paragraphs if paragraph.style.name == "List Bullet"
+            paragraph
+            for paragraph in document.paragraphs
+            if paragraph.style.name == "List Bullet"
         ]
         assert [paragraph.text for paragraph in bullets] == [
             "Designed the job-matching service that serves 2M requests a day",

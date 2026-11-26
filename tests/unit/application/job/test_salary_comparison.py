@@ -47,7 +47,9 @@ def salary(low, high=None, currency="USD", period="YEAR", raw="base pay"):
     ],
 )
 async def test_salary_golden_cases(posting, rates, basis, expected):
-    policy = SalaryComparisonPolicy(Decimal("3000"), "USD", SalaryPeriod.MONTH, tax_basis=basis)
+    policy = SalaryComparisonPolicy(
+        Decimal("3000"), "USD", SalaryPeriod.MONTH, tax_basis=basis
+    )
     result = await compare_salary(
         posting, policy, fx=FakeFXProvider(rates=rates), clock=FrozenClock(NOW)
     )

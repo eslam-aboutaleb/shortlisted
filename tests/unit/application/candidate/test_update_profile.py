@@ -216,7 +216,9 @@ async def test_a_fact_edit_is_durable() -> None:
         assert updated is not None
     async with _DurableUow(session) as read_back:
         assert read_back.repositories is not None
-        stored = await read_back.repositories.career_facts.get(FACT_ID, candidate_id=CANDIDATE)
+        stored = await read_back.repositories.career_facts.get(
+            FACT_ID, candidate_id=CANDIDATE
+        )
         assert stored is not None
         assert stored.title == "Staff backend engineer"
 
@@ -246,13 +248,18 @@ async def test_a_blank_name_is_refused() -> None:
 async def test_a_blank_email_is_refused() -> None:
     async with _extracted() as uow:
         with pytest.raises(PermanentError) as excinfo:
-            await update_profile(uow=uow, candidate_id=CANDIDATE, edits=_edits(email=""))
+            await update_profile(
+                uow=uow, candidate_id=CANDIDATE, edits=_edits(email="")
+            )
     assert excinfo.value.details == {"field": "email"}
 
 
 async def test_an_unextracted_profile_is_not_created_by_a_write() -> None:
     async with InMemoryUnitOfWork() as uow:
-        assert await update_profile(uow=uow, candidate_id=CANDIDATE, edits=_edits()) is None
+        assert (
+            await update_profile(uow=uow, candidate_id=CANDIDATE, edits=_edits())
+            is None
+        )
 
 
 # -- the fact write --------------------------------------------------------
@@ -282,7 +289,9 @@ async def test_a_fact_edit_never_touches_the_evidence_or_its_provenance() -> Non
             uow=uow,
             candidate_id=CANDIDATE,
             fact_id=FACT_ID,
-            edits=FactEdits(description="A paraphrase with none of the original words in it"),
+            edits=FactEdits(
+                description="A paraphrase with none of the original words in it"
+            ),
         )
         assert updated is not None
         assert updated.origin is FactOrigin.CV
@@ -292,7 +301,9 @@ async def test_a_fact_edit_never_touches_the_evidence_or_its_provenance() -> Non
             ("Senior backend engineer at Example Labs", 12, 120)
         ]
         # And the row agrees, so the next read cannot disagree.
-        stored = await uow.repositories.career_facts.get(FACT_ID, candidate_id=CANDIDATE)
+        stored = await uow.repositories.career_facts.get(
+            FACT_ID, candidate_id=CANDIDATE
+        )
         assert stored is not None
         assert stored.evidence == updated.evidence
         assert stored.origin is FactOrigin.CV
@@ -310,7 +321,9 @@ async def test_a_fact_refusal_survives_a_patch() -> None:
         )
         assert updated is not None
         assert updated.allowed_for_application is False
-        stored = await uow.repositories.career_facts.get(FACT_ID, candidate_id=CANDIDATE)
+        stored = await uow.repositories.career_facts.get(
+            FACT_ID, candidate_id=CANDIDATE
+        )
         assert stored is not None
         assert stored.allowed_for_application is False
 
@@ -333,7 +346,9 @@ async def test_a_fact_that_ends_before_it_starts_is_refused_by_the_domain() -> N
                 uow=uow,
                 candidate_id=CANDIDATE,
                 fact_id=FACT_ID,
-                edits=FactEdits(started_on=date(2024, 6, 30), ended_on=date(2024, 1, 1)),
+                edits=FactEdits(
+                    started_on=date(2024, 6, 30), ended_on=date(2024, 1, 1)
+                ),
             )
 
 
@@ -349,7 +364,9 @@ async def test_a_fact_belonging_to_another_candidate_is_not_writable() -> None:
             edits=FactEdits(title="Someone else's role"),
         )
         assert updated is None
-        stored = await uow.repositories.career_facts.get(FACT_ID, candidate_id=CANDIDATE)
+        stored = await uow.repositories.career_facts.get(
+            FACT_ID, candidate_id=CANDIDATE
+        )
         assert stored is not None
         assert stored.title == "Senior backend engineer"
 
@@ -370,8 +387,15 @@ async def test_an_unknown_fact_id_is_not_found() -> None:
 
 async def test_a_fact_delete_stops_it_grounding_answers() -> None:
     async with _extracted() as uow:
-        assert await delete_fact(uow=uow, candidate_id=CANDIDATE, fact_id=FACT_ID) is True
-        assert await uow.repositories.career_facts.list_for_candidate(candidate_id=CANDIDATE) == []
+        assert (
+            await delete_fact(uow=uow, candidate_id=CANDIDATE, fact_id=FACT_ID) is True
+        )
+        assert (
+            await uow.repositories.career_facts.list_for_candidate(
+                candidate_id=CANDIDATE
+            )
+            == []
+        )
 
 
 async def test_a_fact_delete_is_scoped_to_the_candidate() -> None:
@@ -389,7 +413,10 @@ async def test_a_fact_delete_is_scoped_to_the_candidate() -> None:
 
 async def test_deleting_an_unknown_fact_reports_that_nothing_was_removed() -> None:
     async with _extracted() as uow:
-        assert await delete_fact(uow=uow, candidate_id=CANDIDATE, fact_id=FactId("fact-x")) is False
+        assert (
+            await delete_fact(uow=uow, candidate_id=CANDIDATE, fact_id=FactId("fact-x"))
+            is False
+        )
 
 
 # -- the repositories behind the writes ------------------------------------

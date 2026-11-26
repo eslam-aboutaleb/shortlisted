@@ -99,7 +99,9 @@ class TestApplicationFieldCarriesEverySpec25Attribute:
 
     def test_every_attribute_defaults_to_empty(self) -> None:
         """A minimal field is constructible: extraction always succeeds."""
-        field = ApplicationField(field_id="f", label="F", kind=FieldKind.TEXT, required=False)
+        field = ApplicationField(
+            field_id="f", label="F", kind=FieldKind.TEXT, required=False
+        )
         assert field.name is None
         assert field.placeholder is None
         assert field.aria_label is None

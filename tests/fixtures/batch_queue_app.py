@@ -21,7 +21,8 @@ from app.workers.batch import execute_batch
 from tests.integration.test_agent_baseline_sql import store_preparation
 
 app = Celery(
-    "batch-baseline", broker=os.environ.get("BASELINE_BROKER_URL", "redis://127.0.0.1:6379/14")
+    "batch-baseline",
+    broker=os.environ.get("BASELINE_BROKER_URL", "redis://127.0.0.1:6379/14"),
 )
 app.conf.update(
     task_acks_late=True,
@@ -42,7 +43,9 @@ def prepare(batch_id: str, candidate_id: str, barrier: str) -> None:
         broker = Redis.from_url(os.environ["BASELINE_BROKER_URL"])
 
         async def processor(item):
-            result = await store_preparation(item, lambda: SqlAlchemyUnitOfWork(engine=engine))
+            result = await store_preparation(
+                item, lambda: SqlAlchemyUnitOfWork(engine=engine)
+            )
             await broker.set(barrier + ":entered", "1", ex=60)
             if not await broker.exists(barrier + ":released"):
                 await broker.blpop(barrier + ":continue", timeout=30)

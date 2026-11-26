@@ -192,7 +192,9 @@ class TestGreenhouseSourceSatisfiesTheContract(JobSourceContractTests):
         second = GreenhouseSource(
             "beta",
             company="Beta",
-            client=httpx.AsyncClient(transport=httpx.MockTransport(_greenhouse_handler)),
+            client=httpx.AsyncClient(
+                transport=httpx.MockTransport(_greenhouse_handler)
+            ),
             rate_limit_per_host_rps=0,
         )
 

@@ -62,7 +62,9 @@ async def test_owned_refresh_preserves_a_candidate_decision_and_live_exclusions(
     app.dependency_overrides[jobs.get_uow] = factory
     app.dependency_overrides[applications.get_uow] = factory
     tools = AssistantTools(
-        Request({"type": "http", "app": app}), SimpleNamespace(candidate_id=owner), factory
+        Request({"type": "http", "app": app}),
+        SimpleNamespace(candidate_id=owner),
+        factory,
     )
     result = await tools.execute("search_jobs", {"query": "Python"})
     identity = result["jobs"][0]["id"]
@@ -74,7 +76,9 @@ async def test_owned_refresh_preserves_a_candidate_decision_and_live_exclusions(
         )
         before = len(fetched)
         assert (
-            await client.post(f"/jobs/{identity}/refresh", json={"eligibility_country": "EG"})
+            await client.post(
+                f"/jobs/{identity}/refresh", json={"eligibility_country": "EG"}
+            )
         ).status_code == 404
         assert len(fetched) == before
         app.dependency_overrides[get_principal] = lambda: principal
@@ -88,8 +92,12 @@ async def test_owned_refresh_preserves_a_candidate_decision_and_live_exclusions(
         await asyncio.wait_for(entered.wait(), 2)
         try:
             async with factory() as uow:
-                record = await uow.repositories.jobs.get(JobId(identity), candidate_id=owner)
-                await uow.repositories.jobs.upsert(replace(record, status=JobStatus.SHORTLISTED))
+                record = await uow.repositories.jobs.get(
+                    JobId(identity), candidate_id=owner
+                )
+                await uow.repositories.jobs.upsert(
+                    replace(record, status=JobStatus.SHORTLISTED)
+                )
                 await uow.commit()
         finally:
             release.set()
@@ -140,7 +148,11 @@ async def test_owned_refresh_preserves_a_candidate_decision_and_live_exclusions(
         before = len(fetched)
         refused = await client.post(
             "/applications/prepare",
-            json={"job_id": identity, "mode": "PREPARE_ONLY", "idempotency_key": str(uuid.uuid4())},
+            json={
+                "job_id": identity,
+                "mode": "PREPARE_ONLY",
+                "idempotency_key": str(uuid.uuid4()),
+            },
         )
         assert refused.status_code == 409, refused.text
         assert len(fetched) == before, (

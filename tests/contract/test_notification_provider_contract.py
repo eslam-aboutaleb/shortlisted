@@ -277,7 +277,9 @@ def _email_channel(settings: Settings) -> _Channel:
         ),
         attempts=lambda: len(recorder.messages),
         break_next_send=lambda: setattr(
-            recorder, "failure", smtplib.SMTPServerDisconnected("the mail server hung up")
+            recorder,
+            "failure",
+            smtplib.SMTPServerDisconnected("the mail server hung up"),
         ),
         secret=SMTP_CREDENTIAL,
         switched_off=switched_off,
@@ -356,7 +358,10 @@ class NotificationProviderContractTests:
 
     async def test_metadata_is_optional(self) -> None:
         """The port's default, so a caller with no bookkeeping still works."""
-        assert await self.provider.send(recipient=RECIPIENT, subject=SUBJECT, body=BODY) is None
+        assert (
+            await self.provider.send(recipient=RECIPIENT, subject=SUBJECT, body=BODY)
+            is None
+        )
 
     async def test_metadata_is_accepted(self) -> None:
         """Accepted is not the same as forwarded - the channel suite pins
@@ -386,7 +391,9 @@ class NotificationProviderContractTests:
 # ---------------------------------------------------------------------------
 
 
-class TestFakeNotificationProviderSatisfiesTheContract(NotificationProviderContractTests):
+class TestFakeNotificationProviderSatisfiesTheContract(
+    NotificationProviderContractTests
+):
     """The double the rest of the suite sends through."""
 
     make_provider = staticmethod(lambda _settings: FakeNotificationProvider())
@@ -423,7 +430,9 @@ class TestFakeNotificationProviderSatisfiesTheContract(NotificationProviderContr
 
 
 def _email_provider(settings: Settings) -> SmtpEmailProvider:
-    return SmtpEmailProvider(_channel_settings(settings), connect=_RecordingSmtp().connect)
+    return SmtpEmailProvider(
+        _channel_settings(settings), connect=_RecordingSmtp().connect
+    )
 
 
 class TestSmtpEmailProviderSatisfiesTheContract(NotificationProviderContractTests):
@@ -436,11 +445,16 @@ class TestSmtpEmailProviderSatisfiesTheContract(NotificationProviderContractTest
         return _RecordingSmtp()
 
     @pytest.fixture
-    def provider_over(self, settings: Settings, recorder: _RecordingSmtp) -> SmtpEmailProvider:
+    def provider_over(
+        self, settings: Settings, recorder: _RecordingSmtp
+    ) -> SmtpEmailProvider:
         return SmtpEmailProvider(_channel_settings(settings), connect=recorder.connect)
 
     async def test_the_configured_host_reaches_the_transport(
-        self, settings: Settings, recorder: _RecordingSmtp, provider_over: SmtpEmailProvider
+        self,
+        settings: Settings,
+        recorder: _RecordingSmtp,
+        provider_over: SmtpEmailProvider,
     ) -> None:
         """`name` is "email" because an SMTP connection was opened - not
         because the class happens to be called that."""
@@ -468,7 +482,10 @@ class TestSmtpEmailProviderSatisfiesTheContract(NotificationProviderContractTest
         """A password sent over an unencrypted connection is a credential
         leaked to the network, so the ordering is part of the promise."""
         await provider_over.send(recipient=RECIPIENT, subject=SUBJECT, body=BODY)
-        assert recorder.events == ["starttls", ("login", SMTP_USERNAME, SMTP_CREDENTIAL)]
+        assert recorder.events == [
+            "starttls",
+            ("login", SMTP_USERNAME, SMTP_CREDENTIAL),
+        ]
         assert SMTP_CREDENTIAL not in str(recorder.messages[-1])
 
     async def test_an_unaddressed_channel_refuses_without_dialling(
@@ -518,7 +535,9 @@ class TestTelegramProviderSatisfiesTheContract(NotificationProviderContractTests
         self.exchange = _TelegramExchange()
         self.provider = TelegramProvider(
             _channel_settings(settings),
-            client=httpx.AsyncClient(transport=httpx.MockTransport(self.exchange.handler)),
+            client=httpx.AsyncClient(
+                transport=httpx.MockTransport(self.exchange.handler)
+            ),
         )
 
     async def test_the_bot_api_endpoint_is_the_configured_one(self) -> None:
@@ -552,7 +571,9 @@ class TestTelegramProviderSatisfiesTheContract(NotificationProviderContractTests
         assert BOT_CREDENTIAL not in str(failure.value)
         assert BOT_CREDENTIAL not in str(getattr(failure.value, "details", None))
 
-    async def test_a_transport_failure_reaches_the_caller_already_translated(self) -> None:
+    async def test_a_transport_failure_reaches_the_caller_already_translated(
+        self,
+    ) -> None:
         """This channel does its own translation, so a caller never sees an
         `httpx` type."""
         self.exchange.failure = httpx.ConnectError("api.telegram.org is unreachable")
@@ -638,7 +659,9 @@ async def test_a_transport_failure_is_classified_before_it_is_reported(
     assert classify_delivery_error(failure.value) is Classification.TRANSIENT
 
 
-async def test_a_failure_raises_rather_than_reporting_a_delivery(channel: _Channel) -> None:
+async def test_a_failure_raises_rather_than_reporting_a_delivery(
+    channel: _Channel,
+) -> None:
     """`send` returning means the channel accepted the message. A channel
     that dropped it quietly would leave the candidate believing a
     notification arrived."""
@@ -647,7 +670,9 @@ async def test_a_failure_raises_rather_than_reporting_a_delivery(channel: _Chann
         await channel.provider.send(recipient=RECIPIENT, subject=SUBJECT, body=BODY)
 
 
-async def test_a_refusal_never_carries_the_channel_credential(channel: _Channel) -> None:
+async def test_a_refusal_never_carries_the_channel_credential(
+    channel: _Channel,
+) -> None:
     """The bot token is in the URL path and the SMTP password is in the
     transport's own error text; neither may end up in a message that somebody
     stores, logs or forwards."""
@@ -688,12 +713,16 @@ async def test_an_unaddressed_channel_refuses_without_transmitting(
         pytest.skip("this channel is always addressed")
     provider = channel.unaddressed(settings)
     with pytest.raises(PermanentError) as refusal:
-        await provider.send(recipient=channel.unaddressed_recipient, subject=SUBJECT, body=BODY)
+        await provider.send(
+            recipient=channel.unaddressed_recipient, subject=SUBJECT, body=BODY
+        )
     assert classify_delivery_error(refusal.value) is Classification.PERMANENT
     assert channel.attempts() == 0
 
 
-async def test_a_refusal_spends_no_retry_budget(channel: _Channel, settings: Settings) -> None:
+async def test_a_refusal_spends_no_retry_budget(
+    channel: _Channel, settings: Settings
+) -> None:
     """A channel that refused is not a channel that might succeed later, so
     the dispatcher must make exactly one attempt and wait for nothing."""
     if channel.switched_off is None:
@@ -742,7 +771,9 @@ class _RecordingSleep:
         self.delays.append(seconds)
 
 
-async def _deliver_twice(provider: NotificationProvider) -> tuple[DeliveryResult, DeliveryResult]:
+async def _deliver_twice(
+    provider: NotificationProvider,
+) -> tuple[DeliveryResult, DeliveryResult]:
     """Deliver through an always-failing channel, twice, on two clocks."""
     results: list[DeliveryResult] = []
     for _ in range(2):
@@ -750,7 +781,9 @@ async def _deliver_twice(provider: NotificationProvider) -> tuple[DeliveryResult
         dispatcher = NotificationDispatcher(
             provider=provider, max_attempts=3, backoff_base_seconds=0.5, sleep=sleeper
         )
-        results.append(await dispatcher.deliver(recipient=RECIPIENT, subject=SUBJECT, body=BODY))
+        results.append(
+            await dispatcher.deliver(recipient=RECIPIENT, subject=SUBJECT, body=BODY)
+        )
         # 0.5 then 1.0: the policy's own backoff, not the test's wall clock.
         assert sleeper.delays == [0.5, 1.0]
     return results[0], results[1]

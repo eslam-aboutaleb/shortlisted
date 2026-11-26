@@ -100,7 +100,11 @@ async def _rows(settings: Settings) -> list[LLMCallLogModel]:
     engine = _engine(settings)
     try:
         async with SqlAlchemyUnitOfWork(engine=engine) as uow:
-            rows = (await uow.repositories.session.execute(select(LLMCallLogModel))).scalars().all()
+            rows = (
+                (await uow.repositories.session.execute(select(LLMCallLogModel)))
+                .scalars()
+                .all()
+            )
             await uow.commit()
             return list(rows)
     finally:
@@ -134,7 +138,9 @@ class _FakeTransport:
     async def __call__(self, *args: Any, **kwargs: Any) -> Any:
         self.calls.append((args, kwargs))
         return {
-            "choices": [{"message": {"content": self.completion}, "finish_reason": "stop"}],
+            "choices": [
+                {"message": {"content": self.completion}, "finish_reason": "stop"}
+            ],
             "usage": {"prompt_tokens": 120, "completion_tokens": 30},
             "model": "test/answers",
         }
@@ -163,7 +169,9 @@ async def _empty_table(settings: Settings) -> AsyncIterator[None]:
 # ---------------------------------------------------------------------------
 
 
-async def test_a_real_gateway_call_leaves_a_row_in_the_audit_table(settings: Settings) -> None:
+async def test_a_real_gateway_call_leaves_a_row_in_the_audit_table(
+    settings: Settings,
+) -> None:
     """The wiring, end to end: gateway -> recorder hook -> `llm_call_log`.
 
     No recorder is injected. That is the point: if the gateway can attach one by
@@ -279,7 +287,9 @@ async def test_an_injected_recorder_is_used_in_preference_to_the_default(
     assert await _rows(settings) == []
 
 
-async def test_the_candidate_is_recorded_so_the_row_is_someone_s(settings: Settings) -> None:
+async def test_the_candidate_is_recorded_so_the_row_is_someone_s(
+    settings: Settings,
+) -> None:
     """The v1 deployment has one local candidate, so its id is a fact."""
     gateway = LiteLLMGateway(settings)
     gateway._invoke = _FakeTransport()
@@ -299,7 +309,9 @@ async def test_the_metadata_ids_reach_the_row_so_it_is_attributable(
     gateway = LiteLLMGateway(settings)
     gateway._invoke = _FakeTransport()
     application_id = str(uuid.uuid4())
-    await gateway.complete(_request(metadata={"job_id": job_id, "application_id": application_id}))
+    await gateway.complete(
+        _request(metadata={"job_id": job_id, "application_id": application_id})
+    )
 
     await gateway.aclose()
     rows = await _rows(settings)

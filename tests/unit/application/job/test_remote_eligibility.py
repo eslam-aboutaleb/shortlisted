@@ -6,7 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from app.domain.job.remote_eligibility import EligibilityPolicy, assess_remote_eligibility
+from app.domain.job.remote_eligibility import (
+    EligibilityPolicy,
+    assess_remote_eligibility,
+)
 
 NOW = datetime(2026, 10, 27, tzinfo=UTC)
 CASES = json.loads(
@@ -73,11 +76,15 @@ def test_separate_citizenship_and_cache_scope():
     evidence = assess("US citizenship required")
     assert evidence.work_authorization_text == "US citizenship required"
     assert not evidence.is_current(text="Changed posting", country="EG", now=NOW)
-    assert not evidence.is_current(text="US citizenship required", country="DE", now=NOW)
+    assert not evidence.is_current(
+        text="US citizenship required", country="DE", now=NOW
+    )
     assert evidence.is_current(text="US citizenship required", country="EG", now=NOW)
     assert not EligibilityPolicy.STRICT_VERIFIED.accepts(evidence)
     assert EligibilityPolicy.ALLOW_UNKNOWN_FOR_REVIEW.accepts(evidence)
-    assert not EligibilityPolicy.ALLOW_UNKNOWN_FOR_REVIEW.accepts(assess("Remote US only"))
+    assert not EligibilityPolicy.ALLOW_UNKNOWN_FOR_REVIEW.accepts(
+        assess("Remote US only")
+    )
 
 
 @pytest.mark.parametrize("strict", [False, True])
@@ -88,7 +95,9 @@ async def test_discovery_filters_before_scoring_and_keeps_candidate_evidence(str
 
     raw = [
         _raw_job(
-            index=i, title=f"AI Engineer eligibility {i}", description_html=case["input"]["text"]
+            index=i,
+            title=f"AI Engineer eligibility {i}",
+            description_html=case["input"]["text"],
         )
         for i, case in enumerate(CASES)
     ]
@@ -109,7 +118,9 @@ async def test_discovery_filters_before_scoring_and_keeps_candidate_evidence(str
 
     h = Harness(Source(raw), scorer=Scorer())
     policy = (
-        EligibilityPolicy.STRICT_VERIFIED if strict else EligibilityPolicy.ALLOW_UNKNOWN_FOR_REVIEW
+        EligibilityPolicy.STRICT_VERIFIED
+        if strict
+        else EligibilityPolicy.ALLOW_UNKNOWN_FOR_REVIEW
     )
     result = await h.run(eligibility_country="EG", eligibility_policy=policy)
     expected = (

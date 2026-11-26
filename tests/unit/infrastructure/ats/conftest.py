@@ -33,7 +33,9 @@ class FakeLocator:
     def nth(self, index: int) -> FakeLocator:
         """One element of a multi-hit locator, like Playwright's `nth`."""
         return FakeLocator(
-            self._page, f"{self._description}.nth({index})", 1 if index < self._hits else 0
+            self._page,
+            f"{self._description}.nth({index})",
+            1 if index < self._hits else 0,
         )
 
     async def evaluate(self, script: str) -> Any:
@@ -128,7 +130,9 @@ class FakePage:
     def get_by_test_id(self, test_id: str) -> FakeLocator:
         self.attempts.append(("get_by_test_id", test_id))
         description = f"get_by_test_id({test_id!r})"
-        return FakeLocator(self, description, self._hits.get(("get_by_test_id", test_id), 0))
+        return FakeLocator(
+            self, description, self._hits.get(("get_by_test_id", test_id), 0)
+        )
 
     def locator(self, selector: str) -> FakeLocator:
         self.attempts.append(("locator", selector))

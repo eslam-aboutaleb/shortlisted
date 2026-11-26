@@ -4,7 +4,12 @@ from uuid import uuid4
 
 import pytest
 from tests.fixtures.remote_job_seed import CASES
-from tests.unit.application.job.test_discovery import FakeSource, Harness, _prefs, _raw_job
+from tests.unit.application.job.test_discovery import (
+    FakeSource,
+    Harness,
+    _prefs,
+    _raw_job,
+)
 
 from app.domain.common.clock import UuidGenerator
 from app.domain.common.errors import TransientError
@@ -19,7 +24,9 @@ async def test_failed_source_keeps_previous_success_and_results(settings):
     engine = build_engine(settings)
     owner = CandidateId(str(uuid4()))
     raw = [
-        _raw_job(index=i, title=f"AI Engineer eligibility {i}", description_html=case["text"])
+        _raw_job(
+            index=i, title=f"AI Engineer eligibility {i}", description_html=case["text"]
+        )
         for i, case in enumerate(CASES)
     ]
 
@@ -56,7 +63,9 @@ async def test_failed_source_keeps_previous_success_and_results(settings):
             source.broken = True
             failed_key = str(uuid4())
             second = await h.use_case.execute(
-                candidate_id=owner, preferences=_prefs(eligibility_country="EG"), run_key=failed_key
+                candidate_id=owner,
+                preferences=_prefs(eligibility_country="EG"),
+                run_key=failed_key,
             )
             health = second.source_health["fake"]
             assert health["last_fetch_status"] == "failed"
@@ -71,7 +80,9 @@ async def test_failed_source_keeps_previous_success_and_results(settings):
                 candidate_id=owner, run_key=failed_key
             )
             assert saved["source_health"]["fake"] == health
-            page = await uow.repositories.jobs.list_for_candidate(candidate_id=owner, limit=100)
+            page = await uow.repositories.jobs.list_for_candidate(
+                candidate_id=owner, limit=100
+            )
             assert len(page.items) == 10
     finally:
         await engine.dispose()

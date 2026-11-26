@@ -148,9 +148,13 @@ class FakeSearchRunStore:
     ) -> Mapping[str, Any] | None:
         return self.runs.get((str(candidate_id), run_key))
 
-    async def find_last_run(self, *, candidate_id: CandidateId) -> Mapping[str, Any] | None:
+    async def find_last_run(
+        self, *, candidate_id: CandidateId
+    ) -> Mapping[str, Any] | None:
         """The candidate's most recent run — the carry's source of truth."""
-        rows = [row for (owner, _), row in self.runs.items() if owner == str(candidate_id)]
+        rows = [
+            row for (owner, _), row in self.runs.items() if owner == str(candidate_id)
+        ]
         return rows[-1] if rows else None
 
     async def insert_run(self, *, run: Mapping[str, Any]) -> None:
@@ -172,7 +176,9 @@ class FakeSearchMatrixStore:
         run_key: str,
         entries: Sequence[Mapping[str, Any]],
     ) -> None:
-        self.replacements.append((str(candidate_id), run_key, [dict(entry) for entry in entries]))
+        self.replacements.append(
+            (str(candidate_id), run_key, [dict(entry) for entry in entries])
+        )
 
 
 class FakeJobStore:
@@ -232,7 +238,9 @@ class RecordingCarry:
         self.deficit = deficit
         self.reads = 0
 
-    async def find_last_run(self, *, candidate_id: CandidateId) -> Mapping[str, Any] | None:
+    async def find_last_run(
+        self, *, candidate_id: CandidateId
+    ) -> Mapping[str, Any] | None:
         del candidate_id
         self.reads += 1
         if self.deficit is None:
@@ -301,7 +309,9 @@ class Harness:
         fields.update(overrides)
         self.use_case = DiscoverJobsUseCase(**fields)
 
-    async def run(self, *, run_key: str = RUN_KEY, **preferences: Any) -> DiscoverySummary:
+    async def run(
+        self, *, run_key: str = RUN_KEY, **preferences: Any
+    ) -> DiscoverySummary:
         return await self.use_case.execute(
             candidate_id=CANDIDATE,
             preferences=_prefs(**preferences),
@@ -421,7 +431,9 @@ class TestPerSourceLimits:
         def distinct_pages() -> httpx.Response:
             return _full_google_page("billed", len(requests))
 
-        serpapi = RecordingMeteredSource(_serpapi(handler=distinct_pages, requests=requests))
+        serpapi = RecordingMeteredSource(
+            _serpapi(handler=distinct_pages, requests=requests)
+        )
         harness = Harness(serpapi)
 
         await harness.run(
@@ -454,7 +466,9 @@ class TestPerSourceLimits:
         source = FakeSource(jobs=[_raw_job(index=1)])
         harness = Harness(source)
 
-        await harness.run(limits=SearchLimits(discover=MAX_DISCOVER, overfetch_factor=2.0))
+        await harness.run(
+            limits=SearchLimits(discover=MAX_DISCOVER, overfetch_factor=2.0)
+        )
 
         assert [call.limit for call in source.search_calls] == [MAX_DISCOVER]
 
@@ -463,7 +477,9 @@ class TestMeteredPageBudget:
     """A metered source's billed page budget must not move."""
 
     @staticmethod
-    async def _run(factor: float, discover: int) -> tuple[list[int], list[int], DiscoverySummary]:
+    async def _run(
+        factor: float, discover: int
+    ) -> tuple[list[int], list[int], DiscoverySummary]:
         """One cycle against the real adapter, returning limits and page calls."""
         requests: list[int] = []
 
@@ -471,9 +487,13 @@ class TestMeteredPageBudget:
             page = len(requests)
             return _full_google_page("billed", page)
 
-        serpapi = RecordingMeteredSource(_serpapi(handler=distinct_pages, requests=requests))
+        serpapi = RecordingMeteredSource(
+            _serpapi(handler=distinct_pages, requests=requests)
+        )
         summary = await Harness(serpapi).run(
-            limits=SearchLimits(discover=discover, shortlist=25, overfetch_factor=factor),
+            limits=SearchLimits(
+                discover=discover, shortlist=25, overfetch_factor=factor
+            ),
         )
         return [call.limit for call in serpapi.search_calls], requests, summary
 
@@ -567,7 +587,9 @@ class TestMeteredPageBudget:
 class TestNoThresholdMoves:
     async def test_a_widened_query_still_filters_a_low_paid_posting(self) -> None:
         good = _raw_job(index=1, salary_raw="EGP 40,000/month", currency_raw="EGP")
-        cheap = _raw_job(index=2, company="Cheap", salary_raw="EGP 1,000/month", currency_raw="EGP")
+        cheap = _raw_job(
+            index=2, company="Cheap", salary_raw="EGP 1,000/month", currency_raw="EGP"
+        )
         source = FakeSource(jobs=[good, cheap])
         harness = Harness(source, scorer=FakeScorer())
 
@@ -619,7 +641,9 @@ class TestRunRow:
         source = FakeSource(jobs=[_raw_job(index=i, company=f"c{i}") for i in range(4)])
         harness = Harness(source)
 
-        await harness.run(limits=SearchLimits(discover=10, shortlist=25, overfetch_factor=2.0))
+        await harness.run(
+            limits=SearchLimits(discover=10, shortlist=25, overfetch_factor=2.0)
+        )
 
         row = harness.run_store.inserted[0]
         assert row["jobs_fetched_raw"] == 4
@@ -642,7 +666,9 @@ class TestRunRow:
         source = FakeSource(jobs=jobs)
         harness = Harness(source)
 
-        await harness.run(limits=SearchLimits(discover=10, shortlist=25, overfetch_factor=2.0))
+        await harness.run(
+            limits=SearchLimits(discover=10, shortlist=25, overfetch_factor=2.0)
+        )
 
         assert harness.run_store.inserted[0][DISCOVER_DEFICIT] == 0
 
@@ -710,7 +736,9 @@ class TestRollover:
         source = FakeSource(jobs=[_raw_job(index=1)])
         harness = Harness(source)
 
-        summary = await harness.run(limits=SearchLimits(discover=50, overfetch_factor=1.4))
+        summary = await harness.run(
+            limits=SearchLimits(discover=50, overfetch_factor=1.4)
+        )
 
         assert summary.discover_cap == 50
         assert [call.limit for call in source.search_calls] == [70]
@@ -720,7 +748,9 @@ class TestRollover:
         source = FakeSource(jobs=[_raw_job(index=1)])
         harness = Harness(source, carry=carry)
 
-        summary = await harness.run(limits=SearchLimits(discover=50, overfetch_factor=1.4))
+        summary = await harness.run(
+            limits=SearchLimits(discover=50, overfetch_factor=1.4)
+        )
 
         assert summary.discover_cap == 50
         assert carry.reads == 1
@@ -752,7 +782,9 @@ class TestRollover:
         source = FakeSource(jobs=[_raw_job(index=1)])
         harness = Harness(source, carry=carry)
 
-        summary = await harness.run(limits=SearchLimits(discover=50, overfetch_factor=1.4))
+        summary = await harness.run(
+            limits=SearchLimits(discover=50, overfetch_factor=1.4)
+        )
 
         assert summary.discover_cap == 50
 
@@ -768,7 +800,9 @@ class TestReplay:
         carry = RecordingCarry(deficit=None)
         harness = Harness(source, carry=carry)
 
-        first = await harness.run(limits=SearchLimits(discover=50, overfetch_factor=1.4))
+        first = await harness.run(
+            limits=SearchLimits(discover=50, overfetch_factor=1.4)
+        )
         assert first.discover_deficit == 49
         assert first.discover_cap == 50
         assert source.search_calls[0].limit == 70
@@ -776,7 +810,9 @@ class TestReplay:
         # The previous cycle's carry is now available. A replay of the
         # same run_key must read the recorded row and change nothing.
         carry.deficit = 49
-        second = await harness.run(limits=SearchLimits(discover=50, overfetch_factor=1.4))
+        second = await harness.run(
+            limits=SearchLimits(discover=50, overfetch_factor=1.4)
+        )
 
         assert second.replayed is True
         assert second.discover_deficit == 49
@@ -787,7 +823,9 @@ class TestReplay:
         assert carry.reads == 1
         assert len(harness.run_store.inserted) == 1
 
-    async def test_a_replay_reports_the_recorded_deficit_without_applying_it(self) -> None:
+    async def test_a_replay_reports_the_recorded_deficit_without_applying_it(
+        self,
+    ) -> None:
         source = FakeSource(jobs=[_raw_job(index=i, company=f"c{i}") for i in range(4)])
         harness = Harness(source)
         first = await harness.run(
@@ -814,7 +852,9 @@ class TestReplay:
         await harness.run(limits=SearchLimits(discover=50, overfetch_factor=1.0))
 
         reads_before = carry.reads
-        replayed = await harness.run(limits=SearchLimits(discover=50, overfetch_factor=1.0))
+        replayed = await harness.run(
+            limits=SearchLimits(discover=50, overfetch_factor=1.0)
+        )
 
         assert replayed.replayed is True
         # No widening was applied a second time.

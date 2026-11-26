@@ -187,7 +187,9 @@ class _StubAdapter:
     async def fill_field(self, page: Any, field: ApplicationField, answer: str) -> None:
         return None
 
-    async def fill_unresolved(self, page: Any, field: ApplicationField, answer: str) -> None:
+    async def fill_unresolved(
+        self, page: Any, field: ApplicationField, answer: str
+    ) -> None:
         """The smallest possible fill: nothing to type into."""
         return None
 
@@ -225,7 +227,9 @@ class ATSAdapterContractTests:
 
     async def test_capabilities_is_a_frozenset_of_strings(self) -> None:
         assert isinstance(self.adapter.capabilities, frozenset)
-        assert all(isinstance(capability, str) for capability in self.adapter.capabilities)
+        assert all(
+            isinstance(capability, str) for capability in self.adapter.capabilities
+        )
 
     async def test_can_handle_returns_a_bool(self) -> None:
         assert isinstance(self.adapter.can_handle(self.url), bool)
@@ -334,7 +338,9 @@ class TestAshbyAdapterSatisfiesTheContract(ATSAdapterContractTests):
 
     async def test_claims_its_own_host_and_no_others(self) -> None:
         assert self.adapter.can_handle(self.url) is True
-        assert self.adapter.can_handle("https://acme.myworkdayjobs.com/apply/1") is False
+        assert (
+            self.adapter.can_handle("https://acme.myworkdayjobs.com/apply/1") is False
+        )
 
     async def test_promotes_the_test_id_strategy(self) -> None:
         """Ashby stamps data-testid, so it is probed before placeholder."""

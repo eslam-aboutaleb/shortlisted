@@ -7,7 +7,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def workflow(name):
-    return yaml.load((ROOT / ".github/workflows" / name).read_text(), Loader=yaml.BaseLoader)
+    return yaml.load(
+        (ROOT / ".github/workflows" / name).read_text(), Loader=yaml.BaseLoader
+    )
 
 
 def validate_live_events(config):

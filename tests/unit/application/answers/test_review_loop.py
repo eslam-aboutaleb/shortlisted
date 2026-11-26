@@ -113,7 +113,9 @@ def _judgment(score: int, revised_answer: str = _REVISED) -> dict[str, object]:
     }
 
 
-def _judge(fake_llm: FakeLLMProvider, score: int, revised_answer: str = _REVISED) -> None:
+def _judge(
+    fake_llm: FakeLLMProvider, score: int, revised_answer: str = _REVISED
+) -> None:
     """Queue one judgment for the next reviewer call."""
     fake_llm.when(purpose="reviewer", prompt_version="reviewer@v1").then(
         _judgment(score, revised_answer)
@@ -148,7 +150,9 @@ def _loop(
 
 
 class TestALowScoreBuysOneRevision:
-    async def test_one_revision_clears_the_threshold(self, fake_llm: FakeLLMProvider) -> None:
+    async def test_one_revision_clears_the_threshold(
+        self, fake_llm: FakeLLMProvider
+    ) -> None:
         _judge(fake_llm, 4, _REVISED)
         _validate(fake_llm, "built RAG services with FastAPI")
         _judge(fake_llm, 9, _REVISED)
@@ -268,7 +272,9 @@ class TestARevisionIsReValidated:
 
 
 class TestFailuresCloseOnTheHuman:
-    async def test_a_gateway_error_fails_closed(self, fake_llm: FakeLLMProvider) -> None:
+    async def test_a_gateway_error_fails_closed(
+        self, fake_llm: FakeLLMProvider
+    ) -> None:
         fake_llm.when(purpose="reviewer", prompt_version="reviewer@v1").raises(
             TransientError("gateway unreachable")
         )
@@ -281,7 +287,9 @@ class TestFailuresCloseOnTheHuman:
         assert result.outcome is ReviewOutcome.EXHAUSTED
         assert emitter.outcomes == [ReviewOutcome.EXHAUSTED]
 
-    async def test_a_schema_violation_fails_closed(self, fake_llm: FakeLLMProvider) -> None:
+    async def test_a_schema_violation_fails_closed(
+        self, fake_llm: FakeLLMProvider
+    ) -> None:
         fake_llm.when(purpose="reviewer", prompt_version="reviewer@v1").raises(
             PermanentError("reviewer schema violation: 1 error(s)")
         )
@@ -293,7 +301,9 @@ class TestFailuresCloseOnTheHuman:
         assert result.outcome is ReviewOutcome.EXHAUSTED
         assert emitter.outcomes == [ReviewOutcome.EXHAUSTED]
 
-    async def test_an_invented_evidence_id_fails_closed(self, fake_llm: FakeLLMProvider) -> None:
+    async def test_an_invented_evidence_id_fails_closed(
+        self, fake_llm: FakeLLMProvider
+    ) -> None:
         """The agent's deterministic check is the loop's first defence.
 
         Without it a fabricated citation would merely score the answer low, and
@@ -330,7 +340,9 @@ class TestFailuresCloseOnTheHuman:
         A validator that cannot extract claims has not passed the answer, so
         the loop flags the answer rather than waving it through.
         """
-        fake_llm.when(purpose="reviewer", prompt_version="reviewer@v1").then(_judgment(4, _REVISED))
+        fake_llm.when(purpose="reviewer", prompt_version="reviewer@v1").then(
+            _judgment(4, _REVISED)
+        )
         fake_llm.when(purpose="validation", prompt_version="validation@v1").raises(
             TransientError("claim extraction unreachable")
         )
@@ -361,7 +373,9 @@ class TestDisabled:
 
 
 class TestTheOutcomeIsCountedOnce:
-    async def test_exactly_one_outcome_per_review(self, fake_llm: FakeLLMProvider) -> None:
+    async def test_exactly_one_outcome_per_review(
+        self, fake_llm: FakeLLMProvider
+    ) -> None:
         _judge(fake_llm, 4, _REVISED)
         _validate(fake_llm, "built RAG services with FastAPI")
         _judge(fake_llm, 4, f"{_REVISED} (second)")

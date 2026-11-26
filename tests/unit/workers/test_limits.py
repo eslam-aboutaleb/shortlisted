@@ -58,7 +58,9 @@ def _settings(**overrides: object) -> object:
 
 def test_the_policy_reads_the_browser_concurrency_cap_from_settings() -> None:
     policy = LimitPolicy.from_settings(
-        _settings(browser={"max_concurrent": 3}, discovery={"rate_limit_per_host_rps": 2.5})
+        _settings(
+            browser={"max_concurrent": 3}, discovery={"rate_limit_per_host_rps": 2.5}
+        )
     )
     assert policy.max_concurrent_browser_sessions == 3
     assert policy.rate_limit_per_host_rps == 2.5
@@ -71,12 +73,16 @@ def test_changing_the_configured_cap_changes_the_policy() -> None:
 
 
 def test_the_per_host_interval_is_the_reciprocal_of_the_configured_rate() -> None:
-    policy = LimitPolicy.from_settings(_settings(discovery={"rate_limit_per_host_rps": 0.5}))
+    policy = LimitPolicy.from_settings(
+        _settings(discovery={"rate_limit_per_host_rps": 0.5})
+    )
     assert policy.host_interval_seconds == pytest.approx(2.0)
 
 
 def test_the_daily_quota_comes_from_the_setting_when_one_is_declared() -> None:
-    policy = LimitPolicy.from_settings(_settings(discovery={"max_applications_per_day": 12}))
+    policy = LimitPolicy.from_settings(
+        _settings(discovery={"max_applications_per_day": 12})
+    )
     assert policy.max_applications_per_day == 12
 
 
@@ -86,11 +92,15 @@ def test_a_daily_quota_of_zero_means_unlimited_rather_than_none_allowed() -> Non
     Collapsing the two would let a typo in the setting silently remove the
     quota, which is the one failure mode a limit exists to prevent.
     """
-    policy = LimitPolicy.from_settings(_settings(discovery={"max_applications_per_day": 0}))
+    policy = LimitPolicy.from_settings(
+        _settings(discovery={"max_applications_per_day": 0})
+    )
     assert policy.max_applications_per_day == 0
 
 
-def test_the_daily_quota_is_unset_rather_than_invented_when_the_setting_is_absent() -> None:
+def test_the_daily_quota_is_unset_rather_than_invented_when_the_setting_is_absent() -> (
+    None
+):
     """A settings object that does not declare the cap yields `None`, not a guess.
 
     `LimitPolicy` reads the value through a typed lookup rather than a default,
@@ -213,7 +223,9 @@ async def test_the_cap_comes_from_the_policy_not_from_the_limiter() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_the_daily_quota_refuses_the_application_past_the_configured_limit() -> None:
+async def test_the_daily_quota_refuses_the_application_past_the_configured_limit() -> (
+    None
+):
     quota = DailyApplicationQuota(
         InMemoryCounterStore(),
         policy=LimitPolicy(max_applications_per_day=2),
@@ -276,7 +288,9 @@ async def test_a_consumed_quota_slot_can_be_given_back() -> None:
     )
     assert await quota.consume(CANDIDATE_ID) == 1
     await quota.release(CANDIDATE_ID)
-    assert await quota.consume(CANDIDATE_ID) == 1, "the returned slot is spendable again"
+    assert await quota.consume(CANDIDATE_ID) == 1, (
+        "the returned slot is spendable again"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -296,7 +310,9 @@ async def test_a_host_is_paced_at_the_configured_rate() -> None:
     assert first == 0.0, "the first request to a host is never paced"
     assert paced > 0.0, "the second request to one host must be paced"
     assert limiter.paced == 1, "exactly one caller had to wait"
-    assert paced <= limiter.interval_seconds + 1e-9, "the pacing is at most one interval"
+    assert paced <= limiter.interval_seconds + 1e-9, (
+        "the pacing is at most one interval"
+    )
 
 
 async def test_a_higher_configured_rate_paces_less() -> None:

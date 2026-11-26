@@ -131,7 +131,9 @@ class TestCreateResumeVariant:
                 original_resume_id=document.id,
                 label="Backend-focused CV",
             )
-            stored = await uow.repositories.resumes.get(document.id, candidate_id=_CANDIDATE_ID)
+            stored = await uow.repositories.resumes.get(
+                document.id, candidate_id=_CANDIDATE_ID
+            )
             assert stored is not None
             assert stored.kind is ResumeKind.ORIGINAL
             assert stored.parent_resume_id is None

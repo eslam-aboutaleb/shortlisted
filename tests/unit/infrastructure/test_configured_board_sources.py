@@ -27,7 +27,10 @@ from typing import Any
 import pytest
 
 from app.config.settings import Settings
-from app.infrastructure.composition import build_configured_sources, build_source_registry
+from app.infrastructure.composition import (
+    build_configured_sources,
+    build_source_registry,
+)
 from app.infrastructure.sources.remotive import RemotiveSource
 
 pytestmark = pytest.mark.unit
@@ -145,10 +148,14 @@ def test_a_board_wide_feed_is_switched_on_by_its_own_setting() -> None:
     assert isinstance(built[0], RemotiveSource)
     assert _identity_of(built[0]) == ""
 
-    assert [source.name for source in build_configured_sources(arbeitnow)] == ["arbeitnow"]
+    assert [source.name for source in build_configured_sources(arbeitnow)] == [
+        "arbeitnow"
+    ]
 
     remoteok = _settings(sources={"remoteok": {"enabled": True}})
-    assert [source.name for source in build_configured_sources(remoteok)] == ["remoteok"]
+    assert [source.name for source in build_configured_sources(remoteok)] == [
+        "remoteok"
+    ]
 
 
 def test_a_blank_or_repeated_list_is_one_board() -> None:
@@ -250,12 +257,19 @@ def test_the_greenhouse_path_is_untouched_beside_the_new_one() -> None:
     of it must register the same way.
     """
     mixed = _settings(
-        sources={"greenhouse": {"boards": ["acme"]}, "ashby": {"boards": ["acme", "beta"]}}
+        sources={
+            "greenhouse": {"boards": ["acme"]},
+            "ashby": {"boards": ["acme", "beta"]},
+        }
     )
 
     built = build_configured_sources(mixed)
 
-    assert _registrations(built) == [("greenhouse", "acme"), ("ashby", "acme"), ("ashby", "beta")]
+    assert _registrations(built) == [
+        ("greenhouse", "acme"),
+        ("ashby", "acme"),
+        ("ashby", "beta"),
+    ]
     assert len(build_source_registry(mixed, job_sources=built).job_sources()) == 3
 
 
@@ -267,7 +281,9 @@ async def test_every_registered_board_is_ready_to_search() -> None:
     """
     configured = _configured()
 
-    registry = build_source_registry(configured, job_sources=build_configured_sources(configured))
+    registry = build_source_registry(
+        configured, job_sources=build_configured_sources(configured)
+    )
 
     assert len(await registry.configured_sources()) == len(ALL_KINDS) + 2
 
@@ -292,7 +308,9 @@ def test_a_kind_the_policy_refuses_registers_nothing(
     refused = _configured(compliance={"allowed_sources": ()})
 
     with caplog.at_level(logging.WARNING, logger="app.infrastructure.composition"):
-        registry = build_source_registry(refused, job_sources=build_configured_sources(refused))
+        registry = build_source_registry(
+            refused, job_sources=build_configured_sources(refused)
+        )
 
     assert list(registry.job_sources()) == []
     assert caplog.text.count("compliance policy refuses") == len(ALL_KINDS) + 2
@@ -386,7 +404,10 @@ def test_the_worker_runtime_is_left_where_it_was() -> None:
 
 def test_the_linkedin_source_is_off_until_credentials_are_supplied() -> None:
     """No credentials, no source: nothing LinkedIn is built, let alone watched."""
-    from app.infrastructure.composition import build_linkedin_source, linkedin_credentials
+    from app.infrastructure.composition import (
+        build_linkedin_source,
+        linkedin_credentials,
+    )
 
     settings = _settings()
 
@@ -407,7 +428,10 @@ def test_a_sources_toggle_alone_is_not_the_opt_in(tmp_path: Any) -> None:
 
 def test_the_kill_switch_keeps_a_credentialed_source_off(tmp_path: Any) -> None:
     """`enabled = false` keeps credentials on disk but builds no source."""
-    from app.infrastructure.composition import build_linkedin_source, linkedin_credentials
+    from app.infrastructure.composition import (
+        build_linkedin_source,
+        linkedin_credentials,
+    )
 
     settings = _settings(
         sources={

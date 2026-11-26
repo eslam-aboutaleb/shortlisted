@@ -88,7 +88,9 @@ async def test_automation_policy_crud_in_memory() -> None:
         assert active.policy_version == 1
 
         # Check list for scheduling
-        schedulable = await uow.repositories.automation_policies.list_active_for_scheduling()
+        schedulable = (
+            await uow.repositories.automation_policies.list_active_for_scheduling()
+        )
         assert len(schedulable) == 1
         assert schedulable[0].id == "pol-1"
 
@@ -171,7 +173,9 @@ async def test_batch_run_crud_in_memory() -> None:
         await uow.commit()
 
     async with _SharedUow(shared) as uow:
-        fetched = await uow.repositories.batch_runs.get(batch_id, candidate_id=candidate_id)
+        fetched = await uow.repositories.batch_runs.get(
+            batch_id, candidate_id=candidate_id
+        )
         assert fetched is not None
         assert fetched.id == batch_id
         assert fetched.status == BatchRunStatus.QUEUED
@@ -208,7 +212,9 @@ async def test_batch_run_crud_in_memory() -> None:
         await uow.commit()
 
     async with _SharedUow(shared) as uow:
-        refetched = await uow.repositories.batch_runs.get(batch_id, candidate_id=candidate_id)
+        refetched = await uow.repositories.batch_runs.get(
+            batch_id, candidate_id=candidate_id
+        )
         assert refetched is not None
         assert refetched.status == BatchRunStatus.RUNNING
         assert refetched.succeeded == 1

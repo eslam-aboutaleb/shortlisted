@@ -96,7 +96,9 @@ EXAMPLE_KEYS: frozenset[str] = frozenset(
 #: The exact key set of a dataset file. `outcome_fields` pins the
 #: shape of every projection in the file, so a projection cannot
 #: quietly stop reporting the field the behaviour is about.
-DATASET_KEYS: frozenset[str] = frozenset({"behaviour", "description", "outcome_fields", "examples"})
+DATASET_KEYS: frozenset[str] = frozenset(
+    {"behaviour", "description", "outcome_fields", "examples"}
+)
 
 #: A behaviour with fewer examples than this is not a regression
 #: suite. Enforced per file, so an emptied dataset fails even if
@@ -172,7 +174,9 @@ def _parse_outcomes(
         if missing:
             _fail(path, f"{where}[{index}] is missing outcome fields {sorted(missing)}")
         if extra:
-            _fail(path, f"{where}[{index}] has undeclared outcome fields {sorted(extra)}")
+            _fail(
+                path, f"{where}[{index}] has undeclared outcome fields {sorted(extra)}"
+            )
         outcomes.append(dict(item))
     return tuple(outcomes)
 
@@ -222,7 +226,10 @@ def _parse_example(
 
 def _read_payload(path: Path) -> Mapping[str, Any]:
     if not path.exists():
-        _fail(path, "dataset file is missing; every REQUIRED_BEHAVIOURS entry needs a file")
+        _fail(
+            path,
+            "dataset file is missing; every REQUIRED_BEHAVIOURS entry needs a file",
+        )
     raw_text = path.read_text(encoding="utf-8")
     if not raw_text.strip():
         _fail(path, "dataset file is empty")
@@ -233,7 +240,10 @@ def _read_payload(path: Path) -> Mapping[str, Any]:
     if not isinstance(payload, Mapping):
         _fail(path, "a dataset must be a JSON object")
     if set(payload) != DATASET_KEYS:
-        _fail(path, f"dataset keys must be exactly {sorted(DATASET_KEYS)}, got {sorted(payload)}")
+        _fail(
+            path,
+            f"dataset keys must be exactly {sorted(DATASET_KEYS)}, got {sorted(payload)}",
+        )
     return payload
 
 
@@ -246,7 +256,11 @@ def _parse_dataset(path: Path) -> EvalDataset:
     for key in ("behaviour", "description"):
         if not isinstance(payload[key], str) or not payload[key].strip():
             _fail(path, f"{key} must be a non-empty string")
-    if not isinstance(fields, list) or not fields or not all(isinstance(f, str) for f in fields):
+    if (
+        not isinstance(fields, list)
+        or not fields
+        or not all(isinstance(f, str) for f in fields)
+    ):
         _fail(path, "outcome_fields must be a non-empty list of strings")
     if not isinstance(raw_examples, list):
         _fail(path, "examples must be a list")
@@ -365,7 +379,9 @@ def synthetic_facts() -> tuple[CareerFact, ...]:
             category=FactCategory.SKILL,
             months=72,
         ),
-        _fact("fact-fastapi", "FastAPI", "FastAPI services", category=FactCategory.SKILL),
+        _fact(
+            "fact-fastapi", "FastAPI", "FastAPI services", category=FactCategory.SKILL
+        ),
         _fact(
             "fact-gcp",
             "Google Cloud Platform",
@@ -393,7 +409,9 @@ def synthetic_education() -> tuple[EducationRecord, ...]:
             degree="BSc",
             field_of_study="Computer Science",
             institution="Cairo Institute of Synthetic Studies",
-            evidence=(_excerpt("BSc Computer Science, Cairo Institute of Synthetic Studies"),),
+            evidence=(
+                _excerpt("BSc Computer Science, Cairo Institute of Synthetic Studies"),
+            ),
         ),
     )
 
@@ -444,7 +462,9 @@ def synthetic_job(
     )
 
 
-def synthetic_resumes(labels: Sequence[str] = SYNTHETIC_RESUME_LABELS) -> tuple[Resume, ...]:
+def synthetic_resumes(
+    labels: Sequence[str] = SYNTHETIC_RESUME_LABELS,
+) -> tuple[Resume, ...]:
     return tuple(
         Resume(
             id=ResumeId(f"resume-synthetic-{index}"),
@@ -466,7 +486,8 @@ def synthetic_chunks() -> tuple[RetrievedChunk, ...]:
     """The synthetic candidate's facts as a retrieval result."""
     return tuple(
         RetrievedChunk(
-            content=f"{fact.title}" + (f" - {fact.description}" if fact.description else ""),
+            content=f"{fact.title}"
+            + (f" - {fact.description}" if fact.description else ""),
             source_type="career_fact",
             source_id=str(fact.id),
             score=1.0,

@@ -11,7 +11,9 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.mark.parametrize("failure", ["transient", "persistent", "closed"])
-async def test_capture_keeps_real_bytes_and_preserves_terminal_errors(tmp_path, failure):
+async def test_capture_keeps_real_bytes_and_preserves_terminal_errors(
+    tmp_path, failure
+):
     path = tmp_path / "evidence.png"
     error = PlaywrightError(
         "Target closed"

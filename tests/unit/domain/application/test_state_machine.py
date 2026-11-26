@@ -35,7 +35,10 @@ def test_an_uncertain_submission_has_two_user_carrying_edges_out() -> None:
     edges = TRANSITIONS[ApplicationStatus.SUBMISSION_UNCERTAIN]
 
     assert (
-        next_status(ApplicationStatus.SUBMISSION_UNCERTAIN, ApplicationEvent.SUBMISSION_CONFIRMED)
+        next_status(
+            ApplicationStatus.SUBMISSION_UNCERTAIN,
+            ApplicationEvent.SUBMISSION_CONFIRMED,
+        )
         is ApplicationStatus.SUBMITTED
     )
     assert (
@@ -67,7 +70,10 @@ def test_submission_confirmed_is_legal_from_exactly_two_statuses() -> None:
         if can_transition(status, ApplicationEvent.SUBMISSION_CONFIRMED)
     ]
 
-    assert set(legal) == {ApplicationStatus.SUBMITTING, ApplicationStatus.SUBMISSION_UNCERTAIN}
+    assert set(legal) == {
+        ApplicationStatus.SUBMITTING,
+        ApplicationStatus.SUBMISSION_UNCERTAIN,
+    }
 
 
 def test_no_status_can_retry_straight_back_into_a_submission() -> None:

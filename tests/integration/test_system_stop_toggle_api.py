@@ -35,7 +35,11 @@ from app.domain.common.ids import CandidateId
 from app.infrastructure.db.uow import InMemoryUnitOfWork
 from app.interfaces.api.app import create_app
 from app.interfaces.api.routers.settings import get_uow
-from app.workers.applications import ApplicationDeps, ApplicationRequest, execute_application
+from app.workers.applications import (
+    ApplicationDeps,
+    ApplicationRequest,
+    execute_application,
+)
 
 pytestmark = [pytest.mark.integration]
 
@@ -187,7 +191,8 @@ async def test_the_api_toggle_and_the_worker_check_read_the_same_file(
     workspace = _CountingWorkspace()
     deps = _deps(
         settings=_stop_settings(
-            Path(stop_settings.system.stop_file), Path(stop_settings.system.stop_state_file)
+            Path(stop_settings.system.stop_file),
+            Path(stop_settings.system.stop_state_file),
         ),
         workspace=workspace,
     )

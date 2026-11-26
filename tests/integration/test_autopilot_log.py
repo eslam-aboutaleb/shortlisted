@@ -42,7 +42,10 @@ async def test_receipts_persist_and_the_daily_count_reads_only_todays(log):
         detail={"confirmation_url": "https://boards.example.test/done"},
     )
     await log.record(
-        candidate_id=candidate, event="submitted", dry_run=False, at=NOW - timedelta(days=1)
+        candidate_id=candidate,
+        event="submitted",
+        dry_run=False,
+        at=NOW - timedelta(days=1),
     )
     await log.record(candidate_id=candidate, event="refused", dry_run=False, at=NOW)
     await log.record(
@@ -51,6 +54,8 @@ async def test_receipts_persist_and_the_daily_count_reads_only_todays(log):
     assert await log.count_today(candidate_id=candidate, event="submitted", at=NOW) == 1
     assert await log.count_today(candidate_id=candidate, event="refused", at=NOW) == 1
     assert (
-        await log.count_today(candidate_id=candidate, event="submitted", at=NOW - timedelta(days=1))
+        await log.count_today(
+            candidate_id=candidate, event="submitted", at=NOW - timedelta(days=1)
+        )
         == 1
     )

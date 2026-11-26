@@ -32,7 +32,11 @@ from app.domain.automation.batch import (
 )
 from app.domain.automation.policy import AutoApplyMode
 from app.domain.common.ids import ApplicationId, CandidateId, JobId
-from app.domain.connections.capability import ConnectionCapability, ConnectionStatus, ServiceType
+from app.domain.connections.capability import (
+    ConnectionCapability,
+    ConnectionStatus,
+    ServiceType,
+)
 from app.domain.ports import (
     ApplicationRecord,
     ApplicationStatus,
@@ -207,8 +211,12 @@ async def test_duplicate_delivery_uses_postgres_claim_and_never_counts_preparati
     assert set(calls) == set(run.job_ids)
     async with factory() as uow:
         items = await uow.repositories.batch_runs.list_items(run.id)
-        assert all(item.status == BatchItemStatus.NEEDS_CANDIDATE_ACTION for item in items)
-        page = await uow.repositories.applications.list_by_status(candidate_id=run.candidate_id)
+        assert all(
+            item.status == BatchItemStatus.NEEDS_CANDIDATE_ACTION for item in items
+        )
+        page = await uow.repositories.applications.list_by_status(
+            candidate_id=run.candidate_id
+        )
         assert len(page.items) == 2
 
 
@@ -218,7 +226,9 @@ async def test_cancellation_racing_finalization_wins_and_blocks_remaining_items(
     async def prepare(item):
         application_id = await store_preparation(item, factory)
         async with factory() as uow:
-            current = await uow.repositories.batch_runs.get(run.id, candidate_id=run.candidate_id)
+            current = await uow.repositories.batch_runs.get(
+                run.id, candidate_id=run.candidate_id
+            )
             await uow.repositories.batch_runs.update(
                 replace(current, status=BatchRunStatus.CANCELLED)
             )
@@ -226,11 +236,17 @@ async def test_cancellation_racing_finalization_wins_and_blocks_remaining_items(
         return application_id
 
     result = await execute_batch(
-        batch_run_id=run.id, candidate_id=run.candidate_id, uow_factory=factory, processor=prepare
+        batch_run_id=run.id,
+        candidate_id=run.candidate_id,
+        uow_factory=factory,
+        processor=prepare,
     )
     assert result.status == BatchRunStatus.CANCELLED
     replay = await execute_batch(
-        batch_run_id=run.id, candidate_id=run.candidate_id, uow_factory=factory, processor=prepare
+        batch_run_id=run.id,
+        candidate_id=run.candidate_id,
+        uow_factory=factory,
+        processor=prepare,
     )
     assert replay.status == BatchRunStatus.CANCELLED
     async with factory() as uow:
@@ -257,11 +273,16 @@ async def test_lost_worker_replays_checkpoint_without_duplicate_application(batc
         return await store_preparation(item, factory)
 
     result = await execute_batch(
-        batch_run_id=run.id, candidate_id=run.candidate_id, uow_factory=factory, processor=recover
+        batch_run_id=run.id,
+        candidate_id=run.candidate_id,
+        uow_factory=factory,
+        processor=recover,
     )
     assert result.status == BatchRunStatus.NEEDS_ATTENTION
     async with factory() as uow:
-        page = await uow.repositories.applications.list_by_status(candidate_id=run.candidate_id)
+        page = await uow.repositories.applications.list_by_status(
+            candidate_id=run.candidate_id
+        )
         assert len(page.items) == 2
         assert len({record.idempotency_key for record in page.items}) == 2
 
@@ -318,11 +339,15 @@ async def test_sql_connections_threads_and_receipts_are_owned_through_http(engin
         app.dependency_overrides[get_principal] = lambda: Principal(
             candidate_id=CandidateId("bob"), is_local=True
         )
-        assert (await client.get(f"/api/assistant/threads/{thread.id}/messages")).status_code == 404
+        assert (
+            await client.get(f"/api/assistant/threads/{thread.id}/messages")
+        ).status_code == 404
         inventory = (await client.get("/api/connections")).json()
         assert all(item["last_tested_at"] is None for item in inventory)
         assert (
-            await client.patch(f"/api/assistant/threads/{thread.id}", json={"title": "stolen"})
+            await client.patch(
+                f"/api/assistant/threads/{thread.id}", json={"title": "stolen"}
+            )
         ).status_code == 404
 
 
@@ -332,7 +357,9 @@ def test_legacy_connections_upgrade_and_guarded_downgrade(settings):
 
     name = "baseline_" + uuid.uuid4().hex
     admin = (
-        settings.database.sync_url.replace("postgresql+psycopg:", "postgresql:").rsplit("/", 1)[0]
+        settings.database.sync_url.replace("postgresql+psycopg:", "postgresql:").rsplit(
+            "/", 1
+        )[0]
         + "/postgres"
     )
     dsn = settings.database.url.rsplit("/", 1)[0] + "/" + name
@@ -352,7 +379,9 @@ def test_legacy_connections_upgrade_and_guarded_downgrade(settings):
         assert alembic("upgrade head", dsn).returncode == 0
         with psycopg.connect(sync_dsn, autocommit=True) as connection:
             assert (
-                connection.execute("SELECT candidate_id FROM tool_connections").fetchone()[0]
+                connection.execute(
+                    "SELECT candidate_id FROM tool_connections"
+                ).fetchone()[0]
                 == "local-candidate"
             )
             connection.execute(
@@ -360,9 +389,17 @@ def test_legacy_connections_upgrade_and_guarded_downgrade(settings):
                 "VALUES ('bob', 'search', 'Owned', 'disconnected', '{}')"
             )
         refused = alembic("downgrade 0017_threads_connections", dsn)
-        assert refused.returncode != 0 and "candidate-scoped connections exist" in refused.stderr
+        assert (
+            refused.returncode != 0
+            and "candidate-scoped connections exist" in refused.stderr
+        )
         with psycopg.connect(sync_dsn, autocommit=True) as connection:
-            assert connection.execute("SELECT count(*) FROM tool_connections").fetchone()[0] == 2
+            assert (
+                connection.execute("SELECT count(*) FROM tool_connections").fetchone()[
+                    0
+                ]
+                == 2
+            )
             connection.execute("DELETE FROM tool_connections WHERE candidate_id='bob'")
         assert alembic("downgrade 0017_threads_connections", dsn).returncode == 0
         assert alembic("upgrade head", dsn).returncode == 0
@@ -393,10 +430,15 @@ async def test_tool_receipt_is_saved_before_the_next_model_call_and_survives_pro
             if not inspected:
                 inspected.append("searched")
                 return SimpleNamespace(
-                    parsed={"tool": "search_jobs", "arguments_json": '{"query":"Python"}'}
+                    parsed={
+                        "tool": "search_jobs",
+                        "arguments_json": '{"query":"Python"}',
+                    }
                 )
             async with factory() as uow:
-                threads = await uow.repositories.assistant_threads.list_threads(str(owner))
+                threads = await uow.repositories.assistant_threads.list_threads(
+                    str(owner)
+                )
                 messages = await uow.repositories.assistant_threads.list_messages(
                     uuid.UUID(threads[0].id)
                 )
@@ -412,24 +454,32 @@ async def test_tool_receipt_is_saved_before_the_next_model_call_and_survives_pro
     app.state.llm = Model()
     app.include_router(assistant.router, prefix="/api")
     app.dependency_overrides[assistant.get_uow] = factory
-    app.dependency_overrides[get_principal] = lambda: Principal(candidate_id=owner, is_local=True)
+    app.dependency_overrides[get_principal] = lambda: Principal(
+        candidate_id=owner, is_local=True
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         thread = (await client.post("/api/assistant/threads", json={})).json()
         reply = await client.post(
-            f"/api/assistant/threads/{thread['id']}/messages", json={"content": "Find Python roles"}
+            f"/api/assistant/threads/{thread['id']}/messages",
+            json={"content": "Find Python roles"},
         )
         assert reply.status_code == 201, reply.text
         receipt = reply.json()["tool_calls"][0]
         assert receipt["call_id"] == inspected[1]
         assert receipt["output_result"]["jobs"][0]["id"]
         assert "provider token" not in reply.text
-        history = (await client.get(f"/api/assistant/threads/{thread['id']}/messages")).json()
+        history = (
+            await client.get(f"/api/assistant/threads/{thread['id']}/messages")
+        ).json()
         assert history[-1]["tool_calls"][0]["call_id"] == receipt["call_id"]
         job_id = receipt["output_result"]["jobs"][0]["id"]
         async with factory() as uow:
-            assert await uow.repositories.jobs.get(JobId(job_id), candidate_id=owner) is not None
+            assert (
+                await uow.repositories.jobs.get(JobId(job_id), candidate_id=owner)
+                is not None
+            )
 
 
 async def test_production_batch_adapter_invokes_real_planner_and_replays_preparation(
@@ -449,7 +499,9 @@ async def test_production_batch_adapter_invokes_real_planner_and_replays_prepara
     runtime = SimpleNamespace(
         uow_factory=factory, clock=SystemClock(), ids=UuidGenerator(), settings=settings
     )
-    shim = WorkerRequestShim(settings=settings, llm=FakeLLMProvider(), events=InProcessEventBus())
+    shim = WorkerRequestShim(
+        settings=settings, llm=FakeLLMProvider(), events=InProcessEventBus()
+    )
 
     async def request_shim(_runtime):
         return shim
@@ -459,12 +511,18 @@ async def test_production_batch_adapter_invokes_real_planner_and_replays_prepara
     result = await _run(str(run.id), str(run.candidate_id))
     assert result.status == BatchRunStatus.NEEDS_ATTENTION
     assert result.succeeded == 0
-    assert (await _run(str(run.id), str(run.candidate_id))).status == BatchRunStatus.NEEDS_ATTENTION
+    assert (
+        await _run(str(run.id), str(run.candidate_id))
+    ).status == BatchRunStatus.NEEDS_ATTENTION
     async with factory() as uow:
         items = await uow.repositories.batch_runs.list_items(run.id)
-        page = await uow.repositories.applications.list_by_status(candidate_id=run.candidate_id)
+        page = await uow.repositories.applications.list_by_status(
+            candidate_id=run.candidate_id
+        )
         assert len(page.items) == len(items) == 2
-        assert {item.application_id for item in items} == {record.id for record in page.items}
+        assert {item.application_id for item in items} == {
+            record.id for record in page.items
+        }
         assert all(record.mode == OperationMode.PREPARE_ONLY for record in page.items)
 
 
@@ -494,16 +552,22 @@ async def test_assistant_preparation_replays_owned_plan_and_cannot_inspect_anoth
     assert first["submitted"] is False and first["opened_browser"] is False
     assert first["mode"] == OperationMode.PREPARE_ONLY.value
     assert (
-        await tools.execute("inspect_application", {"application_id": first["application_id"]})
+        await tools.execute(
+            "inspect_application", {"application_id": first["application_id"]}
+        )
     )["job_id"] == args["job_id"]
     other = AssistantTools(
         request, Principal(candidate_id=CandidateId("other"), is_local=True), factory
     )
     with pytest.raises(HTTPException) as refused:
-        await other.execute("inspect_application", {"application_id": first["application_id"]})
+        await other.execute(
+            "inspect_application", {"application_id": first["application_id"]}
+        )
     assert refused.value.status_code == 404
     async with factory() as uow:
-        rows = await uow.repositories.applications.list_by_status(candidate_id=run.candidate_id)
+        rows = await uow.repositories.applications.list_by_status(
+            candidate_id=run.candidate_id
+        )
         assert len(rows.items) == 1
 
 
@@ -536,7 +600,9 @@ async def test_pause_and_immediate_resume_wait_for_current_claim_without_replayi
                 current = await uow.repositories.batch_runs.get(
                     run.id, candidate_id=run.candidate_id
                 )
-                await uow.repositories.batch_runs.update(replace(current, status=status))
+                await uow.repositories.batch_runs.update(
+                    replace(current, status=status)
+                )
                 await uow.commit()
         assert (
             await execute_batch(
@@ -552,7 +618,10 @@ async def test_pause_and_immediate_resume_wait_for_current_claim_without_replayi
         result = await first
     assert result.status == BatchRunStatus.QUEUED
     result = await execute_batch(
-        batch_run_id=run.id, candidate_id=run.candidate_id, uow_factory=factory, processor=prepare
+        batch_run_id=run.id,
+        candidate_id=run.candidate_id,
+        uow_factory=factory,
+        processor=prepare,
     )
     assert result.status == BatchRunStatus.NEEDS_ATTENTION
     assert len(calls) == len(set(calls)) == 2

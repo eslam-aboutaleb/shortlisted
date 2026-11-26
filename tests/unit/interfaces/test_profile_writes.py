@@ -163,7 +163,9 @@ def test_a_profile_put_with_no_extracted_profile_is_a_404() -> None:
     app.include_router(profile.router, prefix="/api")
     register_exception_handlers(app)
     app.dependency_overrides[get_principal] = lambda: PRINCIPAL
-    app.dependency_overrides[profile.get_uow] = lambda: PersistentUnitOfWork(MemorySession())
+    app.dependency_overrides[profile.get_uow] = lambda: PersistentUnitOfWork(
+        MemorySession()
+    )
     with TestClient(app) as test_client:
         response = test_client.put(
             "/api/profile", json={"full_name": "Salma", "email": "salma@example.com"}
@@ -191,7 +193,9 @@ def test_a_fact_patch_answers(client: TestClient) -> None:
 
 
 def test_a_fact_patch_only_touches_the_fields_it_carries(client: TestClient) -> None:
-    response = client.patch(f"/api/profile/facts/{SKILL_ID}", json={"is_current": False})
+    response = client.patch(
+        f"/api/profile/facts/{SKILL_ID}", json={"is_current": False}
+    )
     assert response.status_code == 200
     body = response.json()
     assert body["is_current"] is False
@@ -214,7 +218,9 @@ def test_a_fact_that_is_not_the_candidates_is_the_same_404_as_an_unknown_one(
     they are identical; the detail names the id it was given, which is
     the same detail the read endpoint gives for a foreign one.
     """
-    unknown = client.patch("/api/profile/facts/fact-not-issued", json={"title": "Anything"})
+    unknown = client.patch(
+        "/api/profile/facts/fact-not-issued", json={"title": "Anything"}
+    )
     assert unknown.status_code == 404
     assert unknown.json()["code"] == "career_fact"
 
@@ -225,10 +231,14 @@ def test_a_fact_that_is_not_the_candidates_is_the_same_404_as_an_unknown_one(
         candidate_id=OTHER_CANDIDATE, is_local=True
     )
     shared = MemorySession()
-    another_app.dependency_overrides[profile.get_uow] = lambda: PersistentUnitOfWork(shared)
+    another_app.dependency_overrides[profile.get_uow] = lambda: PersistentUnitOfWork(
+        shared
+    )
     with TestClient(another_app) as other:
         foreign_read = other.get(f"/api/profile/facts/{EXPERIENCE_ID}")
-        foreign = other.patch(f"/api/profile/facts/{EXPERIENCE_ID}", json={"title": "Anything"})
+        foreign = other.patch(
+            f"/api/profile/facts/{EXPERIENCE_ID}", json={"title": "Anything"}
+        )
     assert foreign.status_code == unknown.status_code
     assert foreign.json()["code"] == unknown.json()["code"]
     assert foreign_read.status_code == unknown.status_code

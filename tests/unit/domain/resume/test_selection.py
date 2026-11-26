@@ -54,7 +54,9 @@ class StubEmbeddingProvider:
         return self._vectors.get(text.casefold(), [0.0] * self.dimensions)
 
 
-def _resume(resume_id: str, label: str, *, kind: ResumeKind = ResumeKind.ORIGINAL) -> Resume:
+def _resume(
+    resume_id: str, label: str, *, kind: ResumeKind = ResumeKind.ORIGINAL
+) -> Resume:
     return Resume(
         id=ResumeId(resume_id),
         candidate_id=_CANDIDATE_ID,

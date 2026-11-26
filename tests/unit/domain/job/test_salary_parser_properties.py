@@ -334,7 +334,9 @@ _case_foldings: tuple[Callable[[str], str], ...] = (str.upper, str.lower, str.ti
 
 def _indic_digits(text: str) -> str:
     """Rewrite ASCII digits as Arabic-Indic ones (U+0660..U+0669)."""
-    return "".join(chr(_INDIC_ZERO + int(ch)) if ch in "0123456789" else ch for ch in text)
+    return "".join(
+        chr(_INDIC_ZERO + int(ch)) if ch in "0123456789" else ch for ch in text
+    )
 
 
 def _expected_currencies(text: str, default_currency: str | None) -> set[str]:
@@ -426,7 +428,9 @@ def test_a_parse_is_either_an_answer_or_a_warning(text: str) -> None:
     default_currency=st.one_of(st.none(), st.sampled_from(_ISO_CODES)),
 )
 @_GIVEN
-def test_the_currency_is_never_invented(text: str, default_currency: str | None) -> None:
+def test_the_currency_is_never_invented(
+    text: str, default_currency: str | None
+) -> None:
     """Rule: the resolved currency is one the text mentions, or the default.
 
     A salary is attributed to a currency. If the parser can reach a
@@ -466,7 +470,9 @@ def test_currency_code_case_never_changes_the_figure(
 
 @given(code=st.sampled_from(_ISO_CODES), amount=_amount)
 @_GIVEN
-def test_the_canonical_form_reparses_to_the_same_figure(code: str, amount: Decimal) -> None:
+def test_the_canonical_form_reparses_to_the_same_figure(
+    code: str, amount: Decimal
+) -> None:
     """Rule: a canonical spelling of a figure re-parses to that figure.
 
     The stable-under-re-spelling companion for salary, and the one that
@@ -537,7 +543,9 @@ def test_a_parsed_figure_is_never_negative(text: str) -> None:
     separator=st.sampled_from([",", "."]),
 )
 @_GIVEN
-def test_ascii_grouping_separators_are_one_amount(head: int, group: int, separator: str) -> None:
+def test_ascii_grouping_separators_are_one_amount(
+    head: int, group: int, separator: str
+) -> None:
     """Rule (control): `1,234` and `1.234` are one amount of 1234.
 
     Three-digit groups behind a one-to-three-digit head are an
@@ -557,7 +565,9 @@ def test_ascii_grouping_separators_are_one_amount(head: int, group: int, separat
     separator=st.sampled_from([".", ","]),
 )
 @_GIVEN
-def test_ascii_decimal_separators_are_one_amount(whole: int, fraction: int, separator: str) -> None:
+def test_ascii_decimal_separators_are_one_amount(
+    whole: int, fraction: int, separator: str
+) -> None:
     """Rule (control): a two-digit tail is a decimal point.
 
     `12.34` and `12,34` are both 12.34 - two digits after the separator
@@ -567,7 +577,9 @@ def test_ascii_decimal_separators_are_one_amount(whole: int, fraction: int, sepa
     spelled = f"{whole}{separator}{fraction:02d} USD"
     salary = parse_salary_text(spelled)
     assert salary is not None, f"{spelled!r} did not parse"
-    assert salary.min == salary.max == Money.of(Decimal(f"{whole}.{fraction:02d}"), "USD")
+    assert (
+        salary.min == salary.max == Money.of(Decimal(f"{whole}.{fraction:02d}"), "USD")
+    )
 
 
 @pytest.mark.xfail(
@@ -584,7 +596,9 @@ def test_ascii_decimal_separators_are_one_amount(whole: int, fraction: int, sepa
     separator=st.sampled_from([_ARABIC_THOUSANDS, _FULLWIDTH_COMMA]),
 )
 @_GIVEN_XFAIL
-def test_unicode_grouping_separators_are_one_amount(head: int, group: int, separator: str) -> None:
+def test_unicode_grouping_separators_are_one_amount(
+    head: int, group: int, separator: str
+) -> None:
     """Rule: a non-ASCII thousands separator groups, it does not split."""
     whole = f"{head}{group:03d}"
     spelled = f"{whole[:-3]}{separator}{whole[-3:]} USD"
@@ -614,7 +628,9 @@ def test_unicode_decimal_separators_are_one_amount(
     spelled = f"{whole}{separator}{fraction:02d} USD"
     salary = parse_salary_text(spelled)
     assert salary is not None, f"{spelled!r} did not parse"
-    assert salary.min == salary.max == Money.of(Decimal(f"{whole}.{fraction:02d}"), "USD")
+    assert (
+        salary.min == salary.max == Money.of(Decimal(f"{whole}.{fraction:02d}"), "USD")
+    )
 
 
 @pytest.mark.xfail(strict=True, reason=DEFECT_SEPARATOR_REASON)
@@ -845,7 +861,9 @@ def test_a_plain_well_formed_posting_parses_exactly(
     frame=st.sampled_from(["", "\u0645\u0628\u0644\u0631 ", "\u202e", "\u200f"]),
 )
 @_GIVEN
-def test_an_rtl_frame_does_not_change_the_figure(amount: int, currency: str, frame: str) -> None:
+def test_an_rtl_frame_does_not_change_the_figure(
+    amount: int, currency: str, frame: str
+) -> None:
     """Rule: an Arabic or bidi frame around the figure changes nothing.
 
     The postings this product reads are Egyptian, so a bidi control or
@@ -873,7 +891,9 @@ def test_two_currencies_are_never_silently_picked_between(
     Picking either currency invents a conversion factor by omission.
     """
     assume(currency != conflicting)
-    result = parse_salary_detailed(f"{currency} {amount:,} - {conflicting} {amount:,} per year")
+    result = parse_salary_detailed(
+        f"{currency} {amount:,} - {conflicting} {amount:,} per year"
+    )
     assert result.salary is None
     assert result.warnings
 
@@ -902,7 +922,9 @@ def test_two_cadences_are_never_silently_picked_between(
     Picking one cadence invents a factor of 12, 52, 260 or 2080.
     """
     assume(first is not second)
-    text = f"USD {low:,} {_CADENCE_WORDS[first]} and USD {high:,} {_CADENCE_WORDS[second]}"
+    text = (
+        f"USD {low:,} {_CADENCE_WORDS[first]} and USD {high:,} {_CADENCE_WORDS[second]}"
+    )
     result = parse_salary_detailed(text)
     assert result.salary is None
     assert result.warnings
@@ -946,7 +968,9 @@ def test_total_compensation_is_never_reported_as_a_base(amount: int) -> None:
 
 @given(
     amount=st.integers(min_value=1, max_value=10**9),
-    cadence=st.sampled_from(["bi-weekly", "biweekly", "semi-monthly", "semimonthly", "bi monthly"]),
+    cadence=st.sampled_from(
+        ["bi-weekly", "biweekly", "semi-monthly", "semimonthly", "bi monthly"]
+    ),
 )
 @_GIVEN
 def test_an_ambiguous_cadence_is_never_projected(amount: int, cadence: str) -> None:
@@ -956,4 +980,6 @@ def test_an_ambiguous_cadence_is_never_projected(amount: int, cadence: str) -> N
     annualising either would invent the very factor the candidate's
     floor depends on.
     """
-    assert parse_salary_text(f"USD {amount:,} {cadence}", default_currency="USD") is None
+    assert (
+        parse_salary_text(f"USD {amount:,} {cadence}", default_currency="USD") is None
+    )

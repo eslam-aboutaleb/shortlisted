@@ -254,7 +254,9 @@ class _RecordingAdapter:
     async def fill_field(self, page: Any, field: ApplicationField, answer: str) -> None:
         self.filled.append((field.field_id, answer))
 
-    async def fill_unresolved(self, page: Any, field: ApplicationField, answer: str) -> None:
+    async def fill_unresolved(
+        self, page: Any, field: ApplicationField, answer: str
+    ) -> None:
         self.unresolved.append((field.field_id, answer))
 
     async def navigate_next(self, page: Any) -> bool:
@@ -348,7 +350,9 @@ class _MemoryCheckpoints:
     async def save(self, checkpoint: ExecutionCheckpoint) -> None:
         self.saved.append(checkpoint)
 
-    async def load(self, *, application_id: Any, session_id: Any) -> ExecutionCheckpoint | None:
+    async def load(
+        self, *, application_id: Any, session_id: Any
+    ) -> ExecutionCheckpoint | None:
         return self.saved[-1] if self.saved else None
 
 
@@ -605,7 +609,10 @@ async def test_a_drafted_question_pauses_exactly_as_an_unanswered_one() -> None:
     assert outcome.pause is not None
     question = outcome.pause.questions[0]
     assert question.label == "Why do you want to work at Acme?"
-    assert question.draft == "This posting emphasises its billing work; [add your own project]."
+    assert (
+        question.draft
+        == "This posting emphasises its billing work; [add your own project]."
+    )
     prompt = outcome.pause.prompt
     assert "Why do you want to work at Acme?" in prompt
     # The draft is named as a draft, or a candidate skimming the prompt

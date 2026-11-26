@@ -25,7 +25,10 @@ from app.application.application.planner import (
     assert_plan_may_submit,
 )
 from app.domain.application_answer.answer import AnswerOrigin, GeneratedAnswer
-from app.domain.application_answer.classification import ApplicationQuestion, QuestionCategory
+from app.domain.application_answer.classification import (
+    ApplicationQuestion,
+    QuestionCategory,
+)
 from app.domain.candidate.career import (
     CandidateProfile,
     CareerFact,
@@ -49,7 +52,9 @@ CANDIDATE = CandidateId("candidate-1")
 GENERATED_ANSWER = "Built Python services for Acme."
 SUPPORTED_CLAIM = "built python services"
 UNSUPPORTED_CLAIM = "managed kubernetes clusters"
-DRAFT_ANSWER = "This posting emphasises its billing work; [add the project where you did this]."
+DRAFT_ANSWER = (
+    "This posting emphasises its billing work; [add the project where you did this]."
+)
 
 
 def _fact() -> CareerFact:
@@ -156,7 +161,9 @@ def _form(*fields: ApplicationField) -> ApplicationForm:
             _field("email", "Email address", FieldKind.EMAIL, required=True),
             _field("resume", "Upload your CV", FieldKind.FILE, required=True),
             _field("python", "Have you worked with Python?", FieldKind.CHECKBOX),
-            _field("cover", "Describe your Python services experience", FieldKind.TEXTAREA),
+            _field(
+                "cover", "Describe your Python services experience", FieldKind.TEXTAREA
+            ),
             _field("salary", "Expected salary", required=True),
             _field("ethnicity", "Ethnicity", FieldKind.SELECT),
             _field(
@@ -209,7 +216,9 @@ async def test_every_field_is_planned_with_an_answer_and_an_origin(
 ) -> None:
     _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM])
 
-    plan = await _planner(fake_llm).plan(_job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME))
+    plan = await _planner(fake_llm).plan(
+        _job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME)
+    )
 
     # Every extracted field appears in the planner's output, with an origin
     # drawn from the closed vocabulary and nothing invented.
@@ -253,7 +262,9 @@ async def test_a_demographic_question_is_never_answered_only_defaulted(
 ) -> None:
     _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM])
 
-    plan = await _planner(fake_llm).plan(_job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME))
+    plan = await _planner(fake_llm).plan(
+        _job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME)
+    )
 
     ethnicity = plan.field("ethnicity")
     assert ethnicity.origin is FieldOrigin.NEEDS_USER
@@ -274,7 +285,9 @@ async def test_a_required_field_with_no_answer_is_flagged_not_filled(
 ) -> None:
     _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM])
 
-    plan = await _planner(fake_llm).plan(_job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME))
+    plan = await _planner(fake_llm).plan(
+        _job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME)
+    )
 
     salary = plan.field("salary")
     assert salary.origin is FieldOrigin.NEEDS_USER
@@ -296,7 +309,9 @@ async def test_a_low_confidence_field_routes_to_the_user_even_when_answerable(
     """
     _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM])
 
-    plan = await _planner(fake_llm).plan(_job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME))
+    plan = await _planner(fake_llm).plan(
+        _job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME)
+    )
 
     mystery = plan.field("mystery")
     assert mystery.required
@@ -318,7 +333,9 @@ async def test_a_generated_answer_the_cv_does_not_support_routes_to_the_user(
     """
     _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM, UNSUPPORTED_CLAIM])
 
-    plan = await _planner(fake_llm).plan(_job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME))
+    plan = await _planner(fake_llm).plan(
+        _job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME)
+    )
 
     cover = plan.field("cover")
     assert cover.origin is FieldOrigin.NEEDS_USER
@@ -590,7 +607,9 @@ async def test_a_file_field_carries_the_selected_resume_id_and_never_a_path(
 ) -> None:
     _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM])
 
-    plan = await _planner(fake_llm).plan(_job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME))
+    plan = await _planner(fake_llm).plan(
+        _job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME)
+    )
 
     attachment = plan.field("resume")
     assert attachment.resume_id == ResumeId("resume-backend")
@@ -637,7 +656,9 @@ async def test_a_form_without_an_upload_selects_no_resume(
     _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM])
     form = ApplicationForm(fields=(_field("email", "Email address", FieldKind.EMAIL),))
 
-    plan = await _planner(fake_llm).plan(_job(), form, resumes=(BACKEND_RESUME, DATA_RESUME))
+    plan = await _planner(fake_llm).plan(
+        _job(), form, resumes=(BACKEND_RESUME, DATA_RESUME)
+    )
 
     assert plan.resume_id is None
     assert plan.warnings == ()
@@ -668,7 +689,9 @@ async def test_the_plan_carries_the_complexity_estimate_and_only_values(
 ) -> None:
     _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM])
 
-    plan = await _planner(fake_llm).plan(_job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME))
+    plan = await _planner(fake_llm).plan(
+        _job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME)
+    )
 
     assert plan.complexity is not None
     assert plan.complexity.score >= 1
@@ -684,7 +707,9 @@ async def test_the_plan_carries_the_complexity_estimate_and_only_values(
         "warnings",
         "listing_content_hash",
     }
-    assert not any(callable(getattr(plan, entry.name)) for entry in dataclasses.fields(plan))
+    assert not any(
+        callable(getattr(plan, entry.name)) for entry in dataclasses.fields(plan)
+    )
 
 
 async def test_the_plan_defaults_to_prepare_only_and_never_widens_its_mode(
@@ -727,7 +752,9 @@ async def test_the_plan_exposes_its_lookup_and_gaps_for_the_review_screen(
 ) -> None:
     _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM])
 
-    plan = await _planner(fake_llm).plan(_job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME))
+    plan = await _planner(fake_llm).plan(
+        _job(), _form(), resumes=(BACKEND_RESUME, DATA_RESUME)
+    )
 
     assert plan.field("email").answer == "eslam@example.com"
     assert plan.field("does-not-exist") is None

@@ -53,7 +53,9 @@ def failing_app(settings: Settings) -> TestClient:
         if kind == "permanent":
             raise PermanentError("bad input")
         if kind == "needs_user":
-            raise NeedsUserActionError("enter the OTP", prompt="Enter the code from your email")
+            raise NeedsUserActionError(
+                "enter the OTP", prompt="Enter the code from your email"
+            )
         if kind == "blocked":
             raise BlockedError("robots.txt disallows this host", rule="robots_txt")
         if kind == "unknown":
@@ -173,7 +175,9 @@ def test_incoming_trace_id_is_propagated(api: TestClient) -> None:
 
 def test_incoming_trace_id_is_sanitised(api: TestClient) -> None:
     """An unbounded header would be echoed into every log line and response."""
-    response = api.get("/api/health", headers={"X-Trace-Id": "bad value\nwith\rnewline"})
+    response = api.get(
+        "/api/health", headers={"X-Trace-Id": "bad value\nwith\rnewline"}
+    )
     echoed = response.headers["X-Trace-Id"]
     assert "\n" not in echoed and "\r" not in echoed
     assert len(echoed) <= 64
@@ -193,7 +197,10 @@ def test_source_administration_is_not_advertised_as_a_live_api(api: TestClient) 
     assert "/api/sources/{source_name}/compliance" not in schema["paths"]
     assert api.get("/api/sources").status_code == 404
     assert api.post("/api/sources", json={"name": "unapproved"}).status_code == 404
-    assert api.post("/api/sources/fixture/compliance", json={"allow": True}).status_code == 404
+    assert (
+        api.post("/api/sources/fixture/compliance", json={"allow": True}).status_code
+        == 404
+    )
 
 
 def test_plan_06_endpoints_are_no_longer_scaffolds(api: TestClient) -> None:
@@ -276,7 +283,9 @@ def test_metrics_endpoint_exposes_the_funnel_counters(api: TestClient) -> None:
 
 def test_cors_allows_the_dev_origin(api: TestClient) -> None:
     response = api.get("/api/health", headers={"Origin": "http://localhost:5173"})
-    assert response.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    assert (
+        response.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    )
 
 
 def test_cors_does_not_allow_a_foreign_origin(api: TestClient) -> None:
@@ -288,7 +297,9 @@ def test_cors_does_not_allow_a_foreign_origin(api: TestClient) -> None:
 
 
 def test_sse_frame_format() -> None:
-    frame = format_sse("application.status_changed", {"status": "SUBMITTED"}, event_id="t1")
+    frame = format_sse(
+        "application.status_changed", {"status": "SUBMITTED"}, event_id="t1"
+    )
     assert frame.startswith("id: t1\n")
     assert "event: application.status_changed\n" in frame
     assert frame.endswith("\n\n")
@@ -415,7 +426,9 @@ async def test_event_bus_delivers_to_a_subscriber() -> None:
     await __import__("asyncio").sleep(0)
     await bus.publish(
         make_event(
-            EventName.APPLICATION_SUBMITTED, candidate_id=DEFAULT_CANDIDATE_ID, application_id="a1"
+            EventName.APPLICATION_SUBMITTED,
+            candidate_id=DEFAULT_CANDIDATE_ID,
+            application_id="a1",
         )
     )
     await __import__("asyncio").wait_for(task, timeout=2)
@@ -438,8 +451,12 @@ async def test_event_bus_filters_by_name() -> None:
 
     task = __import__("asyncio").create_task(consume())
     await __import__("asyncio").sleep(0)
-    await bus.publish(make_event(EventName.JOB_DISCOVERED, candidate_id=DEFAULT_CANDIDATE_ID))
-    await bus.publish(make_event(EventName.JOB_SCORED, candidate_id=DEFAULT_CANDIDATE_ID))
+    await bus.publish(
+        make_event(EventName.JOB_DISCOVERED, candidate_id=DEFAULT_CANDIDATE_ID)
+    )
+    await bus.publish(
+        make_event(EventName.JOB_SCORED, candidate_id=DEFAULT_CANDIDATE_ID)
+    )
     names = await __import__("asyncio").wait_for(task, timeout=2)
     assert names == [EventName.JOB_SCORED]
 

@@ -136,7 +136,9 @@ def bus() -> InProcessEventBus:
 
 
 @pytest.fixture
-async def browser_session(fake_ats: str, tmp_path: Path) -> AsyncIterator[PlaywrightBrowserSession]:
+async def browser_session(
+    fake_ats: str, tmp_path: Path
+) -> AsyncIterator[PlaywrightBrowserSession]:
     """A real Chromium session, pointed at the fake ATS and nothing else.
 
     The egress guard's loopback allowance is widened to exactly the port the
@@ -299,7 +301,9 @@ async def _fill(
 ) -> tuple[Any, Any]:
     """Start a run, then fill it with the status re-asserted from the store."""
     started = await start.execute(request)
-    outcome = await fill.execute(replace(request, status=started.status), run=started.run)
+    outcome = await fill.execute(
+        replace(request, status=started.status), run=started.run
+    )
     return started, outcome
 
 
@@ -323,7 +327,9 @@ async def test_a_dry_run_stops_at_the_review_page_in_a_status_nothing_submits(
     _script(fake_llm)
     start, fill = use_cases
 
-    _started, outcome = await _fill(start, fill, _request(fake_ats, resume, dry_run=True))
+    _started, outcome = await _fill(
+        start, fill, _request(fake_ats, resume, dry_run=True)
+    )
 
     assert outcome.status is ApplicationStatus.DRY_RUN_COMPLETED
     assert outcome.dry_run is True
@@ -354,7 +360,9 @@ async def test_a_dry_run_never_clicks_the_vendors_submit_control(
     _script(fake_llm)
     start, fill = use_cases
 
-    _started, _outcome = await _fill(start, fill, _request(fake_ats, resume, dry_run=True))
+    _started, _outcome = await _fill(
+        start, fill, _request(fake_ats, resume, dry_run=True)
+    )
 
     assert browser_session.adapter.submit_calls == 0
     assert await _received(fake_ats) == []
@@ -362,7 +370,10 @@ async def test_a_dry_run_never_clicks_the_vendors_submit_control(
     # unclicked and the filled values still readable out of the DOM.
     assert browser_session.page.url.endswith("/step/2")
     assert await browser_session.page.locator("#submit").count() == 1
-    assert await browser_session.value_of("employment_type") == CANDIDATE_ANSWERS["employment_type"]
+    assert (
+        await browser_session.value_of("employment_type")
+        == CANDIDATE_ANSWERS["employment_type"]
+    )
 
 
 async def test_a_dry_run_captures_the_pre_submit_state_as_an_artifact(
@@ -380,7 +391,9 @@ async def test_a_dry_run_captures_the_pre_submit_state_as_an_artifact(
     _script(fake_llm)
     start, fill = use_cases
 
-    _started, outcome = await _fill(start, fill, _request(fake_ats, resume, dry_run=True))
+    _started, outcome = await _fill(
+        start, fill, _request(fake_ats, resume, dry_run=True)
+    )
 
     assert browser_session.screenshots == [
         "object://screenshots/step-0.png",
@@ -407,7 +420,9 @@ async def test_the_same_form_without_the_flag_reaches_review_as_it_always_did(
     _script(fake_llm)
     start, fill = use_cases
 
-    _dry_started, dry_outcome = await _fill(start, fill, _request(fake_ats, resume, dry_run=True))
+    _dry_started, dry_outcome = await _fill(
+        start, fill, _request(fake_ats, resume, dry_run=True)
+    )
     _real_started, real_outcome = await _fill(
         start, fill, _request(fake_ats, resume, dry_run=False, application_id=REAL_RUN)
     )
@@ -441,7 +456,9 @@ async def test_the_way_out_of_a_dry_run_is_a_retry_that_runs_it_for_real(
     """
     _script(fake_llm)
     start, fill = use_cases
-    _started, dry_outcome = await _fill(start, fill, _request(fake_ats, resume, dry_run=True))
+    _started, dry_outcome = await _fill(
+        start, fill, _request(fake_ats, resume, dry_run=True)
+    )
     assert dry_outcome.status is ApplicationStatus.DRY_RUN_COMPLETED
 
     applied = await machine.transition(APPLICATION, Event(ApplicationEvent.RETRY.value))

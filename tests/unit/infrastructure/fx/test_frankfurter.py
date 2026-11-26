@@ -35,7 +35,11 @@ pytestmark = pytest.mark.unit
 
 #: The currencies the ECB publishes a reference rate for. EGP is not
 #: among them, which is the whole point of the test below.
-ECB_CURRENCIES: dict[str, str] = {"USD": "US Dollar", "GBP": "British Pound", "EUR": "Euro"}
+ECB_CURRENCIES: dict[str, str] = {
+    "USD": "US Dollar",
+    "GBP": "British Pound",
+    "EUR": "Euro",
+}
 
 ECB_BODY: dict[str, Any] = {
     "amount": 1.0,
@@ -128,6 +132,8 @@ async def test_an_unreadable_currency_list_means_no_pair_is_supported() -> None:
 
 
 def test_build_frankfurter_provider_wires_the_documented_defaults() -> None:
-    provider = build_frankfurter_provider(client=_client(lambda request: httpx.Response(200)))
+    provider = build_frankfurter_provider(
+        client=_client(lambda request: httpx.Response(200))
+    )
     assert provider.name == "frankfurter"
     assert provider.requires_credentials is False

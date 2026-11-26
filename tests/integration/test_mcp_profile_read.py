@@ -50,7 +50,9 @@ async def test_profile_only_returns_owned_approved_evidenced_references(settings
         )
         assert second["has_more"] is False and second["next_cursor"] is None
         facts = first["facts"] + second["facts"]
-        assert {fact["id"] for fact in facts} == {str(value) for value in identities[:2]}
+        assert {fact["id"] for fact in facts} == {
+            str(value) for value in identities[:2]
+        }
         assert all(set(fact) == {"id", "category"} for fact in facts)
         assert "private" not in str(facts).lower()
         with pytest.raises(ToolError) as foreign:
@@ -58,7 +60,9 @@ async def test_profile_only_returns_owned_approved_evidenced_references(settings
                 uow=factory(), candidate_id=other, cursor=first["next_cursor"]
             )
         assert foreign.value.code is ErrorCode.INVALID_ARGUMENTS
-        empty = await get_external_profile(uow=factory(), candidate_id=CandidateId(str(uuid4())))
+        empty = await get_external_profile(
+            uow=factory(), candidate_id=CandidateId(str(uuid4()))
+        )
         assert empty["facts"] == [] and not empty["has_more"]
     finally:
         await engine.dispose()

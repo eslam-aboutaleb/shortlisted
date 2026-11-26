@@ -117,7 +117,9 @@ async def test_the_success_classification_is_not_one_the_taxonomy_returns() -> N
     }
 
 
-async def test_a_permanent_failure_after_a_successful_attempt_is_still_a_refusal() -> None:
+async def test_a_permanent_failure_after_a_successful_attempt_is_still_a_refusal() -> (
+    None
+):
     """The success classification does not paper over a mixed run's stop."""
 
     class _RefusesOnTheSecond(_Stub):
@@ -190,7 +192,9 @@ async def test_the_flag_is_read_from_the_details_of_any_transport() -> None:
     assert delivery_uncertain(_uncertain()) is True
     assert delivery_uncertain(RuntimeError("socket closed")) is False
     assert delivery_uncertain(TransientError("blip")) is False
-    assert delivery_uncertain(PermanentError("no", details={"status_code": 550})) is False
+    assert (
+        delivery_uncertain(PermanentError("no", details={"status_code": 550})) is False
+    )
 
 
 def test_a_detail_key_on_a_non_domain_error_is_not_read_as_uncertain() -> None:
@@ -208,7 +212,9 @@ async def test_an_uncertain_delivery_is_logged_with_its_reference(
     provider = _Stub(error=_uncertain())
     dispatcher, _slept = _dispatcher(provider)
     with caplog.at_level(logging.INFO, logger=DISPATCH_LOGGER):
-        await dispatcher.deliver(recipient=RECIPIENT, subject=SUBJECT, body=BODY, metadata=METADATA)
+        await dispatcher.deliver(
+            recipient=RECIPIENT, subject=SUBJECT, body=BODY, metadata=METADATA
+        )
     records = [record for record in caplog.records if record.name == DISPATCH_LOGGER]
     assert records
     failure = records[0]
@@ -238,7 +244,9 @@ def test_a_reference_names_the_notification_that_is_being_delivered() -> None:
 
 def test_a_reference_is_stable_across_two_deliveries_of_one_notification() -> None:
     """This is what makes a duplicate visible instead of silent."""
-    assert idempotency_reference(dict(METADATA)) == idempotency_reference(dict(METADATA))
+    assert idempotency_reference(dict(METADATA)) == idempotency_reference(
+        dict(METADATA)
+    )
 
 
 def test_a_reference_is_omitted_when_either_identifier_is_missing() -> None:
@@ -255,7 +263,9 @@ async def test_a_delivery_without_metadata_still_delivers_and_logs_no_reference(
     provider = _Stub()
     dispatcher, _slept = _dispatcher(provider)
     with caplog.at_level(logging.INFO, logger=DISPATCH_LOGGER):
-        result = await dispatcher.deliver(recipient=RECIPIENT, subject=SUBJECT, body=BODY)
+        result = await dispatcher.deliver(
+            recipient=RECIPIENT, subject=SUBJECT, body=BODY
+        )
     assert result.sent is True
     records = [record for record in caplog.records if record.name == DISPATCH_LOGGER]
     assert [getattr(record, "reference", None) for record in records] == [None]

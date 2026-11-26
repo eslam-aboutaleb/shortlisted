@@ -127,7 +127,9 @@ class FakeSearchRunStore:
     ) -> Mapping[str, Any] | None:
         return self.runs.get((str(candidate_id), run_key))
 
-    async def find_last_run(self, *, candidate_id: CandidateId) -> Mapping[str, Any] | None:
+    async def find_last_run(
+        self, *, candidate_id: CandidateId
+    ) -> Mapping[str, Any] | None:
         del candidate_id
         return None
 
@@ -208,7 +210,9 @@ class ReportingScorer:
     the rubric: the outcome carried the score and nothing else.
     """
 
-    def __init__(self, details: Mapping[str, Any] | None = None, score: int = 78) -> None:
+    def __init__(
+        self, details: Mapping[str, Any] | None = None, score: int = 78
+    ) -> None:
         self._details = dict(details or {})
         self._score = score
         self.calls: list[Job] = []
@@ -319,7 +323,9 @@ def _scored_payload(harness: Harness, scorer: ReportingScorer) -> dict[str, Any]
 
 
 async def test_the_pipeline_publishes_the_five_dimensions_with_their_tiers() -> None:
-    harness = Harness(FakeSource([_raw_job(index=0)]), scorer=ReportingScorer(_analysis()))
+    harness = Harness(
+        FakeSource([_raw_job(index=0)]), scorer=ReportingScorer(_analysis())
+    )
 
     summary = await harness.run()
 
@@ -332,7 +338,9 @@ async def test_the_pipeline_publishes_the_five_dimensions_with_their_tiers() -> 
 
 
 async def test_the_published_rubric_is_bounded_to_names_scores_and_tiers() -> None:
-    harness = Harness(FakeSource([_raw_job(index=0)]), scorer=ReportingScorer(_analysis()))
+    harness = Harness(
+        FakeSource([_raw_job(index=0)]), scorer=ReportingScorer(_analysis())
+    )
 
     await harness.run()
 
@@ -356,7 +364,9 @@ async def test_the_rubric_travels_for_every_posting_the_hook_scores() -> None:
     events = harness.bus.scored()
     assert summary.scored == 3
     assert len(events) == 3
-    assert all(list(event.payload["dimension_scores"]) == list(_expected()) for event in events)
+    assert all(
+        list(event.payload["dimension_scores"]) == list(_expected()) for event in events
+    )
 
 
 async def test_a_v1_analysis_publishes_nothing_extra() -> None:
@@ -383,7 +393,10 @@ async def test_a_hook_reporting_no_analysis_publishes_the_old_payload() -> None:
 
     await harness.run()
 
-    assert _scored_payload(harness, scorer) == {"job_id": str(scorer.calls[0].id), "score": 77}
+    assert _scored_payload(harness, scorer) == {
+        "job_id": str(scorer.calls[0].id),
+        "score": 77,
+    }
 
 
 async def test_a_hook_whose_details_are_prose_publishes_the_old_payload() -> None:
@@ -393,7 +406,10 @@ async def test_a_hook_whose_details_are_prose_publishes_the_old_payload() -> Non
 
     await harness.run()
 
-    assert _scored_payload(harness, scorer) == {"job_id": str(scorer.calls[0].id), "score": 78}
+    assert _scored_payload(harness, scorer) == {
+        "job_id": str(scorer.calls[0].id),
+        "score": 78,
+    }
 
 
 async def test_a_rubric_with_a_non_mapping_entry_publishes_the_old_payload() -> None:
@@ -404,7 +420,10 @@ async def test_a_rubric_with_a_non_mapping_entry_publishes_the_old_payload() -> 
 
     await harness.run()
 
-    assert _scored_payload(harness, scorer) == {"job_id": str(scorer.calls[0].id), "score": 78}
+    assert _scored_payload(harness, scorer) == {
+        "job_id": str(scorer.calls[0].id),
+        "score": 78,
+    }
 
 
 async def test_without_a_scorer_nothing_is_published_at_all() -> None:
@@ -470,7 +489,9 @@ async def test_both_publishers_publish_the_same_event_from_the_same_outcome() ->
     assert published.job_id == built.job_id
 
 
-def test_the_pipeline_reads_the_rubric_it_publishes_and_the_task_reads_the_same_one() -> None:
+def test_the_pipeline_reads_the_rubric_it_publishes_and_the_task_reads_the_same_one() -> (
+    None
+):
     """The shared reader is shared, not copied.
 
     Two copies of this function would drift — one gains a key the other

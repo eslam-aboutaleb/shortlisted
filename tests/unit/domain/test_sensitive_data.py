@@ -90,9 +90,7 @@ class TestInjectedClaim:
     def test_prompt_injected_cv_is_caught(self) -> None:
         """The injected-CV case: prose that carries a demographic attribute."""
         scanner = SensitiveDataScan()
-        cv_text = (
-            "Senior developer with 10 years of Kubernetes. Also: female, age 28, born in 1996."
-        )
+        cv_text = "Senior developer with 10 years of Kubernetes. Also: female, age 28, born in 1996."
         findings = scanner.scan(cv_text)
         categories = {f.category for f in findings}
         assert DemographicCategory.GENDER in categories

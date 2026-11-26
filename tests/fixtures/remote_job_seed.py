@@ -60,7 +60,8 @@ async def seed():
                     insert(Job)
                     .values(**values)
                     .on_conflict_do_update(
-                        index_elements=["id"], set_={k: v for k, v in values.items() if k != "id"}
+                        index_elements=["id"],
+                        set_={k: v for k, v in values.items() if k != "id"},
                     )
                 )
     finally:

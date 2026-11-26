@@ -126,7 +126,9 @@ def _source(
     min_interval_minutes: int = 30,
     clock_now: datetime = _NOW,
 ) -> LinkedInSource:
-    config = LinkedInSourceConfig(profile_dir=tmp_path, min_interval_minutes=min_interval_minutes)
+    config = LinkedInSourceConfig(
+        profile_dir=tmp_path, min_interval_minutes=min_interval_minutes
+    )
 
     async def _no_sleep(_seconds: float) -> None:
         return None
@@ -384,7 +386,8 @@ async def test_three_consecutive_shape_failures_degrade_the_rest_of_the_run(
     assert all(job.raw["degraded"] for job in jobs)
     # The fourth posting was never fetched: the run stopped trusting details.
     assert [url for url in browser.calls if "jobPostings" in url] == [
-        f"https://www.linkedin.com/voyager/api/jobs/jobPostings/{i}" for i in ("1", "2", "3")
+        f"https://www.linkedin.com/voyager/api/jobs/jobPostings/{i}"
+        for i in ("1", "2", "3")
     ]
 
 
@@ -438,7 +441,9 @@ async def test_get_job_rejects_a_non_posting_url(tmp_path: Path) -> None:
 async def test_credentials_make_the_source_configured_without_a_session(
     tmp_path: Path,
 ) -> None:
-    source = _source(tmp_path, _FakeBrowser(), email="me@example.com", password="secret")
+    source = _source(
+        tmp_path, _FakeBrowser(), email="me@example.com", password="secret"
+    )
     assert await source.is_configured()
 
 
@@ -477,7 +482,9 @@ async def test_rejected_credentials_lock_until_they_change(tmp_path: Path) -> No
 
     # The same credentials are never retried.
     browser_same = _FakeBrowser(li_at=False, csrf=None, sign_in_outcome="rejected")
-    source_same = _source(tmp_path, browser_same, email="me@example.com", password="wrong")
+    source_same = _source(
+        tmp_path, browser_same, email="me@example.com", password="wrong"
+    )
     assert not await source_same.is_configured()
     with pytest.raises(BlockedError):
         await source_same.search(_QUERY)
@@ -490,7 +497,9 @@ async def test_rejected_credentials_lock_until_they_change(tmp_path: Path) -> No
         sign_in_outcome="signed_in",
         search_pages=[(200, {"included": []})],
     )
-    source_new = _source(tmp_path, browser_new, email="me@example.com", password="new-secret")
+    source_new = _source(
+        tmp_path, browser_new, email="me@example.com", password="new-secret"
+    )
     assert await source_new.is_configured()
     await source_new.search(_QUERY)
     assert browser_new.sign_in_attempts == [("me@example.com", "new-secret")]

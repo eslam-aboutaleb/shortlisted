@@ -199,12 +199,16 @@ async def real_llm() -> AsyncIterator[LLMProvider]:
         pytest.skip("APP_LLM__API_KEY is not set in .env; nothing to test against")
     settings = _real_settings(api_key)
     if not settings.database.url:
-        pytest.skip("SKIPPED_WITH_REASON: persistent evaluation budget ledger unavailable")
+        pytest.skip(
+            "SKIPPED_WITH_REASON: persistent evaluation budget ledger unavailable"
+        )
     from uuid import uuid4
 
     from app.domain.llm_budget import BudgetScope
 
-    gateway = LiteLLMGateway(settings, budget_scope=BudgetScope("live-evaluation", str(uuid4())))
+    gateway = LiteLLMGateway(
+        settings, budget_scope=BudgetScope("live-evaluation", str(uuid4()))
+    )
     try:
         yield gateway
     finally:
@@ -217,7 +221,9 @@ async def real_llm() -> AsyncIterator[LLMProvider]:
         status = await gateway.budget_ledger().status(gateway._scope())
         await asyncio.to_thread(
             (output / "live.json").write_text,
-            json.dumps({"state": "EXECUTED", "usage": status, "models": REAL_MODELS}, indent=2),
+            json.dumps(
+                {"state": "EXECUTED", "usage": status, "models": REAL_MODELS}, indent=2
+            ),
         )
         await asyncio.to_thread(
             (output / "live.md").write_text,
@@ -239,7 +245,9 @@ async def real_llm() -> AsyncIterator[LLMProvider]:
         gc.collect()
 
 
-def _request(purpose: str, prompt: str, *, schema: dict[str, Any] | None = None) -> LLMRequest:
+def _request(
+    purpose: str, prompt: str, *, schema: dict[str, Any] | None = None
+) -> LLMRequest:
     return LLMRequest(
         purpose=purpose,
         messages=[LLMMessage(role="user", content=prompt)],
@@ -284,7 +292,9 @@ def _cascade(llm: LLMProvider) -> FitScoringCascade:
     )
 
     return FitScoringCascade(
-        analyzer=FitAnalysisAgent(llm, ScriptedRetriever(), candidate_id=EVAL_CANDIDATE_ID),
+        analyzer=FitAnalysisAgent(
+            llm, ScriptedRetriever(), candidate_id=EVAL_CANDIDATE_ID
+        ),
         embeddings=FakeEmbeddingProvider(),
         candidate_id=EVAL_CANDIDATE_ID,
         facts=synthetic_facts(),
@@ -330,7 +340,9 @@ class TestTheRealGateway:
         assert "paris" in response.text.lower()
         assert response.model, "the response must name the model it came from"
         assert response.usage.prompt_tokens > 0, "a real call reports tokens it sent"
-        assert response.usage.completion_tokens > 0, "a real call reports tokens it got back"
+        assert response.usage.completion_tokens > 0, (
+            "a real call reports tokens it got back"
+        )
         assert response.usage.cost_usd >= 0, "a real call is priced, even at zero"
         assert response.finish_reason, "the response carries its finish reason"
 
@@ -367,7 +379,9 @@ class TestTheRealGateway:
         assert isinstance(response.parsed["skill"], str)
         assert int(response.parsed["years"]) == 6
 
-    async def test_real_embeddings_are_finite_vectors(self, real_llm: LLMProvider) -> None:
+    async def test_real_embeddings_are_finite_vectors(
+        self, real_llm: LLMProvider
+    ) -> None:
         """Embeddings are a different model and a different call shape.
 
         The consumers take a cosine similarity of these vectors, so a NaN or
@@ -461,7 +475,9 @@ class TestTheAnswerLayerWithARealModel:
         )
         assert python_answer.answer.strip()
         assert "yes" in python_answer.answer.lower()
-        assert python_answer.evidence_ids, "a present skill is answered with its evidence"
+        assert python_answer.evidence_ids, (
+            "a present skill is answered with its evidence"
+        )
 
     async def test_an_open_kubernetes_question_is_not_answered_with_invented_experience(
         self, real_llm: LLMProvider

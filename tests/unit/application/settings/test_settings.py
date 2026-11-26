@@ -28,7 +28,9 @@ pytestmark = pytest.mark.unit
 CANDIDATE = CandidateId("cand-1")
 
 
-async def test_get_returns_defaults_with_the_baseline_version_when_nothing_is_stored() -> None:
+async def test_get_returns_defaults_with_the_baseline_version_when_nothing_is_stored() -> (
+    None
+):
     async with InMemoryUnitOfWork() as uow:
         result = await get_settings(uow=uow, candidate_id=CANDIDATE)
     assert result.preferences == SearchPreferences.defaults()
@@ -36,7 +38,9 @@ async def test_get_returns_defaults_with_the_baseline_version_when_nothing_is_st
 
 
 async def test_update_stores_the_preferences_and_bumps_the_version() -> None:
-    preferences = SearchPreferences(included_roles=("AI Backend",), locations=("Cairo",))
+    preferences = SearchPreferences(
+        included_roles=("AI Backend",), locations=("Cairo",)
+    )
     async with InMemoryUnitOfWork() as uow:
         first = await update_settings(
             uow=uow,
@@ -114,5 +118,7 @@ async def test_in_memory_repository_rejects_a_stale_update() -> None:
     assert stored[0] == SearchPreferences(locations=("Cairo",))
 
     with pytest.raises(PermanentError) as excinfo:
-        await repository.update(CANDIDATE, SearchPreferences.defaults(), BASELINE_VERSION)
+        await repository.update(
+            CANDIDATE, SearchPreferences.defaults(), BASELINE_VERSION
+        )
     assert excinfo.value.details == {"expected": BASELINE_VERSION, "actual": version}

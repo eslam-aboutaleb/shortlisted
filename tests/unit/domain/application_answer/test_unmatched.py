@@ -201,7 +201,9 @@ async def test_the_envelope_decrypts_only_under_its_own_context() -> None:
     row = _stored_row(store)
 
     assert (
-        _cipher().decrypt(row["question_text"], context=f"unmatched_question:{stored.id}")
+        _cipher().decrypt(
+            row["question_text"], context=f"unmatched_question:{stored.id}"
+        )
         == "Visa status?"
     )
     with pytest.raises(BlockedError):
@@ -230,7 +232,9 @@ async def test_marking_a_foreign_candidates_question_marks_nothing() -> None:
     question = await store.record(_question("Notice period?"))
 
     assert (
-        await store.mark_banked(question.id, candidate_id=CandidateId("someone-else"), banked_at=T0)
+        await store.mark_banked(
+            question.id, candidate_id=CandidateId("someone-else"), banked_at=T0
+        )
         is None
     )
     assert len(await store.list_pending(CANDIDATE)) == 1

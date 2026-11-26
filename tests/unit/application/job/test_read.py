@@ -39,16 +39,23 @@ def _uow(owner="alice"):
 
 async def test_owned_read_returns_original_record_and_explicit_absent_analysis():
     uow, record = _uow()
-    result = await read_owned_job(uow=uow, candidate_id=CandidateId("alice"), job_id=record.id)
+    result = await read_owned_job(
+        uow=uow, candidate_id=CandidateId("alice"), job_id=record.id
+    )
     assert result is not None and result.record == record
     assert result.match is None and result.decision is None
-    uow.repositories.jobs.get.assert_awaited_once_with(record.id, candidate_id=CandidateId("alice"))
+    uow.repositories.jobs.get.assert_awaited_once_with(
+        record.id, candidate_id=CandidateId("alice")
+    )
 
 
 async def test_foreign_job_is_refused_before_analysis_is_read():
     uow, record = _uow("bob")
     assert (
-        await read_owned_job(uow=uow, candidate_id=CandidateId("alice"), job_id=record.id) is None
+        await read_owned_job(
+            uow=uow, candidate_id=CandidateId("alice"), job_id=record.id
+        )
+        is None
     )
     uow.repositories.job_matches.get.assert_not_awaited()
     uow.repositories.not_interested.get.assert_not_awaited()
@@ -58,7 +65,9 @@ async def test_missing_and_unowned_job_have_the_same_result():
     uow, _ = _uow()
     uow.repositories.jobs.get.return_value = None
     assert (
-        await read_owned_job(uow=uow, candidate_id=CandidateId("alice"), job_id=JobId("missing"))
+        await read_owned_job(
+            uow=uow, candidate_id=CandidateId("alice"), job_id=JobId("missing")
+        )
         is None
     )
     uow.repositories.job_matches.get.assert_not_awaited()
@@ -70,4 +79,6 @@ async def test_mismatched_analysis_fails_closed():
         candidate_id="bob", job_id=record.id
     )
     with pytest.raises(BlockedError):
-        await read_owned_job(uow=uow, candidate_id=CandidateId("alice"), job_id=record.id)
+        await read_owned_job(
+            uow=uow, candidate_id=CandidateId("alice"), job_id=record.id
+        )

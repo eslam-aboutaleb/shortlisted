@@ -18,7 +18,9 @@ def test_completed_search_keeps_its_claim_across_a_stale_database_read():
     first = registry.claim(owner, "key", now=now)
     # A second request has just read no row. The first now commits and
     # completes before that second request reaches the process claim.
-    first.completed(SimpleNamespace(discovered=1, duplicates=0, filtered_out=0, scored=0), now=now)
+    first.completed(
+        SimpleNamespace(discovered=1, duplicates=0, filtered_out=0, scored=0), now=now
+    )
     assert registry.claim(owner, "key", now=now) is None
     assert registry.get(owner, "key") is first
     assert registry.claim(CandidateId("another"), "key", now=now) is not None

@@ -22,7 +22,9 @@ from app.infrastructure.application.preparation import (
     build_prepare_only_engine,
 )
 from app.infrastructure.db.engine import build_engine
-from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
+from app.infrastructure.db.repositories.sql.capability_operations import (
+    SqlOperationStore,
+)
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.events.bus import InProcessEventBus
 from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
@@ -40,7 +42,9 @@ async def test_prepare_only_operation_saves_review_and_cancels_without_undoing_i
     job = _job(owner, 1, title="Owned Engineer")
     resume = replace(_document(), id=ResumeId(str(uuid4())), candidate_id=owner)
     llm = FakeLLMProvider()
-    opened = AsyncMock(side_effect=AssertionError("Prepare-only must never open a browser"))
+    opened = AsyncMock(
+        side_effect=AssertionError("Prepare-only must never open a browser")
+    )
     monkeypatch.setattr(PreparationOnlyBrowser, "open", opened)
 
     def factory():
@@ -59,7 +63,10 @@ async def test_prepare_only_operation_saves_review_and_cancels_without_undoing_i
     store = SqlOperationStore(async_sessionmaker(engine, expire_on_commit=False))
     service = OperationService(store)
     commands = PreparationCommands(
-        uow_factory=factory, engine_factory=build, sources=(), ui_base_url="https://career.example"
+        uow_factory=factory,
+        engine_factory=build,
+        sources=(),
+        ui_base_url="https://career.example",
     )
     runner = OperationRunner(store, commands.handlers(), principal=str(owner))
     try:
@@ -68,7 +75,9 @@ async def test_prepare_only_operation_saves_review_and_cancels_without_undoing_i
             await uow.repositories.resumes.add(resume)
             await uow.commit()
         args = {"job_id": str(job.id), "resume_id": str(resume.id)}
-        started, _ = await service.start(str(owner), "prepare_application", "same", args)
+        started, _ = await service.start(
+            str(owner), "prepare_application", "same", args
+        )
         assert await runner.run_once()
         prepared = await service.get(str(owner), started.id)
         assert prepared.state is OperationState.READY_FOR_REVIEW, prepared.view()
@@ -85,7 +94,9 @@ async def test_prepare_only_operation_saves_review_and_cancels_without_undoing_i
         )
         opened.assert_not_awaited()
         assert not llm.calls
-        replay, replayed = await service.start(str(owner), "prepare_application", "same", args)
+        replay, replayed = await service.start(
+            str(owner), "prepare_application", "same", args
+        )
         assert replayed and replay.id == started.id
         assert not await runner.run_once()
         app = FastAPI()
@@ -99,7 +110,9 @@ async def test_prepare_only_operation_saves_review_and_cancels_without_undoing_i
             }
         )
         app.include_router(mcp_facade.router, prefix="/api")
-        app.dependency_overrides[get_principal] = lambda: Principal(owner, is_local=True)
+        app.dependency_overrides[get_principal] = lambda: Principal(
+            owner, is_local=True
+        )
         app.dependency_overrides[mcp_facade.get_uow] = factory
         app.dependency_overrides[mcp_facade.get_operation_store] = lambda: store
         async with httpx.AsyncClient(
@@ -111,10 +124,17 @@ async def test_prepare_only_operation_saves_review_and_cancels_without_undoing_i
             )
             assert response.json()["status"] == "succeeded", response.text
             review = response.json()["data"]
-            assert review["documents"] == [{"resume_id": str(resume.id), "kind": "original"}]
-            assert review["form_inspected"] is False and review["submission_authorized"] is False
+            assert review["documents"] == [
+                {"resume_id": str(resume.id), "kind": "original"}
+            ]
+            assert (
+                review["form_inspected"] is False
+                and review["submission_authorized"] is False
+            )
             async with factory() as uow:
-                assert await uow.repositories.resumes.delete(resume.id, candidate_id=owner)
+                assert await uow.repositories.resumes.delete(
+                    resume.id, candidate_id=owner
+                )
                 await uow.commit()
             expired = await client.post(
                 "/api/mcp/v1/tools/get_application_review",

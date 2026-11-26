@@ -25,7 +25,9 @@ def test_automation_policy_defaults() -> None:
 
 
 def test_recurring_submit_forbidden_without_auto_apply_mode() -> None:
-    with pytest.raises(PermanentError, match="is_recurring_submit requires AUTO_APPLY_ELIGIBLE"):
+    with pytest.raises(
+        PermanentError, match="is_recurring_submit requires AUTO_APPLY_ELIGIBLE"
+    ):
         AutomationPolicy(
             candidate_id=CandidateId("test-candidate"),
             mode=AutoApplyMode.REVIEW_EACH,

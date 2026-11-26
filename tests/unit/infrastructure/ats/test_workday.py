@@ -68,7 +68,9 @@ class TestWorkdayCanHandle:
 
 
 class TestWorkdayExtraction:
-    async def test_extraction_produces_the_application_form_contract(self, fake_ats: str) -> None:
+    async def test_extraction_produces_the_application_form_contract(
+        self, fake_ats: str
+    ) -> None:
         form = await WorkdayAdapter().extract_form(
             await _page(fake_ats, "/workday/apply"), step_index=0
         )
@@ -108,7 +110,9 @@ class TestWorkdayExtraction:
 
     async def test_the_confirmation_page_is_detected(self, fake_ats: str) -> None:
         assert (
-            await WorkdayAdapter().detect_submission(await _page(fake_ats, "/workday/submitted"))
+            await WorkdayAdapter().detect_submission(
+                await _page(fake_ats, "/workday/submitted")
+            )
             is True
         )
 

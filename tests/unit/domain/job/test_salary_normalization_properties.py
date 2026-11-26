@@ -324,7 +324,9 @@ def test_the_monthly_view_stays_within_rounding_of_twelve_months(
     assert annual is not None and monthly is not None
     assert annual.min is not None and monthly.min is not None
     divisor = Decimal(months_per_year)
-    assert abs(monthly.min.amount * divisor - annual.min.amount) <= (_HALF_CENT * divisor)
+    assert abs(monthly.min.amount * divisor - annual.min.amount) <= (
+        _HALF_CENT * divisor
+    )
 
 
 @given(
@@ -332,7 +334,9 @@ def test_the_monthly_view_stays_within_rounding_of_twelve_months(
     currency=_currencies,
 )
 @_GIVEN
-def test_a_yearly_salary_is_unchanged_by_normalisation(amount: Decimal, currency: str) -> None:
+def test_a_yearly_salary_is_unchanged_by_normalisation(
+    amount: Decimal, currency: str
+) -> None:
     """Rule: the YEAR multiplier is one, so an annual posting is untouched.
 
     The anchor for the whole projection: if normalisation changed a
@@ -466,7 +470,10 @@ def test_an_unknown_cadence_has_no_projection() -> None:
     with pytest.raises(PermanentError):
         SalaryInfo.from_parsed(
             _parsed(
-                min=Money.of("100", "USD"), max=None, currency="USD", period=SalaryPeriod.UNKNOWN
+                min=Money.of("100", "USD"),
+                max=None,
+                currency="USD",
+                period=SalaryPeriod.UNKNOWN,
             )
         )
 
@@ -509,7 +516,9 @@ def test_a_known_salary_never_becomes_unknown(
     info = _info(Money.of(amount, currency), None, currency, period)
     converted = info.with_conversions(stale=stale)
     assert converted.state in (SalaryState.SALARY_KNOWN, SalaryState.SALARY_STALE)
-    assert converted.state is (SalaryState.SALARY_STALE if stale else SalaryState.SALARY_KNOWN)
+    assert converted.state is (
+        SalaryState.SALARY_STALE if stale else SalaryState.SALARY_KNOWN
+    )
     assert converted.original.min == Money.of(amount, currency)
 
 
@@ -562,7 +571,9 @@ _SALARY_PAYLOAD: tuple[Any, ...] = (
 @given(payload=st.tuples(*_SALARY_PAYLOAD))
 @_GIVEN
 def test_a_salary_survives_the_dict_boundary(
-    payload: tuple[Decimal | None, Decimal | None, str, SalaryPeriod, Decimal | None, str, bool],
+    payload: tuple[
+        Decimal | None, Decimal | None, str, SalaryPeriod, Decimal | None, str, bool
+    ],
 ) -> None:
     """Rule: `from_dict(to_dict(x)) == x`, including bonus and raw text.
 

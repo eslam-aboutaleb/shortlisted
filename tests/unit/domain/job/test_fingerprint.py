@@ -55,20 +55,26 @@ def test_utm_variants_collapse() -> None:
 
 def test_query_params_are_sorted_and_kept() -> None:
     assert (
-        canonicalize_url("https://example.com/jobs?b=2&a=1") == "https://example.com/jobs?a=1&b=2"
+        canonicalize_url("https://example.com/jobs?b=2&a=1")
+        == "https://example.com/jobs?a=1&b=2"
     )
     assert (
-        canonicalize_url("https://example.com/jobs?a=1&b=2") == "https://example.com/jobs?a=1&b=2"
+        canonicalize_url("https://example.com/jobs?a=1&b=2")
+        == "https://example.com/jobs?a=1&b=2"
     )
 
 
 def test_fragment_and_trailing_slash_are_dropped() -> None:
-    assert canonicalize_url("https://example.com/jobs/1/#section") == ("https://example.com/jobs/1")
+    assert canonicalize_url("https://example.com/jobs/1/#section") == (
+        "https://example.com/jobs/1"
+    )
     assert canonicalize_url("https://example.com/") == "https://example.com"
 
 
 def test_host_and_scheme_are_lowercased() -> None:
-    assert canonicalize_url("HTTPS://Example.COM/Jobs/1") == ("https://example.com/Jobs/1")
+    assert canonicalize_url("HTTPS://Example.COM/Jobs/1") == (
+        "https://example.com/Jobs/1"
+    )
 
 
 def test_scheme_less_url_is_treated_as_https() -> None:
@@ -87,7 +93,9 @@ def test_unicode_whitespace_is_not_stripped_from_the_path() -> None:
     clean = canonicalize_url("https://example.com/jobs/\x85")
     noisy = canonicalize_url("https://example.com/jobs/\x85?utm_source=x&fbclid=y")
     assert clean == noisy == "https://example.com/jobs/\x85"
-    assert canonicalize_url("  https://example.com/jobs/1 \n") == ("https://example.com/jobs/1")
+    assert canonicalize_url("  https://example.com/jobs/1 \n") == (
+        "https://example.com/jobs/1"
+    )
 
 
 def test_port_is_kept() -> None:
@@ -149,13 +157,19 @@ def test_fallback_by_external_id() -> None:
         company="Acme", title="AI Engineer", location="Berlin", external_id="job-1"
     )
     second = JobFingerprint.by_external_id(
-        company="Acme Inc", title="AI Engineer", location="Berlin, Germany", external_id="job-1"
+        company="Acme Inc",
+        title="AI Engineer",
+        location="Berlin, Germany",
+        external_id="job-1",
     )
     # Location is part of the fallback key: a different location
     # spelling is a different fallback fingerprint.
     assert first != second
     same = JobFingerprint.by_external_id(
-        company="Acme Inc", title="AI Engineer", location="Berlin, Germany", external_id="job-1"
+        company="Acme Inc",
+        title="AI Engineer",
+        location="Berlin, Germany",
+        external_id="job-1",
     )
     assert second == same
 
@@ -272,9 +286,9 @@ def test_candidates_without_url_or_id() -> None:
 @hyp_settings(max_examples=200, deadline=None)
 def test_fingerprint_is_deterministic(company: str, title: str, path: str) -> None:
     url = f"https://example.com/{path}"
-    assert JobFingerprint.primary(company=company, title=title, url=url) == JobFingerprint.primary(
+    assert JobFingerprint.primary(
         company=company, title=title, url=url
-    )
+    ) == JobFingerprint.primary(company=company, title=title, url=url)
 
 
 @given(
@@ -296,7 +310,9 @@ def test_utm_noise_never_changes_the_fingerprint(
     company: str, title: str, path: str, day: int
 ) -> None:
     """Tracking parameters are not identity, so they cannot matter."""
-    clean = JobFingerprint.primary(company=company, title=title, url=f"https://example.com/{path}")
+    clean = JobFingerprint.primary(
+        company=company, title=title, url=f"https://example.com/{path}"
+    )
     noisy = JobFingerprint.primary(
         company=company,
         title=title,
@@ -330,7 +346,9 @@ def test_title_key_uses_the_canonical_normalizer() -> None:
     assert _title_key("Café") == DEFAULT_NORMALIZER.normalize_key("Café")
     # Full-width Latin is a compatibility form of the same letters, so
     # NFKC folds it onto the ASCII spelling.
-    fullwidth = "".join(chr(ord(ch) + 0xFEE0) if " " <= ch <= "~" else ch for ch in "Senior AI")
+    fullwidth = "".join(
+        chr(ord(ch) + 0xFEE0) if " " <= ch <= "~" else ch for ch in "Senior AI"
+    )
     assert _title_key(f"{fullwidth} Engineer") == _title_key("Senior AI Engineer")
     # Invisible marks carry no identity and cannot split a word.
     assert _title_key("Sen\u200bior AI Engineer") == _title_key("Senior AI Engineer")
@@ -370,7 +388,11 @@ def test_composed_and_decomposed_titles_share_one_fingerprint() -> None:
     assert base == decomposed
 
 
-@given(text=st.text(alphabet=st.characters(blacklist_categories=("Cs",)), min_size=1, max_size=30))
+@given(
+    text=st.text(
+        alphabet=st.characters(blacklist_categories=("Cs",)), min_size=1, max_size=30
+    )
+)
 @hyp_settings(max_examples=100, deadline=None)
 def test_title_and_location_keys_agree_with_the_normalizer(text: str) -> None:
     """Whatever the text, the key is the normalizer's key."""
@@ -388,7 +410,9 @@ def test_distinct_corpus_never_collides() -> None:
         ("Acme", "Senior ML Engineer", "https://acme.com/jobs/ml-1"),
         ("Acme Inc", "Senior AI Engineer", "https://acme.com/jobs/ai-1"),
     ]
-    fingerprints = {JobFingerprint.primary(company=c, title=t, url=u) for c, t, u in postings}
+    fingerprints = {
+        JobFingerprint.primary(company=c, title=t, url=u) for c, t, u in postings
+    }
     # "Acme" and "Acme Inc" normalize to the same company key, so
     # the last posting is the same job as the first: 6 postings,
     # 5 fingerprints.

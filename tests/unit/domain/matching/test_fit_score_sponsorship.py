@@ -87,7 +87,9 @@ class TestRefusal:
         assert dimension.evidence == (
             'the posting refuses work-authorization sponsorship: "not sponsor"',
         )
-        assert dimension.gaps == ("the posting states it does not sponsor work authorization",)
+        assert dimension.gaps == (
+            "the posting states it does not sponsor work authorization",
+        )
 
 
 class TestSilence:
@@ -103,7 +105,10 @@ class TestSilence:
 
 class TestInvariants:
     def test_a_tier_that_matched_something_never_reads_as_unknown(self) -> None:
-        for description in ("Visa sponsorship available", "We cannot sponsor this role"):
+        for description in (
+            "Visa sponsorship available",
+            "We cannot sponsor this role",
+        ):
             dimension = red_flags_dimension(_signal(description))
             assert dimension.evidence_tier is EVIDENCE_SUPPORTED
             assert dimension.evidence, description

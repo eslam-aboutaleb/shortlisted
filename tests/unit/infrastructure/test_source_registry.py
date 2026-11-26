@@ -237,7 +237,9 @@ async def test_listing_configured_sources_skips_the_unconfigured() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_a_duplicate_source_name_is_skipped_not_raised(settings: Settings) -> None:
+async def test_a_duplicate_source_name_is_skipped_not_raised(
+    settings: Settings,
+) -> None:
     """A duplicate name must not stop the process from starting.
 
     `SourceRegistry` refuses it, which is right for a deliberate
@@ -269,9 +271,15 @@ async def test_every_configured_board_registers_and_a_repeat_is_visible(
     duplicate = _BoardedSource("greenhouse", "beta")
 
     with caplog.at_level(logging.WARNING, logger="app.infrastructure.composition"):
-        registry = build_source_registry(settings, job_sources=(acme, beta, gamma, duplicate))
+        registry = build_source_registry(
+            settings, job_sources=(acme, beta, gamma, duplicate)
+        )
 
-    assert [source.identity for source in registry.job_sources()] == ["acme", "beta", "gamma"]
+    assert [source.identity for source in registry.job_sources()] == [
+        "acme",
+        "beta",
+        "gamma",
+    ]
     assert "already holds that name and identity" in caplog.text
     # The skip is logged against the kind and the mode — never the board token.
     assert getattr(caplog.records[-1], "source", None) == "greenhouse"
@@ -357,7 +365,9 @@ async def test_the_serpapi_source_needs_a_key(settings: Settings) -> None:
 async def test_the_serpapi_page_cap_comes_from_settings(settings: Settings) -> None:
     """The cap is budget, not preference: a deployment that pays per request
     can lower it without a code change."""
-    configured = _serpapi_settings(settings, serpapi_max_pages=2, rate_limit_per_host_rps=1_000)
+    configured = _serpapi_settings(
+        settings, serpapi_max_pages=2, rate_limit_per_host_rps=1_000
+    )
 
     async def handler(_: httpx.Request) -> httpx.Response:
         page = len(made)

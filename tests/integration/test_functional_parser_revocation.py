@@ -28,7 +28,9 @@ async def test_revocation_during_functional_parse_cannot_restore_connection(sett
     engine = build_engine(settings)
     storage = LocalStorage(
         root=settings.storage.local_root,
-        cipher=AesGcmCipher(EnvMasterKeyProvider("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")),
+        cipher=AesGcmCipher(
+            EnvMasterKeyProvider("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
+        ),
     )
     parser = CompositeDocumentParser()
     entered, proceed = asyncio.Event(), asyncio.Event()
@@ -69,12 +71,17 @@ async def test_revocation_during_functional_parse_cannot_restore_connection(sett
             transport=httpx.ASGITransport(app), base_url="http://test"
         ) as client:
             assert (
-                await client.post("/api/connections/cv_parser/configure", json={"enabled": True})
+                await client.post(
+                    "/api/connections/cv_parser/configure", json={"enabled": True}
+                )
             ).status_code == 200
             task = asyncio.create_task(
                 client.post(
                     "/api/connections/cv_parser/functional-test",
-                    json={"resume_id": str(document.id), "expected_fields": ["Python Engineer"]},
+                    json={
+                        "resume_id": str(document.id),
+                        "expected_fields": ["Python Engineer"],
+                    },
                 )
             )
             try:

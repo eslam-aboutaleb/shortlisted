@@ -28,117 +28,294 @@ def _money(amount: str, currency: str) -> Money:
 PARSE_CASES: list[tuple[str, dict[str, object] | None]] = [
     (
         "$90k–$120k",
-        {"min": "90000", "max": "120000", "currency": "USD", "period": SalaryPeriod.YEAR},
+        {
+            "min": "90000",
+            "max": "120000",
+            "currency": "USD",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "$90k - $120k",
-        {"min": "90000", "max": "120000", "currency": "USD", "period": SalaryPeriod.YEAR},
+        {
+            "min": "90000",
+            "max": "120000",
+            "currency": "USD",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "$90k—$120k",
-        {"min": "90000", "max": "120000", "currency": "USD", "period": SalaryPeriod.YEAR},
+        {
+            "min": "90000",
+            "max": "120000",
+            "currency": "USD",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "between $90k and $120k",
-        {"min": "90000", "max": "120000", "currency": "USD", "period": SalaryPeriod.YEAR},
+        {
+            "min": "90000",
+            "max": "120000",
+            "currency": "USD",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "90k to 120k USD",
-        {"min": "90000", "max": "120000", "currency": "USD", "period": SalaryPeriod.YEAR},
+        {
+            "min": "90000",
+            "max": "120000",
+            "currency": "USD",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "£45,000 - £55,000 per annum",
-        {"min": "45000", "max": "55000", "currency": "GBP", "period": SalaryPeriod.YEAR},
+        {
+            "min": "45000",
+            "max": "55000",
+            "currency": "GBP",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "£45,000-£55,000 a year",
-        {"min": "45000", "max": "55000", "currency": "GBP", "period": SalaryPeriod.YEAR},
+        {
+            "min": "45000",
+            "max": "55000",
+            "currency": "GBP",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "EGP 25,000 monthly",
-        {"min": "25000", "max": "25000", "currency": "EGP", "period": SalaryPeriod.MONTH},
+        {
+            "min": "25000",
+            "max": "25000",
+            "currency": "EGP",
+            "period": SalaryPeriod.MONTH,
+        },
     ),
     (
         "EGP 25,000 / month",
-        {"min": "25000", "max": "25000", "currency": "EGP", "period": SalaryPeriod.MONTH},
+        {
+            "min": "25000",
+            "max": "25000",
+            "currency": "EGP",
+            "period": SalaryPeriod.MONTH,
+        },
     ),
     (
         "per month: EGP 25,000",
-        {"min": "25000", "max": "25000", "currency": "EGP", "period": SalaryPeriod.MONTH},
+        {
+            "min": "25000",
+            "max": "25000",
+            "currency": "EGP",
+            "period": SalaryPeriod.MONTH,
+        },
     ),
     (
         "€60,000 a year",
-        {"min": "60000", "max": "60000", "currency": "EUR", "period": SalaryPeriod.YEAR},
+        {
+            "min": "60000",
+            "max": "60000",
+            "currency": "EUR",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "€60,000 - €65,000 per year",
-        {"min": "60000", "max": "65000", "currency": "EUR", "period": SalaryPeriod.YEAR},
+        {
+            "min": "60000",
+            "max": "65000",
+            "currency": "EUR",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "annual salary: $95,000",
-        {"min": "95000", "max": "95000", "currency": "USD", "period": SalaryPeriod.YEAR},
+        {
+            "min": "95000",
+            "max": "95000",
+            "currency": "USD",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
-    ("$95k/year", {"min": "95000", "max": "95000", "currency": "USD", "period": SalaryPeriod.YEAR}),
-    ("$1.2M", {"min": "1200000", "max": "1200000", "currency": "USD", "period": SalaryPeriod.YEAR}),
+    (
+        "$95k/year",
+        {
+            "min": "95000",
+            "max": "95000",
+            "currency": "USD",
+            "period": SalaryPeriod.YEAR,
+        },
+    ),
+    (
+        "$1.2M",
+        {
+            "min": "1200000",
+            "max": "1200000",
+            "currency": "USD",
+            "period": SalaryPeriod.YEAR,
+        },
+    ),
     (
         "$1.2M per year",
-        {"min": "1200000", "max": "1200000", "currency": "USD", "period": SalaryPeriod.YEAR},
+        {
+            "min": "1200000",
+            "max": "1200000",
+            "currency": "USD",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "¥10M annually",
-        {"min": "10000000", "max": "10000000", "currency": "JPY", "period": SalaryPeriod.YEAR},
+        {
+            "min": "10000000",
+            "max": "10000000",
+            "currency": "JPY",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "₹12 LPA",
-        {"min": "1200000", "max": "1200000", "currency": "INR", "period": SalaryPeriod.YEAR},
+        {
+            "min": "1200000",
+            "max": "1200000",
+            "currency": "INR",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "₹12 lakh per annum",
-        {"min": "1200000", "max": "1200000", "currency": "INR", "period": SalaryPeriod.YEAR},
+        {
+            "min": "1200000",
+            "max": "1200000",
+            "currency": "INR",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "₩50,000,000/year",
-        {"min": "50000000", "max": "50000000", "currency": "KRW", "period": SalaryPeriod.YEAR},
+        {
+            "min": "50000000",
+            "max": "50000000",
+            "currency": "KRW",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "CHF 120k",
-        {"min": "120000", "max": "120000", "currency": "CHF", "period": SalaryPeriod.YEAR},
+        {
+            "min": "120000",
+            "max": "120000",
+            "currency": "CHF",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "AED 300,000 annually",
-        {"min": "300000", "max": "300000", "currency": "AED", "period": SalaryPeriod.YEAR},
+        {
+            "min": "300000",
+            "max": "300000",
+            "currency": "AED",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "SGD 80,000",
-        {"min": "80000", "max": "80000", "currency": "SGD", "period": SalaryPeriod.YEAR},
+        {
+            "min": "80000",
+            "max": "80000",
+            "currency": "SGD",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "DKK 40,000 / month",
-        {"min": "40000", "max": "40000", "currency": "DKK", "period": SalaryPeriod.MONTH},
+        {
+            "min": "40000",
+            "max": "40000",
+            "currency": "DKK",
+            "period": SalaryPeriod.MONTH,
+        },
     ),
     (
         "RMB 100,000",
-        {"min": "100000", "max": "100000", "currency": "CNY", "period": SalaryPeriod.YEAR},
+        {
+            "min": "100000",
+            "max": "100000",
+            "currency": "CNY",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "CN¥100,000",
-        {"min": "100000", "max": "100000", "currency": "CNY", "period": SalaryPeriod.YEAR},
+        {
+            "min": "100000",
+            "max": "100000",
+            "currency": "CNY",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
-    ("US$90,000", {"min": "90000", "max": "90000", "currency": "USD", "period": SalaryPeriod.YEAR}),
-    ("CA$90,000", {"min": "90000", "max": "90000", "currency": "CAD", "period": SalaryPeriod.YEAR}),
-    ("A$90,000", {"min": "90000", "max": "90000", "currency": "AUD", "period": SalaryPeriod.YEAR}),
-    ("HK$90,000", {"min": "90000", "max": "90000", "currency": "HKD", "period": SalaryPeriod.YEAR}),
-    ("up to $80/hour", {"min": None, "max": "80", "currency": "USD", "period": SalaryPeriod.HOUR}),
+    (
+        "US$90,000",
+        {
+            "min": "90000",
+            "max": "90000",
+            "currency": "USD",
+            "period": SalaryPeriod.YEAR,
+        },
+    ),
+    (
+        "CA$90,000",
+        {
+            "min": "90000",
+            "max": "90000",
+            "currency": "CAD",
+            "period": SalaryPeriod.YEAR,
+        },
+    ),
+    (
+        "A$90,000",
+        {
+            "min": "90000",
+            "max": "90000",
+            "currency": "AUD",
+            "period": SalaryPeriod.YEAR,
+        },
+    ),
+    (
+        "HK$90,000",
+        {
+            "min": "90000",
+            "max": "90000",
+            "currency": "HKD",
+            "period": SalaryPeriod.YEAR,
+        },
+    ),
+    (
+        "up to $80/hour",
+        {"min": None, "max": "80", "currency": "USD", "period": SalaryPeriod.HOUR},
+    ),
     (
         "up to $80 per hour",
         {"min": None, "max": "80", "currency": "USD", "period": SalaryPeriod.HOUR},
     ),
-    ("$25/hr", {"min": "25", "max": "25", "currency": "USD", "period": SalaryPeriod.HOUR}),
+    (
+        "$25/hr",
+        {"min": "25", "max": "25", "currency": "USD", "period": SalaryPeriod.HOUR},
+    ),
     (
         "hourly pay: $15 - $20",
         {"min": "15", "max": "20", "currency": "USD", "period": SalaryPeriod.HOUR},
     ),
-    ("hourly: $15-$20", {"min": "15", "max": "20", "currency": "USD", "period": SalaryPeriod.HOUR}),
+    (
+        "hourly: $15-$20",
+        {"min": "15", "max": "20", "currency": "USD", "period": SalaryPeriod.HOUR},
+    ),
     (
         "$50,000 daily",
         {"min": "50000", "max": "50000", "currency": "USD", "period": SalaryPeriod.DAY},
@@ -155,15 +332,26 @@ PARSE_CASES: list[tuple[str, dict[str, object] | None]] = [
         "at least $70,000",
         {"min": "70000", "max": None, "currency": "USD", "period": SalaryPeriod.YEAR},
     ),
-    ("from $90,000", {"min": "90000", "max": None, "currency": "USD", "period": SalaryPeriod.YEAR}),
-    ("$90,000+", {"min": "90000", "max": None, "currency": "USD", "period": SalaryPeriod.YEAR}),
+    (
+        "from $90,000",
+        {"min": "90000", "max": None, "currency": "USD", "period": SalaryPeriod.YEAR},
+    ),
+    (
+        "$90,000+",
+        {"min": "90000", "max": None, "currency": "USD", "period": SalaryPeriod.YEAR},
+    ),
     (
         "$90,000 or more",
         {"min": "90000", "max": None, "currency": "USD", "period": SalaryPeriod.YEAR},
     ),
     (
         "40k EUR + bonus (bonus not guaranteed)",
-        {"min": "40000", "max": "40000", "currency": "EUR", "period": SalaryPeriod.YEAR},
+        {
+            "min": "40000",
+            "max": "40000",
+            "currency": "EUR",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "base $90k + uncapped bonus",
@@ -197,20 +385,48 @@ PARSE_CASES: list[tuple[str, dict[str, object] | None]] = [
     ),
     (
         "$90k + 10% bonus + equity",
-        {"min": "90000", "max": "90000", "currency": "USD", "period": SalaryPeriod.YEAR},
+        {
+            "min": "90000",
+            "max": "90000",
+            "currency": "USD",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "€55,000 - €65,000 plus 10% bonus",
-        {"min": "55000", "max": "65000", "currency": "EUR", "period": SalaryPeriod.YEAR},
+        {
+            "min": "55000",
+            "max": "65000",
+            "currency": "EUR",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
-    ("100000", {"min": "100000", "max": "100000", "currency": "USD", "period": SalaryPeriod.YEAR}),
+    (
+        "100000",
+        {
+            "min": "100000",
+            "max": "100000",
+            "currency": "USD",
+            "period": SalaryPeriod.YEAR,
+        },
+    ),
     (
         "100,000.00",
-        {"min": "100000.00", "max": "100000.00", "currency": "USD", "period": SalaryPeriod.YEAR},
+        {
+            "min": "100000.00",
+            "max": "100000.00",
+            "currency": "USD",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
     (
         "$90,000.50",
-        {"min": "90000.50", "max": "90000.50", "currency": "USD", "period": SalaryPeriod.YEAR},
+        {
+            "min": "90000.50",
+            "max": "90000.50",
+            "currency": "USD",
+            "period": SalaryPeriod.YEAR,
+        },
     ),
 ]
 
@@ -256,7 +472,9 @@ AMBIGUOUS_CASES: list[str] = [
 def test_parse_salary_table(text: str, expected: dict[str, object]) -> None:
     result = parse_salary_detailed(text, default_currency="USD")
     salary = result.salary
-    assert salary is not None, f"expected a parse for {text!r}, got warnings {result.warnings}"
+    assert salary is not None, (
+        f"expected a parse for {text!r}, got warnings {result.warnings}"
+    )
     assert salary.currency == expected["currency"]
     assert salary.period == expected["period"]
     if expected.get("min") is None:
@@ -316,13 +534,17 @@ def test_currency_mentioned_away_from_the_amount_is_used() -> None:
 
 
 def test_currencies_mentioned_away_from_the_amount_conflict() -> None:
-    result = parse_salary_detailed("paid in USD or EUR. the base pay is 100000 per year.")
+    result = parse_salary_detailed(
+        "paid in USD or EUR. the base pay is 100000 per year."
+    )
     assert result.salary is None
     assert any("conflicting" in warning.lower() for warning in result.warnings)
 
 
 def test_mentioned_symbols_away_from_the_amount_conflict() -> None:
-    result = parse_salary_detailed("paid in US$, € or RMB. the base pay is 100000 per year.")
+    result = parse_salary_detailed(
+        "paid in US$, € or RMB. the base pay is 100000 per year."
+    )
     assert result.salary is None
     assert any("conflicting" in warning.lower() for warning in result.warnings)
 

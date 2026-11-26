@@ -61,7 +61,9 @@ def migrated_db(settings: Settings) -> Iterator[str]:
 
 
 @pytest.fixture
-async def migrated(migrated_db: str, settings: Settings) -> AsyncIterator[AsyncConnection]:
+async def migrated(
+    migrated_db: str, settings: Settings
+) -> AsyncIterator[AsyncConnection]:
     """A connection to the migrated database."""
     from app.infrastructure.db.engine import build_engine
 
@@ -328,7 +330,9 @@ async def test_career_facts_generated_tsvector(migrated: AsyncConnection) -> Non
         )
     )
     result = await migrated.execute(
-        sa.text("select search_vector from career_facts where title = 'Senior Backend Engineer'")
+        sa.text(
+            "select search_vector from career_facts where title = 'Senior Backend Engineer'"
+        )
     )
     vector = result.scalar_one()
     assert vector is not None
@@ -377,7 +381,9 @@ async def test_submission_compare_and_set_prevents_double_submit(
     )
     token = (
         await migrated.execute(
-            sa.text("select submission_token from applications where idempotency_key='cas_1'")
+            sa.text(
+                "select submission_token from applications where idempotency_key='cas_1'"
+            )
         )
     ).scalar_one()
 
@@ -403,6 +409,10 @@ async def _insert_job(
             "values (:cand, :fp, 'test', :ext, 'http://example.test/job', 'Engineer', "
             "'Acme', 'acme', 'description', now()) returning id"
         ),
-        {"cand": candidate, "fp": fingerprint, "ext": f"ext_{fingerprint}_{uuid.uuid4().hex[:6]}"},
+        {
+            "cand": candidate,
+            "fp": fingerprint,
+            "ext": f"ext_{fingerprint}_{uuid.uuid4().hex[:6]}",
+        },
     )
     return result.scalar_one()

@@ -22,7 +22,11 @@ import pytest
 from app.domain.common.errors import PermanentError, TransientError
 from app.domain.ports import JobQuery
 from app.infrastructure.sources.client import backoff_for_response, backoff_seconds
-from app.infrastructure.sources.serpapi import MAX_PAGES, PAGE_SIZE, SerpApiGoogleJobsSource
+from app.infrastructure.sources.serpapi import (
+    MAX_PAGES,
+    PAGE_SIZE,
+    SerpApiGoogleJobsSource,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -163,7 +167,9 @@ async def test_a_normal_run_collects_up_to_the_discovery_limit() -> None:
         nonlocal calls
         calls += 1
         count = PAGE_SIZE if calls == 1 else 1
-        return httpx.Response(200, json=_page(*[_result(f"{calls}-{i}") for i in range(count)]))
+        return httpx.Response(
+            200, json=_page(*[_result(f"{calls}-{i}") for i in range(count)])
+        )
 
     source = _source(handler)
 
@@ -186,7 +192,9 @@ async def test_pagination_advances_by_the_page_size() -> None:
         nonlocal calls
         calls += 1
         starts.append(request.url.params.get("start", ""))
-        return httpx.Response(200, json=_page(*[_result(f"{calls}-{i}") for i in range(PAGE_SIZE)]))
+        return httpx.Response(
+            200, json=_page(*[_result(f"{calls}-{i}") for i in range(PAGE_SIZE)])
+        )
 
     source = _source(handler)
 
@@ -207,7 +215,10 @@ async def test_work_from_home_maps_to_remote() -> None:
             json=_page(
                 _result(
                     1,
-                    detected_extensions={"posted_at": "1 day ago", "work_from_home": True},
+                    detected_extensions={
+                        "posted_at": "1 day ago",
+                        "work_from_home": True,
+                    },
                 )
             ),
         )
@@ -286,7 +297,8 @@ async def test_an_absent_salary_extension_keeps_both_salary_fields_none() -> Non
 async def test_a_salary_chip_in_extensions_is_used_when_no_extension_holds_it() -> None:
     source = _source(
         lambda _: httpx.Response(
-            200, json=_page(_result(1, extensions=["Full-time", "$120K - $150K a year"]))
+            200,
+            json=_page(_result(1, extensions=["Full-time", "$120K - $150K a year"])),
         )
     )
 
@@ -342,7 +354,8 @@ async def test_a_moments_ago_label_is_the_newest_posting() -> None:
     """ "A moment ago" is an age the reader understands, not one it drops."""
     source = _source(
         lambda _: httpx.Response(
-            200, json=_page(_result(1, detected_extensions={"posted_at": "a moment ago"}))
+            200,
+            json=_page(_result(1, detected_extensions={"posted_at": "a moment ago"})),
         )
     )
 
@@ -355,7 +368,8 @@ async def test_an_indeterminate_age_is_still_dropped_when_it_is_in_the_past() ->
     """A parseable age older than the cutoff is still outside the window."""
     source = _source(
         lambda _: httpx.Response(
-            200, json=_page(_result(1, detected_extensions={"posted_at": "2 weeks ago"}))
+            200,
+            json=_page(_result(1, detected_extensions={"posted_at": "2 weeks ago"})),
         )
     )
 
@@ -393,7 +407,11 @@ async def test_a_rate_limit_is_retried_and_then_served() -> None:
     def handler(_: httpx.Request) -> httpx.Response:
         # The first answer is the throttle; the page after it is the one the
         # adapter reads, and a page beyond it would only repeat it.
-        return responses.pop(0) if responses else httpx.Response(200, json=_full_page("ok"))
+        return (
+            responses.pop(0)
+            if responses
+            else httpx.Response(200, json=_full_page("ok"))
+        )
 
     source = _source(handler, sleeper=sleeper)
 
@@ -460,7 +478,9 @@ async def test_a_client_error_is_permanent() -> None:
 async def test_a_redirect_is_refused_rather_than_followed() -> None:
     """Leaving the endpoint is an error, never an instruction to follow."""
     source = _source(
-        lambda _: httpx.Response(301, headers={"Location": "https://example.test/moved"})
+        lambda _: httpx.Response(
+            301, headers={"Location": "https://example.test/moved"}
+        )
     )
 
     with pytest.raises(PermanentError, match="redirect"):
@@ -537,7 +557,9 @@ async def test_close_is_idempotent() -> None:
 
 
 async def test_an_injected_client_is_left_to_its_owner() -> None:
-    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200)))
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200))
+    )
     source = SerpApiGoogleJobsSource("test-key", client=client, clock=lambda: NOW)
 
     await source.close()
@@ -561,7 +583,9 @@ async def test_an_owned_client_never_follows_a_redirect(
             timeout=timeout,
             follow_redirects=follow_redirects,
             transport=httpx.MockTransport(
-                lambda _: httpx.Response(307, headers={"Location": "https://example.test/x"})
+                lambda _: httpx.Response(
+                    307, headers={"Location": "https://example.test/x"}
+                )
             ),
         )
         built["client"] = client
@@ -604,7 +628,9 @@ def test_a_stated_retry_after_wins_and_is_capped() -> None:
 
 
 def test_an_unreadable_retry_after_falls_back_to_the_backoff() -> None:
-    response = httpx.Response(429, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"})
+    response = httpx.Response(
+        429, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}
+    )
 
     assert backoff_for_response(response, 1.0, 0, cap=30.0, rng=lambda: 0.5) == 1.0
 

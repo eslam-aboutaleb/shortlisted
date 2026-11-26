@@ -50,8 +50,12 @@ class TestBounds:
             SearchLimits(overfetch_factor=MAX_OVERFETCH_FACTOR + 0.1)
 
     def test_both_bounds_are_accepted(self) -> None:
-        assert SearchLimits(overfetch_factor=MIN_OVERFETCH_FACTOR).overfetch_factor == 1.0
-        assert SearchLimits(overfetch_factor=MAX_OVERFETCH_FACTOR).overfetch_factor == 2.0
+        assert (
+            SearchLimits(overfetch_factor=MIN_OVERFETCH_FACTOR).overfetch_factor == 1.0
+        )
+        assert (
+            SearchLimits(overfetch_factor=MAX_OVERFETCH_FACTOR).overfetch_factor == 2.0
+        )
 
     def test_a_mid_range_factor_is_kept(self) -> None:
         assert SearchLimits(overfetch_factor=1.4).overfetch_factor == 1.4
@@ -85,14 +89,18 @@ class TestRoundTrip:
         assert limits.to_dict()["overfetch_factor"] == 1.4
 
     def test_a_default_configuration_serializes_the_factor(self) -> None:
-        assert SearchPreferences.defaults().to_dict()["limits"]["overfetch_factor"] == 1.0
+        assert (
+            SearchPreferences.defaults().to_dict()["limits"]["overfetch_factor"] == 1.0
+        )
 
     def test_dict_round_trip_is_lossless(self) -> None:
         limits = SearchLimits(discover=40, shortlist=20, overfetch_factor=1.6)
         assert SearchLimits.from_dict(limits.to_dict()) == limits
 
     def test_yaml_round_trip_is_lossless(self) -> None:
-        prefs = SearchPreferences(limits=SearchLimits(discover=40, overfetch_factor=1.6))
+        prefs = SearchPreferences(
+            limits=SearchLimits(discover=40, overfetch_factor=1.6)
+        )
         assert SearchPreferences.from_yaml(prefs.to_yaml()) == prefs
 
     def test_a_factor_written_as_an_integer_round_trips(self) -> None:
@@ -107,6 +115,8 @@ class TestRoundTrip:
         assert SearchLimits.from_dict({"discover": 50}).overfetch_factor == 1.0
 
     def test_preferences_from_dict_reads_the_factor(self) -> None:
-        prefs = SearchPreferences.from_dict({"limits": {"discover": 50, "overfetch_factor": 1.7}})
+        prefs = SearchPreferences.from_dict(
+            {"limits": {"discover": 50, "overfetch_factor": 1.7}}
+        )
         assert prefs.limits.discover == 50
         assert prefs.limits.overfetch_factor == 1.7
