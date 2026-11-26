@@ -407,7 +407,11 @@ async def test_tool_discovery_reads_provider_restrictions_for_each_account(setti
                 "/api/mcp/v1/tools/search_jobs",
                 json={"arguments": {"query": "Engineer", "idempotency_key": "denied"}},
             )
-            assert denied.json()["error"]["code"] == "not_found"
+            # The caller holds the tool's scope, so its existence is no
+            # secret: the call fails as unavailable with the reason, never
+            # as an unknown tool.
+            assert denied.json()["error"]["code"] == "unavailable"
+            assert "not allowed this operation" in denied.json()["error"]["message"]
             assert not source.search_calls
             current = Principal(other, is_local=True)
             other_tools = {
