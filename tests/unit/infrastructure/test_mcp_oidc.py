@@ -17,10 +17,7 @@ RESOURCE = "https://api.example/mcp"
 
 def _issuer_fixture():
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    public = {
-        **json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())),
-        "kid": "one",
-    }
+    public = {**json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())), "kid": "one"}
     calls = []
 
     def transport(request):
@@ -87,10 +84,7 @@ async def test_symmetric_or_oversized_token_does_not_fetch_metadata():
     transport, _, calls = _issuer_fixture()
     verifier = OidcTokenVerifier(ISSUER, RESOURCE, transport=transport)
     try:
-        for token in [
-            jwt.encode({"sub": "x"}, "x" * 32, algorithm="HS256"),
-            "x" * 16385,
-        ]:
+        for token in [jwt.encode({"sub": "x"}, "x" * 32, algorithm="HS256"), "x" * 16385]:
             with pytest.raises(ToolError):
                 await verifier.verify(token)
         assert calls == []

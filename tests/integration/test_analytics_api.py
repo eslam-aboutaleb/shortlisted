@@ -603,10 +603,7 @@ def test_a_top_n_limit_reports_that_it_truncated(
         jobs=jobs,
         applications=tuple(
             _application(
-                candidate,
-                job,
-                status=ApplicationStatus.SUBMITTED,
-                idempotency_key=f"k{index}",
+                candidate, job, status=ApplicationStatus.SUBMITTED, idempotency_key=f"k{index}"
             )
             for index, job in enumerate(jobs)
         ),
@@ -671,10 +668,7 @@ def test_another_candidate_never_appears_in_the_funnel(
         jobs=(theirs,),
         applications=(
             _application(
-                other,
-                theirs,
-                status=ApplicationStatus.SUBMITTED,
-                idempotency_key="theirs",
+                other, theirs, status=ApplicationStatus.SUBMITTED, idempotency_key="theirs"
             ),
         ),
     )
@@ -718,16 +712,10 @@ def outcomes(settings: Settings, candidate: CandidateId) -> dict[str, Any]:
         jobs=(submitted, rejected, pending, far_away),
         applications=(
             _application(
-                candidate,
-                submitted,
-                status=ApplicationStatus.SUBMITTED,
-                idempotency_key="sub",
+                candidate, submitted, status=ApplicationStatus.SUBMITTED, idempotency_key="sub"
             ),
             _application(
-                candidate,
-                rejected,
-                status=ApplicationStatus.REJECTED,
-                idempotency_key="rej",
+                candidate, rejected, status=ApplicationStatus.REJECTED, idempotency_key="rej"
             ),
             _application(
                 candidate,
@@ -851,10 +839,7 @@ def test_a_candidate_who_submitted_nothing_has_no_rejection_rate(
         jobs=(job,),
         applications=(
             _application(
-                candidate,
-                job,
-                status=ApplicationStatus.READY_FOR_REVIEW,
-                idempotency_key="a",
+                candidate, job, status=ApplicationStatus.READY_FOR_REVIEW, idempotency_key="a"
             ),
         ),
     )
@@ -873,30 +858,18 @@ def test_the_average_fit_score_is_over_scored_postings_only(
     _store(
         settings,
         jobs=(scored, unscored),
-        matches=(
-            _match(candidate, scored, score=80),
-            _match(candidate, unscored, score=40),
-        ),
+        matches=(_match(candidate, scored, score=80), _match(candidate, unscored, score=40)),
         applications=(
             _application(
-                candidate,
-                scored,
-                status=ApplicationStatus.SUBMITTED,
-                idempotency_key="a",
+                candidate, scored, status=ApplicationStatus.SUBMITTED, idempotency_key="a"
             ),
             _application(
-                candidate,
-                unscored,
-                status=ApplicationStatus.SUBMITTED,
-                idempotency_key="b",
+                candidate, unscored, status=ApplicationStatus.SUBMITTED, idempotency_key="b"
             ),
             # An application to a posting nothing scored must not drag the mean
             # down to 40 and be read as "the candidate scores 40 here".
             _application(
-                candidate,
-                scored,
-                status=ApplicationStatus.SUBMITTED,
-                idempotency_key="c",
+                candidate, scored, status=ApplicationStatus.SUBMITTED, idempotency_key="c"
             ),
         ),
     )
@@ -933,11 +906,7 @@ def test_the_average_salary_is_grouped_by_currency_and_never_converted(
     egp_low = _salaried_job(candidate, title="EGP Low", annual_min="120000", annual_max="120000")
     egp_high = _salaried_job(candidate, title="EGP High", annual_min="180000", annual_max="180000")
     usd = _salaried_job(
-        candidate,
-        title="USD Role",
-        currency="USD",
-        annual_min="60000",
-        annual_max="60000",
+        candidate, title="USD Role", currency="USD", annual_min="60000", annual_max="60000"
     )
     quiet = _job(candidate, title="No Salary", status=JobStatus.SHORTLISTED)
     jobs = (egp_low, egp_high, usd, quiet)
@@ -946,10 +915,7 @@ def test_the_average_salary_is_grouped_by_currency_and_never_converted(
         jobs=jobs,
         applications=tuple(
             _application(
-                candidate,
-                job,
-                status=ApplicationStatus.SUBMITTED,
-                idempotency_key=f"k{index}",
+                candidate, job, status=ApplicationStatus.SUBMITTED, idempotency_key=f"k{index}"
             )
             for index, job in enumerate(jobs)
         ),
@@ -1014,10 +980,7 @@ def test_the_response_analytics_never_counts_another_candidates_rows(
         matches=(_match(other, theirs, score=1),),
         applications=(
             _application(
-                other,
-                theirs,
-                status=ApplicationStatus.REJECTED,
-                idempotency_key="theirs",
+                other, theirs, status=ApplicationStatus.REJECTED, idempotency_key="theirs"
             ),
         ),
     )

@@ -12,9 +12,7 @@ from app.application.capabilities.operations import OperationService, OperationS
 from app.config.settings import McpServerSettings
 from app.domain.common.ids import CandidateId
 from app.infrastructure.db.engine import build_engine
-from app.infrastructure.db.repositories.sql.capability_operations import (
-    SqlOperationStore,
-)
+from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.workers import mcp_operations
 

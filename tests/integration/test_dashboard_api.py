@@ -277,16 +277,7 @@ def populated(
     rejected = _job(candidate, title="Rejected Role", status=JobStatus.REJECTED)
     applied = _job(candidate, title="Applied Role", status=JobStatus.APPLIED)
 
-    jobs = (
-        fresh[0],
-        fresh[1],
-        normalized,
-        enriched,
-        scored,
-        shortlisted,
-        rejected,
-        applied,
-    )
+    jobs = (fresh[0], fresh[1], normalized, enriched, scored, shortlisted, rejected, applied)
     _store(
         settings,
         jobs=jobs,
@@ -296,13 +287,7 @@ def populated(
             _match(candidate, normalized, score=70, weighted_score=0.70),
             _match(candidate, enriched, score=65, weighted_score=0.65),
             _match(candidate, scored, score=60, weighted_score=0.60),
-            _match(
-                candidate,
-                shortlisted,
-                score=95,
-                weighted_score=0.95,
-                is_shortlisted=True,
-            ),
+            _match(candidate, shortlisted, score=95, weighted_score=0.95, is_shortlisted=True),
             _match(candidate, rejected, score=10, weighted_score=0.10),
             _match(candidate, applied, score=96, weighted_score=0.96),
         ),
@@ -376,12 +361,7 @@ def test_the_cards_declare_the_statuses_they_count(
 ) -> None:
     body = api.get("/api/dashboard/summary").json()
     statuses = body["card_statuses"]
-    assert set(statuses["new_matches"]) == {
-        "DISCOVERED",
-        "NORMALIZED",
-        "ENRICHED",
-        "SCORED",
-    }
+    assert set(statuses["new_matches"]) == {"DISCOVERED", "NORMALIZED", "ENRICHED", "SCORED"}
     assert statuses["shortlisted"] == ["SHORTLISTED"]
     assert statuses["ready_to_apply"] == ["READY_FOR_REVIEW"]
     assert statuses["applied"] == ["SUBMITTED"]
@@ -555,13 +535,7 @@ def test_another_candidate_never_appears_in_the_summary(
         jobs=(theirs, theirs_shortlisted),
         matches=(
             _match(other, theirs, score=99, weighted_score=0.99),
-            _match(
-                other,
-                theirs_shortlisted,
-                score=98,
-                weighted_score=0.98,
-                is_shortlisted=True,
-            ),
+            _match(other, theirs_shortlisted, score=98, weighted_score=0.98, is_shortlisted=True),
         ),
         applications=(
             _application(

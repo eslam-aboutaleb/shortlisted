@@ -61,9 +61,7 @@ _ALL_OUTCOMES = {
 }
 
 
-async def _review(
-    example: EvalExample,
-) -> tuple[ReviewLoop, GeneratedAnswer, FakeLLMProvider]:
+async def _review(example: EvalExample) -> tuple[ReviewLoop, GeneratedAnswer, FakeLLMProvider]:
     """Run the example's scripted conversation through the real loop."""
     data = example.input
     llm = FakeLLMProvider()

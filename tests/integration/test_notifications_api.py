@@ -49,10 +49,7 @@ from app.infrastructure.notifications.dispatch import (
 )
 from app.infrastructure.notifications.email import SmtpEmailProvider
 from app.infrastructure.notifications.render import NotificationType, render
-from app.infrastructure.notifications.telegram import (
-    TelegramProvider,
-    _raise_for_status,
-)
+from app.infrastructure.notifications.telegram import TelegramProvider, _raise_for_status
 
 pytestmark = [pytest.mark.integration]
 

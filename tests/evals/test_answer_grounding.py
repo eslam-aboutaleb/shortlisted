@@ -109,9 +109,7 @@ async def test_the_answer_matches_the_dataset(example: EvalExample) -> None:
     _MODEL_FREE_EXAMPLES,
     ids=[item.id for item in _MODEL_FREE_EXAMPLES],
 )
-async def test_a_structured_question_is_answered_without_a_model(
-    example: EvalExample,
-) -> None:
+async def test_a_structured_question_is_answered_without_a_model(example: EvalExample) -> None:
     """Answers that come from the CV are read, not generated."""
     _answer_outcome, llm = await _answer(example)
     assert llm.call_count == 0, (

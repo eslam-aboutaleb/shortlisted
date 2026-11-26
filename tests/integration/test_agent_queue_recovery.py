@@ -77,9 +77,7 @@ async def test_redis_redelivery_after_worker_loss_keeps_one_application_per_job(
     try:
         first = worker()
         producer.send_task(
-            "baseline.prepare",
-            args=[str(run.id), str(run.candidate_id), barrier],
-            queue=queue,
+            "baseline.prepare", args=[str(run.id), str(run.candidate_id), barrier], queue=queue
         )
         deadline = time.monotonic() + 20
         while not broker.exists(barrier + ":entered"):

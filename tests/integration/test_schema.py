@@ -403,10 +403,6 @@ async def _insert_job(
             "values (:cand, :fp, 'test', :ext, 'http://example.test/job', 'Engineer', "
             "'Acme', 'acme', 'description', now()) returning id"
         ),
-        {
-            "cand": candidate,
-            "fp": fingerprint,
-            "ext": f"ext_{fingerprint}_{uuid.uuid4().hex[:6]}",
-        },
+        {"cand": candidate, "fp": fingerprint, "ext": f"ext_{fingerprint}_{uuid.uuid4().hex[:6]}"},
     )
     return result.scalar_one()

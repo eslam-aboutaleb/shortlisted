@@ -109,10 +109,7 @@ async def test_stuck_compliance_check_is_inside_its_sources_deadline():
     slow = FakeSource([])
     slow.name = "slow-policy"
     harness = Harness(
-        FakeSource([_raw_job(index=1)]),
-        slow,
-        compliance=Policy(),
-        source_timeout_seconds=0.01,
+        FakeSource([_raw_job(index=1)]), slow, compliance=Policy(), source_timeout_seconds=0.01
     )
     summary = await asyncio.wait_for(harness.run(), 1)
     assert summary.raw == 1

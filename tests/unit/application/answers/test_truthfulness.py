@@ -292,8 +292,7 @@ def test_unreviewed_facts_are_excluded_from_application_evidence():
     from dataclasses import replace
 
     fact = replace(
-        _fact("review-fact", "Python", "I build Python services."),
-        allowed_for_application=False,
+        _fact("review-fact", "Python", "I build Python services."), allowed_for_application=False
     )
     knowledge = CareerKnowledgeBase(candidate_id=_CANDIDATE, facts=(fact,))
     assert knowledge.facts == ()

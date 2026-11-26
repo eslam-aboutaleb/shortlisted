@@ -54,11 +54,7 @@ from app.infrastructure.db.uow import InMemoryUnitOfWork
 from app.infrastructure.observability.metrics import render_metrics
 from app.interfaces.api.app import create_app
 from app.interfaces.api.routers import applications as applications_router
-from app.workers.applications import (
-    ApplicationDeps,
-    ApplicationRequest,
-    execute_application,
-)
+from app.workers.applications import ApplicationDeps, ApplicationRequest, execute_application
 from app.workers.limits import (
     BrowserSessionLimiter,
     DailyApplicationQuota,

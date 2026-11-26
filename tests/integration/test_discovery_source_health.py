@@ -4,12 +4,7 @@ from uuid import uuid4
 
 import pytest
 from tests.fixtures.remote_job_seed import CASES
-from tests.unit.application.job.test_discovery import (
-    FakeSource,
-    Harness,
-    _prefs,
-    _raw_job,
-)
+from tests.unit.application.job.test_discovery import FakeSource, Harness, _prefs, _raw_job
 
 from app.domain.common.clock import UuidGenerator
 from app.domain.common.errors import TransientError
@@ -61,9 +56,7 @@ async def test_failed_source_keeps_previous_success_and_results(settings):
             source.broken = True
             failed_key = str(uuid4())
             second = await h.use_case.execute(
-                candidate_id=owner,
-                preferences=_prefs(eligibility_country="EG"),
-                run_key=failed_key,
+                candidate_id=owner, preferences=_prefs(eligibility_country="EG"), run_key=failed_key
             )
             health = second.source_health["fake"]
             assert health["last_fetch_status"] == "failed"

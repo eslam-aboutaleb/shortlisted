@@ -63,15 +63,12 @@ def _command(harness, consumer, name, application):
     return polled, args
 
 
-def test_managed_browser_resumes_same_fill_only_session_and_never_submits(
-    harness: Harness,
-):
+def test_managed_browser_resumes_same_fill_only_session_and_never_submits(harness: Harness):
     prepared = harness.prepare(mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4()))
     application = prepared["application_id"]
     assert (
         harness.client.put(
-            f"/api/applications/{application}/answers",
-            json={"answers": CANDIDATE_ANSWERS},
+            f"/api/applications/{application}/answers", json={"answers": CANDIDATE_ANSWERS}
         ).status_code
         == 200
     )
@@ -118,16 +115,13 @@ def test_managed_browser_refuses_widening_and_lost_sessions(harness: Harness):
         harness.client.portal.call(consumer.engine.dispose)
 
 
-def test_mcp_drain_refuses_new_commands_but_finishes_accepted_work_and_keeps_web_access(
-    harness,
-):
+def test_mcp_drain_refuses_new_commands_but_finishes_accepted_work_and_keeps_web_access(harness):
     application = harness.prepare(mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4()))[
         "application_id"
     ]
     assert (
         harness.client.put(
-            f"/api/applications/{application}/answers",
-            json={"answers": CANDIDATE_ANSWERS},
+            f"/api/applications/{application}/answers", json={"answers": CANDIDATE_ANSWERS}
         ).status_code
         == 200
     )
@@ -166,22 +160,17 @@ def test_parallel_fill_commands_serialize_and_cancel_preserves_completed_fields(
     ]
     assert (
         harness.client.put(
-            f"/api/applications/{application}/answers",
-            json={"answers": CANDIDATE_ANSWERS},
+            f"/api/applications/{application}/answers", json={"answers": CANDIDATE_ANSWERS}
         ).status_code
         == 200
     )
     consumer = _consumer(harness)
     try:
         first = _call(
-            harness,
-            "fill_application",
-            {"application_id": application, "idempotency_key": "one"},
+            harness, "fill_application", {"application_id": application, "idempotency_key": "one"}
         )
         second = _call(
-            harness,
-            "fill_application",
-            {"application_id": application, "idempotency_key": "two"},
+            harness, "fill_application", {"application_id": application, "idempotency_key": "two"}
         )
 
         async def both():
@@ -207,8 +196,7 @@ def test_cancellation_during_fill_is_acknowledged_only_after_session_closes(harn
     ]
     assert (
         harness.client.put(
-            f"/api/applications/{application}/answers",
-            json={"answers": CANDIDATE_ANSWERS},
+            f"/api/applications/{application}/answers", json={"answers": CANDIDATE_ANSWERS}
         ).status_code
         == 200
     )
@@ -226,10 +214,7 @@ def test_cancellation_during_fill_is_acknowledged_only_after_session_closes(harn
             lost_cleanup_writes.append(record.id)
             current = await consumer.store.get(record.principal, record.id)
             await original_save(
-                replace(
-                    current,
-                    result={**(current.result or {}), "concurrent_receipt": True},
-                ),
+                replace(current, result={**(current.result or {}), "concurrent_receipt": True}),
                 expected_revision=current.revision,
             )
             return False
@@ -257,9 +242,7 @@ def test_cancellation_during_fill_is_acknowledged_only_after_session_closes(harn
         harness.client.portal.call(consumer.engine.dispose)
 
 
-def test_another_execution_owner_requires_explicit_recovery_without_closing_its_browser(
-    harness,
-):
+def test_another_execution_owner_requires_explicit_recovery_without_closing_its_browser(harness):
     application = harness.prepare(mode=OperationMode.FILL_ONLY, idempotency_key=str(uuid4()))[
         "application_id"
     ]

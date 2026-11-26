@@ -66,11 +66,7 @@ def test_ensure_utc_coerces_both_forms() -> None:
 
 def test_sequential_generator_is_deterministic() -> None:
     generator = SequentialGenerator("job")
-    assert [generator.new_id() for _ in range(3)] == [
-        "job-000001",
-        "job-000002",
-        "job-000003",
-    ]
+    assert [generator.new_id() for _ in range(3)] == ["job-000001", "job-000002", "job-000003"]
 
 
 def test_sequential_generator_width_respected() -> None:

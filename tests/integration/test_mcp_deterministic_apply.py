@@ -34,9 +34,7 @@ from app.infrastructure.db.models import (
     CapabilityOperationKey,
     McpOperationAudit,
 )
-from app.infrastructure.db.repositories.sql.capability_operations import (
-    SqlOperationStore,
-)
+from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.routers import connections, mcp_facade
 from app.interfaces.api.routers.deps import get_principal
@@ -261,11 +259,7 @@ async def test_open_and_submit_queue_acceptance(settings):
                 ).json()
 
             job_id = str(uuid4())
-            args = {
-                "idempotency_key": "open-1",
-                "job_id": job_id,
-                "mode": "review_and_submit",
-            }
+            args = {"idempotency_key": "open-1", "job_id": job_id, "mode": "review_and_submit"}
             opened = await call("open_application", args)
             assert opened["status"] == "accepted" and opened["operation_id"], opened
             replay = await call("open_application", args)
@@ -275,11 +269,7 @@ async def test_open_and_submit_queue_acceptance(settings):
             # wearing a used key: refused, never answered.
             conflict = await call(
                 "open_application",
-                {
-                    "idempotency_key": "open-1",
-                    "job_id": str(uuid4()),
-                    "mode": "fill_only",
-                },
+                {"idempotency_key": "open-1", "job_id": str(uuid4()), "mode": "fill_only"},
             )
             assert conflict["error"]["code"] == "conflict", conflict
             submitted = await call(

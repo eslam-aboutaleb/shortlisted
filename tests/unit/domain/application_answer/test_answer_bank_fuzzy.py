@@ -141,11 +141,7 @@ def holder() -> _Bank:
 class TestAliasTier:
     async def test_an_alias_is_answered_by_name(self, holder: _Bank) -> None:
         await holder.save(variants=("Tell us about your Python work",))
-        for label in (
-            _BANKED,
-            _BANKED.upper(),
-            "  describe your EXPERIENCE with python  ",
-        ):
+        for label in (_BANKED, _BANKED.upper(), "  describe your EXPERIENCE with python  "):
             match = await holder.answers.find_deterministic(label)
             assert match is not None, label
             assert match.answer.answer == _BANKED_ANSWER

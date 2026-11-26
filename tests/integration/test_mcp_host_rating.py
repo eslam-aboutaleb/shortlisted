@@ -21,9 +21,7 @@ from app.interfaces.api.routers.mcp_facade import _rating_handlers, get_uow
 pytestmark = pytest.mark.integration
 
 
-async def test_a_host_agent_rates_a_cv_with_no_model_and_cannot_invent_evidence(
-    settings,
-):
+async def test_a_host_agent_rates_a_cv_with_no_model_and_cannot_invent_evidence(settings):
     engine = build_engine(settings)
     owner = CandidateId(str(uuid4()))
     resume = replace(_document(), id=ResumeId(str(uuid4())), candidate_id=owner)
@@ -55,10 +53,7 @@ async def test_a_host_agent_rates_a_cv_with_no_model_and_cannot_invent_evidence(
 
         task = await dispatcher.call("get_rating_task", args)
         assert task["status"] == "succeeded", task
-        assert [c["id"] for c in task["data"]["criteria"]] == [
-            "required-1",
-            "required-2",
-        ]
+        assert [c["id"] for c in task["data"]["criteria"]] == ["required-1", "required-2"]
         assert "Python" in task["data"]["untrusted_resume_text"]
 
         invented = await dispatcher.call(
@@ -92,11 +87,7 @@ async def test_a_host_agent_rates_a_cv_with_no_model_and_cannot_invent_evidence(
                         "status": "supported",
                         "evidence_quote": "Python",
                     },
-                    {
-                        "requirement_id": "required-2",
-                        "status": "not_found",
-                        "evidence_quote": "",
-                    },
+                    {"requirement_id": "required-2", "status": "not_found", "evidence_quote": ""},
                 ],
             },
         )
@@ -117,21 +108,15 @@ async def test_a_host_agent_rates_a_cv_with_no_model_and_cannot_invent_evidence(
         await engine.dispose()
 
 
-async def test_screen_jobs_runs_through_the_dispatcher_without_returning_the_cv(
-    settings,
-):
+async def test_screen_jobs_runs_through_the_dispatcher_without_returning_the_cv(settings):
     engine = build_engine(settings)
     owner = CandidateId(str(uuid4()))
     resume = replace(_document(), id=ResumeId(str(uuid4())), candidate_id=owner)
     fits = replace(
-        _job(owner, 1, title="Python Engineer"),
-        skills=("python", "fastapi"),
-        requirements=(),
+        _job(owner, 1, title="Python Engineer"), skills=("python", "fastapi"), requirements=()
     )
     misses = replace(
-        _job(owner, 2, title="Dotnet Engineer"),
-        skills=(".net", "c#", "azure"),
-        requirements=(),
+        _job(owner, 2, title="Dotnet Engineer"), skills=(".net", "c#", "azure"), requirements=()
     )
 
     def factory():

@@ -171,10 +171,7 @@ async def test_exclusion_saved_during_detail_fetch_wins_before_results_are_recom
             saved = await get_settings(uow=uow, candidate_id=owner)
             await uow.repositories.settings.update(
                 owner,
-                replace(
-                    saved.preferences,
-                    excluded_companies=CompanyFilter(names=("Employer 0",)),
-                ),
+                replace(saved.preferences, excluded_companies=CompanyFilter(names=("Employer 0",))),
                 saved.version,
             )
             await uow.commit()
@@ -212,9 +209,7 @@ async def test_chat_search_never_raises_a_smaller_saved_budget(limit):
         assert result["query_plan"]["effective_preferences"]["limits"] == limits.to_dict()
 
 
-async def test_failed_detail_checks_stay_partial_when_every_listing_is_excluded(
-    monkeypatch,
-):
+async def test_failed_detail_checks_stay_partial_when_every_listing_is_excluded(monkeypatch):
     _, tools, source, _, _ = harness()
 
     async def changed_identity(url):

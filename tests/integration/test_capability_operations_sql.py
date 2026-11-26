@@ -11,9 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.application.capabilities.external import ErrorCode, ToolError
 from app.application.capabilities.operations import OperationService, OperationState
 from app.infrastructure.db.engine import build_engine
-from app.infrastructure.db.repositories.sql.capability_operations import (
-    SqlOperationStore,
-)
+from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 
 pytestmark = pytest.mark.integration
 
@@ -28,9 +26,7 @@ async def operation_store(settings):
         await engine.dispose()
 
 
-async def test_concurrent_requests_and_new_process_store_keep_one_identity(
-    operation_store,
-):
+async def test_concurrent_requests_and_new_process_store_keep_one_identity(operation_store):
     store, sessions = operation_store
     principal = str(uuid4())
     service = OperationService(store)
@@ -51,9 +47,7 @@ async def test_concurrent_requests_and_new_process_store_keep_one_identity(
     assert foreign.value.code is ErrorCode.NOT_FOUND
 
 
-async def test_expired_terminal_key_renews_once_and_old_result_survives(
-    operation_store,
-):
+async def test_expired_terminal_key_renews_once_and_old_result_survives(operation_store):
     store, _ = operation_store
     principal = str(uuid4())
     now = datetime.now(UTC)
@@ -101,9 +95,7 @@ async def test_worker_cannot_overwrite_a_concurrent_cancellation(operation_store
     assert (await service.get(principal, first.id)).cancel_requested is True
 
 
-async def test_queued_commands_survive_restart_and_concurrent_delivery_claims_once(
-    operation_store,
-):
+async def test_queued_commands_survive_restart_and_concurrent_delivery_claims_once(operation_store):
     store, sessions = operation_store
     principal = str(uuid4())
     service = OperationService(store)
@@ -157,9 +149,7 @@ async def test_unregistered_worker_tools_are_never_claimed(operation_store):
     assert (await store.get(principal, accepted.id)).state is OperationState.QUEUED
 
 
-async def test_runner_disconnect_restart_duplicate_delivery_and_saved_checkpoint(
-    operation_store,
-):
+async def test_runner_disconnect_restart_duplicate_delivery_and_saved_checkpoint(operation_store):
     from app.application.capabilities.delivery import OperationRunner
 
     store, sessions = operation_store
@@ -183,9 +173,7 @@ async def test_runner_disconnect_restart_duplicate_delivery_and_saved_checkpoint
     assert not await runners[0].run_once()
 
 
-async def test_runner_provider_failure_is_uncertain_and_does_not_echo_exception(
-    operation_store,
-):
+async def test_runner_provider_failure_is_uncertain_and_does_not_echo_exception(operation_store):
     from app.application.capabilities.delivery import OperationRunner
 
     store, _ = operation_store

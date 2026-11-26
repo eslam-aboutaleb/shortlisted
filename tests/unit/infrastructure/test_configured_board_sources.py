@@ -27,10 +27,7 @@ from typing import Any
 import pytest
 
 from app.config.settings import Settings
-from app.infrastructure.composition import (
-    build_configured_sources,
-    build_source_registry,
-)
+from app.infrastructure.composition import build_configured_sources, build_source_registry
 from app.infrastructure.sources.remotive import RemotiveSource
 
 pytestmark = pytest.mark.unit
@@ -253,19 +250,12 @@ def test_the_greenhouse_path_is_untouched_beside_the_new_one() -> None:
     of it must register the same way.
     """
     mixed = _settings(
-        sources={
-            "greenhouse": {"boards": ["acme"]},
-            "ashby": {"boards": ["acme", "beta"]},
-        }
+        sources={"greenhouse": {"boards": ["acme"]}, "ashby": {"boards": ["acme", "beta"]}}
     )
 
     built = build_configured_sources(mixed)
 
-    assert _registrations(built) == [
-        ("greenhouse", "acme"),
-        ("ashby", "acme"),
-        ("ashby", "beta"),
-    ]
+    assert _registrations(built) == [("greenhouse", "acme"), ("ashby", "acme"), ("ashby", "beta")]
     assert len(build_source_registry(mixed, job_sources=built).job_sources()) == 3
 
 
@@ -396,10 +386,7 @@ def test_the_worker_runtime_is_left_where_it_was() -> None:
 
 def test_the_linkedin_source_is_off_until_credentials_are_supplied() -> None:
     """No credentials, no source: nothing LinkedIn is built, let alone watched."""
-    from app.infrastructure.composition import (
-        build_linkedin_source,
-        linkedin_credentials,
-    )
+    from app.infrastructure.composition import build_linkedin_source, linkedin_credentials
 
     settings = _settings()
 
@@ -420,10 +407,7 @@ def test_a_sources_toggle_alone_is_not_the_opt_in(tmp_path: Any) -> None:
 
 def test_the_kill_switch_keeps_a_credentialed_source_off(tmp_path: Any) -> None:
     """`enabled = false` keeps credentials on disk but builds no source."""
-    from app.infrastructure.composition import (
-        build_linkedin_source,
-        linkedin_credentials,
-    )
+    from app.infrastructure.composition import build_linkedin_source, linkedin_credentials
 
     settings = _settings(
         sources={

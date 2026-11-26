@@ -48,8 +48,7 @@ async def test_residence_scope_policy_paging_and_invalidation(settings):
             while True:
                 page = (
                     await client.get(
-                        "/api/jobs",
-                        params={**params, **({"cursor": cursor} if cursor else {})},
+                        "/api/jobs", params={**params, **({"cursor": cursor} if cursor else {})}
                     )
                 ).json()
                 seen.extend(item["title"][:3] for item in page["items"])
@@ -59,21 +58,15 @@ async def test_residence_scope_policy_paging_and_invalidation(settings):
             assert set(seen) == {"E02", "E03", "E10"}
             assert (
                 await client.get(
-                    "/api/jobs",
-                    params={**params, "cursor": cursor, "eligibility_country": "DE"},
+                    "/api/jobs", params={**params, "cursor": cursor, "eligibility_country": "DE"}
                 )
             ).status_code == 422
             germany = (
                 await client.get(
-                    "/api/jobs",
-                    params={**params, "limit": 50, "eligibility_country": "DE"},
+                    "/api/jobs", params={**params, "limit": 50, "eligibility_country": "DE"}
                 )
             ).json()
-            assert {item["title"][:3] for item in germany["items"]} == {
-                "E02",
-                "E03",
-                "E07",
-            }
+            assert {item["title"][:3] for item in germany["items"]} == {"E02", "E03", "E07"}
             review = (await client.get("/api/jobs", params={"eligibility_country": "EG"})).json()
             assert len(review["items"]) == 8
             assert (
@@ -89,9 +82,7 @@ async def test_residence_scope_policy_paging_and_invalidation(settings):
                     .values(description_text="Changed posting")
                 )
                 old = values_for(
-                    CASES[2],
-                    candidate_id=owner,
-                    now=datetime.now(UTC) - timedelta(days=2),
+                    CASES[2], candidate_id=owner, now=datetime.now(UTC) - timedelta(days=2)
                 )
                 await session.execute(
                     update(Job)

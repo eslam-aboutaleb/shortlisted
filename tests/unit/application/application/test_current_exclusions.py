@@ -17,15 +17,13 @@ pytestmark = pytest.mark.unit
 
 def test_company_alias_normalization_is_shared_with_discovery():
     job = normalize_raw_job(
-        _raw_job(index=1, company="Example Inc."),
-        id_generator=SequentialGenerator("job"),
+        _raw_job(index=1, company="Example Inc."), id_generator=SequentialGenerator("job")
     )
     with pytest.raises(NeedsUserActionError, match="employer"):
         enforce_exclusions(
             job,
             preferences=replace(
-                SearchPreferences.defaults(),
-                excluded_companies=CompanyFilter(names=("EXAMPLE",)),
+                SearchPreferences.defaults(), excluded_companies=CompanyFilter(names=("EXAMPLE",))
             ),
             policy=None,
         )
@@ -46,13 +44,9 @@ def test_domain_exclusions_match_dns_boundaries(url, excluded):
     if excluded:
         with pytest.raises(NeedsUserActionError, match="domain"):
             enforce_exclusions(
-                replace(job, job_url=url),
-                preferences=SearchPreferences.defaults(),
-                policy=policy,
+                replace(job, job_url=url), preferences=SearchPreferences.defaults(), policy=policy
             )
     else:
         enforce_exclusions(
-            replace(job, job_url=url),
-            preferences=SearchPreferences.defaults(),
-            policy=policy,
+            replace(job, job_url=url), preferences=SearchPreferences.defaults(), policy=policy
         )

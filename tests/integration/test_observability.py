@@ -522,20 +522,13 @@ def test_an_idempotency_key_differs_when_the_event_differs() -> None:
     )
     assert (
         idempotency_key_for(
-            _event(
-                occurred_at=NOW,
-                candidate_id=_KEY_CANDIDATE,
-                payload={"stage": "review"},
-            )
+            _event(occurred_at=NOW, candidate_id=_KEY_CANDIDATE, payload={"stage": "review"})
         )
         != base
     )
     assert (
         idempotency_key_for(
-            _event(
-                occurred_at=datetime(2026, 3, 2, tzinfo=UTC),
-                candidate_id=_KEY_CANDIDATE,
-            )
+            _event(occurred_at=datetime(2026, 3, 2, tzinfo=UTC), candidate_id=_KEY_CANDIDATE)
         )
         != base
     )

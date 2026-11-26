@@ -79,14 +79,10 @@ async def seed():
                     insert(Application)
                     .values(**values)
                     .on_conflict_do_update(
-                        index_elements=["id"],
-                        set_={k: v for k, v in values.items() if k != "id"},
+                        index_elements=["id"], set_={k: v for k, v in values.items() if k != "id"}
                     )
                 )
-                result[status] = {
-                    "application_id": str(application),
-                    "job_id": str(job),
-                }
+                result[status] = {"application_id": str(application), "job_id": str(job)}
         print(json.dumps(result))
     finally:
         await engine.dispose()

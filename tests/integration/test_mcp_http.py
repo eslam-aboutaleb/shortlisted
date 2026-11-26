@@ -18,9 +18,7 @@ from app.config.settings import McpServerSettings
 from app.domain.common.ids import CandidateId
 from app.domain.ports import Principal
 from app.infrastructure.auth.mcp_oidc import OidcTokenVerifier
-from app.infrastructure.db.repositories.sql.capability_operations import (
-    SqlOperationStore,
-)
+from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 from app.infrastructure.db.repositories.sql.mcp_grants import SqlGrantStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.middleware.errors import register_exception_handlers
@@ -135,10 +133,7 @@ async def test_http_signed_clients_link_explicitly_and_revoke_before_effects(set
                         "params": {
                             "protocolVersion": "2025-11-25",
                             "capabilities": {},
-                            "clientInfo": {
-                                "name": "case-insensitive-auth",
-                                "version": "1",
-                            },
+                            "clientInfo": {"name": "case-insensitive-auth", "version": "1"},
                         },
                     },
                 )
@@ -208,9 +203,7 @@ async def test_http_signed_clients_link_explicitly_and_revoke_before_effects(set
                     await require_authority(record, app.state.settings, grants)
                 assert (
                     await http.post(
-                        "/mcp",
-                        headers={"Authorization": "Bearer " + credential},
-                        json={},
+                        "/mcp", headers={"Authorization": "Bearer " + credential}, json={}
                     )
                 ).status_code == 401
                 app.state.settings.mcp_server.hosted_enabled = False

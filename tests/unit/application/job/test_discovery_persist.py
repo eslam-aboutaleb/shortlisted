@@ -30,12 +30,8 @@ from app.domain.job_search.preferences import SearchLimits, SearchPreferences
 from app.domain.ports import JobQuery, RawJob
 from app.infrastructure.db.repositories.in_memory._base import MemorySession
 from app.infrastructure.db.repositories.in_memory.job_store import InMemoryJobStore
-from app.infrastructure.db.repositories.in_memory.search_matrix import (
-    InMemorySearchMatrixStore,
-)
-from app.infrastructure.db.repositories.in_memory.search_run import (
-    InMemorySearchRunStore,
-)
+from app.infrastructure.db.repositories.in_memory.search_matrix import InMemorySearchMatrixStore
+from app.infrastructure.db.repositories.in_memory.search_run import InMemorySearchRunStore
 
 pytestmark = pytest.mark.unit
 

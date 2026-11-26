@@ -7,10 +7,7 @@ import pytest
 from fastapi import FastAPI, Request
 from tests.unit.application.job.test_discovery import FakeSource, _prefs
 
-from app.application.connections.effective import (
-    EffectiveCapabilityResolver,
-    guard_sources,
-)
+from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
 from app.domain.common.clock import SystemClock, UuidGenerator
 from app.domain.common.errors import BlockedError
 from app.domain.common.ids import CandidateId
@@ -84,9 +81,7 @@ async def test_disable_search_blocks_all_entry_points(settings):
             )
             key = str(uuid4())
             result = await discover(
-                DiscoveryRequest(owner, key, _prefs().to_dict()),
-                deps,
-                run_id=str(uuid4()),
+                DiscoveryRequest(owner, key, _prefs().to_dict()), deps, run_id=str(uuid4())
             )
             assert result.raw == 0
             with pytest.raises(BlockedError, match="USER_DISABLED"):
@@ -122,10 +117,7 @@ async def test_queued_worker_engine_observes_browser_revocation(settings, monkey
 
     from tests.unit.application.job.test_discovery import _raw_job
 
-    from app.application.application.execute import (
-        ExecutionRequest,
-        StartApplicationUseCase,
-    )
+    from app.application.application.execute import ExecutionRequest, StartApplicationUseCase
     from app.application.job.discovery import normalize_raw_job
     from app.domain.common.ids import ApplicationId, SessionId
     from app.domain.connections.capability import ConnectionCapability, ConnectionStatus
@@ -147,10 +139,7 @@ async def test_queued_worker_engine_observes_browser_revocation(settings, monkey
     monkeypatch.setattr(applications, "_session_factory", lambda *a, **kw: sessions)
     runtime = replace(
         build_runtime(
-            settings,
-            sources=(),
-            fx_provider=FakeFXRateProvider(),
-            llm=FakeLLMProvider(),
+            settings, sources=(), fx_provider=FakeFXRateProvider(), llm=FakeLLMProvider()
         ),
         uow_factory=factory,
     )
@@ -180,10 +169,7 @@ async def test_queued_worker_engine_observes_browser_revocation(settings, monkey
             async with factory() as writer:
                 await writer.repositories.tool_connections.upsert(
                     ConnectionCapability(
-                        ServiceType.BROWSER,
-                        "Browser",
-                        ConnectionStatus.DISCONNECTED,
-                        enabled=False,
+                        ServiceType.BROWSER, "Browser", ConnectionStatus.DISCONNECTED, enabled=False
                     ),
                     candidate_id=str(owner),
                 )
@@ -206,9 +192,7 @@ async def test_queued_worker_engine_observes_browser_revocation(settings, monkey
         await engine.dispose()
 
 
-async def test_provider_restrictions_are_account_scoped_across_api_assistant_and_worker(
-    settings,
-):
+async def test_provider_restrictions_are_account_scoped_across_api_assistant_and_worker(settings):
     from app.application.connections.providers import source_provider_id
 
     engine = build_engine(settings)
@@ -253,12 +237,7 @@ async def test_provider_restrictions_are_account_scoped_across_api_assistant_and
             assert all(p["authorized"] and p["revision"] == 0 for p in initial.json())
             assert all(p["healthy"] is None and not p["operational"] for p in initial.json())
             denied_scope = await client.post(
-                path,
-                json={
-                    "enabled": True,
-                    "expected_revision": 0,
-                    "allowed_scopes": ["submit"],
-                },
+                path, json={"enabled": True, "expected_revision": 0, "allowed_scopes": ["submit"]}
             )
             assert denied_scope.status_code == 422
             disabled = await client.post(path, json={"enabled": False, "expected_revision": 0})
@@ -284,9 +263,7 @@ async def test_provider_restrictions_are_account_scoped_across_api_assistant_and
                 ids=UuidGenerator(),
             )
             await discover(
-                DiscoveryRequest(owner, str(uuid4()), _prefs().to_dict()),
-                deps,
-                run_id=str(uuid4()),
+                DiscoveryRequest(owner, str(uuid4()), _prefs().to_dict()), deps, run_id=str(uuid4())
             )
             with pytest.raises(BlockedError, match="PROVIDER_DISABLED"):
                 await handle.search(JobQuery(keywords=("engineer",)))
@@ -302,11 +279,7 @@ async def test_provider_restrictions_are_account_scoped_across_api_assistant_and
             current = Principal(owner, is_local=True)
             restricted = await client.post(
                 path,
-                json={
-                    "enabled": True,
-                    "expected_revision": 1,
-                    "allowed_scopes": ["inspect_job"],
-                },
+                json={"enabled": True, "expected_revision": 1, "allowed_scopes": ["inspect_job"]},
             )
             assert restricted.status_code == 200
             assert restricted.json()["allowed_scopes"] == ["inspect_job"]
@@ -329,9 +302,7 @@ async def test_provider_restrictions_are_account_scoped_across_api_assistant_and
         await engine.dispose()
 
 
-async def test_provider_settings_compare_and_swap_prevents_concurrent_lost_updates(
-    settings,
-):
+async def test_provider_settings_compare_and_swap_prevents_concurrent_lost_updates(settings):
     import asyncio
 
     from app.domain.connections.capability import ProviderPreference
@@ -353,14 +324,8 @@ async def test_provider_settings_compare_and_swap_prevents_concurrent_lost_updat
             return changed
 
     try:
-        assert sorted(await asyncio.gather(save(0, True), save(0, False))) == [
-            False,
-            True,
-        ]
-        assert sorted(await asyncio.gather(save(1, True), save(1, False))) == [
-            False,
-            True,
-        ]
+        assert sorted(await asyncio.gather(save(0, True), save(0, False))) == [False, True]
+        assert sorted(await asyncio.gather(save(1, True), save(1, False))) == [False, True]
         async with SqlAlchemyUnitOfWork(engine=engine) as uow:
             current = await uow.repositories.tool_connections.get_provider(
                 ServiceType.SEARCH, "fixture:board", candidate_id=owner

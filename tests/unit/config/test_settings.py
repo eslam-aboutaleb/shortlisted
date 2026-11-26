@@ -130,9 +130,7 @@ def test_test_environment_gets_a_hermetic_master_key() -> None:
 def test_test_environment_drops_any_provider_key() -> None:
     """A test run must never inherit a developer's real credential."""
     settings = load_settings(
-        _env_file=None,
-        environment="test",
-        llm={"models": LLM_MODELS, "api_key": "real-key"},
+        _env_file=None, environment="test", llm={"models": LLM_MODELS, "api_key": "real-key"}
     )
     assert settings.llm.api_key == ""
 

@@ -184,9 +184,7 @@ def tracing() -> Any:
     from opentelemetry import trace
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
-        InMemorySpanExporter,
-    )
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
@@ -246,9 +244,7 @@ def test_a_span_records_token_counts_and_a_cost(tracing: Any) -> None:
     assert attributes["llm.cost_usd"] == "0.0031"
 
 
-def test_a_span_records_the_error_code_and_never_the_error_message(
-    tracing: Any,
-) -> None:
+def test_a_span_records_the_error_code_and_never_the_error_message(tracing: Any) -> None:
     attributes = _attributes(
         tracing,
         purpose="extraction",
@@ -280,9 +276,7 @@ def test_a_span_reports_success(tracing: Any) -> None:
     )
 
 
-def test_a_span_reports_a_failure_without_swallowing_the_exception(
-    tracing: Any,
-) -> None:
+def test_a_span_reports_a_failure_without_swallowing_the_exception(tracing: Any) -> None:
     with (
         pytest.raises(RuntimeError, match="boom"),
         llm_span(
@@ -316,9 +310,7 @@ def _exception_events(handle: Any) -> list[tuple[Any, Any]]:
     return recorded
 
 
-def test_a_span_records_the_exception_the_call_site_actually_raised(
-    tracing: Any,
-) -> None:
+def test_a_span_records_the_exception_the_call_site_actually_raised(tracing: Any) -> None:
     """The defect: `type(Exception).__name__` is the string `"type"`.
 
     A span built that way records a fabricated `Exception("type")`, so the
@@ -401,14 +393,7 @@ def test_the_span_signature_has_no_parameter_through_which_content_could_enter()
         "error_message",
         "attributes",
     }
-    assert not parameters & {
-        "messages",
-        "prompt",
-        "text",
-        "answer",
-        "cv",
-        "job_description",
-    }
+    assert not parameters & {"messages", "prompt", "text", "answer", "cv", "job_description"}
 
 
 def test_no_span_attribute_key_is_named_for_candidate_content(tracing: Any) -> None:
@@ -426,9 +411,7 @@ def test_no_span_attribute_key_is_named_for_candidate_content(tracing: Any) -> N
         )
 
 
-def test_the_candidate_independent_attribute_names_what_is_allowed(
-    tracing: Any,
-) -> None:
+def test_the_candidate_independent_attribute_names_what_is_allowed(tracing: Any) -> None:
     """Identifiers that are not about the person may be attached explicitly."""
     attributes = _attributes(
         tracing,
@@ -456,18 +439,14 @@ def test_record_llm_span_writes_the_same_attributes_without_a_context_manager(
     assert span.attributes[ATTR_STATUS] == "ok"
 
 
-def test_the_recorded_span_has_a_duration_when_duration_is_supplied(
-    tracing: Any,
-) -> None:
+def test_the_recorded_span_has_a_duration_when_duration_is_supplied(tracing: Any) -> None:
     record_llm_span(tracing, purpose="extraction", model="m", prompt_version="p", duration_ms=5)
     span = tracing.finished_spans()[0]
     assert span.end_time is not None
     assert span.attributes[ATTR_DURATION_PRESENT] is True
 
 
-def test_a_trace_id_is_available_inside_a_span_and_gone_outside_it(
-    tracing: Any,
-) -> None:
+def test_a_trace_id_is_available_inside_a_span_and_gone_outside_it(tracing: Any) -> None:
     """The correlation handle a log line needs, and only while one is open."""
     assert current_trace_id() is None
     with llm_span(tracing, purpose="extraction", model="m", prompt_version="p"):

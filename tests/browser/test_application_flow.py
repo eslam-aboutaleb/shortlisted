@@ -842,9 +842,7 @@ async def test_real_browser_takeover_excludes_agent_actions_and_handback_spends_
     monkeypatch.setattr(applications, "_engine", engine)
     monkeypatch.setattr(applications, "get_clock", lambda: frozen_clock)
     monkeypatch.setattr(
-        applications,
-        "get_signer",
-        lambda request: HmacTokenSigner(b"browser-suite-signing-key"),
+        applications, "get_signer", lambda request: HmacTokenSigner(b"browser-suite-signing-key")
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"

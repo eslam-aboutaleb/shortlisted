@@ -285,10 +285,7 @@ async def test_a_leadership_requirement_the_candidate_lacks_is_a_hard_failure(
 async def test_a_leadership_requirement_the_candidate_has_is_not_a_failure(
     fake_llm: FakeLLMProvider,
 ) -> None:
-    facts = (
-        *FACTS,
-        _fact("Tech Lead", description="Led a team of engineers", months=12),
-    )
+    facts = (*FACTS, _fact("Tech Lead", description="Led a team of engineers", months=12))
     retrieved = [
         RetrievedChunk(
             content=f"{fact.title}" + (f" - {fact.description}" if fact.description else ""),

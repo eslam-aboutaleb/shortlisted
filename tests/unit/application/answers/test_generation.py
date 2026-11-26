@@ -230,12 +230,7 @@ class TestNumericStrategy:
 class TestTechnicalStrategy:
     async def test_skill_questions_list_the_stated_skills(self, fake_llm: FakeLLMProvider) -> None:
         knowledge = _knowledge(
-            _fact(
-                "fact-1",
-                "FastAPI",
-                "Built services with FastAPI",
-                category=FactCategory.SKILL,
-            ),
+            _fact("fact-1", "FastAPI", "Built services with FastAPI", category=FactCategory.SKILL),
             _fact("fact-2", "GCP", "Deployed on GCP", category=FactCategory.SKILL),
         )
         service = AnswerGenerationService(llm=fake_llm, knowledge=knowledge, profile=_profile())

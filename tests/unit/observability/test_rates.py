@@ -238,12 +238,10 @@ def test_an_unreadable_posting_is_not_a_zero_salary_posting() -> None:
 def test_the_timeline_buckets_by_iso_week() -> None:
     applications = (
         _application(
-            status=ApplicationStatus.SUBMITTED,
-            created_at=datetime(2026, 3, 2, tzinfo=UTC),
+            status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 3, 2, tzinfo=UTC)
         ),
         _application(
-            status=ApplicationStatus.SUBMITTED,
-            created_at=datetime(2026, 3, 9, tzinfo=UTC),
+            status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 3, 9, tzinfo=UTC)
         ),
     )
     weeks = _timeline(applications)
@@ -275,16 +273,13 @@ def test_a_week_names_which_of_its_rates_cannot_be_measured() -> None:
 def test_the_timeline_is_ordered_oldest_first_across_weeks() -> None:
     applications = (
         _application(
-            status=ApplicationStatus.SUBMITTED,
-            created_at=datetime(2026, 6, 2, tzinfo=UTC),
+            status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 6, 2, tzinfo=UTC)
         ),
         _application(
-            status=ApplicationStatus.SUBMITTED,
-            created_at=datetime(2026, 1, 6, tzinfo=UTC),
+            status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 1, 6, tzinfo=UTC)
         ),
         _application(
-            status=ApplicationStatus.SUBMITTED,
-            created_at=datetime(2026, 3, 3, tzinfo=UTC),
+            status=ApplicationStatus.SUBMITTED, created_at=datetime(2026, 3, 3, tzinfo=UTC)
         ),
     )
     assert [week.week for week in _timeline(applications)] == [

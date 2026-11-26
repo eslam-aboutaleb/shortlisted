@@ -102,11 +102,7 @@ class TestTiers:
         assert analyze_sponsorship(_job(text)).tier is SponsorshipTier.REFUSAL
 
     def test_the_tier_vocabulary_is_closed(self) -> None:
-        assert {tier.value for tier in SponsorshipTier} == {
-            "offer",
-            "refusal",
-            "silence",
-        }
+        assert {tier.value for tier in SponsorshipTier} == {"offer", "refusal", "silence"}
         assert set(SPONSORSHIP_TIER_LABELS) == {"offer", "refusal", "silence"}
 
 
@@ -202,9 +198,7 @@ class TestCorpus:
         job = _job("Build the AI platform.", title="Visa Sponsorship Coordinator")
         assert analyze_sponsorship(job).tier is SponsorshipTier.SILENCE
 
-    def test_a_refusal_in_the_requirements_overrides_an_offer_in_the_description(
-        self,
-    ) -> None:
+    def test_a_refusal_in_the_requirements_overrides_an_offer_in_the_description(self) -> None:
         job = _job(
             "Visa sponsorship is available.",
             requirements=("You must be authorized to work without sponsorship.",),

@@ -308,9 +308,7 @@ def test_another_candidates_answers_never_appear(settings: Settings) -> None:
         assert state.answers() == []
 
 
-def test_a_company_specific_answer_marks_itself_for_adaptation(
-    settings: Settings,
-) -> None:
+def test_a_company_specific_answer_marks_itself_for_adaptation(settings: Settings) -> None:
     candidate = _candidate()
     bespoke = _answer(candidate, question="Why Acme?", approved=True, company="Acme")
 
@@ -349,9 +347,7 @@ def test_posting_an_answer_banks_it_approved(settings: Settings) -> None:
     assert listed[0]["variants"] == ["How much notice do you give?"]
 
 
-def test_posting_an_unapproved_answer_is_refused_by_the_bank(
-    settings: Settings,
-) -> None:
+def test_posting_an_unapproved_answer_is_refused_by_the_bank(settings: Settings) -> None:
     """Spec §32: nothing becomes reusable without an explicit approval."""
     candidate = _candidate()
 
@@ -373,9 +369,7 @@ def test_posting_an_unapproved_answer_is_refused_by_the_bank(
     assert state.answers() == []
 
 
-def test_posting_an_eeo_answer_is_refused_with_the_rule_named(
-    settings: Settings,
-) -> None:
+def test_posting_an_eeo_answer_is_refused_with_the_rule_named(settings: Settings) -> None:
     candidate = _candidate()
 
     with _world(settings, candidate=candidate) as state:
@@ -435,9 +429,7 @@ def test_patching_an_answer_records_the_approval_once(settings: Settings) -> Non
     assert withdrawn.json()["approved"] is False
 
 
-def test_patching_an_edits_the_answer_through_the_sensitive_scan(
-    settings: Settings,
-) -> None:
+def test_patching_an_edits_the_answer_through_the_sensitive_scan(settings: Settings) -> None:
     candidate = _candidate()
     saved = _answer(candidate, question="Notice period?", approved=True)
 
@@ -515,10 +507,7 @@ def test_the_queue_lists_the_questions_nobody_has_answered(settings: Settings) -
     with _world(settings, candidate=candidate, queue=(first, second)) as state:
         entries = state.entries()
 
-    assert [entry["question"] for entry in entries] == [
-        "Notice period?",
-        "Desired salary?",
-    ]
+    assert [entry["question"] for entry in entries] == ["Notice period?", "Desired salary?"]
     assert entries[0]["category"] == "open_ended"
     assert entries[0]["field_type"] == "TEXTAREA"
     assert entries[0]["application_id"] == str(APPLICATION)
@@ -632,9 +621,7 @@ def test_banking_a_question_twice_is_refused(settings: Settings) -> None:
     assert "waiting in the queue" in second.json()["detail"]
 
 
-def test_banking_an_answer_the_scan_refuses_stays_in_the_queue(
-    settings: Settings,
-) -> None:
+def test_banking_an_answer_the_scan_refuses_stays_in_the_queue(settings: Settings) -> None:
     candidate = _candidate()
     queued = _queued(candidate, text_="What is your notice period?")
 

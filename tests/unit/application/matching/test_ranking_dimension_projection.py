@@ -42,9 +42,7 @@ from app.domain.matching.fit_score import (
 from app.domain.matching.ports import JobMatchRecord, JobMatchRepository
 from app.infrastructure.db.models import JobMatch as JobMatchModel
 from app.infrastructure.db.repositories.in_memory._base import MemorySession
-from app.infrastructure.db.repositories.in_memory.job_match import (
-    InMemoryJobMatchRepository,
-)
+from app.infrastructure.db.repositories.in_memory.job_match import InMemoryJobMatchRepository
 from app.infrastructure.db.repositories.sql.job_match import _to_model, _to_record
 
 pytestmark = pytest.mark.unit

@@ -237,9 +237,7 @@ async def test_listing_configured_sources_skips_the_unconfigured() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_a_duplicate_source_name_is_skipped_not_raised(
-    settings: Settings,
-) -> None:
+async def test_a_duplicate_source_name_is_skipped_not_raised(settings: Settings) -> None:
     """A duplicate name must not stop the process from starting.
 
     `SourceRegistry` refuses it, which is right for a deliberate
@@ -273,11 +271,7 @@ async def test_every_configured_board_registers_and_a_repeat_is_visible(
     with caplog.at_level(logging.WARNING, logger="app.infrastructure.composition"):
         registry = build_source_registry(settings, job_sources=(acme, beta, gamma, duplicate))
 
-    assert [source.identity for source in registry.job_sources()] == [
-        "acme",
-        "beta",
-        "gamma",
-    ]
+    assert [source.identity for source in registry.job_sources()] == ["acme", "beta", "gamma"]
     assert "already holds that name and identity" in caplog.text
     # The skip is logged against the kind and the mode — never the board token.
     assert getattr(caplog.records[-1], "source", None) == "greenhouse"

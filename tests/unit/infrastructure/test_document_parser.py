@@ -156,8 +156,7 @@ class TestDocxDocumentParser:
 
         assert parser.supports("cv.docx", None) is True
         assert parser.supports(
-            "cv.bin",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "cv.bin", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         )
         assert parser.supports("cv.pdf", None) is False
 

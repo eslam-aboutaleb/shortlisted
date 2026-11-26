@@ -31,11 +31,7 @@ async def test_manual_fact_creation_preserves_provenance_and_ownership(settings)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app), base_url="http://test"
         ) as client:
-            body = {
-                "category": "skill",
-                "title": "Python",
-                "statement": "I build Python services.",
-            }
+            body = {"category": "skill", "title": "Python", "statement": "I build Python services."}
             for forged in (
                 {"origin": "cv"},
                 {"evidence": [{"source_id": "foreign"}]},

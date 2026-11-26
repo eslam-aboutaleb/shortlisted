@@ -214,10 +214,7 @@ async def test_refreshing_trusted_oauth_authority_does_not_change_client_replay_
 
 
 async def test_cancellation_after_an_effect_retains_its_checkpoint_receipt():
-    from app.application.capabilities.delivery import (
-        OperationCancelledError,
-        OperationContext,
-    )
+    from app.application.capabilities.delivery import OperationCancelledError, OperationContext
 
     store = InMemoryOperationStore()
     service = OperationService(store)
@@ -252,10 +249,7 @@ async def test_revocation_after_an_effect_retains_its_checkpoint_receipt():
 
 
 async def test_cancellation_revision_race_preserves_both_receipt_and_stop_request():
-    from app.application.capabilities.delivery import (
-        OperationCancelledError,
-        OperationContext,
-    )
+    from app.application.capabilities.delivery import OperationCancelledError, OperationContext
 
     class RacingStore(InMemoryOperationStore):
         raced = False

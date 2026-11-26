@@ -72,9 +72,7 @@ def test_stale_scaffold_declaration_is_detected():
         assert_unique_operations(app)
 
 
-def test_inventory_names_every_documented_handler_and_matches_published_contract(
-    settings,
-):
+def test_inventory_names_every_documented_handler_and_matches_published_contract(settings):
     import json
     from pathlib import Path
 

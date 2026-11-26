@@ -155,11 +155,7 @@ def test_the_window_comes_from_settings_not_from_a_literal() -> None:
 
 
 async def test_a_zero_window_selects_nothing_and_deletes_nothing() -> None:
-    source, storage, checkpoints = (
-        FakeSource([_row()]),
-        FakeStorage(),
-        FakeCheckpoints(),
-    )
+    source, storage, checkpoints = FakeSource([_row()]), FakeStorage(), FakeCheckpoints()
 
     report = await purge_retention(
         source,
@@ -213,13 +209,7 @@ async def test_a_terminal_application_inside_the_window_is_left_alone() -> None:
 
 
 async def test_an_application_still_in_flight_is_never_pruned_however_old() -> None:
-    for status in (
-        "PLANNING",
-        "PREPARING",
-        "SUBMITTING",
-        "READY_FOR_REVIEW",
-        "VALIDATING",
-    ):
+    for status in ("PLANNING", "PREPARING", "SUBMITTING", "READY_FOR_REVIEW", "VALIDATING"):
         source = FakeSource([_row(status=status, age_days=4000)])
         storage, checkpoints = FakeStorage(), FakeCheckpoints()
 
@@ -419,10 +409,7 @@ async def test_the_source_keeps_the_evidence_jsonb_the_purge_does_not_delete() -
         job_id="33333333-3333-3333-3333-333333333333",
         status="FAILED",
         status_changed_at=NOW,
-        failure_evidence={
-            "error": "the form rejected the answer",
-            "screenshot": "shot-1",
-        },
+        failure_evidence={"error": "the form rejected the answer", "screenshot": "shot-1"},
     )
     session = _RecordingSession([], _One((row.failure_evidence, row.confirmation_evidence)))
     source = SqlRetentionSource(session)

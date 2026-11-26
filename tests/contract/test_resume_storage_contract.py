@@ -111,8 +111,7 @@ class _StubStorage(Storage):
             raise PermanentError(f"object {object_id!r} has no recorded owner")
         if recorded != str(owner):
             raise BlockedError(
-                "this object belongs to a different candidate",
-                rule="storage_owner_mismatch",
+                "this object belongs to a different candidate", rule="storage_owner_mismatch"
             )
 
     async def put(
@@ -315,9 +314,7 @@ class ResumeStorageContractTests:
 
     # -- deterministic -----------------------------------------------------
 
-    async def test_the_same_bytes_under_the_same_prefix_name_the_same_object(
-        self,
-    ) -> None:
+    async def test_the_same_bytes_under_the_same_prefix_name_the_same_object(self) -> None:
         """Content addressing is what makes a re-upload a duplicate rather
         than a second copy."""
         first = await self._put()
@@ -343,9 +340,7 @@ class ResumeStorageContractTests:
         assert other.object_id == stored.object_id
         assert other.content_hash == stored.content_hash
 
-    async def test_different_bytes_under_the_same_prefix_name_different_objects(
-        self,
-    ) -> None:
+    async def test_different_bytes_under_the_same_prefix_name_different_objects(self) -> None:
         first = await self._put()
         second = await self._put(CV_BYTES + b"edited\n")
         assert second.object_id != first.object_id
@@ -443,9 +438,7 @@ class TestLocalStorageSatisfiesTheContract(ResumeStorageContractTests):
         uploaded filename - that is the property the docstring claims."""
         return next(self.root.glob("*.blob"))
 
-    async def test_exists_refuses_for_another_candidate_rather_than_answering_false(
-        self,
-    ) -> None:
+    async def test_exists_refuses_for_another_candidate_rather_than_answering_false(self) -> None:
         """A stricter answer than the stub gives, pinned so a change is
         deliberate.
 
@@ -531,9 +524,7 @@ class TestLocalStorageSatisfiesTheContract(ResumeStorageContractTests):
             await self.storage.get("../../.ssh/id_rsa", owner=self.owner)
         assert not (self.root.parent / ".ssh").exists()
 
-    async def test_a_traversal_payload_in_the_prefix_writes_nothing_outside_the_root(
-        self,
-    ) -> None:
+    async def test_a_traversal_payload_in_the_prefix_writes_nothing_outside_the_root(self) -> None:
         """`prefix` is a label, never a path segment.
 
         This is also the parameter-reached check for the one constructor
@@ -558,9 +549,7 @@ class TestLocalStorageSatisfiesTheContract(ResumeStorageContractTests):
         assert stat.S_IMODE(self.root.stat().st_mode) == 0o700
         assert stat.S_IMODE(self._blob().stat().st_mode) == 0o600
 
-    async def test_identical_bytes_from_two_candidates_preserve_both_owned_documents(
-        self,
-    ) -> None:
+    async def test_identical_bytes_from_two_candidates_preserve_both_owned_documents(self) -> None:
         mine = await self._put()
         theirs = await self._put(owner=self.other_candidate)
         assert theirs.object_id != mine.object_id

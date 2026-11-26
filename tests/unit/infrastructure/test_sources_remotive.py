@@ -165,11 +165,7 @@ async def test_a_job_without_a_title_or_url_is_dropped() -> None:
         "jobs": [
             {"id": 1, "title": "No URL"},
             {"id": 2, "url": "https://remotive.com/api/remote-jobs/2"},
-            {
-                "id": 3,
-                "title": "With URL",
-                "url": "https://remotive.com/api/remote-jobs/3",
-            },
+            {"id": 3, "title": "With URL", "url": "https://remotive.com/api/remote-jobs/3"},
         ],
     }
 

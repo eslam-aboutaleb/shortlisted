@@ -12,9 +12,7 @@ from app.config.settings import McpServerSettings
 from app.domain.common.ids import CandidateId
 from app.domain.ports import Principal
 from app.infrastructure.db.engine import build_engine
-from app.infrastructure.db.repositories.sql.capability_operations import (
-    SqlOperationStore,
-)
+from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 from app.interfaces.api.routers import mcp_facade
 from app.interfaces.api.routers.deps import get_principal
 
@@ -128,9 +126,7 @@ async def test_campaign_command_replay_and_shared_rest_inspection(settings):
             ).json()
             assert started["status"] == "accepted"
             runner = OperationRunner(
-                store,
-                CampaignCommands(factory, ("fixture",)).handlers(),
-                principal=str(owner),
+                store, CampaignCommands(factory, ("fixture",)).handlers(), principal=str(owner)
             )
             assert await runner.run_once()
             saved = await OperationService(store).get(str(owner), started["operation_id"])

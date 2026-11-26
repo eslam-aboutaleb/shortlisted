@@ -187,16 +187,7 @@ def test_there_is_no_parameter_through_which_a_cv_or_an_answer_could_enter() -> 
         "reason",
     }
     # Nothing named for the things that must not travel.
-    assert not parameters & {
-        "answer",
-        "answers",
-        "cv",
-        "resume",
-        "text",
-        "body",
-        "value",
-        "otp",
-    }
+    assert not parameters & {"answer", "answers", "cv", "resume", "text", "body", "value", "otp"}
 
 
 def test_telegram_rendering_folds_the_subject_into_the_first_line() -> None:
@@ -253,22 +244,14 @@ def test_enabling_a_channel_without_its_credentials_is_a_startup_error() -> None
             _env_file=None,
             environment="test",
             llm={"models": TEST_MODELS},
-            notifications={
-                "enabled": True,
-                "email_enabled": True,
-                "smtp_from": "a@b.test",
-            },
+            notifications={"enabled": True, "email_enabled": True, "smtp_from": "a@b.test"},
         )
     with pytest.raises(ConfigurationError, match="APP_NOTIFICATIONS__TELEGRAM_BOT_TOKEN"):
         load_settings(
             _env_file=None,
             environment="test",
             llm={"models": TEST_MODELS},
-            notifications={
-                "enabled": True,
-                "telegram_enabled": True,
-                "telegram_chat_id": "1",
-            },
+            notifications={"enabled": True, "telegram_enabled": True, "telegram_chat_id": "1"},
         )
 
 

@@ -120,9 +120,7 @@ async def _record(uow: InMemoryUnitOfWork, job: JobRecord, items: list[dict[str,
 
 
 class TestHostRating:
-    async def test_the_task_carries_cv_criteria_and_rubric_and_calls_no_model(
-        self,
-    ) -> None:
+    async def test_the_task_carries_cv_criteria_and_rubric_and_calls_no_model(self) -> None:
         job = _job(requirements=_REQS, preferred=("Terraform",))
         async with _seed(job) as uow:
             task = await prepare_host_rating(
@@ -130,11 +128,7 @@ class TestHostRating:
             )
         assert task["untrusted_resume_text"] == _CV
         criteria: Any = task["criteria"]
-        assert [c["id"] for c in criteria] == [
-            "required-1",
-            "required-2",
-            "preferred-1",
-        ]
+        assert [c["id"] for c in criteria] == ["required-1", "required-2", "preferred-1"]
         assert task["rubric"] and task["assessment_schema"] and task["next_step"]
 
     async def test_valid_assessments_are_scored_locally(self) -> None:
@@ -147,10 +141,7 @@ class TestHostRating:
     async def test_a_quote_that_is_not_in_the_cv_is_rejected(self) -> None:
         job = _job(requirements=_REQS)
         items = _assessments(
-            **{
-                **_GOOD,
-                "required-2": ("supported", "Ran Kubernetes clusters for 5 years"),
-            }
+            **{**_GOOD, "required-2": ("supported", "Ran Kubernetes clusters for 5 years")}
         )
         async with _seed(job) as uow:
             with pytest.raises(PermanentError, match="not present in the source resume"):
@@ -204,19 +195,13 @@ class TestHostRating:
 
 
 class TestServerSideRatingIsUnchanged:
-    async def test_a_scripted_model_gives_the_same_rating_as_the_host_path(
-        self,
-    ) -> None:
+    async def test_a_scripted_model_gives_the_same_rating_as_the_host_path(self) -> None:
         job = _job(requirements=_REQS)
         llm = FakeLLMProvider()
         llm.when(purpose="tailoring").returns({"assessments": _assessments(**_GOOD)})
         async with _seed(job) as uow:
             server = await rate_resume_for_job(
-                uow=uow,
-                llm=llm,
-                candidate_id=_CANDIDATE,
-                resume_id=_RESUME,
-                job_id=job.id,
+                uow=uow, llm=llm, candidate_id=_CANDIDATE, resume_id=_RESUME, job_id=job.id
             )
             host = await _record(uow, job, _assessments(**_GOOD))
         assert server == host

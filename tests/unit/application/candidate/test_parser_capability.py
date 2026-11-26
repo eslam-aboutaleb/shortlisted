@@ -10,11 +10,7 @@ from app.application.resume.replace_resume import replace_resume
 from app.domain.candidate.career import ResumeDocument
 from app.domain.common.errors import BlockedError
 from app.domain.common.ids import CandidateId, ResumeId
-from app.domain.connections.capability import (
-    ConnectionCapability,
-    ConnectionStatus,
-    ServiceType,
-)
+from app.domain.connections.capability import ConnectionCapability, ConnectionStatus, ServiceType
 from app.infrastructure.db.uow import InMemoryUnitOfWork
 
 pytestmark = pytest.mark.unit
@@ -28,24 +24,14 @@ async def test_disabled_parser_denies_before_parse_or_storage(replace_existing):
     async with InMemoryUnitOfWork() as uow:
         await uow.repositories.tool_connections.upsert(
             ConnectionCapability(
-                ServiceType.CV_PARSER,
-                "Parser",
-                ConnectionStatus.DISCONNECTED,
-                enabled=False,
+                ServiceType.CV_PARSER, "Parser", ConnectionStatus.DISCONNECTED, enabled=False
             ),
             candidate_id=str(owner),
         )
         if replace_existing:
             await uow.repositories.resumes.add(
                 ResumeDocument(
-                    ResumeId("resume"),
-                    owner,
-                    "cv.txt",
-                    "text/plain",
-                    "old",
-                    "object",
-                    3,
-                    "old",
+                    ResumeId("resume"), owner, "cv.txt", "text/plain", "old", "object", 3, "old"
                 )
             )
         await uow.commit()

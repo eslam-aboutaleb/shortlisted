@@ -322,10 +322,7 @@ class TestAuthenticate:
             token = _stage_session(store, user_id=user.id, expires_at=now - timedelta(hours=1))
         elif state == "revoked":
             token = _stage_session(
-                store,
-                user_id=user.id,
-                expires_at=now + timedelta(hours=1),
-                revoked_at=now,
+                store, user_id=user.id, expires_at=now + timedelta(hours=1), revoked_at=now
             )
         elif state == "inactive":
             _deactivate(store, user_id=user.id)
@@ -409,9 +406,7 @@ class TestRegister:
 
         user, token = asyncio.run(
             _register_with(
-                store,
-                email="first@example.test",
-                overrides={"registration_open": False},
+                store, email="first@example.test", overrides={"registration_open": False}
             )
         )
 
@@ -436,9 +431,7 @@ class TestRegister:
 
         _user, _token = asyncio.run(
             _register_with(
-                store,
-                email="second@example.test",
-                overrides={"registration_open": True},
+                store, email="second@example.test", overrides={"registration_open": True}
             )
         )
 
@@ -448,18 +441,14 @@ class TestRegister:
         store = _Store()
         asyncio.run(
             _register_with(
-                store,
-                email="duplicate@example.test",
-                overrides={"registration_open": True},
+                store, email="duplicate@example.test", overrides={"registration_open": True}
             )
         )
 
         with pytest.raises(PermanentError) as refusal:
             asyncio.run(
                 _register_with(
-                    store,
-                    email="DUPLICATE@example.test",
-                    overrides={"registration_open": True},
+                    store, email="DUPLICATE@example.test", overrides={"registration_open": True}
                 )
             )
 
@@ -583,10 +572,7 @@ class TestLogin:
 async def _login(store: _Store, *, email: str, password: str) -> tuple[UserAccount, str]:
     async with _PersistentUow(store.shared) as uow:
         return await login_account(
-            uow=uow,
-            settings=_auth(registration_open=True),
-            email=email,
-            password=password,
+            uow=uow, settings=_auth(registration_open=True), email=email, password=password
         )
 
 

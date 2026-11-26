@@ -209,9 +209,7 @@ def _drop_profile(url: str, candidate: CandidateId) -> None:
     async def _run() -> None:
         from sqlalchemy import delete
 
-        from app.infrastructure.db.models import (
-            CandidateProfile as CandidateProfileModel,
-        )
+        from app.infrastructure.db.models import CandidateProfile as CandidateProfileModel
 
         engine = build_engine(dsn=url)
         try:
@@ -460,11 +458,7 @@ def test_the_token_answers_for_the_account_it_was_issued_to(
     """`candidate_id` is the account's own, and the token proves it."""
     registered = accounts_api.post(
         "/api/auth/register",
-        json={
-            "email": _email(),
-            "password": PASSWORD,
-            "display_name": "Salma El-Sayed",
-        },
+        json={"email": _email(), "password": PASSWORD, "display_name": "Salma El-Sayed"},
     ).json()
 
     response = accounts_api.get("/api/auth/session", headers={"X-API-Token": registered["token"]})
@@ -647,9 +641,7 @@ def test_the_sign_in_failure_sentence_is_the_same_every_time(
 # ---------------------------------------------------------------------------
 
 
-def test_logout_kills_the_session_it_was_presented_with(
-    accounts_open_api: TestClient,
-) -> None:
+def test_logout_kills_the_session_it_was_presented_with(accounts_open_api: TestClient) -> None:
     """The token is returned once, and dies on request.
 
     The session is revoked server-side, not merely forgotten by the browser: a
@@ -688,9 +680,7 @@ def test_logout_is_auth_required_like_every_other_protected_route(
     assert response.json()["code"] == "authentication_required"
 
 
-def test_logout_leaves_the_shared_token_alone(
-    accounts_shared_token_api: TestClient,
-) -> None:
+def test_logout_leaves_the_shared_token_alone(accounts_shared_token_api: TestClient) -> None:
     """The shared bypass has no row to mark, and keeps working.
 
     A logout that revoked the shared `X-API-Token` would lock out every script
@@ -713,9 +703,7 @@ def test_logout_leaves_the_shared_token_alone(
 # ---------------------------------------------------------------------------
 
 
-def test_a_protected_endpoint_refuses_an_anonymous_request(
-    accounts_api: TestClient,
-) -> None:
+def test_a_protected_endpoint_refuses_an_anonymous_request(accounts_api: TestClient) -> None:
     response = accounts_api.get("/api/profile")
 
     assert response.status_code == 401, response.text
@@ -835,9 +823,7 @@ def test_a_wrong_shared_token_in_local_mode_is_a_401(local_api: TestClient) -> N
     assert response.json()["code"] == "authentication_required"
 
 
-def test_the_right_shared_token_serves_the_only_candidate(
-    local_api: TestClient,
-) -> None:
+def test_the_right_shared_token_serves_the_only_candidate(local_api: TestClient) -> None:
     response = local_api.get("/api/profile/facts", headers={"X-API-Token": SHARED_TOKEN})
 
     assert response.status_code == 200, response.text

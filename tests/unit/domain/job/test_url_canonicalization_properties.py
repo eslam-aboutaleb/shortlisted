@@ -245,9 +245,7 @@ def test_a_tracking_key_is_dropped_in_any_case(key: str, value: str) -> None:
 
 @given(pairs=st.lists(st.tuples(_IDENTITY_KEY, _IDENTITY_VALUE), max_size=6))
 @_GIVEN
-def test_the_canonical_form_never_loses_an_identity_parameter(
-    pairs: list[tuple[str, str]],
-) -> None:
+def test_the_canonical_form_never_loses_an_identity_parameter(pairs: list[tuple[str, str]]) -> None:
     """Rule: every non-tracking parameter survives canonicalization.
 
     Direction matters: this is a subset assertion, so a canonicalizer
@@ -266,9 +264,7 @@ def test_the_canonical_form_never_loses_an_identity_parameter(
     pairs=st.lists(st.tuples(st.one_of(_IDENTITY_KEY, _TRACKING_KEY), _IDENTITY_VALUE), max_size=6)
 )
 @_GIVEN
-def test_exactly_the_tracking_parameters_are_dropped(
-    pairs: list[tuple[str, str]],
-) -> None:
+def test_exactly_the_tracking_parameters_are_dropped(pairs: list[tuple[str, str]]) -> None:
     """Rule: the surviving query is the sorted non-tracking parameters.
 
     The precise form of "tracking parameters are dropped": no parameter

@@ -26,9 +26,7 @@ from app.interfaces.api.routers.deps import get_principal
 pytestmark = pytest.mark.integration
 
 
-async def test_native_turn_keeps_typed_criteria_owned_evidence_and_current_vetoes(
-    engine,
-):  # noqa: F811
+async def test_native_turn_keeps_typed_criteria_owned_evidence_and_current_vetoes(engine):  # noqa: F811
     owner = CandidateId(f"search-followthrough-{uuid.uuid4()}")
     principal = Principal(candidate_id=owner, is_local=True)
     source = Source()

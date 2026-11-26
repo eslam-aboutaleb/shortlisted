@@ -77,9 +77,7 @@ def _settings(**overrides: Any) -> Settings:
     )
 
 
-def _transport(
-    failure: BaseException | None = None,
-) -> tuple[httpx.MockTransport, list[str]]:
+def _transport(failure: BaseException | None = None) -> tuple[httpx.MockTransport, list[str]]:
     """The Bot API, answered by a handler, plus the URLs it was asked for."""
     seen: list[str] = []
 

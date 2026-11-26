@@ -128,8 +128,7 @@ def test_chat_calls_actual_source_and_persists_observation(app):
     with TestClient(app) as client:
         thread = client.post("/api/assistant/threads", json={}).json()["id"]
         reply = client.post(
-            f"/api/assistant/threads/{thread}/messages",
-            json={"content": "Find Python jobs"},
+            f"/api/assistant/threads/{thread}/messages", json={"content": "Find Python jobs"}
         )
         assert reply.status_code == 201
         assert len(source.queries) == 1
@@ -155,8 +154,7 @@ def test_connections_are_candidate_scoped_and_unavailable_email_fails(app):
         assert result["status"] == "degraded"
         assert (
             client.post(
-                "/api/connections/email/configure",
-                json={"credentials": {"key": "secret"}},
+                "/api/connections/email/configure", json={"credentials": {"key": "secret"}}
             ).status_code
             == 422
         )

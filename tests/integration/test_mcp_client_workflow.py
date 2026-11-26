@@ -33,9 +33,7 @@ from app.domain.resume import extract_blocks
 from app.infrastructure.application.preparation import build_prepare_only_engine
 from app.infrastructure.auth.mcp_oidc import OidcTokenVerifier
 from app.infrastructure.crypto.cipher import AesGcmCipher, EnvMasterKeyProvider
-from app.infrastructure.db.repositories.sql.capability_operations import (
-    SqlOperationStore,
-)
+from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 from app.infrastructure.db.repositories.sql.mcp_grants import SqlGrantStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.events.bus import InProcessEventBus
@@ -79,11 +77,7 @@ async def test_tool_only_clients_reconnect_search_tailor_and_prepare(
         default_response={
             "rationale": "Preserve source wording.",
             "operations": [
-                {
-                    "type": "reword",
-                    "block_id": block.id,
-                    "replacement_text": block.text,
-                },
+                {"type": "reword", "block_id": block.id, "replacement_text": block.text},
             ],
         }
     )
@@ -223,10 +217,7 @@ async def test_tool_only_clients_reconnect_search_tailor_and_prepare(
                     env={
                         **params.env,
                         **(
-                            {
-                                "MCP_HTTP_URL": backend_url + "/mcp",
-                                "MCP_ACCESS_TOKEN": credential,
-                            }
+                            {"MCP_HTTP_URL": backend_url + "/mcp", "MCP_ACCESS_TOKEN": credential}
                             if client_kind.endswith("-http")
                             else {}
                         ),
@@ -259,8 +250,7 @@ async def test_tool_only_clients_reconnect_search_tailor_and_prepare(
             artifact = tailored["artifact"]
             assert artifact["resume_id"] != str(resume.id)
             prepared = await command(
-                "prepare_application",
-                {"job_id": identity, "resume_id": artifact["resume_id"]},
+                "prepare_application", {"job_id": identity, "resume_id": artifact["resume_id"]}
             )
             review = await call(
                 "get_application_review", {"application_id": prepared["application_id"]}

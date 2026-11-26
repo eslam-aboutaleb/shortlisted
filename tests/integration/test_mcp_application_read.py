@@ -10,12 +10,7 @@ from tests.integration.test_jobs_api import _job
 
 from app.config.settings import McpServerSettings
 from app.domain.common.ids import ApplicationId, CandidateId
-from app.domain.ports import (
-    ApplicationRecord,
-    ApplicationStatus,
-    OperationMode,
-    Principal,
-)
+from app.domain.ports import ApplicationRecord, ApplicationStatus, OperationMode, Principal
 from app.infrastructure.db.engine import build_engine
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.middleware.errors import register_exception_handlers
@@ -25,9 +20,7 @@ from app.interfaces.api.routers.deps import get_principal
 pytestmark = pytest.mark.integration
 
 
-async def test_application_reads_share_owned_pages_and_bound_review_projection(
-    settings,
-):
+async def test_application_reads_share_owned_pages_and_bound_review_projection(settings):
     owner, other = CandidateId(str(uuid4())), CandidateId(str(uuid4()))
     engine = build_engine(settings)
 

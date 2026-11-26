@@ -33,10 +33,7 @@ async def test_brave_results_are_bounded_attributed_and_never_marked_live():
                             "url": "https://employer.example/1",
                             "description": "Remote role",
                         },
-                        {
-                            "title": "Python Engineer - Other",
-                            "url": "https://other.example/2",
-                        },
+                        {"title": "Python Engineer - Other", "url": "https://other.example/2"},
                         {"title": "No delimiter", "url": "https://unknown.example/3"},
                         {"title": ""},
                         "malformed",
@@ -51,12 +48,7 @@ async def test_brave_results_are_bounded_attributed_and_never_marked_live():
     assert all(not item.liveness_verified for item in result)
     assert all(item.source_attribution == "Brave Search via MCP" for item in result)
     call = source.call_tool.await_args
-    assert call.args[1] == {
-        "query": "Python",
-        "count": 5,
-        "country": "EG",
-        "freshness": "pd",
-    }
+    assert call.args[1] == {"query": "Python", "count": 5, "country": "EG", "freshness": "pd"}
     assert call.kwargs == {"is_read": True}
     with pytest.raises(PermanentError):
         await adapter.search_jobs("Python", count=-1)
@@ -126,9 +118,7 @@ async def test_unavailable_portfolio_readme_keeps_attributed_metadata_without_in
     assert fact.primary_language == "Unknown"
 
 
-async def test_official_sdk_http_negotiation_schema_discovery_and_secret_redaction(
-    monkeypatch,
-):
+async def test_official_sdk_http_negotiation_schema_discovery_and_secret_redaction(monkeypatch):
     client = McpClient(
         "https://tools.example/mcp",
         candidate_id="alice",
@@ -138,15 +128,7 @@ async def test_official_sdk_http_negotiation_schema_discovery_and_secret_redacti
     )
 
     async def public_dns(*args, **kwargs):
-        return [
-            (
-                socket.AF_INET,
-                socket.SOCK_STREAM,
-                socket.IPPROTO_TCP,
-                "",
-                ("8.8.8.8", 443),
-            )
-        ]
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", 443))]
 
     import asyncio
 
@@ -180,12 +162,7 @@ async def test_official_sdk_http_negotiation_schema_discovery_and_secret_redacti
             }
         else:
             result = {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": '{"status":"ok","api_key":"provider-secret"}',
-                    }
-                ]
+                "content": [{"type": "text", "text": '{"status":"ok","api_key":"provider-secret"}'}]
             }
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": packet["id"], "result": result})
 
@@ -193,12 +170,7 @@ async def test_official_sdk_http_negotiation_schema_discovery_and_secret_redacti
         transport.post("https://tools.example/mcp").mock(side_effect=respond)
         result = await client.call_tool("search", {"query": "Python"}, is_read=True)
     assert result["status"] == "ok" and result["api_key"] != "provider-secret"
-    assert requests == [
-        "initialize",
-        "notifications/initialized",
-        "tools/list",
-        "tools/call",
-    ]
+    assert requests == ["initialize", "notifications/initialized", "tools/list", "tools/call"]
 
 
 @pytest.mark.parametrize("address", ["127.0.0.1", "169.254.169.254", "::1", "10.0.0.1"])
@@ -240,15 +212,7 @@ async def test_official_sdk_never_follows_provider_redirects(location, monkeypat
     import asyncio
 
     async def public_dns(*args, **kwargs):
-        return [
-            (
-                socket.AF_INET,
-                socket.SOCK_STREAM,
-                socket.IPPROTO_TCP,
-                "",
-                ("8.8.8.8", 443),
-            )
-        ]
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.8.8", 443))]
 
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", public_dns)
     client = McpClient(

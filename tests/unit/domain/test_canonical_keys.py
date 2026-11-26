@@ -135,16 +135,8 @@ class TestJobKey:
 
     def test_same_posting_from_different_sources_dedups(self) -> None:
         postings = [
-            (
-                "Acme Inc.",
-                "Senior AI Engineer",
-                "https://acme.com/jobs/1?utm_source=linkedin",
-            ),
-            (
-                "ACME",
-                "SENIOR AI ENGINEER",
-                "https://ACME.com/jobs/1/?fbclid=xyz&gclid=w",
-            ),
+            ("Acme Inc.", "Senior AI Engineer", "https://acme.com/jobs/1?utm_source=linkedin"),
+            ("ACME", "SENIOR AI ENGINEER", "https://ACME.com/jobs/1/?fbclid=xyz&gclid=w"),
             ("acme", "Senior AI Engineer", "https://acme.com/jobs/1"),
         ]
         assert len({job_key(company, title, url) for company, title, url in postings}) == 1
@@ -169,11 +161,7 @@ class TestJobKeyAudit:
 
     def test_groups_duplicates(self) -> None:
         records = [
-            {
-                "company": "Acme Inc.",
-                "title": "AI Engineer",
-                "url": "https://acme.com/1",
-            },
+            {"company": "Acme Inc.", "title": "AI Engineer", "url": "https://acme.com/1"},
             {"company": "ACME", "title": "AI Engineer", "url": "https://acme.com/1"},
             {"company": "Beta", "title": "AI Engineer", "url": "https://acme.com/1"},
         ]
@@ -189,13 +177,7 @@ class TestJobKeyAudit:
 
     def test_rows_carry_the_canonical_keys(self) -> None:
         report = job_key_audit(
-            [
-                {
-                    "company": "Acme Inc.",
-                    "title": "AI Engineer",
-                    "url": "https://acme.com/1",
-                }
-            ]
+            [{"company": "Acme Inc.", "title": "AI Engineer", "url": "https://acme.com/1"}]
         )
         assert report[0]["company_key"] == "acme"
         assert report[0]["title_key"] == DEFAULT_NORMALIZER.normalize_key("AI Engineer")

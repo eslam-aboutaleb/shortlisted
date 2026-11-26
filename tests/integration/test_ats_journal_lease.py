@@ -19,9 +19,7 @@ from app.infrastructure.db.models import Application, ATSStepJournalRow, Job
 pytestmark = pytest.mark.integration
 
 
-async def test_two_workers_and_restart_keep_exclusive_ownership_and_actual_fields(
-    settings,
-):
+async def test_two_workers_and_restart_keep_exclusive_ownership_and_actual_fields(settings):
     engine = build_engine(settings)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     candidate, application, job = str(uuid4()), uuid4(), uuid4()
