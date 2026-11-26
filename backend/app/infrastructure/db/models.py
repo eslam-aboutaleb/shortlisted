@@ -201,6 +201,11 @@ class Resume(_Base):
     is_scanned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     page_count: Mapped[int | None] = mapped_column(Integer)
     text_extracted: Mapped[str | None] = mapped_column(Text)
+    # Why the last profile-extraction run failed, and when.
+    # NULL when it has not: the worker records a failure, a
+    # successful extraction clears it.
+    extraction_error: Mapped[str | None] = mapped_column(Text)
+    extraction_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     embedding: Mapped[list[float] | None] = mapped_column(_embedding())
 
 

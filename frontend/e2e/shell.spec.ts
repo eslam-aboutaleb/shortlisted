@@ -43,17 +43,16 @@ const ROUTES = [
     content: /search preferences|target roles/i,
   },
   { path: "/onboarding/1", heading: "Onboarding", content: /upload your cv/i },
-  { path: "/onboarding/2", heading: "Onboarding", content: /target roles/i },
-  { path: "/onboarding/3", heading: "Onboarding", content: /remote type/i },
-  { path: "/onboarding/4", heading: "Onboarding", content: /salary/i },
-  { path: "/onboarding/5", heading: "Onboarding", content: /per-cycle limits|discover/i },
-  { path: "/onboarding/6", heading: "Onboarding", content: /exclude/i },
   {
-    path: "/onboarding/7",
+    path: "/onboarding/2",
     heading: "Onboarding",
-    content: /advanced filters|freshness/i,
+    content: /describe the work you want/i,
   },
-  { path: "/onboarding/8", heading: "Onboarding", content: /review your preferences/i },
+  {
+    path: "/onboarding/preferences",
+    heading: "Search preferences",
+    content: /optional constraints for your search/i,
+  },
 ] as const;
 
 /** The primary navigation's own items, in sidebar order. */

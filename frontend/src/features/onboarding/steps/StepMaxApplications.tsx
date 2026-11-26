@@ -34,7 +34,7 @@ const LIMIT_FIELDS: ReadonlyArray<{
   {
     key: "submit",
     label: "Applications to submit per cycle",
-    hint: "0–50. Default 5. Nothing is submitted without you.",
+    hint: "0–50. Default 0: applications are prepared for your review and never auto-submitted until you raise this.",
   },
 ];
 

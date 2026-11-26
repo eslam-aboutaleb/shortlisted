@@ -6,14 +6,17 @@ receipts still pass through real application services and PostgreSQL.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
 from app.config.settings import load_settings
+from app.domain.common.errors import PermanentError
 from app.domain.ports import JobQuery, LLMRequest, LLMResponse, LLMUsage, RawJob
 from app.infrastructure.auth.local_single_user import LocalSingleUserAuth
 from app.infrastructure.fx.fake_fx import FakeFXRateProvider
@@ -62,8 +65,91 @@ class FixtureSource:
         pass
 
 
+#: The CV the acceptance suite uploads (`e2e-acceptance/fixtures/acceptance-cv.pdf`),
+#: as its text layer reads after parsing. The scripted extraction below grounds
+#: every evidence excerpt in these lines, because the extraction validator
+#: refuses any excerpt that does not occur in the real CV text.
+ACCEPTANCE_CV_NAME = "Amr Example"
+
+#: The scripted extraction for the acceptance CV: two facts, each grounded in
+#: one verbatim CV line, the same shape the extraction agent's own tests use.
+ACCEPTANCE_EXTRACTION_PAYLOAD: dict[str, Any] = {
+    "candidate": {
+        "full_name": ACCEPTANCE_CV_NAME,
+        "email": "amr@example.com",
+        "headline": "Senior AI Engineer",
+    },
+    "facts": [
+        {
+            "title": "Built the semantic search service",
+            "category": "project",
+            "organization": "Example Systems",
+            "evidence": [
+                {
+                    "excerpt": "Built the semantic search service that serves 1M queries a day",
+                    "start": 0,
+                    "end": 60,
+                    "section": "EXPERIENCE",
+                }
+            ],
+        },
+        {
+            "title": "Cut ranking latency",
+            "category": "project",
+            "organization": "Example Systems",
+            "evidence": [
+                {
+                    "excerpt": "Cut ranking latency from 800ms to 90ms with approximate indexes",
+                    "start": 0,
+                    "end": 60,
+                    "section": "EXPERIENCE",
+                }
+            ],
+        },
+    ],
+    "education": [],
+}
+
+
+#: The Redis key the extraction-failure toggle lives behind. The flag
+#: has to be a shared store, not a process attribute: the web process
+#: flips it through /api/acceptance/extraction/failure/{broken}, but the
+#: extraction itself runs on the worker, which is another process.
+EXTRACTION_FAIL_KEY = "acceptance:extraction:fail"
+
+
+def extraction_fail_check(redis_url: str) -> Callable[[], bool]:
+    import redis
+
+    client = redis.Redis.from_url(redis_url)
+    return lambda: client.get(EXTRACTION_FAIL_KEY) == b"1"
+
+
 class FixtureModel(FakeLLMProvider):
+    def __init__(self, *, fail_extraction: Callable[[], bool] | None = None) -> None:
+        super().__init__()
+        # The extraction-failure toggle the onboarding acceptance suite
+        # drives through /api/acceptance/extraction/failure/{broken}.
+        # In the web process the check reads the shared flag; a model
+        # without a check never fails.
+        self._fail_extraction = fail_extraction or (lambda: False)
+
     async def complete_structured(self, request: LLMRequest, schema: dict[str, Any]) -> LLMResponse:
+        if request.purpose == "extraction":
+            if self._fail_extraction():
+                raise PermanentError(
+                    "scripted extraction failure: the fixture parser could not "
+                    "ground any facts in this CV"
+                )
+            payload = copy.deepcopy(ACCEPTANCE_EXTRACTION_PAYLOAD)
+            return LLMResponse(
+                text=json.dumps(payload),
+                parsed=payload,
+                model="scripted-acceptance-fixture",
+                usage=LLMUsage(),
+                finish_reason="stop",
+                prompt_version=request.prompt_version,
+            )
         if request.prompt_version != "assistant-tools-v1":
             return await super().complete_structured(request, schema)
         observations = [
@@ -153,6 +239,16 @@ def fixture_settings():
                 ),
                 "fixture/model",
             ),
+            # The gateway refuses a call it cannot price; the fixture
+            # model is free by declaration, the same schedule the test
+            # conftest gives it.
+            "prices": {
+                "fixture/model": {
+                    "input_per_token": "0",
+                    "output_per_token": "0",
+                    "version": "explicit-synthetic-free-fixture-v1",
+                }
+            },
         },
         security={"master_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="},
     )
@@ -163,9 +259,15 @@ def app_factory():
     sources = SourceRegistry()
     fixture_source = FixtureSource()
     sources.register_job_source(fixture_source)
+    fixture_model = FixtureModel(fail_extraction=extraction_fail_check(settings.redis.url))
+    # A nameable handle on the auth provider, so a test can move the
+    # single local user to a fresh candidate id: the multi-account
+    # privacy journey and per-test isolation both need a candidate
+    # nobody else has written to.
+    auth = LocalSingleUserAuth(candidate_id="a6d63512-b6a0-4f27-84c3-1c3cabc14019")
     app = create_app(
         settings,
-        llm_provider=FixtureModel(),
+        llm_provider=fixture_model,
         fx_provider=FakeFXRateProvider(
             {"EGP/USD": Decimal(".02")},
             name="acceptance-fixed-fx-v1",
@@ -174,7 +276,7 @@ def app_factory():
         sources=sources,
         # Keep this journey's persisted plans out of the normal shell suite's
         # empty candidate, even when the two suites share one test database.
-        auth_provider=LocalSingleUserAuth(candidate_id="a6d63512-b6a0-4f27-84c3-1c3cabc14019"),
+        auth_provider=auth,
     )
 
     from app.infrastructure.browser.functional_probe import NativeBrowserFunctionalProbe
@@ -195,6 +297,22 @@ def app_factory():
     @app.get("/api/acceptance/identity")
     async def fixture_identity():
         return {"fixture": True, "provider": "scripted"}
+
+    @app.post("/api/acceptance/candidate/{candidate_id}")
+    async def fixture_switch_candidate(candidate_id: str):
+        # Test-only: move the single local user to another candidate.
+        # LocalSingleUserAuth has no setter; the fixture reaches the
+        # field directly rather than growing production surface for a
+        # test seam.
+        auth._candidate_id = candidate_id
+        return {"fixture": True, "candidate_id": candidate_id}
+
+    @app.post("/api/acceptance/extraction/failure/{broken}")
+    async def fixture_extraction_failure(broken: bool):
+        import redis
+
+        redis.Redis.from_url(settings.redis.url).set(EXTRACTION_FAIL_KEY, "1" if broken else "0")
+        return {"fixture": True, "broken": broken}
 
     @app.get("/api/acceptance/source-observations")
     async def source_observations():
