@@ -64,11 +64,15 @@ async def test_a_host_agent_answers_a_form_and_cannot_invent_cv_evidence(setting
         return SqlAlchemyUnitOfWork(engine=engine)
 
     request = SimpleNamespace(
-        app=SimpleNamespace(dependency_overrides={get_uow: factory}, state=SimpleNamespace()),
+        app=SimpleNamespace(
+            dependency_overrides={get_uow: factory}, state=SimpleNamespace()
+        ),
     )
     dispatcher = ExternalDispatcher(
         granted_scopes=lambda: ["resumes:evaluate"],
-        handlers=_rating_handlers(request=request, principal=SimpleNamespace(candidate_id=owner)),  # type: ignore[arg-type]
+        handlers=_rating_handlers(
+            request=request, principal=SimpleNamespace(candidate_id=owner)
+        ),  # type: ignore[arg-type]
     )
     try:
         async with factory() as uow:
@@ -158,6 +162,34 @@ async def test_a_host_agent_answers_a_form_and_cannot_invent_cv_evidence(setting
         assert data["complete"] is False
         assert data["banked"] == 1  # only the CV-grounded answer
         assert data["submitted"] is False
+
+        stated = await dispatcher.call(
+            "submit_answers",
+            {
+                **base,
+                "questions": [
+                    {
+                        "id": "years",
+                        "label": "How many years of AI/ML experience do you have?",
+                        "kind": "text",
+                    }
+                ],
+                "answers": [
+                    {
+                        "question_id": "years",
+                        "answer": "6",
+                        "basis": "user_stated",
+                        "note": "User said: 6 years of AI/ML experience in total",
+                    }
+                ],
+            },
+        )
+        assert stated["status"] == "succeeded", stated
+        assert stated["data"]["ready_for_form"] == {"years": "6"}
+        again = await dispatcher.call("get_answer_task", base)
+        assert any(
+            "6 years of AI/ML" in f for f in again["data"]["untrusted_profile_facts"]
+        )
 
         stranger = SimpleNamespace(candidate_id=CandidateId(str(uuid4())))
         foreign = ExternalDispatcher(

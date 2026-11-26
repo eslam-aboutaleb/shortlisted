@@ -40,15 +40,17 @@ nothing here fills a form.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
+from uuid import uuid4
 
 from app.application.resume.rating import _is_source_quote, _load_inputs
 from app.domain.application_answer.answer_bank import AnswerBank
 from app.domain.application_answer.classification import QuestionCategory, classify_question
 from app.domain.application_answer.sensitive import is_restricted
+from app.domain.candidate.career import CareerFact, FactCategory, FactOrigin
 from app.domain.common.errors import PermanentError
-from app.domain.common.ids import CandidateId, JobId, ResumeId
+from app.domain.common.ids import CandidateId, FactId, JobId, ResumeId
 from app.domain.ports import FieldKind, UnitOfWork
 
 BASES: Final = ("profile", "bank", "user_stated", "market", "job_posting", "unknown")
@@ -115,6 +117,41 @@ async def _profile_facts(uow: UnitOfWork, candidate_id: CandidateId) -> list[str
     return lines
 
 
+_EDUCATION = re.compile(r"degree|master|bachelor|phd|qualification|education|graduat", re.I)
+_EXPERIENCE = re.compile(r"year|experience|worked|employ", re.I)
+
+
+async def _save_user_fact(
+    uow: UnitOfWork, candidate_id: CandidateId, question: _Question, answer: str, note: str
+) -> None:
+    """Keep what the user said as a fact beside the CV, so later forms see it."""
+    if _EDUCATION.search(question.label):
+        category = FactCategory.EDUCATION
+    elif _EXPERIENCE.search(question.label):
+        category = FactCategory.EXPERIENCE
+    else:
+        category = FactCategory.ACHIEVEMENT
+    title = question.label.strip()[:200]
+    description = f"{answer} (stated by the user: {note})"
+    existing = await uow.repositories.career_facts.list_for_candidate(candidate_id=candidate_id)
+    for fact in existing:
+        if fact.origin is FactOrigin.USER and fact.title == title:
+            await uow.repositories.career_facts.update(
+                replace(fact, description=description), candidate_id=candidate_id
+            )
+            return
+    await uow.repositories.career_facts.add(
+        CareerFact(
+            id=FactId(str(uuid4())),
+            candidate_id=candidate_id,
+            category=category,
+            title=title,
+            description=description,
+            origin=FactOrigin.USER,
+        )
+    )
+
+
 async def prepare_answer_task(
     *,
     uow: UnitOfWork,
@@ -177,7 +214,8 @@ async def prepare_answer_task(
             "untrusted_resume_text or untrusted_profile_facts.",
             "bank": "The banked_answer, used exactly as it is (needs_adaptation false).",
             "user_stated": "The candidate told you. Needs note quoting their words. Use this "
-            "to enter what they answered after a needs_user question.",
+            "to enter what they answered after a needs_user question. It is also saved as a "
+            "fact beside the CV, in untrusted_profile_facts on later forms.",
             "market": "A rate or similar figure. Needs note with source URLs: the company's remote "
             "pay and the market rate. Flagged, shown to the user.",
             "job_posting": "An assumption the posting states. Needs evidence_quote from the "
@@ -244,16 +282,19 @@ async def record_answers(
         if qid in seen:
             raise PermanentError("a question was answered twice", details={"id": qid})
         seen.add(qid)
-        results.append(
-            await _check(
-                parsed[qid],
-                item,
-                source_text=source_text,
-                posting=posting,
-                company=inputs.company,
-                bank=bank,
-            )
+        checked = await _check(
+            parsed[qid],
+            item,
+            source_text=source_text,
+            posting=posting,
+            company=inputs.company,
+            bank=bank,
         )
+        results.append(checked)
+        if checked["basis"] == "user_stated" and checked["status"] == "accepted":
+            await _save_user_fact(
+                uow, candidate_id, parsed[qid], checked["answer"], str(item.get("note", "")).strip()
+            )
     missing = [q for q in parsed if q not in seen]
     if missing:
         raise PermanentError(
