@@ -32,6 +32,7 @@ from app.application.capabilities.reads import (
     list_external_jobs,
     public_application,
 )
+from app.application.capabilities.importing import import_job
 from app.application.capabilities.screening import DEFAULT_MIN_COVERAGE, screen_jobs
 from app.application.job.campaign_management import inspect_owned_campaign
 from app.application.resume.rating import prepare_host_rating, record_host_rating
@@ -177,6 +178,41 @@ def _apply_sync_handlers(*, request: Request, principal: Any) -> dict[str, ToolH
         "get_application_preview": get_application_preview,
         "get_application_confirmation": get_application_confirmation,
     }
+
+
+def _source_for_url(url: str) -> JobSource:
+    """The source that can read this one link: Workable by host, else any page."""
+    from urllib.parse import urlsplit
+
+    from app.infrastructure.sources.generic import GenericSource
+    from app.infrastructure.sources.workable import WorkableSource
+
+    if (urlsplit(url).hostname or "").lower() == "apply.workable.com":
+        return WorkableSource("")
+    return GenericSource()
+
+
+def _import_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]:
+    async def import_job_by_url(args: dict[str, Any]) -> dict[str, Any]:
+        url = str(args["url"]).strip()
+        if not url.lower().startswith("https://"):
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, "Use an https job link.")
+        source = _source_for_url(url)
+        try:
+            try:
+                raw = await source.get_job(url)
+            finally:
+                await source.close()  # type: ignore[attr-defined]
+            async with _uow(request) as uow:
+                return await import_job(
+                    uow=uow, candidate_id=principal.candidate_id, raw=raw
+                )
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
+        except TransientError as exc:
+            raise ToolError(ErrorCode.UNAVAILABLE, str(exc)) from exc
+
+    return {"import_job_by_url": import_job_by_url}
 
 
 def _rating_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]:
@@ -419,6 +455,7 @@ def _job_handlers(
         "get_application_review": get_application_review,
         "rate_resume": rate_resume,
         **_rating_handlers(request=request, principal=principal),
+        **_import_handlers(request=request, principal=principal),
         "tailor_resume": tailor_resume,
         "create_campaign": create_campaign,
         "list_campaigns": list_campaigns,
