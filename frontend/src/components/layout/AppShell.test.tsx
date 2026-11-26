@@ -1,7 +1,7 @@
 /** App shell: landmarks, navigation, active route, keyboard reachability. */
 
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
@@ -102,7 +102,15 @@ describe("app shell", () => {
 
   it("exposes banner, navigation and main landmarks", async () => {
     await renderAt("/");
-    expect(await screen.findByRole("banner")).toBeInTheDocument();
+    // The shell's banner is the page's one banner landmark, but
+    // dom-accessibility-api maps every <header> to the banner role -
+    // including page headers inside <main> - so the singular query races
+    // the page's content and loses whenever it has rendered. Name the
+    // shell's own banner instead: the one holding the brand link.
+    const banner = (await screen.findAllByRole("banner")).find(
+      (element) => within(element).queryByRole("link", { name: /job agent/i }) !== null,
+    );
+    expect(banner).toBeDefined();
     expect(screen.getAllByRole("navigation").length).toBeGreaterThan(0);
     expect(screen.getByRole("main")).toBeInTheDocument();
   });
