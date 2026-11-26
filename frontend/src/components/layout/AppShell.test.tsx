@@ -60,7 +60,7 @@ async function renderAt(path: string) {
   // synchronous render; flush that work inside act so the state updates
   // it schedules are part of the test rather than a stray render.
   await act(async () => {
-    await router.latestLocationPromise;
+    await router.load();
     // The shell's own effects and the mocked session fetch settle a
     // few macrotasks behind the route load, and the suite's first
     // render pays the one-time initialisation on top.
