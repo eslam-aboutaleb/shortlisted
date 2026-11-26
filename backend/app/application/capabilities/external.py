@@ -371,6 +371,27 @@ CATALOG += tuple(
 )
 CATALOG += (
     command_tool(
+        "screen_jobs",
+        "jobs:read",
+        (
+            "LLM-free screen of saved jobs against the stored CV: drops excluded companies and "
+            "postings whose stated skills the CV barely mentions, ranks the rest. Keyword "
+            "overlap, not a fit score. The CV text is never returned."
+        ),
+        {
+            "resume_id": ID_SCHEMA,
+            "job_ids": {"type": "array", "minItems": 1, "maxItems": 50, "items": ID_SCHEMA},
+            "exclude_companies": {
+                "type": "array",
+                "maxItems": 50,
+                "items": {"type": "string", "minLength": 1, "maxLength": 200},
+            },
+            "min_coverage": {"type": "number", "minimum": 0, "maximum": 1},
+        },
+        ["resume_id", "job_ids"],
+        read_only=True,
+    ),
+    command_tool(
         "get_rating_task",
         "resumes:evaluate",
         (
