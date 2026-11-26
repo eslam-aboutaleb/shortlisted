@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Delegates to scripts/prepush.sh so the gate is runnable by hand too:
+#   scripts/prepush.sh            fast tier
+#   PREPUSH_FULL=1 scripts/prepush.sh   everything CI runs
+exec "$(git rev-parse --show-toplevel)/scripts/prepush.sh"

@@ -29,6 +29,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from tests.fixtures.fakes import FakeJobSource
 
 from app.application.job.discovery import (
     DiscoverJobsUseCase,
@@ -52,7 +53,6 @@ from app.domain.ports import (
     ComplianceVerdict,
     DomainEvent,
     FXRate,
-    JobQuery,
     JobRecord,
     JobSource,
     RawJob,
@@ -88,34 +88,7 @@ def _raw_job(index: int = 0, company: str = "Acme") -> RawJob:
     )
 
 
-class FakeSource:
-    """A job source returning a fixed payload."""
-
-    name = "fake"
-
-    def __init__(self, jobs: Sequence[RawJob]) -> None:
-        self._jobs = list(jobs)
-
-    @property
-    def requires_credentials(self) -> bool:
-        return False
-
-    async def is_configured(self) -> bool:
-        return True
-
-    async def search(self, query: JobQuery) -> list[RawJob]:
-        del query
-        return list(self._jobs)
-
-    async def get_job(self, job_url: str) -> RawJob:
-        del job_url
-        raise AssertionError("get_job is not part of the discovery path")
-
-    async def supports_application(self) -> bool:
-        return False
-
-    async def close(self) -> None:
-        return None
+FakeSource = FakeJobSource
 
 
 class FakeEventBus:
