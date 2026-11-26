@@ -7,7 +7,7 @@ x-environment: &environment
   APP_DATABASE__SYNC_URL: postgresql+psycopg://jobagent:jobagent@postgres:5432/jobagent
   APP_QUEUE__REDIS_URL: redis://redis:6379/1
   APP_REDIS__URL: redis://redis:6379/0
-  APP_SECURITY__MASTER_KEY: acceptance-only-master-key-not-a-secret
+  APP_SECURITY__MASTER_KEY: YWNjZXB0YW5jZS1vbmx5LW1hc3Rlci1rZXktMzJiISE=
   APP_LLM__MODELS__EXTRACTION: fixture/model
   APP_LLM__MODELS__CLASSIFICATION: fixture/model
   APP_LLM__MODELS__EMBEDDINGS: fixture/model
