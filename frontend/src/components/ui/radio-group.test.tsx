@@ -96,7 +96,9 @@ describe("RadioGroup", () => {
     const remote = screen.getByRole("radio", {
       name: "Remote",
     });
-    remote.focus();
+    act(() => {
+      remote.focus();
+    });
     // The down arrow selects the next item.
     await pressArrowKey(remote, "ArrowDown");
     expect(onValueChange).toHaveBeenCalledWith("hybrid");
@@ -115,7 +117,9 @@ describe("RadioGroup", () => {
     const hybrid = screen.getByRole("radio", {
       name: "Hybrid",
     });
-    hybrid.focus();
+    act(() => {
+      hybrid.focus();
+    });
     // On-site is disabled, so the down arrow
     // wraps to the first item instead.
     await pressArrowKey(hybrid, "ArrowDown");

@@ -9,7 +9,7 @@
  * out the real hover delay.
  */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -57,7 +57,9 @@ describe("Tooltip", () => {
     const trigger = screen.getByRole("button", {
       name: "Hover me",
     });
-    trigger.focus();
+    act(() => {
+      trigger.focus();
+    });
     const tooltip = await screen.findByRole("tooltip");
     expect(tooltip).toHaveTextContent("Saved");
   });

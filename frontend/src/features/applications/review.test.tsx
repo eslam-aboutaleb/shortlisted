@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
@@ -645,7 +645,9 @@ describe("application review screen", () => {
     const first = await screen.findByRole("radio", {
       name: /prefer not to answer/i,
     });
-    first.focus();
+    act(() => {
+      first.focus();
+    });
     for (let index = 0; index < 5; index += 1) {
       await user.tab();
     }
@@ -666,7 +668,9 @@ describe("application review screen", () => {
     const first = await screen.findByRole("radio", {
       name: /prefer not to answer/i,
     });
-    first.focus();
+    act(() => {
+      first.focus();
+    });
     await user.keyboard(" ");
     expect(screen.getByRole("radio", { name: /prefer not to answer/i })).toBeChecked();
     expect(screen.getByRole("button", { name: /submit application/i })).toBeEnabled();
