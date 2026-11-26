@@ -450,3 +450,97 @@ async def test_navigate_next_without_a_next_button_is_a_no_op() -> None:
 
     assert await BaseATSAdapter().navigate_next(page) is False
     assert page.actions == []
+
+
+async def test_card_fields_are_a_payment_interrupt_not_a_form() -> None:
+    html = (
+        '<html><body><form><label for="cc">Card number</label>'
+        '<input id="cc" autocomplete="cc-number"></form></body></html>'
+    )
+    assert await BaseATSAdapter().detect_auth_requirement(FakePage(html)) is (
+        InterruptReason.PAYMENT_REQUIRED
+    )
+
+
+async def test_a_passport_upload_is_an_id_interrupt_not_a_resume_field() -> None:
+    html = (
+        '<html><body><form><label for="doc">Upload your passport</label>'
+        '<input id="doc" type="file"></form></body></html>'
+    )
+    assert await BaseATSAdapter().detect_auth_requirement(FakePage(html)) is (
+        InterruptReason.ID_UPLOAD_REQUIRED
+    )
+
+
+async def test_a_plain_resume_upload_is_not_an_id_interrupt() -> None:
+    html = (
+        '<html><body><form><label for="cv">Upload your resume</label>'
+        '<input id="cv" type="file"></form></body></html>'
+    )
+    assert await BaseATSAdapter().detect_auth_requirement(FakePage(html)) is None
+
+
+async def test_a_verify_your_email_wall_is_an_email_verification_interrupt() -> None:
+    html = (
+        "<html><body><h1>Check your inbox</h1>"
+        "<p>We sent you a link by email to verify your account.</p></body></html>"
+    )
+    assert await BaseATSAdapter().detect_auth_requirement(FakePage(html)) is (
+        InterruptReason.EMAIL_VERIFICATION_REQUIRED
+    )
+
+
+SIGNUP_HTML = (
+    "<html><body><form>"
+    '<label for="email">Email</label><input id="email" type="email" required>'
+    '<label for="pw">Password</label><input id="pw" type="password" required>'
+    '<button type="submit">Create account</button>'
+    "</form></body></html>"
+)
+
+
+async def test_a_plain_email_signup_form_is_detected() -> None:
+    form = await BaseATSAdapter().signup_form(FakePage(SIGNUP_HTML))
+    assert form is not None
+    assert [field.input_type for field in form.fields] == ["email", "password"]
+    assert form.submit_label == "Create account"
+
+
+async def test_a_signup_with_an_extra_required_field_is_a_wall_not_a_form() -> None:
+    html = (
+        "<html><body><form>"
+        '<label for="email">Email</label><input id="email" type="email" required>'
+        '<label for="phone">Phone number</label><input id="phone" type="tel" required>'
+        "<button>Create account</button>"
+        "</form></body></html>"
+    )
+    assert await BaseATSAdapter().signup_form(FakePage(html)) is None
+
+
+async def test_a_page_without_a_signup_form_has_none() -> None:
+    assert await BaseATSAdapter().signup_form(FakePage(FORM_HTML)) is None
+
+
+async def test_signup_fills_email_and_password_and_clicks_the_button() -> None:
+    page = FakePage(SIGNUP_HTML)
+    page.will_find("get_by_label", "Email")
+    page.will_find("get_by_label", "Password")
+    page.will_find("get_by_role", "button:Create account")
+    created = await BaseATSAdapter().signup(
+        page, email="candidate@example.test", password="correct horse"
+    )
+    assert created is True
+    assert page.actions == [
+        ("fill", "get_by_label('Email')", "candidate@example.test"),
+        ("fill", "get_by_label('Password')", "correct horse"),
+        ("click", "get_by_role('button', name='Create account')", None),
+    ]
+
+
+async def test_signup_where_there_is_no_form_touches_nothing() -> None:
+    page = FakePage(FORM_HTML)
+    created = await BaseATSAdapter().signup(
+        page, email="candidate@example.test", password="correct horse"
+    )
+    assert created is False
+    assert page.actions == []

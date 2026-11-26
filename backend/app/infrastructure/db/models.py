@@ -515,7 +515,7 @@ class Application(_Stamped):
             name="status",
         ),
         CheckConstraint(
-            "mode IN ('SEARCH_ONLY','PREPARE_ONLY','FILL_ONLY','REVIEW_AND_SUBMIT')",
+            "mode IN ('SEARCH_ONLY','PREPARE_ONLY','FILL_ONLY','REVIEW_AND_SUBMIT','AUTOPILOT')",
             name="mode",
         ),
         CheckConstraint("attempt >= 1", name="attempt_positive"),
@@ -1310,4 +1310,27 @@ class McpOperationAudit(Base):
     principal: Mapped[str] = mapped_column(Text, nullable=False)
     tool: Mapped[str] = mapped_column(Text, nullable=False)
     event: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AutopilotEvent(Base):
+    """One receipt of an autonomous run. Append-only; never a payload.
+
+    ``detail`` carries identifiers and state (job URL, mode, interrupt
+    reason), and the one exception is a verification *code* - never the
+    mail it was read from.
+    """
+
+    __tablename__ = "autopilot_events"
+    __table_args__ = (
+        Index("ix_autopilot_events_candidate_created", "candidate_id", "created_at"),
+        Index("ix_autopilot_events_application", "application_id"),
+    )
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    application_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    job_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    event: Mapped[str] = mapped_column(Text, nullable=False)
+    dry_run: Mapped[bool] = mapped_column(nullable=False)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
