@@ -17,6 +17,7 @@ every mode member, so the two cannot drift apart.
 from __future__ import annotations
 
 import pytest
+
 from app.application.application.planner import (
     SUBMITTING_MODES,
     ApplicationPlan,
@@ -129,10 +130,7 @@ def test_only_review_and_submit_and_autopilot_are_submitting_modes() -> None:
     # AUTOPILOT's addition was the deliberate widening the allow-list
     # demands: the mode carries its own guardrails in the submission
     # controller (opt-in config, daily cap, audit log, dry-run).
-    assert (
-        frozenset({OperationMode.REVIEW_AND_SUBMIT, OperationMode.AUTOPILOT})
-        == SUBMITTING_MODES
-    )
+    assert frozenset({OperationMode.REVIEW_AND_SUBMIT, OperationMode.AUTOPILOT}) == SUBMITTING_MODES
     assert not mode_allows_submission(OperationMode.PREPARE_ONLY)
     assert mode_allows_submission(OperationMode.REVIEW_AND_SUBMIT)
     assert mode_allows_submission(OperationMode.AUTOPILOT)
