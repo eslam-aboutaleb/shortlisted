@@ -116,7 +116,7 @@ APPLICATION_RESUMED: Final[str] = "application.resumed"
 #: is refused until somebody deliberately widens this set, instead of
 #: silently gaining a browser.
 BROWSER_MODES: Final[frozenset[OperationMode]] = frozenset(
-    {OperationMode.FILL_ONLY, OperationMode.REVIEW_AND_SUBMIT}
+    {OperationMode.FILL_ONLY, OperationMode.REVIEW_AND_SUBMIT, OperationMode.AUTOPILOT}
 )
 
 #: The events that carry a discovered application to `PREPARING`.

@@ -268,28 +268,34 @@ class TransitionRequest:
         return f"{base} ({self.reason})" if self.reason else base
 
 
-#: The only mode that may ever reach `SUBMITTED`.
+#: The only modes that may ever reach `SUBMITTED`.
 #:
 #: Expressed as an allow-list rather than a deny-list on purpose.
 #: A deny-list ("block PREPARE_ONLY") silently starts permitting
 #: every mode added later, so a newly added mode would be able to
 #: submit until someone noticed. Adding a mode must be a
-#: deliberate act of widening this set.
-SUBMITTING_MODES: Final[frozenset[OperationMode]] = frozenset({OperationMode.REVIEW_AND_SUBMIT})
+#: deliberate act of widening this set - as `AUTOPILOT` was, with
+#: its own guardrails in the submission controller.
+SUBMITTING_MODES: Final[frozenset[OperationMode]] = frozenset(
+    {OperationMode.REVIEW_AND_SUBMIT, OperationMode.AUTOPILOT}
+)
 
 
 def assert_mode_allows_submission(mode: OperationMode) -> None:
     """Guard the submission gate.
 
-    Every mode except `REVIEW_AND_SUBMIT` is refused. `PREPARE_ONLY`
-    can never reach `SUBMITTING`, whatever the UI or a Celery task
-    asks for, and neither can `FILL_ONLY` or `SEARCH_ONLY`.
-    Autonomous submission does not exist in this system.
+    Every mode except `REVIEW_AND_SUBMIT` and the opt-in `AUTOPILOT`
+    is refused. `PREPARE_ONLY` can never reach `SUBMITTING`, whatever
+    the UI or a Celery task asks for, and neither can `FILL_ONLY` or
+    `SEARCH_ONLY`. `AUTOPILOT` passing this gate does not waive a
+    single other check: the submission controller still applies the
+    stop gate, the checklist, the daily cap and the audit log.
     """
     if mode not in SUBMITTING_MODES:
         raise PermanentError(
             f"submission is not permitted in {mode.value} mode; "
-            "the run must be explicitly started in REVIEW_AND_SUBMIT mode",
+            "the run must be explicitly started in REVIEW_AND_SUBMIT "
+            "or AUTOPILOT mode",
             details={"mode": mode.value},
         )
 
