@@ -160,21 +160,39 @@ async def test_search_refuses_a_payload_without_results() -> None:
         await _source(handler).search(JobQuery(keywords=()))
 
 
-async def test_get_job_returns_the_full_posting_from_the_short_url() -> None:
+_SHORT_PAGE = '<html><head><meta name="subdomain" content="gramian"></head><body></body></html>'
+
+
+async def test_get_job_resolves_the_account_of_a_short_url_from_its_page() -> None:
     seen: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(str(request.url))
-        return httpx.Response(200, json=_DETAIL)
+        if "/api/" in str(request.url):
+            return httpx.Response(200, json=_DETAIL)
+        return httpx.Response(200, text=_SHORT_PAGE)
 
     job = await _source(handler).get_job("https://apply.workable.com/j/3630C28B2A")
 
-    assert seen == [f"https://apply.workable.com/api/v2/accounts/{ACCOUNT}/jobs/3630C28B2A"]
+    assert seen == [
+        "https://apply.workable.com/j/3630C28B2A",
+        f"https://apply.workable.com/api/v2/accounts/{ACCOUNT}/jobs/3630C28B2A",
+    ]
     assert job.url == "https://apply.workable.com/gramian/j/3630C28B2A"
     assert "Build &amp; train models." in job.description_html
     assert "<h3>Requirements</h3>" in job.description_html
     assert "Strong Python" in job.description_html
     assert "<h3>Benefits</h3>" in job.description_html
+
+
+async def test_a_short_url_page_without_an_account_is_refused() -> None:
+    """The source's own account is never assumed to own the posting."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html><head></head></html>")
+
+    with pytest.raises(PermanentError, match="names no account"):
+        await _source(handler).get_job("https://apply.workable.com/j/3630C28B2A")
 
 
 async def test_get_job_uses_the_account_in_a_long_url() -> None:
@@ -213,7 +231,7 @@ async def test_a_throttle_is_retried_then_succeeds() -> None:
             return httpx.Response(429, headers={"Retry-After": "3"})
         return httpx.Response(200, json=_DETAIL)
 
-    job = await _source(handler, sleeper).get_job("https://apply.workable.com/j/3630C28B2A")
+    job = await _source(handler, sleeper).get_job("https://apply.workable.com/gramian/j/3630C28B2A")
 
     assert job.external_id == "3630C28B2A"
     assert sleeper.delays == [3.0]
@@ -224,7 +242,7 @@ async def test_a_throttle_that_never_clears_is_transient() -> None:
         return httpx.Response(429)
 
     with pytest.raises(TransientError, match="did not clear"):
-        await _source(handler).get_job("https://apply.workable.com/j/3630C28B2A")
+        await _source(handler).get_job("https://apply.workable.com/gramian/j/3630C28B2A")
 
 
 async def test_the_source_needs_no_credentials() -> None:

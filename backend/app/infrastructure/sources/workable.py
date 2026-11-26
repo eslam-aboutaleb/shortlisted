@@ -21,8 +21,9 @@ Two endpoints are used:
 Both URL forms a candidate meets resolve here:
 `apply.workable.com/{account}/j/{shortcode}` and the short
 `apply.workable.com/j/{shortcode}`. The short form names no
-account, so `get_job` on a source built for one account only
-accepts it when that account answers for the shortcode.
+account, so `get_job` reads the account off the page itself
+(its `subdomain` meta tag) before calling the JSON API; it
+never assumes the source's own account owns the shortcode.
 
 The retry policy is the shared one in `sources.client`: 429
 is transient with capped backoff, a readable `Retry-After` is
@@ -64,6 +65,9 @@ DEFAULT_BACKOFF_SECONDS = 2.0
 #: A listing page holds 10 postings; this bounds one `search` call.
 MAX_LISTING_PAGES = 10
 
+_SUBDOMAIN_META = re.compile(
+    r"""<meta\s+name=["']subdomain["']\s+content=["']([A-Za-z0-9-]+)["']""", re.IGNORECASE
+)
 _SHORTCODE = re.compile(r"^[0-9A-Za-z]{6,16}$")
 _Jitter = Callable[[], float]
 
@@ -153,7 +157,8 @@ class WorkableSource:
     async def get_job(self, job_url: str) -> RawJob:
         """The full posting, description included."""
         account, shortcode = parse_workable_url(job_url)
-        account = account or self._account
+        if account is None:
+            account = await self._account_of_short_url(job_url)
         await self._limiter.acquire(HOST)
         response = await self._request("GET", f"{API}/v2/accounts/{account}/jobs/{shortcode}")
         payload = _json(response)
@@ -163,6 +168,24 @@ class WorkableSource:
                 details={"url": str(response.url)},
             )
         return _detailed_job(payload, account, job_url)
+
+    async def _account_of_short_url(self, job_url: str) -> str:
+        """The account a short `/j/{shortcode}` URL belongs to.
+
+        The page is a JavaScript shell, but its head states the
+        account in a `subdomain` meta tag. No tag is a
+        `PermanentError`: the adapter does not fall back to its
+        own account, which may not own the posting.
+        """
+        await self._limiter.acquire(HOST)
+        response = await self._request("GET", job_url)
+        match = _SUBDOMAIN_META.search(response.text)
+        if match is None:
+            raise PermanentError(
+                "Workable page names no account",
+                details={"url": job_url},
+            )
+        return match.group(1)
 
     async def supports_application(self) -> bool:
         """Workable postings carry their own application form."""
