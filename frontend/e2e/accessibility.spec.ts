@@ -35,12 +35,7 @@ const ROUTES = [
   "/analytics",
   "/onboarding/1",
   "/onboarding/2",
-  "/onboarding/3",
-  "/onboarding/4",
-  "/onboarding/5",
-  "/onboarding/6",
-  "/onboarding/7",
-  "/onboarding/8",
+  "/onboarding/preferences",
 ] as const;
 
 /**
@@ -266,6 +261,15 @@ const onboardingReady =
     await expect(awaitingRender(page)).toHaveCount(0);
   };
 
+/** The preferences page: one scrollable list of the optional sections. */
+const preferencesReady: Ready = async (page) => {
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Search preferences" }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: /salary expectations/i })).toBeVisible();
+  await expect(awaitingRender(page)).toHaveCount(0);
+};
+
 /** Every route and the proof this suite needs before it reads the page. */
 const READY: readonly { readonly path: string; readonly ready: Ready }[] = [
   { path: "/", ready: dashboardReady },
@@ -280,13 +284,11 @@ const READY: readonly { readonly path: string; readonly ready: Ready }[] = [
   { path: "/settings", ready: settingsReady },
   { path: "/analytics", ready: analyticsReady },
   { path: "/onboarding/1", ready: onboardingReady(/Upload your CV/i) },
-  { path: "/onboarding/2", ready: onboardingReady(/What roles are you targeting/i) },
-  { path: "/onboarding/3", ready: onboardingReady(/Where will you work/i) },
-  { path: "/onboarding/4", ready: onboardingReady(/salary expectations/i) },
-  { path: "/onboarding/5", ready: onboardingReady(/applications per cycle/i) },
-  { path: "/onboarding/6", ready: onboardingReady(/companies to exclude/i) },
-  { path: "/onboarding/7", ready: onboardingReady(/Any filters to add/i) },
-  { path: "/onboarding/8", ready: onboardingReady(/Review your preferences/i) },
+  { path: "/onboarding/2", ready: onboardingReady(/Describe the work you want/i) },
+  {
+    path: "/onboarding/preferences",
+    ready: preferencesReady,
+  },
 ];
 
 function readyFor(path: string): Ready {

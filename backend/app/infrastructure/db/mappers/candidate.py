@@ -90,6 +90,8 @@ def resume_to_model(document: ResumeDocument) -> ResumeModel:
         is_original=document.is_original,
         is_scanned=document.is_scanned,
         page_count=document.page_count,
+        extraction_error=document.extraction_error,
+        extraction_failed_at=document.extraction_failed_at,
     )
 
 
@@ -109,6 +111,8 @@ def resume_to_domain(row: ResumeModel) -> ResumeDocument:
         is_scanned=row.is_scanned,
         page_count=row.page_count,
         uploaded_at=cast("datetime | None", row.created_at),
+        extraction_error=row.extraction_error,
+        extraction_failed_at=row.extraction_failed_at,
     )
 
 

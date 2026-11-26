@@ -170,13 +170,33 @@ const onboardingHandlers = [
       replayed: false,
     });
   }),
+  http.get("/api/connections/search/providers", () =>
+    HttpResponse.json([
+      {
+        service_type: "search",
+        provider_id: "fixture",
+        supported: true,
+        configured: true,
+        enabled: true,
+        authorized: true,
+        reason: null,
+        declared_scopes: ["search"],
+        allowed_scopes: ["search"],
+        revision: 0,
+        test_only: true,
+        configuration_mode: "restart_required",
+        healthy: true,
+        operational: true,
+      },
+    ]),
+  ),
 ];
 
 /**
- * A draft that already satisfies every step, so a test can jump to the
- * review without driving eight screens first. The review step
- * re-validates the earlier steps, so an incomplete seed is refused —
- * which is the point of that re-validation.
+ * A draft that already satisfies the wizard, so a test can jump to the
+ * search step without driving the CV flow first. Starting re-validates
+ * the whole draft, so an incomplete seed is refused — which is the
+ * point of that re-validation.
  */
 function completeDraft(overrides: Partial<OnboardingDraft> = {}) {
   seedDraft({
@@ -200,7 +220,7 @@ function seedDraft(draft: Partial<OnboardingDraft>) {
   );
 }
 
-async function renderAt(path: string) {
+async function renderAt(path: string, heading: string | RegExp = "Onboarding") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
@@ -214,9 +234,7 @@ async function renderAt(path: string) {
   // The router loads its route tree asynchronously; wait for
   // the page to be on screen before a test interacts with it.
   await waitFor(() =>
-    expect(
-      screen.getByRole("heading", { level: 1, name: "Onboarding" }),
-    ).toBeInTheDocument(),
+    expect(screen.getByRole("heading", { level: 1, name: heading })).toBeInTheDocument(),
   );
   return { ...view, history };
 }
@@ -257,34 +275,28 @@ afterEach(() => {
 });
 
 describe("wizard shell", () => {
-  it("renders five steps and marks the current one", async () => {
+  it("renders the two essential steps and marks the current one", async () => {
     await renderAt("/onboarding/1");
     const nav = await screen.findByRole("navigation", {
       name: "Onboarding progress",
     });
-    for (const label of [
-      "CV upload",
-      "Target roles",
-      "Locations & remote type",
-      "Salary expectations",
-      "Max applications",
-    ]) {
-      expect(
-        screen.getAllByRole("link", { name: new RegExp(label) }).length,
-      ).toBeGreaterThan(0);
-    }
+    const items = within(nav).getAllByRole("listitem");
+    // The fast path is two steps; the retired eight-step breadcrumb is gone.
+    expect(items).toHaveLength(2);
+    expect(within(nav).getByText("Your CV")).toBeInTheDocument();
+    expect(within(nav).getByText("Your search")).toBeInTheDocument();
     const current = nav.querySelector("[aria-current='step']");
-    expect(current).toHaveTextContent("CV upload");
+    expect(current).toHaveTextContent("Your CV");
   });
 
-  it("continues to the next step when the step is valid", async () => {
+  it("continues to the search step when the CV step is valid", async () => {
     const user = userEvent.setup();
     seedDraft({ resumeId: "resume-1" });
     await renderAt("/onboarding/1");
     await user.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() =>
       expect(
-        screen.getByRole("heading", { name: "What roles are you targeting?" }),
+        screen.getByRole("heading", { name: "Describe the work you want" }),
       ).toBeInTheDocument(),
     );
   });
@@ -306,10 +318,11 @@ describe("wizard shell", () => {
     );
   });
 
-  it("moves focus to the first error on a failed submit", async () => {
+  it("moves focus to the first error on a failed start", async () => {
     const user = userEvent.setup();
+    seedDraft({ resumeId: "resume-1" });
     await renderAt("/onboarding/2");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Start job search" }));
     const summary = await screen.findByRole("alert", {
       name: "Fix these before continuing",
     });
@@ -318,12 +331,15 @@ describe("wizard shell", () => {
       expect(document.activeElement).toHaveAttribute("aria-invalid", "true");
     });
     expect(document.activeElement).toHaveAttribute("id", "new-role");
+    // Nothing was written and nothing was started.
+    expect(settingsPuts).toHaveLength(0);
+    expect(searchPosts).toHaveLength(0);
   });
 
   it("ties the error message to its field via aria-describedby", async () => {
     const user = userEvent.setup();
     await renderAt("/onboarding/2");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Start job search" }));
     await screen.findByRole("alert", {
       name: "Fix these before continuing",
     });
@@ -335,8 +351,8 @@ describe("wizard shell", () => {
     expect(errorElement).toHaveTextContent(/add at least one target role/i);
   });
 
-  it("labels every control in the wizard", async () => {
-    await renderAt("/onboarding/3");
+  it("labels every control on the preferences page", async () => {
+    await renderAt("/onboarding/preferences", "Search preferences");
     await screen.findByRole("heading", { name: "Where will you work?" });
     const controls = Array.from(
       document.querySelectorAll<
@@ -479,6 +495,98 @@ describe("step 1 — CV upload", () => {
     expect(
       await screen.findByTestId("extraction-review", {}, { timeout: 3_000 }),
     ).toBeInTheDocument();
+  });
+
+  it("surfaces a server-side extraction failure instead of waiting out the poll", async () => {
+    // The profile keeps 404ing and the resume row carries the failure
+    // the worker recorded: the poll must stop there, not at the timeout.
+    server.use(
+      http.get("/api/profile", () =>
+        HttpResponse.json(
+          {
+            type: "https://job-agent.local/problems/not_found",
+            title: "Not found",
+            status: 404,
+            code: "profile",
+            detail: "no profile yet; upload a CV first",
+          },
+          { status: 404 },
+        ),
+      ),
+      http.get("/api/resumes", () =>
+        HttpResponse.json([
+          {
+            id: "resume-1",
+            label: "cv.pdf",
+            kind: "original",
+            filename: "cv.pdf",
+            content_hash: "hash-1",
+            size_bytes: 1024,
+            is_scanned: false,
+            page_count: 1,
+            extraction_error: "provider timed out",
+            extraction_failed_at: "2026-11-26T12:00:00Z",
+          },
+        ]),
+      ),
+    );
+    seedDraft({ resumeId: "resume-1", resumeFilename: "cv.pdf" });
+    await renderAt("/onboarding/1");
+    expect(
+      await screen.findByText("Profile extraction failed", {}, { timeout: 3_000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("parse-failure-detail")).toHaveTextContent(
+      "provider timed out",
+    );
+  });
+
+  it("retries a failed extraction and returns to parsing", async () => {
+    const user = userEvent.setup();
+    let extractionRequested = 0;
+    let failureRecorded = true;
+    server.use(
+      http.get("/api/profile", () =>
+        HttpResponse.json(
+          {
+            type: "https://job-agent.local/problems/not_found",
+            title: "Not found",
+            status: 404,
+            code: "profile",
+            detail: "no profile yet; upload a CV first",
+          },
+          { status: 404 },
+        ),
+      ),
+      http.get("/api/resumes", () =>
+        HttpResponse.json([
+          {
+            id: "resume-1",
+            label: "cv.pdf",
+            kind: "original",
+            filename: "cv.pdf",
+            content_hash: "hash-1",
+            size_bytes: 1024,
+            is_scanned: false,
+            page_count: 1,
+            extraction_error: failureRecorded ? "provider timed out" : null,
+            extraction_failed_at: failureRecorded ? "2026-11-26T12:00:00Z" : null,
+          },
+        ]),
+      ),
+      http.post("/api/resumes/resume-1/extract-profile", () => {
+        extractionRequested += 1;
+        // The backend clears the record when it accepts a new run.
+        failureRecorded = false;
+        return HttpResponse.json({ resume_id: "resume-1" }, { status: 202 });
+      }),
+    );
+    seedDraft({ resumeId: "resume-1", resumeFilename: "cv.pdf" });
+    await renderAt("/onboarding/1");
+    await user.click(
+      await screen.findByRole("button", { name: "Retry extraction" }, { timeout: 3_000 }),
+    );
+    expect(extractionRequested).toBe(1);
+    expect(await screen.findByText(/parsing your cv/i)).toBeInTheDocument();
   });
 
   it("edits a profile section and persists it via the profile API", async () => {
@@ -653,19 +761,128 @@ describe("step 2 — target roles", () => {
 
   it("rejects a blank role", async () => {
     const user = userEvent.setup();
-    seedDraft({ includedRoles: ["Engineer", "  "] });
+    seedDraft({ resumeId: "resume-1", includedRoles: ["Engineer", "  "] });
     await renderAt("/onboarding/2");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Start job search" }));
     expect(await screen.findAllByText(/a target role cannot be blank/i)).not.toHaveLength(
       0,
     );
+    expect(settingsPuts).toHaveLength(0);
+    expect(searchPosts).toHaveLength(0);
   });
 });
 
-describe("step 3 — locations and remote type", () => {
+describe("step 2 — describe the work", () => {
+  it("turns a free-text description into a target role with alias suggestions", async () => {
+    const user = userEvent.setup();
+    seedDraft({ resumeId: "resume-1" });
+    await renderAt("/onboarding/2");
+    await user.type(screen.getByLabelText("Desired work"), "machine learning engineer");
+    await user.click(screen.getByRole("button", { name: "Use this description" }));
+    // The description becomes the role, with the seed aliases, and the
+    // box clears for another description.
+    expect(screen.getByDisplayValue("machine learning engineer")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("ml engineer")).toBeInTheDocument();
+    expect(screen.getByLabelText("Desired work")).toHaveValue("");
+  });
+
+  it("ignores a blank description", async () => {
+    const user = userEvent.setup();
+    await renderAt("/onboarding/2");
+    await user.click(screen.getByRole("button", { name: "Use this description" }));
+    expect(screen.queryByRole("list", { name: /role/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/no target roles yet/i)).toBeInTheDocument();
+  });
+});
+
+describe("step 2 — the honest preflight", () => {
+  it("names what is still missing before the first search", async () => {
+    await renderAt("/onboarding/2");
+    const panel = await screen.findByTestId("preflight-panel");
+    expect(within(panel).getByText(/upload your cv on step 1/i)).toBeInTheDocument();
+    expect(
+      within(panel).getByText(/describe the work you want, or add a target role/i),
+    ).toBeInTheDocument();
+    // The deployment's provider is authorized in the default handler.
+    expect(
+      await within(panel).findByText(/a search source is operational/i),
+    ).toBeInTheDocument();
+    // The safety default is stated, not implied.
+    expect(within(panel).getByText(/nothing is auto-submitted/i)).toBeInTheDocument();
+  });
+
+  it("says a source is needed when none is authorized, with the action", async () => {
+    server.use(
+      http.get("/api/connections/search/providers", () => HttpResponse.json([])),
+    );
+    seedDraft({ resumeId: "resume-1", includedRoles: ["Engineer"] });
+    await renderAt("/onboarding/2");
+    const panel = await screen.findByTestId("preflight-panel");
+    expect(
+      await within(panel).findByText(/no search source is operational yet/i),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("link", { name: /connect a source/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows an unverified source check as unknown, never as missing", async () => {
+    server.use(
+      http.get("/api/connections/search/providers", () =>
+        HttpResponse.json(
+          {
+            type: "about:blank",
+            title: "Internal",
+            status: 500,
+            code: "internal_error",
+            detail: "boom",
+          },
+          { status: 500 },
+        ),
+      ),
+    );
+    seedDraft({ resumeId: "resume-1", includedRoles: ["Engineer"] });
+    await renderAt("/onboarding/2");
+    const panel = await screen.findByTestId("preflight-panel");
+    expect(
+      await within(panel).findByText(/source status could not be verified/i),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).queryByText(/no search source is operational yet/i),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("step 2 — the optional preferences expander", () => {
+  it("summarizes the constraints in effect so a skipped expander cannot read as answered", async () => {
+    seedDraft({ resumeId: "resume-1" });
+    await renderAt("/onboarding/2");
+    const expander = await screen.findByTestId("preferences-expander");
+    expect(
+      within(expander).getByText(/anywhere \(no locations set\) · no salary floor/i),
+    ).toBeInTheDocument();
+  });
+
+  it("lets the candidate set locations and salary without leaving the step", async () => {
+    const user = userEvent.setup();
+    seedDraft({ resumeId: "resume-1" });
+    await renderAt("/onboarding/2");
+    const expander = await screen.findByTestId("preferences-expander");
+    await user.type(within(expander).getByLabelText("Location"), "Cairo");
+    await user.click(within(expander).getByRole("button", { name: "Add location" }));
+    await user.type(within(expander).getByLabelText("Minimum salary in EGP"), "30000");
+    const stored = JSON.parse(
+      window.sessionStorage.getItem(DRAFT_KEY) ?? "{}",
+    ) as OnboardingDraft;
+    expect(stored.locations).toEqual(["Cairo"]);
+    expect(stored.salaryEgp.amount).toBe("30000");
+  });
+});
+
+describe("preferences page — locations and remote type", () => {
   it("adds and removes locations", async () => {
     const user = userEvent.setup();
-    await renderAt("/onboarding/3");
+    await renderAt("/onboarding/preferences", "Search preferences");
     await user.type(screen.getByLabelText("Location"), "Cairo");
     await user.click(screen.getByRole("button", { name: "Add location" }));
     expect(screen.getByDisplayValue("Cairo")).toBeInTheDocument();
@@ -675,7 +892,7 @@ describe("step 3 — locations and remote type", () => {
 
   it("selects a remote scope", async () => {
     const user = userEvent.setup();
-    await renderAt("/onboarding/3");
+    await renderAt("/onboarding/preferences", "Search preferences");
     await user.click(screen.getByLabelText("Country"));
     const radio = screen.getByLabelText<HTMLInputElement>("Country");
     expect(radio.checked).toBe(true);
@@ -685,28 +902,20 @@ describe("step 3 — locations and remote type", () => {
     expect(stored.remoteScope).toBe("country");
   });
 
-  it("requires a location unless the scope is global", async () => {
-    const user = userEvent.setup();
-    await renderAt("/onboarding/3");
-    await user.click(screen.getByLabelText("Country"));
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    expect(await screen.findAllByText(/add at least one location/i)).not.toHaveLength(0);
-
-    // A global scope needs no location.
-    await user.click(screen.getByLabelText("Global"));
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await waitFor(() =>
-      expect(
-        screen.getByRole("heading", { name: "What are your salary expectations?" }),
-      ).toBeInTheDocument(),
-    );
+  it("treats locations as optional: no locations means everywhere", async () => {
+    // The fast path must not demand a location screen: with none set,
+    // the search runs everywhere, and the page says so instead of
+    // showing an error.
+    await renderAt("/onboarding/preferences", "Search preferences");
+    await screen.findByRole("heading", { name: "Where will you work?" });
+    expect(screen.queryByText(/add at least one location/i)).not.toBeInTheDocument();
   });
 });
 
-describe("step 4 — salary expectations", () => {
+describe("preferences page — salary expectations", () => {
   it("previews the EGP floor in USD, labelled indicative", async () => {
     const user = userEvent.setup();
-    await renderAt("/onboarding/4");
+    await renderAt("/onboarding/preferences", "Search preferences");
     const egp = screen.getByLabelText("Minimum salary in EGP");
     await user.type(egp, "30000");
     // 30,000 EGP/month is 360,000 EGP/year; at the indicative
@@ -717,58 +926,56 @@ describe("step 4 — salary expectations", () => {
 
   it("converts at the selected USD period", async () => {
     const user = userEvent.setup();
-    await renderAt("/onboarding/4");
+    await renderAt("/onboarding/preferences", "Search preferences");
     await user.type(screen.getByLabelText("Minimum salary in EGP"), "30000");
     await user.selectOptions(screen.getByLabelText("USD period"), "MONTH");
     // 7,500 USD/year is 625 USD/month.
     expect(await screen.findByText(/≈ \$625 USD per month/i)).toBeInTheDocument();
   });
 
-  it("requires at least one expectation", async () => {
-    const user = userEvent.setup();
-    await renderAt("/onboarding/4");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
+  it("treats salary as optional: no expectation is not an error", async () => {
+    await renderAt("/onboarding/preferences", "Search preferences");
+    await screen.findByRole("heading", { name: /salary expectations/i });
     expect(
-      await screen.findAllByText(/enter at least one salary expectation/i),
-    ).not.toHaveLength(0);
+      screen.queryByText(/enter at least one salary expectation/i),
+    ).not.toBeInTheDocument();
   });
 
-  it("rejects a non-numeric amount", async () => {
+  it("flags a non-numeric amount where it is typed", async () => {
     const user = userEvent.setup();
-    await renderAt("/onboarding/4");
+    await renderAt("/onboarding/preferences", "Search preferences");
     await user.type(screen.getByLabelText("Minimum salary in EGP"), "30,000");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(
       await screen.findAllByText(/enter a whole number of 0 or more/i),
     ).not.toHaveLength(0);
   });
 });
 
-describe("step 5 — max applications", () => {
-  it("renders the four limits with their bounds", async () => {
-    await renderAt("/onboarding/5");
+describe("preferences page — max applications", () => {
+  it("renders the four limits with their bounds, submissions defaulting to off", async () => {
+    await renderAt("/onboarding/preferences", "Search preferences");
     expect(await screen.findByLabelText("Jobs to discover per cycle")).toHaveValue(50);
     expect(screen.getByText(/0–500/i)).toBeInTheDocument();
-    expect(screen.getByText(/0–50\. default 5/i)).toBeInTheDocument();
+    // The submit cap starts at 0: prepared for review, never auto-submitted.
+    expect(screen.getByLabelText("Applications to submit per cycle")).toHaveValue(0);
+    expect(screen.getByText(/never auto-submitted/i)).toBeInTheDocument();
   });
 
-  it("rejects a limit above its maximum", async () => {
+  it("flags a limit above its maximum", async () => {
     const user = userEvent.setup();
-    await renderAt("/onboarding/5");
+    await renderAt("/onboarding/preferences", "Search preferences");
     const discover = screen.getByLabelText("Jobs to discover per cycle");
     await user.clear(discover);
     await user.type(discover, "501");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findAllByText(/at most 500/i)).not.toHaveLength(0);
   });
 
-  it("rejects a non-integer limit", async () => {
+  it("flags a non-integer limit", async () => {
     const user = userEvent.setup();
-    await renderAt("/onboarding/5");
+    await renderAt("/onboarding/preferences", "Search preferences");
     const submit = screen.getByLabelText("Applications to submit per cycle");
     await user.clear(submit);
     await user.type(submit, "five");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(
       await screen.findAllByText(/enter a whole number of 0 or more/i),
     ).not.toHaveLength(0);
@@ -779,7 +986,7 @@ describe("completion", () => {
   it("writes the merged preferences to PUT /api/settings", async () => {
     const user = userEvent.setup();
     completeDraft();
-    await renderAt("/onboarding/8");
+    await renderAt("/onboarding/2");
     await user.click(screen.getByRole("button", { name: "Start job search" }));
 
     expect(
@@ -842,7 +1049,7 @@ describe("completion", () => {
       }),
     );
     completeDraft();
-    await renderAt("/onboarding/8");
+    await renderAt("/onboarding/2");
     await user.click(screen.getByRole("button", { name: "Start job search" }));
 
     expect(
@@ -872,7 +1079,7 @@ describe("completion", () => {
       ),
     );
     completeDraft();
-    await renderAt("/onboarding/8");
+    await renderAt("/onboarding/2");
     await user.click(screen.getByRole("button", { name: "Start job search" }));
     expect(await screen.findByText(/settings are locked/i)).toBeInTheDocument();
     expect(
@@ -881,10 +1088,10 @@ describe("completion", () => {
   });
 });
 
-describe("step 6 — excluded companies", () => {
+describe("preferences page — excluded companies", () => {
   it("adds a company to each list", async () => {
     const user = userEvent.setup();
-    await renderAt("/onboarding/6");
+    await renderAt("/onboarding/preferences", "Search preferences");
 
     await user.type(screen.getByLabelText("Excluded company"), "Quiet Harbor");
     await user.click(screen.getByRole("button", { name: "Add excluded company" }));
@@ -898,32 +1105,29 @@ describe("step 6 — excluded companies", () => {
   });
 
   it("says an empty list excludes nothing, rather than showing a blank", async () => {
-    await renderAt("/onboarding/6");
+    await renderAt("/onboarding/preferences", "Search preferences");
     expect(await screen.findByText(/no excluded-companies yet/i)).toBeInTheDocument();
   });
 
-  it("refuses a company that is both excluded and preferred", async () => {
+  it("flags a company that is both excluded and preferred", async () => {
     const user = userEvent.setup();
-    await renderAt("/onboarding/6");
+    await renderAt("/onboarding/preferences", "Search preferences");
 
     await user.type(screen.getByLabelText("Excluded company"), "Crowded Corp");
     await user.click(screen.getByRole("button", { name: "Add excluded company" }));
     await user.type(screen.getByLabelText("Preferred company"), "Crowded Corp");
     await user.click(screen.getByRole("button", { name: "Add preferred company" }));
-    await user.click(screen.getByRole("button", { name: "Continue" }));
 
     // The same posting would be filtered out and ranked up with nothing
-    // saying which wins, so it is refused rather than stored.
-    // The summary and the field-level message both carry it: one
-    // announces, the other is next to the offending list.
+    // saying which wins, so it is flagged rather than stored.
     expect(
       (await screen.findAllByText(/cannot be both excluded and preferred/i)).length,
     ).toBeGreaterThan(0);
   });
 
-  it("refuses an invalid regular expression when the match mode is regex", async () => {
+  it("flags an invalid regular expression when the match mode is regex", async () => {
     const user = userEvent.setup();
-    await renderAt("/onboarding/6");
+    await renderAt("/onboarding/preferences", "Search preferences");
 
     await user.selectOptions(
       screen.getByLabelText(/how company names are matched/i),
@@ -931,7 +1135,6 @@ describe("step 6 — excluded companies", () => {
     );
     await user.type(screen.getByLabelText("Excluded company"), "Acme (Unclosed");
     await user.click(screen.getByRole("button", { name: "Add excluded company" }));
-    await user.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(
       (await screen.findAllByText(/not a valid regular expression/i)).length,
@@ -939,9 +1142,9 @@ describe("step 6 — excluded companies", () => {
   });
 });
 
-describe("step 7 — advanced filters", () => {
+describe("preferences page — advanced filters", () => {
   it("defaults every filter to the permissive answer", async () => {
-    await renderAt("/onboarding/7");
+    await renderAt("/onboarding/preferences", "Search preferences");
     expect(
       await screen.findByText(/anything you leave alone will not filter postings out/i),
     ).toBeInTheDocument();
@@ -951,7 +1154,7 @@ describe("step 7 — advanced filters", () => {
   });
 
   it("offers the freshness windows the plan names, and says what 'any' is stored as", async () => {
-    await renderAt("/onboarding/7");
+    await renderAt("/onboarding/preferences", "Search preferences");
     const freshness = await screen.findByLabelText("Job freshness");
     const options = Array.from((freshness as HTMLSelectElement).options).map(
       (o) => o.textContent,
@@ -971,7 +1174,7 @@ describe("step 7 — advanced filters", () => {
 
   it("collects employment types, seniority and technologies", async () => {
     const user = userEvent.setup();
-    await renderAt("/onboarding/7");
+    await renderAt("/onboarding/preferences", "Search preferences");
 
     await user.click(await screen.findByLabelText("Full time"));
     await user.click(screen.getByLabelText("Senior"));
@@ -994,52 +1197,54 @@ describe("step 7 — advanced filters", () => {
       ) as Partial<OnboardingDraft>),
       maxAgeDays: "0",
     });
-    await renderAt("/onboarding/7");
-    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await renderAt("/onboarding/preferences", "Search preferences");
+    // Live validation: a stored zero is flagged on arrival, no submit needed.
     expect((await screen.findAllByText(/1 or more/i)).length).toBeGreaterThan(0);
+    void user;
   });
 });
 
-describe("step 8 — review and start", () => {
-  it("reads every answer back in the wizard's own words", async () => {
-    completeDraft({
-      excludedCompanies: ["Quiet Harbor"],
-      preferredCompanies: ["Example Labs"],
-      employmentTypes: ["full_time"],
-      seniorityLevels: ["SENIOR"],
-      technologies: ["Go"],
-      requireDisclosedSalary: true,
-    });
-    await renderAt("/onboarding/8");
+describe("starting the search", () => {
+  it("reviews the search constraints once at the results stage, with edit links", async () => {
+    const user = userEvent.setup();
+    completeDraft({ excludedCompanies: ["Quiet Harbor"] });
+    await renderAt("/onboarding/2");
+    await user.click(screen.getByRole("button", { name: "Start job search" }));
 
-    expect(await screen.findByText("Frontend Engineer")).toBeInTheDocument();
-    expect(screen.getByText("frontend developer")).toBeInTheDocument();
-    expect(screen.getByText("Quiet Harbor")).toBeInTheDocument();
-    expect(screen.getByText("Example Labs")).toBeInTheDocument();
-    expect(screen.getByText("Past 2 weeks")).toBeInTheDocument();
-    expect(screen.getByText("Go")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Onboarding complete" }),
+    ).toBeInTheDocument();
+    const summary = await screen.findByRole("region", {
+      name: /review search constraints/i,
+    });
+    // Each constraint is named in its current state, never left blank:
+    // a skipped constraint is a stated choice, not a forgotten one.
+    expect(summary).toHaveTextContent("Cairo");
+    expect(summary).toHaveTextContent("Quiet Harbor");
+    expect(summary).toHaveTextContent(/up to 4 per cycle after review/i);
+    expect(within(summary).getAllByRole("link", { name: "Edit" }).length).toBeGreaterThan(
+      0,
+    );
   });
 
-  it("states an unset optional filter as 'Any' rather than leaving a blank", async () => {
-    completeDraft();
-    await renderAt("/onboarding/8");
+  it("states skipped constraints as choices in the summary", async () => {
+    const user = userEvent.setup();
+    seedDraft({ resumeId: "resume-1", includedRoles: ["Engineer"] });
+    await renderAt("/onboarding/2");
+    await user.click(screen.getByRole("button", { name: "Start job search" }));
 
-    const review = await screen.findByText("Review your preferences");
-    expect(review).toBeInTheDocument();
-    // "Any" is the answer the candidate gave. A blank would read as
-    // "we forgot", and a zero would be a filter nobody chose.
-    expect(screen.getAllByText("Any").length).toBeGreaterThan(0);
-    expect(screen.getByText("30000 EGP month")).toBeInTheDocument();
-    expect(screen.getByText("None — no company is filtered out")).toBeInTheDocument();
-    expect(
-      screen.getByText("Any — postings with no stated salary are kept and labelled"),
-    ).toBeInTheDocument();
+    const summary = await screen.findByRole("region", {
+      name: /review search constraints/i,
+    });
+    expect(summary).toHaveTextContent(/anywhere/i);
+    expect(summary).toHaveTextContent(/postings that never stated a pay are kept/i);
+    expect(summary).toHaveTextContent(/off — applications are prepared for review only/i);
   });
 
   it("saves the preferences and then starts the search, in that order", async () => {
     const user = userEvent.setup();
     completeDraft();
-    await renderAt("/onboarding/8");
+    await renderAt("/onboarding/2");
     await user.click(screen.getByRole("button", { name: "Start job search" }));
 
     expect(
@@ -1053,21 +1258,42 @@ describe("step 8 — review and start", () => {
     expect(window.sessionStorage.getItem(DRAFT_KEY)).toBeNull();
   });
 
-  it("refuses to start when an earlier answer is invalid, and says which", async () => {
+  it("refuses to start when an answer is invalid, and says which", async () => {
     const user = userEvent.setup();
     completeDraft({ includedRoles: [] });
-    await renderAt("/onboarding/8");
+    await renderAt("/onboarding/2");
 
-    const button = await screen.findByRole("button", { name: "Start job search" });
-    expect(button).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Start job search" }));
     expect(
       (await screen.findAllByText(/add at least one target role/i)).length,
     ).toBeGreaterThan(0);
     // Nothing was written and nothing was started.
     expect(settingsPuts).toHaveLength(0);
     expect(searchPosts).toHaveLength(0);
-    await user.click(button);
-    expect(searchPosts).toHaveLength(0);
+  });
+
+  it("starts a supported search with only the essentials, defaults review-only", async () => {
+    const user = userEvent.setup();
+    // Only the two essential answers: a CV and a role. No locations, no
+    // salary, no exclusions — and the submit cap stays at its default 0.
+    seedDraft({ resumeId: "resume-1", includedRoles: ["remote AI engineer"] });
+    await renderAt("/onboarding/2");
+    await user.click(screen.getByRole("button", { name: "Start job search" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Onboarding complete" }),
+    ).toBeInTheDocument();
+    expect(settingsPuts).toHaveLength(1);
+    expect(searchPosts).toHaveLength(1);
+    expect(settingsPuts[0]).toMatchObject({
+      included_roles: ["remote AI engineer"],
+      locations: [],
+      salary_floors: {},
+      excluded_companies: { names: [] },
+      // PREPARE_ONLY by default: submissions stay off until the
+      // candidate raises the cap themselves.
+      limits: { submit: 0 },
+    });
   });
 
   it("says the preferences were saved when only the search was refused", async () => {
@@ -1088,13 +1314,13 @@ describe("step 8 — review and start", () => {
       ),
     );
     completeDraft();
-    await renderAt("/onboarding/8");
+    await renderAt("/onboarding/2");
     await user.click(screen.getByRole("button", { name: "Start job search" }));
 
     const alert = await screen.findByRole("alert");
     // The refusal is shown as the backend wrote it, and the candidate
     // is told the write already succeeded — otherwise they would walk
-    // back through eight steps to fix something that is already fixed.
+    // back through the wizard to fix something that is already fixed.
     expect(alert).toHaveTextContent("Your preferences were saved.");
     expect(alert).toHaveTextContent("a discovery run is already in progress");
     expect(alert).toHaveTextContent("search.already_running");
@@ -1118,7 +1344,7 @@ describe("step 8 — review and start", () => {
       technologies: ["Go"],
       minExperienceYears: "5",
     });
-    await renderAt("/onboarding/8");
+    await renderAt("/onboarding/2");
     await user.click(screen.getByRole("button", { name: "Start job search" }));
 
     expect(
@@ -1140,7 +1366,7 @@ describe("step 8 — review and start", () => {
   it("stores 'any age' as the widest window the configuration can express", async () => {
     const user = userEvent.setup();
     completeDraft({ maxAgeDays: String(ANY_AGE_DAYS) });
-    await renderAt("/onboarding/8");
+    await renderAt("/onboarding/2");
     await user.click(screen.getByRole("button", { name: "Start job search" }));
 
     expect(
@@ -1153,22 +1379,49 @@ describe("step 8 — review and start", () => {
   });
 });
 
-describe("the wizard has eight steps", () => {
-  it("offers all of them in the indicator", async () => {
-    await renderAt("/onboarding/8");
-    const progress = await screen.findByRole("navigation", {
-      name: "Onboarding progress",
-    });
-    const items = within(progress).getAllByRole("listitem");
-    expect(items).toHaveLength(8);
-    expect(within(progress).getByText("Review")).toBeInTheDocument();
-    expect(within(progress).getByText("Advanced filters")).toBeInTheDocument();
-  });
-
-  it("redirects a step that does not exist to the first one", async () => {
+describe("legacy deep links", () => {
+  it("redirects an out-of-range step to the first one", async () => {
     await renderAt("/onboarding/9");
     expect(
       await screen.findByRole("heading", { level: 2, name: /upload your cv/i }),
     ).toBeInTheDocument();
+  });
+
+  it.each([
+    [3, "locations", "Where will you work?"],
+    [4, "salary", /salary expectations/i],
+    [5, "limits", /applications per cycle/i],
+    [6, "exclusions", /companies to exclude/i],
+    [7, "filters", /filters to add/i],
+  ] as const)(
+    "redirects retired step %i to its preferences section with the draft intact",
+    async (step, hash, heading) => {
+      seedDraft({
+        resumeId: "resume-1",
+        resumeFilename: "cv.pdf",
+        includedRoles: ["Frontend Engineer"],
+        excludedCompanies: ["Quiet Harbor"],
+      });
+      const { history } = await renderAt(`/onboarding/${step}`, "Search preferences");
+      // The draft survives the redirect: nothing the candidate typed
+      // into the old wizard is discarded.
+      await screen.findByRole("heading", { level: 1, name: "Search preferences" });
+      expect(history.location.hash).toBe(`#${hash}`);
+      expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();
+      if (step === 6) {
+        expect(screen.getByDisplayValue("Quiet Harbor")).toBeInTheDocument();
+      }
+      const stored = window.sessionStorage.getItem(DRAFT_KEY);
+      expect(stored).toContain("resume-1");
+      expect(stored).toContain("Frontend Engineer");
+    },
+  );
+
+  it("redirects the retired review step to the search step", async () => {
+    seedDraft({ resumeId: "resume-1", includedRoles: ["Frontend Engineer"] });
+    const { history } = await renderAt("/onboarding/8");
+    await screen.findByRole("heading", { name: "Describe the work you want" });
+    expect(history.location.pathname).toBe("/onboarding/2");
+    expect(window.sessionStorage.getItem(DRAFT_KEY)).toContain("Frontend Engineer");
   });
 });

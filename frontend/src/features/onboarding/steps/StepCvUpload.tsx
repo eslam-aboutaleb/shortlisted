@@ -36,7 +36,8 @@ const POLL_INTERVAL_MS = 500;
  */
 const PARSE_TIMEOUT_MS = 240_000;
 
-type UploadStatus = "idle" | "checking" | "uploading" | "parsing" | "extracted" | "error";
+type UploadStatus =
+  "idle" | "checking" | "uploading" | "parsing" | "parse-failed" | "extracted" | "error";
 
 interface StepCvUploadProps {
   readonly draft: OnboardingDraft;
@@ -70,6 +71,8 @@ export function StepCvUpload({
   const [resumeIdBeingParsed, setResumeIdBeingParsed] = useState(draft.resumeId);
   const [progress, setProgress] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [parseError, setParseError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [fileName, setFileName] = useState<string | null>(draft.resumeFilename);
   const selectableResumes = (savedResumes.data ?? []).filter(
     (resume) => resume.kind.toLowerCase() === "original" && !resume.is_scanned,
@@ -157,16 +160,36 @@ export function StepCvUpload({
   );
 
   // Parse-status polling: the extraction runs server-side, so the
-  // profile 404s until it is ready. Polling stops on success,
-  // timeout or unmount.
+  // profile 404s until it is ready. A run that already failed says so
+  // on the resume row, and the poll stops there rather than waiting
+  // out the timeout on a failure the server already knows about.
+  // Polling stops on success, failure, timeout or unmount.
   useEffect(() => {
     if (status !== "parsing") return;
     let cancelled = false;
     const startedAt = Date.now();
+    const checkExtractionFailure = async (): Promise<boolean> => {
+      if (!resumeIdBeingParsed) return false;
+      try {
+        const resumes = await onboardingApi.listResumes();
+        const resume = resumes.find((item) => item.id === resumeIdBeingParsed);
+        if (resume?.extraction_error && !cancelled) {
+          setParseError(resume.extraction_error);
+          setStatus("parse-failed");
+          return true;
+        }
+      } catch {
+        // The failure check is a courtesy on top of the profile poll:
+        // a resumes-list outage must not end an extraction that may
+        // still be running.
+      }
+      return false;
+    };
     const poll = async () => {
       try {
         const profile = await onboardingApi.getProfile();
         if (resumeIdBeingParsed && profile.original_resume_id !== resumeIdBeingParsed) {
+          if (await checkExtractionFailure()) return;
           if (!cancelled && Date.now() - startedAt > parseTimeoutMs) {
             setStatus("error");
             setUploadError(
@@ -181,6 +204,7 @@ export function StepCvUpload({
           void queryClient.invalidateQueries({ queryKey: ["career-facts"] });
         }
       } catch {
+        if (await checkExtractionFailure()) return;
         if (!cancelled && Date.now() - startedAt > parseTimeoutMs) {
           setStatus("error");
           setUploadError(
@@ -203,6 +227,21 @@ export function StepCvUpload({
     onUpdate,
     queryClient,
   ]);
+
+  const retryParsing = useCallback(async () => {
+    if (!resumeIdBeingParsed) return;
+    setRetrying(true);
+    try {
+      await onboardingApi.extractProfileFromResume(resumeIdBeingParsed);
+      setParseError(null);
+      void queryClient.invalidateQueries({ queryKey: ["resumes"] });
+      setStatus("parsing");
+    } catch (error) {
+      setParseError(describeError(error));
+    } finally {
+      setRetrying(false);
+    }
+  }, [resumeIdBeingParsed, queryClient]);
 
   const onDrop = useCallback(
     (event: React.DragEvent<HTMLDivElement>) => {
@@ -305,6 +344,41 @@ export function StepCvUpload({
           <p className="text-sm text-secondary">
             Parsing your CV and extracting your profile…
           </p>
+        </div>
+      ) : null}
+
+      {status === "parse-failed" ? (
+        <div role="alert" className="mb-4 rounded-lg border border-status-danger p-4">
+          <p className="text-sm font-medium text-status-danger-label">
+            Profile extraction failed
+          </p>
+          <p className="mt-1 text-sm text-secondary" data-testid="parse-failure-detail">
+            {parseError ?? "The server did not record why."}
+          </p>
+          <div className="mt-3 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void retryParsing()}
+              disabled={retrying}
+              className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-text hover:bg-accent-hover disabled:opacity-60"
+            >
+              {retrying ? "Retrying…" : "Retry extraction"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setParseError(null);
+                setUploadError(null);
+                setResumeIdBeingParsed(null);
+                setFileName(null);
+                onUpdate({ resumeId: null, resumeFilename: null, profile: null });
+                setStatus("idle");
+              }}
+              className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-surface-sunken"
+            >
+              Choose a different CV
+            </button>
+          </div>
         </div>
       ) : null}
 

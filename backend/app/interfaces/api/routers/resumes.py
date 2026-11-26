@@ -31,6 +31,7 @@ itself without a new file.
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -133,6 +134,27 @@ def _enqueue_extraction(
         )
 
 
+async def _clear_extraction_record(
+    uow: UnitOfWork,
+    *,
+    candidate_id: Any,
+    resume_id: str,
+) -> None:
+    """Drop a previous run's failure when a new run is asked for.
+
+    Enqueueing a fresh extraction supersedes the record of the last
+    one: a poll during the new run must not read a failure that
+    belongs to an attempt already retried. Called inside the request's
+    unit of work, so the clear commits with the rest of the action.
+    """
+    await uow.repositories.resumes.record_extraction_error(
+        ResumeId(resume_id),
+        candidate_id=candidate_id,
+        error=None,
+        failed_at=None,
+    )
+
+
 def get_storage(request: Request) -> Storage:
     """FastAPI dependency: encrypted local storage."""
     from app.infrastructure.resume.services import build_resume_storage
@@ -208,6 +230,11 @@ class ResumeSummaryResponse(BaseModel):
     size_bytes: int
     is_scanned: bool = False
     page_count: int | None = None
+    #: Why the last profile-extraction run failed, `None` when it
+    #: has not. A wizard polling for the profile reads this to stop
+    #: waiting on a run that already died.
+    extraction_error: str | None = None
+    extraction_failed_at: datetime | None = None
 
 
 class ProfileExtractionResponse(BaseModel):
@@ -278,6 +305,15 @@ async def upload_resume(
             content_type=file.content_type or "",
             data=data,
         )
+        if result.already_stored:
+            # The re-enqueued run supersedes whatever the last one
+            # recorded on these bytes.
+            await _clear_extraction_record(
+                uow,
+                candidate_id=principal.candidate_id,
+                resume_id=str(result.document.id),
+            )
+            await uow.commit()
     document = result.document
     payload = UploadResponse(
         id=str(document.id),
@@ -353,6 +389,12 @@ async def extract_profile_from_resume(
                 "profile extraction requires an original CV",
                 details={"resume_id": resume_id},
             )
+        await _clear_extraction_record(
+            uow,
+            candidate_id=principal.candidate_id,
+            resume_id=resume_id,
+        )
+        await uow.commit()
     _enqueue_extraction(
         candidate_id=str(principal.candidate_id),
         resume_id=resume_id,
@@ -676,6 +718,8 @@ def _summary(document: Any) -> ResumeSummaryResponse:
         size_bytes=document.size_bytes,
         is_scanned=document.is_scanned,
         page_count=document.page_count,
+        extraction_error=document.extraction_error,
+        extraction_failed_at=document.extraction_failed_at,
     )
 
 

@@ -121,6 +121,11 @@ const OnboardingPage = lazyPage(() =>
     default: m.OnboardingPage,
   })),
 );
+const OnboardingPreferencesPage = lazyPage(() =>
+  import("@/features/onboarding/PreferencesPage").then((m) => ({
+    default: m.OnboardingPreferencesPage,
+  })),
+);
 const LoginPage = lazyPage(() =>
   import("@/features/auth/LoginPage").then((m) => ({ default: m.LoginPage })),
 );
@@ -232,6 +237,9 @@ export const routeTree = rootRoute.addChildren([
     child("analytics", AnalyticsPage),
     child("assistant", SearchCopilotPage),
     child("workspace", WorkspacePage),
+    // Static before dynamic: `/onboarding/preferences` is the advanced
+    // sections page, not a wizard step, and must win over `$step`.
+    child("onboarding/preferences", OnboardingPreferencesPage),
     child("onboarding/$step", OnboardingPage),
   ]),
 ]);
@@ -255,6 +263,7 @@ export const APP_ROUTE_PATHS = [
   "/analytics",
   "/assistant",
   "/onboarding",
+  "/onboarding/preferences",
 ] as const;
 
 export type AppRoutePath = (typeof APP_ROUTE_PATHS)[number];

@@ -1,5 +1,13 @@
 /**
- * Onboarding wizard types (spec §38 steps 1–8).
+ * Onboarding wizard types.
+ *
+ * The wizard is a minimal first-value path: two essential steps
+ * (CV, then the search definition) and an optional preferences page
+ * for everything the old eight-step funnel asked for up front. The
+ * eight steps are gone as a funnel; their URLs are not - legacy
+ * `/onboarding/3`-`/onboarding/8` deep links redirect to the matching
+ * preferences section through `LEGACY_STEP_REDIRECTS` rather than
+ * discarding the draft the candidate was mid-way through.
  *
  * Every shape the wizard renders or persists is declared here, or
  * re-exported from where it already lives, so the draft, the API
@@ -15,22 +23,48 @@
  * there rather than restating them.
  */
 
-export const WIZARD_STEPS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+export const WIZARD_STEPS = [1, 2] as const;
 
 export type WizardStep = (typeof WIZARD_STEPS)[number];
 
-/** The last step: the review, and the only one that starts a run. */
-export const FINAL_STEP: WizardStep = 8;
+/** The last step: the search definition, and the only one that starts a run. */
+export const FINAL_STEP: WizardStep = 2;
 
 export const STEP_LABELS: Record<WizardStep, string> = {
-  1: "CV upload",
-  2: "Target roles",
-  3: "Locations & remote type",
-  4: "Salary expectations",
-  5: "Max applications",
-  6: "Excluded companies",
-  7: "Advanced filters",
-  8: "Review",
+  1: "Your CV",
+  2: "Your search",
+};
+
+/** The steps the retired eight-step funnel numbered. */
+export const LEGACY_STEPS = [3, 4, 5, 6, 7, 8] as const;
+
+export type LegacyStep = (typeof LEGACY_STEPS)[number];
+
+export interface LegacyRedirect {
+  readonly to: "/onboarding/preferences" | "/onboarding/2";
+  /** The preferences section the step became, when it became one. */
+  readonly hash?: string;
+  readonly section: string;
+}
+
+/**
+ * The explicit legacy URL map. A bookmark to an old step lands on the
+ * section that now owns that step's fields, with the draft untouched -
+ * nothing the candidate typed into the old wizard is discarded by the
+ * redirect.
+ */
+export const LEGACY_STEP_REDIRECTS: Record<LegacyStep, LegacyRedirect> = {
+  3: {
+    to: "/onboarding/preferences",
+    hash: "locations",
+    section: "Locations & remote type",
+  },
+  4: { to: "/onboarding/preferences", hash: "salary", section: "Salary expectations" },
+  5: { to: "/onboarding/preferences", hash: "limits", section: "Per-cycle limits" },
+  6: { to: "/onboarding/preferences", hash: "exclusions", section: "Excluded companies" },
+  7: { to: "/onboarding/preferences", hash: "filters", section: "Advanced filters" },
+  // The old review step is what step 2 now is: the place a run starts.
+  8: { to: "/onboarding/2", section: "Review" },
 };
 
 /** How far from the candidate's locations a posting may be. */
@@ -212,6 +246,9 @@ export interface ResumeSummary {
   size_bytes: number;
   is_scanned: boolean;
   page_count: number | null;
+  /** Why the last extraction run failed, null when it has not. */
+  extraction_error?: string | null;
+  extraction_failed_at?: string | null;
 }
 
 /** A salary expectation while editing: the amount stays a raw string. */
@@ -264,7 +301,11 @@ export const DEFAULT_DRAFT: OnboardingDraft = {
   remoteScope: "unknown",
   salaryEgp: { amount: "", period: "MONTH" },
   salaryUsd: { amount: "", period: "YEAR" },
-  limits: { discover: "50", shortlist: "25", prepare: "10", submit: "5" },
+  // Submissions default to none: the fast path prepares applications
+  // for review and never auto-submits. Raising the submit cap is a
+  // deliberate act on the preferences page, never something the wizard
+  // picks for the candidate.
+  limits: { discover: "50", shortlist: "25", prepare: "10", submit: "0" },
   excludedCompanies: [],
   preferredCompanies: [],
   companyMatchMode: "substring",

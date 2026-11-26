@@ -25,6 +25,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from app.application.candidate.ingest_cv import extract_profile, rebuild_knowledge_base
@@ -84,7 +85,13 @@ class ProfileDeps:
         settings: Settings = runtime.settings
         return cls(
             uow_factory=runtime.uow_factory,
-            llm_factory=lambda: LiteLLMGateway(settings),
+            # A runtime built with an injected provider (host tests, the
+            # acceptance composition) means it: building the deployment's
+            # gateway here would ignore the injection the runtime was
+            # given.
+            llm_factory=lambda: (
+                runtime.llm if runtime.llm is not None else LiteLLMGateway(settings)
+            ),
             # Built lazily and allowed to be absent: no embeddings provider
             # never blocks the extraction itself.
             embeddings_factory=lambda: build_embeddings(settings),
@@ -93,18 +100,28 @@ class ProfileDeps:
 
 
 async def execute(request: ProfileRequest, deps: ProfileDeps) -> dict[str, Any]:
-    """Extract the profile, then rebuild the retrieval surface."""
+    """Extract the profile, then rebuild the retrieval surface.
+
+    A failure is recorded on the resume before it propagates: the
+    wizard polls for the profile the extraction was meant to produce,
+    and a run that died server-side would otherwise look exactly like
+    a run still in progress until the poll's timeout gave up.
+    """
     llm = deps.llm_factory()
-    async with deps.uow_factory() as uow:
-        result = await extract_profile(
-            uow=uow,
-            llm=llm,
-            candidate_id=request.candidate_id,
-            resume_id=request.resume_id,
-            user_id=request.user_id,
-            id_factory=deps.ids,
-        )
-        facts = len(result.facts)
+    try:
+        async with deps.uow_factory() as uow:
+            result = await extract_profile(
+                uow=uow,
+                llm=llm,
+                candidate_id=request.candidate_id,
+                resume_id=request.resume_id,
+                user_id=request.user_id,
+                id_factory=deps.ids,
+            )
+            facts = len(result.facts)
+    except Exception as exc:
+        await _record_extraction_failure(request, deps, exc)
+        raise
     embedded = await _rebuild_knowledge_base(request, deps)
     return {
         "candidate_id": str(request.candidate_id),
@@ -113,6 +130,39 @@ async def execute(request: ProfileRequest, deps: ProfileDeps) -> dict[str, Any]:
         "embedded": embedded,
         "warnings": list(result.report.warnings),
     }
+
+
+#: The record a poll reads cannot hold a stack trace; the exception's
+#: own words, capped, are the honest summary of what went wrong.
+_EXTRACTION_ERROR_MAX_LEN = 500
+
+
+async def _record_extraction_failure(
+    request: ProfileRequest, deps: ProfileDeps, exc: Exception
+) -> None:
+    """Persist why the extraction failed, in its own transaction.
+
+    The failed use case's unit of work rolled back, so the record is
+    written through a fresh one. A record that itself fails is logged,
+    never raised: the original exception is the failure the run must
+    report, and a bookkeeping error must not replace it.
+    """
+    message = (str(exc).strip() or type(exc).__name__)[:_EXTRACTION_ERROR_MAX_LEN]
+    try:
+        async with deps.uow_factory() as uow:
+            await uow.repositories.resumes.record_extraction_error(
+                request.resume_id,
+                candidate_id=request.candidate_id,
+                error=message,
+                failed_at=datetime.now(UTC),
+            )
+            await uow.commit()
+    except Exception:
+        logger.warning(
+            "extraction failure could not be recorded on the resume",
+            exc_info=True,
+            extra={"resume_id": str(request.resume_id)},
+        )
 
 
 async def _rebuild_knowledge_base(request: ProfileRequest, deps: ProfileDeps) -> int:

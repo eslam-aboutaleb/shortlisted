@@ -19,19 +19,26 @@ export function validateStep(step: WizardStep, draft: OnboardingDraft): FieldErr
       return validateCvUpload(draft);
     case 2:
       return validateTargetRoles(draft);
-    case 3:
-      return validateLocations(draft);
-    case 4:
-      return validateSalary(draft);
-    case 5:
-      return validateLimits(draft);
-    case 6:
-      return validateExcludedCompanies(draft);
-    case 7:
-      return validateAdvancedFilters(draft);
-    case 8:
-      return validateReview(draft);
   }
+}
+
+/**
+ * Everything a run writes, checked before it is written. The fast path
+ * asks for only CV and roles, but starting the search persists the whole
+ * draft - including any preference the candidate (or a legacy draft)
+ * set - so a field the preferences page would refuse must not reach the
+ * settings write either.
+ */
+export function validateAll(draft: OnboardingDraft): FieldErrors {
+  return {
+    ...validateCvUpload(draft),
+    ...validateTargetRoles(draft),
+    ...validateLocations(draft),
+    ...validateSalary(draft),
+    ...validateLimits(draft),
+    ...validateExcludedCompanies(draft),
+    ...validateAdvancedFilters(draft),
+  };
 }
 
 /**
@@ -40,7 +47,7 @@ export function validateStep(step: WizardStep, draft: OnboardingDraft): FieldErr
  * excluded and preferred: the two filters would disagree about the
  * same posting with no way to say which wins.
  */
-function validateExcludedCompanies(draft: OnboardingDraft): FieldErrors {
+export function validateExcludedCompanies(draft: OnboardingDraft): FieldErrors {
   const errors: FieldErrors = {};
   draft.excludedCompanies.forEach((company, index) => {
     if (!company.trim()) {
@@ -78,7 +85,7 @@ function validateExcludedCompanies(draft: OnboardingDraft): FieldErrors {
  * the two fields the backend's types constrain: the freshness window
  * (at least a day) and the experience floor (a whole number).
  */
-function validateAdvancedFilters(draft: OnboardingDraft): FieldErrors {
+export function validateAdvancedFilters(draft: OnboardingDraft): FieldErrors {
   const errors: FieldErrors = {};
   const maxAge = parseWholeNumber(draft.maxAgeDays);
   if (maxAge === null || maxAge < 1) {
@@ -91,28 +98,11 @@ function validateAdvancedFilters(draft: OnboardingDraft): FieldErrors {
   return errors;
 }
 
-/**
- * The review step re-checks everything the earlier steps own, so a
- * candidate cannot reach the end with a field the earlier steps would
- * have refused. The earlier answers are still on screen behind it.
- */
-function validateReview(draft: OnboardingDraft): FieldErrors {
-  return {
-    ...validateCvUpload(draft),
-    ...validateTargetRoles(draft),
-    ...validateLocations(draft),
-    ...validateSalary(draft),
-    ...validateLimits(draft),
-    ...validateExcludedCompanies(draft),
-    ...validateAdvancedFilters(draft),
-  };
-}
-
 function validateCvUpload(draft: OnboardingDraft): FieldErrors {
   return draft.resumeId ? {} : { resume: "Upload your CV to continue." };
 }
 
-function validateTargetRoles(draft: OnboardingDraft): FieldErrors {
+export function validateTargetRoles(draft: OnboardingDraft): FieldErrors {
   const errors: FieldErrors = {};
   if (draft.includedRoles.length === 0) {
     errors.roles = "Add at least one target role.";
@@ -131,11 +121,14 @@ function validateTargetRoles(draft: OnboardingDraft): FieldErrors {
   return errors;
 }
 
-function validateLocations(draft: OnboardingDraft): FieldErrors {
+/**
+ * Locations are optional: no locations means the search runs everywhere
+ * (`search_matrix`), and an unspecified remote scope keeps every posting
+ * that said nothing about remote work. What is still refused is a
+ * location that says nothing.
+ */
+export function validateLocations(draft: OnboardingDraft): FieldErrors {
   const errors: FieldErrors = {};
-  if (draft.remoteScope !== "global" && draft.locations.length === 0) {
-    errors.locations = "Add at least one location, or choose a global scope.";
-  }
   draft.locations.forEach((location, index) => {
     if (!location.trim()) {
       errors[`location-${index}`] = "A location cannot be blank.";
@@ -144,13 +137,15 @@ function validateLocations(draft: OnboardingDraft): FieldErrors {
   return errors;
 }
 
-function validateSalary(draft: OnboardingDraft): FieldErrors {
+/**
+ * Salary expectations are optional: no floor keeps postings that never
+ * stated a pay, which is a deliberate choice, not a missing answer. A
+ * half-typed amount is still refused rather than silently dropped.
+ */
+export function validateSalary(draft: OnboardingDraft): FieldErrors {
   const errors: FieldErrors = {};
   const egp = parseWholeNumber(draft.salaryEgp.amount);
   const usd = parseWholeNumber(draft.salaryUsd.amount);
-  if (egp === null && usd === null) {
-    errors.salary = "Enter at least one salary expectation (EGP or USD).";
-  }
   if (draft.salaryEgp.amount.trim() !== "" && egp === null) {
     errors["salary-egp"] = "Enter a whole number of 0 or more.";
   }
@@ -167,7 +162,7 @@ const LIMIT_MAXIMA: Record<keyof OnboardingDraft["limits"], number> = {
   submit: 50,
 };
 
-function validateLimits(draft: OnboardingDraft): FieldErrors {
+export function validateLimits(draft: OnboardingDraft): FieldErrors {
   const errors: FieldErrors = {};
   for (const [key, maximum] of Object.entries(LIMIT_MAXIMA) as Array<
     [keyof OnboardingDraft["limits"], number]
