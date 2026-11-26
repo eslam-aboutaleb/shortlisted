@@ -46,7 +46,7 @@ jobs:
         run: pnpm exec playwright install chromium
 
       - name: Regenerate the darwin baselines
-        run: pnpm exec playwright test e2e/visual.spec.ts --project=mocked --update-snapshots
+        run: pnpm exec playwright test --config=playwright.darwin.config.ts e2e/visual.spec.ts --project=mocked --update-snapshots
         env:
           # GitHub sets CI=true, and playwright.config.ts refuses
           # --update-snapshots under CI so the CI job can never regenerate
