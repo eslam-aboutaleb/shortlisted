@@ -572,8 +572,8 @@ class AutopilotSettings(_Group):
     * ``enabled`` is the master switch: without it no run may carry
       ``AUTOPILOT``, whatever the API or a task asks for.
     * ``daily_cap`` bounds submissions the mode may make per candidate
-      per day, independently of the general quota, and deliberately
-      small.
+      per day, independently of the general quota. ``None`` - the
+      default - leaves the mode uncapped; set a number to bound it.
     * ``dry_run`` defaults true: an autopilot run navigates and fills
       for real but replaces the submit click with an audit entry,
       until the candidate turns it off.
@@ -585,7 +585,7 @@ class AutopilotSettings(_Group):
     """
 
     enabled: bool = False
-    daily_cap: int = Field(default=10, ge=1, le=100)
+    daily_cap: int | None = Field(default=None, ge=1, le=100)
     dry_run: bool = True
     gmail_verification_enabled: bool = False
     gmail_address: str = ""
