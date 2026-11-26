@@ -8,7 +8,7 @@ Install the repository's pinned dependencies and run migrations using the normal
 
 ```bash
 export APP_MCP_SERVER__ENABLED=true
-export APP_MCP_SERVER__SCOPES='["jobs:read","operations:read","operations:cancel","discovery:write","campaigns:read","campaigns:write","resumes:write","applications:prepare","applications:read"]'
+export APP_MCP_SERVER__SCOPES='["jobs:read","operations:read","operations:cancel","discovery:write","campaigns:read","campaigns:write","resumes:write","applications:prepare","applications:read","applications:write","applications:submit"]'
 export APP_MCP_SERVER__DISCOVERY_ENABLED=true
 export APP_MCP_SERVER__PREPARATION_ENABLED=true
 export APP_MCP_SERVER__WORKER_ENABLED=true
@@ -95,7 +95,20 @@ Artifact references require the account's normal document endpoint authenticatio
 
 Enable `APP_MCP_SERVER__BROWSER_ENABLED=true` and explicitly grant `browser:write`. In the web UI, select and open a **FILL_ONLY** application. MCP `fill_application`, `pause_application` and `resume_application` take that owned application ID and an idempotency key. They reuse the API process's held browser, per-application guard and execution lease. Browser commands are consumed inside the API even if the Celery MCP worker is disabled.
 
-PREPARE_ONLY is never widened; REVIEW_AND_SUBMIT runs are refused. Filling uses dry-run semantics and cannot submit. Use the web UI for answers, login/MFA/CAPTCHA, takeover/handback and explicit recovery after restart. MCP receives an interrupt reason and owned review link, not credentials, answer text or a resume token. Different API replicas cannot assume ownership of another process's live browser; route browser work to its owner or recover it explicitly. Missing ownership is surfaced as user action, not a successful resume.
+PREPARE_ONLY is never widened. Filling uses dry-run semantics and cannot submit. Use the web UI for login/MFA/CAPTCHA, takeover/handback and explicit recovery after restart. MCP receives an interrupt reason and owned review link, not credentials, answer text or a resume token. Different API replicas cannot assume ownership of another process's live browser; route browser work to its owner or recover it explicitly. Missing ownership is surfaced as user action, not a successful resume.
+
+## Deterministic apply journey
+
+For a caller that does its own reasoning - an agent that reads the form, decides the answers with its user and says exactly what to type - the apply journey runs without any model provider:
+
+1. `open_application` (`applications:write`, queued) creates the application on an owned job, opens the form and extracts it. `mode` is `fill_only` or `review_and_submit`; `user_answers` may seed known values. Saved exclusions and listing availability are enforced before the browser opens.
+2. `list_application_answers` and `answer_application` (`applications:read` / `applications:write`, synchronous) read and record the caller's answers. Every answer is stored as the candidate's own (origin `MANUAL`, `edited_by_user`), the only origin the submission checklist accepts.
+3. `fill_application` types exactly those answers and stops at review. REVIEW_AND_SUBMIT runs may be filled; the click is never part of a fill.
+4. `get_application_preview` (`applications:read`, synchronous) builds the final snapshot from the owned plan and the live employer form, and mints the short-lived `preview_token`.
+5. `submit_application` (`applications:submit`, queued) requires `confirm: true` and that token. A form that changed since the snapshot is refused. The mode ladder, submission checklist, serialised click and compare-and-set status change apply unchanged, and the result carries the confirmation evidence.
+6. `get_application_confirmation` (`applications:read`, synchronous) reads the final status and evidence.
+
+The app invents nothing on this path: a question the caller has not answered stays unanswered, and the checklist refuses the submit until it is. `submit_application` is the catalog's only destructive tool; clients should render it that way.
 
 ## Drain, rollback and recovery
 

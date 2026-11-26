@@ -30,6 +30,20 @@ class FakeLocator:
         """Async because Playwright's `Locator.count()` is a coroutine."""
         return self._hits
 
+    def nth(self, index: int) -> FakeLocator:
+        """One element of a multi-hit locator, like Playwright's `nth`."""
+        return FakeLocator(
+            self._page, f"{self._description}.nth({index})", 1 if index < self._hits else 0
+        )
+
+    async def evaluate(self, script: str) -> Any:
+        """The scripted accessible label, standing in for the DOM read."""
+        return self._page.label_of(self._description)
+
+    async def get_attribute(self, name: str) -> str | None:
+        """The scripted attribute value, or None like a missing attribute."""
+        return self._page.attribute_of(self._description, name)
+
     async def is_visible(self) -> bool:
         return self._hits > 0
 
@@ -59,6 +73,7 @@ class FakePage:
         #: `(action, target, value)` for every locator action, in order.
         self.actions: list[tuple[str, str, Any]] = []
         self._hits: dict[tuple[str, str], int] = {}
+        self._labels: dict[tuple[str, str], str | None] = {}
 
     async def content(self) -> str:
         return self._html
@@ -69,6 +84,19 @@ class FakePage:
 
     def record(self, action: str, target: str, value: Any) -> None:
         self.actions.append((action, target, value))
+
+    def will_radio(self, group_selector: str, options: list[tuple[str, str]]) -> None:
+        """Script a named radio group: (label, value) per option, in DOM order."""
+        self._hits[("locator", group_selector)] = len(options)
+        for index, (label, value) in enumerate(options):
+            self._labels[(f"{group_selector}.nth({index})", "label")] = label
+            self._labels[(f"{group_selector}.nth({index})", "value")] = value
+
+    def label_of(self, description: str) -> str:
+        return self._labels.get((description, "label"), "") or ""
+
+    def attribute_of(self, description: str, name: str) -> str | None:
+        return self._labels.get((description, name))
 
     def get_by_label(self, label: str, *, exact: bool = True) -> FakeLocator:
         key = label if exact else f"~{label}"
