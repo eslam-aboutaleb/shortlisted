@@ -115,6 +115,7 @@ x-backend-env: &backend-env
   APP_SOURCES__LEVER__COMPANIES: ${APP_SOURCES__LEVER__COMPANIES:-}
   APP_SOURCES__BAMBOOHR__TENANTS: ${APP_SOURCES__BAMBOOHR__TENANTS:-}
   APP_SOURCES__TEAMTAILOR__BOARDS: ${APP_SOURCES__TEAMTAILOR__BOARDS:-}
+  APP_SOURCES__WORKABLE__ACCOUNTS: ${APP_SOURCES__WORKABLE__ACCOUNTS:-}
   # Runtime behavior the container must honor from .env. The MCP searcher above
   # is reached by the backend at http://mcp-searcher:8099/mcp; liveness is off
   # for it by default so its sample `.example` posting URLs are kept (an

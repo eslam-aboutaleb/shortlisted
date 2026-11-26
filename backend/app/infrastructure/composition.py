@@ -99,6 +99,7 @@ from app.infrastructure.sources.remoteok import RemoteOkSource
 from app.infrastructure.sources.remotive import RemotiveSource
 from app.infrastructure.sources.serpapi import SerpApiGoogleJobsSource
 from app.infrastructure.sources.teamtailor import TeamtailorSource
+from app.infrastructure.sources.workable import WorkableSource
 
 logger = logging.getLogger(__name__)
 
@@ -408,6 +409,12 @@ def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
             build_teamtailor_sources(settings, boards=teamtailor_boards), teamtailor_boards
         )
     )
+    workable_accounts = settings.sources.workable.accounts
+    sources.extend(
+        _stating_their_board(
+            build_workable_sources(settings, accounts=workable_accounts), workable_accounts
+        )
+    )
     if settings.sources.remotive.enabled:
         sources.append(build_remotive_source(settings))
     if settings.sources.arbeitnow.enabled:
@@ -474,6 +481,25 @@ def build_lever_sources(
     if not handles:
         return ()
     return tuple(LeverSource(handle, client=client) for handle in dict.fromkeys(handles))
+
+
+def build_workable_sources(
+    settings: Settings,  # noqa: ARG001 - one signature for every source builder
+    *,
+    accounts: Sequence[str],
+    client: httpx.AsyncClient | None = None,
+) -> tuple[JobSource, ...]:
+    """One `WorkableSource` per configured public account.
+
+    An account slug is a public board identifier, not a
+    credential, but it is still the deployment's choice which
+    accounts to watch, so the list is an argument and never a
+    default. A blank slug is dropped.
+    """
+    slugs = [account.strip() for account in accounts if account and account.strip()]
+    if not slugs:
+        return ()
+    return tuple(WorkableSource(slug, client=client) for slug in dict.fromkeys(slugs))
 
 
 def build_bamboohr_sources(
@@ -925,6 +951,7 @@ __all__ = [
     "build_serpapi_source",
     "build_source_registry",
     "build_teamtailor_sources",
+    "build_workable_sources",
     "close_sources",
     "linkedin_credentials",
 ]

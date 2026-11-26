@@ -453,3 +453,14 @@ def test_supplying_credentials_registers_one_linkedin_source_for_search(
     registry = build_source_registry(settings, job_sources=[source])
     assert registry.get_job_source("linkedin") is source
     assert ("linkedin", "") in _registrations(registry.job_sources())
+
+
+def test_workable_accounts_are_registered_under_their_own_identity() -> None:
+    """Two accounts of one kind are two sources, as with every board kind."""
+    settings = _settings(
+        sources={"workable": {"accounts": ("gramian", "other", "gramian")}},
+    )
+
+    sources = build_configured_sources(settings)
+
+    assert _registrations(sources) == [("workable", "gramian"), ("workable", "other")]
