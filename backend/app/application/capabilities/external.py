@@ -371,6 +371,18 @@ CATALOG += tuple(
 )
 CATALOG += (
     command_tool(
+        "import_job_by_url",
+        "discovery:write",
+        (
+            "Save one job from a pasted link so the other tools can work on it. Reads "
+            "Workable links through its public API and other pages through their JSON-LD "
+            "or title. Refuses a page with no readable description. Nothing is applied."
+        ),
+        {"url": {"type": "string", "minLength": 8, "maxLength": 2048}},
+        ["url"],
+        open_world=True,
+    ),
+    command_tool(
         "screen_jobs",
         "jobs:read",
         (
