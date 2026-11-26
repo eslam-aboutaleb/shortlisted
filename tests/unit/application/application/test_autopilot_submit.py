@@ -330,7 +330,9 @@ async def _ready(
     )
 
 
-def _policy(*, enabled: bool = True, cap: int = 10, dry_run: bool = False) -> AutopilotPolicy:
+def _policy(
+    *, enabled: bool = True, cap: int | None = None, dry_run: bool = False
+) -> AutopilotPolicy:
     return AutopilotPolicy(enabled=enabled, daily_cap=cap, dry_run=dry_run)
 
 
@@ -456,3 +458,14 @@ async def test_autopilot_without_its_audit_log_refuses_rather_than_submit_unacco
     with pytest.raises(PermanentError, match="audit log"):
         await case.execute(_request(adapter, FakeSession(), _plan()))
     assert adapter.submit_calls == 0
+
+
+async def test_the_default_policy_is_uncapped():
+    policy = _policy()
+    assert policy.daily_cap is None
+    log = InMemoryAutopilotLog()
+    for _ in range(20):
+        await log.record(
+            candidate_id=CANDIDATE, event="submitted", dry_run=False, at=NOW - timedelta(hours=1)
+        )
+    await assert_autopilot_allows_submission(policy=policy, log=log, candidate_id=CANDIDATE, at=NOW)

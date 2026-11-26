@@ -9,9 +9,10 @@ vendor's control is touched:
 
 1. **Is the mode on at all?** `AutopilotPolicy.enabled` comes from
    `APP_AUTOPILOT__ENABLED`; the default is off, and off refuses.
-2. **Has today already spent the cap?** The cap counts only confirmed
-   submissions recorded in the audit log, so a crashed retry cannot
-   spend twice and a refusal spends nothing.
+2. **Has today already spent the cap?** When a cap is configured -
+   the default is none - it counts only confirmed submissions recorded
+   in the audit log, so a crashed retry cannot spend twice and a
+   refusal spends nothing.
 3. **Is this a dry run?** A dry run fills and stops: the audit log gets
    a receipt, the vendor gets nothing.
 
@@ -60,7 +61,7 @@ class AutopilotPolicy:
     """The configured bounds of the autonomous mode."""
 
     enabled: bool
-    daily_cap: int
+    daily_cap: int | None
     dry_run: bool
 
     @classmethod
@@ -89,6 +90,8 @@ async def assert_autopilot_allows_submission(
         raise PermanentError(
             "autopilot mode is not enabled; set APP_AUTOPILOT__ENABLED=true to opt in",
         )
+    if policy.daily_cap is None:
+        return
     submitted_today = await log.count_today(candidate_id=candidate_id, event="submitted", at=at)
     if submitted_today >= policy.daily_cap:
         raise PermanentError(
