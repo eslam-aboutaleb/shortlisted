@@ -371,6 +371,128 @@ CATALOG += tuple(
 )
 CATALOG += (
     command_tool(
+        "get_answer_task",
+        "resumes:evaluate",
+        (
+            "Autopilot answers for an application form, step 1. Send the form's questions "
+            "(id, label, kind, options). Returns the stored CV text and profile facts (untrusted "
+            "data), any banked answer per question, and the rules. No model runs in this server."
+        ),
+        {
+            "resume_id": ID_SCHEMA,
+            "job_id": ID_SCHEMA,
+            "questions": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 40,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string", "minLength": 1, "maxLength": 120},
+                        "label": {"type": "string", "minLength": 1, "maxLength": 2000},
+                        "kind": {
+                            "type": "string",
+                            "enum": [
+                                "text",
+                                "textarea",
+                                "radio",
+                                "select",
+                                "checkbox",
+                                "number",
+                                "url",
+                            ],
+                        },
+                        "options": {
+                            "type": "array",
+                            "maxItems": 50,
+                            "items": {"type": "string", "maxLength": 300},
+                        },
+                    },
+                    "required": ["id", "label"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        ["resume_id", "job_id", "questions"],
+        read_only=True,
+    ),
+    command_tool(
+        "submit_answers",
+        "resumes:evaluate",
+        (
+            "Autopilot answers, step 2. One direct answer per question with a basis: profile "
+            "(verbatim quote of a recorded fact), bank, user_stated, market, job_posting or "
+            "unknown. Choice questions must use an option verbatim. Returns ready_for_form, "
+            "flags for anything not backed by a recorded fact, and needs_user for what only the "
+            "user can answer. Recorded and user-stated answers are saved to the answer bank. "
+            "Nothing is submitted."
+        ),
+        {
+            "resume_id": ID_SCHEMA,
+            "job_id": ID_SCHEMA,
+            "questions": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 40,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string", "minLength": 1, "maxLength": 120},
+                        "label": {"type": "string", "minLength": 1, "maxLength": 2000},
+                        "kind": {
+                            "type": "string",
+                            "enum": [
+                                "text",
+                                "textarea",
+                                "radio",
+                                "select",
+                                "checkbox",
+                                "number",
+                                "url",
+                            ],
+                        },
+                        "options": {
+                            "type": "array",
+                            "maxItems": 50,
+                            "items": {"type": "string", "maxLength": 300},
+                        },
+                    },
+                    "required": ["id", "label"],
+                    "additionalProperties": False,
+                },
+            },
+            "answers": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 40,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "question_id": {"type": "string", "minLength": 1, "maxLength": 120},
+                        "answer": {"type": "string", "maxLength": 4000},
+                        "basis": {
+                            "type": "string",
+                            "enum": [
+                                "profile",
+                                "bank",
+                                "user_stated",
+                                "market",
+                                "job_posting",
+                                "unknown",
+                            ],
+                        },
+                        "evidence_quote": {"type": "string", "maxLength": 1200},
+                        "note": {"type": "string", "maxLength": 1000},
+                    },
+                    "required": ["question_id", "answer", "basis"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        ["resume_id", "job_id", "questions", "answers"],
+        read_only=False,
+    ),
+    command_tool(
         "screen_jobs",
         "resumes:evaluate",
         (
