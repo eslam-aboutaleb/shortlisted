@@ -173,3 +173,7 @@ Only `profile`, `bank` and `user_stated` answers go to `ready_for_form`. `market
 reply as `user_stated` so it is banked. Choice answers must be one of the options. Rate
 answers need source URLs for the company's remote pay (Egypt or India against US) and the
 market rate. The server cannot verify a market claim or that a `user_stated` quote is real.
+
+A `user_stated` answer is also saved as a career fact (origin `user`) beside the CV, so
+later forms see it in `untrusted_profile_facts`. Asking the same question again replaces
+that fact's text.
