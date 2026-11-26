@@ -29,6 +29,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parseaddr
+from typing import Protocol
 from urllib.parse import urlparse
 
 #: Six digits, the shape ATS verification codes overwhelmingly take. Four
@@ -134,3 +135,36 @@ def select_verification_code(
     if len(codes) != 1:
         return None
     return max(candidates, key=lambda candidate: candidate.received_at)
+
+
+class VerificationMailbox(Protocol):
+    """The narrow slice of a mailbox the run path is allowed to use."""
+
+    async def fetch_code(
+        self, *, sender_domain: str, not_before: datetime
+    ) -> VerificationCode | None:
+        """The single unambiguous recent code from the domain, or None."""
+        ...
+
+    async def fetch_links(self, *, sender_domain: str, not_before: datetime) -> list[str]:
+        """Recent on-domain links from the domain's mail, deduplicated."""
+        ...
+
+
+def select_verification_links(
+    messages: list[RawMessage],
+    *,
+    sender_domain: str,
+    not_before: datetime,
+) -> list[str]:
+    """Links worth following: from the domain, recent, and on-domain only."""
+    links: list[str] = []
+    for message in messages:
+        if not _domain_matches(_sender_domain(message.sender), sender_domain):
+            continue
+        if message.received_at < not_before:
+            continue
+        for link in extract_links(message.body, allowed_domain=sender_domain):
+            if link not in links:
+                links.append(link)
+    return links

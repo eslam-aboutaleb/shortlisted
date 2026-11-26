@@ -157,10 +157,13 @@ from app.interfaces.api.middleware.errors import (
 from app.interfaces.api.routers.deps import Depends_principal
 
 if TYPE_CHECKING:
+    from app.config.settings import Settings
+
     # The repository bag is private to the UoW module, but it is exactly what
     # `Depends(get_uow)` produces, and naming it here is what lets this router
     # be checked against the repositories it calls rather than against `Any`.
     from app.infrastructure.db.uow import _RepositoryBag
+    from app.infrastructure.email.gmail_reader import GmailVerificationReader
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 
@@ -781,6 +784,37 @@ def _session_factory(
     return _Factory()
 
 
+def _verification_mailbox(settings: Settings) -> GmailVerificationReader | None:
+    """The candidate's own mailbox, wired only when every part is configured.
+
+    The reader is opt-in twice over: the autopilot master switch, and the
+    Gmail verification feature with its own OAuth credential. Any missing
+    piece is no mailbox, which the engine reads as "verification walls
+    pause for a human" - the default the mode ships with.
+    """
+    autopilot = settings.autopilot
+    if not (autopilot.enabled and autopilot.gmail_verification_enabled):
+        return None
+    if not (
+        autopilot.gmail_client_id
+        and autopilot.gmail_client_secret
+        and autopilot.gmail_refresh_token
+    ):
+        return None
+    from app.infrastructure.email.gmail_reader import (
+        GmailVerificationReader,
+        GoogleOAuthTokenProvider,
+    )
+
+    return GmailVerificationReader(
+        token_provider=GoogleOAuthTokenProvider(
+            client_id=autopilot.gmail_client_id,
+            client_secret=autopilot.gmail_client_secret,
+            refresh_token=autopilot.gmail_refresh_token,
+        )
+    )
+
+
 async def _engine(
     *,
     uow: SqlAlchemyUnitOfWork,
@@ -819,6 +853,14 @@ async def _engine(
             await additional_authorize()
         await connection_check()
 
+    mailbox = _verification_mailbox(settings)
+    autopilot_log = None
+    if mailbox is not None:
+        from app.infrastructure.application.autopilot_log import SqlAutopilotEventLog
+        from app.infrastructure.db.engine import build_engine
+
+        autopilot_log = SqlAutopilotEventLog(build_engine(settings))
+
     return build_execution_engine(
         planner=await _planner(
             uow=uow,
@@ -838,6 +880,8 @@ async def _engine(
         credentials=None,
         unmatched=SqlUnmatchedQuestionRepository(uow.session, cipher=cipher),
         authorize_browser=authorize,
+        mailbox=mailbox,
+        autopilot_log=autopilot_log if mailbox is not None else None,
     )
 
 
