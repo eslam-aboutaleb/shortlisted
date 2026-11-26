@@ -463,6 +463,9 @@ class InterruptReason(StrEnum):
     APPROVAL_REQUIRED = "APPROVAL_REQUIRED"
     LOGIN_REQUIRED = "LOGIN_REQUIRED"
     RATE_LIMITED = "RATE_LIMITED"
+    EMAIL_VERIFICATION_REQUIRED = "EMAIL_VERIFICATION_REQUIRED"
+    PAYMENT_REQUIRED = "PAYMENT_REQUIRED"
+    ID_UPLOAD_REQUIRED = "ID_UPLOAD_REQUIRED"
 
 
 class Complexity(StrEnum):
@@ -987,25 +990,31 @@ class ApplicationStateMachine(Protocol):
 
 
 class OperationMode(StrEnum):
-    """How far a run may go. Autonomous submission does not exist.
+    """How far a run may go.
 
     The four modes of spec §43, ordered by how much they are
-    allowed to do. They are a *ladder*, not a set of independent
-    switches: each one is strictly more capable than the one
-    before it, and only the last may submit.
+    allowed to do, plus the opt-in fifth. They are a *ladder*, not
+    a set of independent switches: each one is strictly more
+    capable than the one before it.
 
     * ``SEARCH_ONLY`` discovers and scores postings. It opens no
       browser and creates no application.
     * ``PREPARE_ONLY`` builds a reviewable plan. Still no browser.
     * ``FILL_ONLY`` drives the form to the review page and stops.
-    * ``REVIEW_AND_SUBMIT`` is the only mode that may submit, and
-      even then only after an explicit approval event.
+    * ``REVIEW_AND_SUBMIT`` may submit, and even then only after
+      an explicit approval event from the candidate.
+    * ``AUTOPILOT`` may submit without a per-application approval,
+      and exists only behind an explicit opt-in configuration and
+      its own guardrails (daily cap, audit log, kill switch,
+      stop-and-notify interrupts, dry-run). It is never the
+      default.
     """
 
     SEARCH_ONLY = "SEARCH_ONLY"
     PREPARE_ONLY = "PREPARE_ONLY"
     FILL_ONLY = "FILL_ONLY"
     REVIEW_AND_SUBMIT = "REVIEW_AND_SUBMIT"
+    AUTOPILOT = "AUTOPILOT"
 
 
 @runtime_checkable
