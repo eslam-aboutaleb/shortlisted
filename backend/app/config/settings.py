@@ -814,12 +814,27 @@ class MCPConfig(_Group):
     api_key: str = ""
 
 
+class WorkableConfig(_Group):
+    """The public Workable accounts a deployment watches.
+
+    An account slug (the `gramian` in `apply.workable.com/gramian`) is a
+    public board identifier rather than a credential - Workable's careers
+    API needs no key - but it is still the deployment's choice which
+    accounts to follow, so the empty default watches nothing.
+
+    Blank entries are dropped and duplicates removed with the order kept,
+    and both documented list forms work.
+    """
+
+    accounts: BoardTokens = ()
+
+
 class SourcesSettings(_Group):
     """Per-source credentials, board lists and opt-ins.
 
     ``APP_SOURCES__ADZUNA__APP_ID`` -> ``adzuna.app_id``. The multi-board
     groups (``greenhouse``, ``ashby``, ``lever``, ``bamboohr``,
-    ``teamtailor``) hold a deployment's public board list and are empty by
+    ``teamtailor``, ``workable``) hold a deployment's public board list and are empty by
     default; the board-wide feeds (``remotive``, ``arbeitnow``) are switched
     off by default; the MCP searcher (``mcp``) is off and endpoint-empty
     until an operator names it. Nothing is watched until an operator says
@@ -832,6 +847,7 @@ class SourcesSettings(_Group):
     lever: LeverConfig = Field(default_factory=LeverConfig)
     bamboohr: BambooHRConfig = Field(default_factory=BambooHRConfig)
     teamtailor: TeamtailorConfig = Field(default_factory=TeamtailorConfig)
+    workable: WorkableConfig = Field(default_factory=WorkableConfig)
     arbeitnow: ArbeitnowConfig = Field(default_factory=ArbeitnowConfig)
     remoteok: RemoteOkConfig = Field(default_factory=RemoteOkConfig)
     greenhouse: GreenhouseConfig = Field(default_factory=GreenhouseConfig)
@@ -866,6 +882,7 @@ class ComplianceSettings(_Group):
         "lever",
         "bamboohr",
         "teamtailor",
+        "workable",
         "remotive",
         "arbeitnow",
         "remoteok",
