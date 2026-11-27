@@ -151,3 +151,7 @@ For each new MCP SDK/client or protocol revision, rerun initialize/catalog/call,
 
 1. `get_rating_task(resume_id, job_id)` returns the CV text, the job criteria and the rubric.
 2. `submit_rating(resume_id, job_id, assessments)` takes one assessment per criterion. Every `supported` or `partial` claim must quote the stored CV verbatim, no criterion may be skipped or repeated, and a score sent by the host is rejected. The score is computed here.
+
+## LLM-free screen
+
+`screen_jobs(resume_id, job_ids, exclude_companies?, min_coverage?)` (scope `resumes:evaluate`, because the result is derived from the CV) compares up to 50 saved jobs with the stored CV on the server, with no model. It drops excluded companies (from saved preferences plus the call) and postings where the CV mentions fewer than `min_coverage` (default 0.3) of the stated skills, and ranks the rest. Keyword overlap is a cheap filter, not a fit score: survivors still go through `get_rating_task` and `submit_rating`. With fewer than three stated keywords nothing is dropped on overlap. The CV text is not returned.

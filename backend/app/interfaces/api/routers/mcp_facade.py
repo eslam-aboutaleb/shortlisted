@@ -32,6 +32,7 @@ from app.application.capabilities.reads import (
     list_external_jobs,
     public_application,
 )
+from app.application.capabilities.screening import DEFAULT_MIN_COVERAGE, screen_jobs
 from app.application.job.campaign_management import inspect_owned_campaign
 from app.application.resume.rating import prepare_host_rating, record_host_rating
 from app.application.settings.use_cases import get_settings
@@ -207,7 +208,25 @@ def _rating_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandl
             raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
         return {"rating": asdict(rating), "evaluated_by": "host_agent"}
 
-    return {"get_rating_task": get_rating_task, "submit_rating": submit_rating}
+    async def screen(args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            async with _uow(request) as uow:
+                return await screen_jobs(
+                    uow=uow,
+                    candidate_id=principal.candidate_id,
+                    resume_id=ResumeId(str(args["resume_id"])),
+                    job_ids=[str(value) for value in args["job_ids"]],
+                    extra_excluded_companies=[str(v) for v in args.get("exclude_companies") or []],
+                    min_coverage=float(args.get("min_coverage", DEFAULT_MIN_COVERAGE)),
+                )
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
+
+    return {
+        "get_rating_task": get_rating_task,
+        "submit_rating": submit_rating,
+        "screen_jobs": screen,
+    }
 
 
 def _job_handlers(
