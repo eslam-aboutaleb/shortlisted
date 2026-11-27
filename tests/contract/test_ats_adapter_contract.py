@@ -35,6 +35,7 @@ from app.infrastructure.ats.ashby import AshbyAdapter
 from app.infrastructure.ats.generic import GenericATSAdapter
 from app.infrastructure.ats.greenhouse import GreenhouseAdapter
 from app.infrastructure.ats.lever import LeverAdapter
+from app.infrastructure.ats.workable import WorkableAdapter
 from app.infrastructure.ats.workday import WorkdayAdapter
 
 #: The spec §24 method vocabulary. A port that loses one of these
@@ -361,3 +362,15 @@ class TestWorkdayAdapterSatisfiesTheContract(ATSAdapterContractTests):
     async def test_treats_vendor_ids_as_unstable(self) -> None:
         """Workday renders ids at request time, so the ID strategy is off."""
         assert self.adapter.ids_are_stable is False
+
+
+class TestWorkableAdapterSatisfiesTheContract(ATSAdapterContractTests):
+    """The Workable-hosted form adapter."""
+
+    adapter = WorkableAdapter()
+    url = "https://apply.workable.com/acme/j/ABC1234567/apply/"
+    page = _FakePage()
+
+    async def test_claims_its_own_host_and_no_others(self) -> None:
+        assert self.adapter.can_handle(self.url) is True
+        assert self.adapter.can_handle("https://acme.ashbyhq.com/apply/1") is False
