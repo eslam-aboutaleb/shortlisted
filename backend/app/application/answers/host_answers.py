@@ -24,10 +24,22 @@ interpretation of the CV and it is not argued for inside the answer.
   the server cannot check a market claim.
 * **`job_posting`: an assumption the posting itself states.** Needs a
   verbatim quote from the posting. Flagged.
+* **`derived`: the server computed it from the CV.** Degrees, durations of
+  dated roles and named tools come pre-computed in `derived_facts`, each with
+  the verbatim CV lines it rests on. The answer names the fact by
+  `derived_key`; the server recomputes it and checks the answer against it.
+  A fact marked `needs_confirmation` is proposed for the user's review, not
+  sent.
 * **`unknown`: nothing records the fact.** It comes back as `needs_user`, so
   the candidate is asked once, and the answer then goes in through
   `user_stated` and is banked. Nothing is inferred to fill a gap.
 * **EEO and legal questions are never answered here.**
+
+The answer text is what lands in the form, exactly as written, so it reads
+as the candidate's own plain words: the option, the number, yes or no, or
+natural prose. Quotations, citations, brackets and any evidence phrasing
+never go in the answer - evidence lives in `evidence_quote` and `note`,
+which are internal records and never reach the form.
 
 No value is written by the agent on its own. Only `profile`, `bank` and `user_stated`
 answers go straight to the form (`ready_for_form`). `market` and `job_posting` answers
@@ -44,6 +56,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Final
 from uuid import uuid4
 
+from app.application.answers.cv_facts import DerivedFact, derive_cv_facts
 from app.application.resume.rating import _is_source_quote, _load_inputs
 from app.domain.application_answer.answer_bank import AnswerBank
 from app.domain.application_answer.classification import QuestionCategory, classify_question
@@ -53,7 +66,7 @@ from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId, FactId, JobId, ResumeId
 from app.domain.ports import FieldKind, UnitOfWork
 
-BASES: Final = ("profile", "bank", "user_stated", "market", "job_posting", "unknown")
+BASES: Final = ("profile", "derived", "bank", "user_stated", "market", "job_posting", "unknown")
 MAX_QUESTIONS: Final = 40
 MAX_ANSWER_CHARS: Final = 4000
 MIN_NOTE_CHARS: Final = 10
@@ -192,6 +205,7 @@ async def prepare_answer_task(
             f"{inputs.job_title} remote contract hourly rate market",
         ],
         "untrusted_profile_facts": await _profile_facts(uow, candidate_id),
+        "derived_facts": [f.as_dict() for f in derive_cv_facts(inputs.resume_text)],
         "questions": [
             {
                 "id": q.id,
@@ -212,6 +226,11 @@ async def prepare_answer_task(
         "bases": {
             "profile": "A recorded fact. Needs evidence_quote copied verbatim from "
             "untrusted_resume_text or untrusted_profile_facts.",
+            "derived": "A fact the server computed from the CV (degrees, durations of dated "
+            "roles, named tools), listed in derived_facts. Needs derived_key and an "
+            "evidence_quote copied from that fact's quotes. Answer with the fact's value, "
+            "mapped to the question's options for a choice question. A fact marked "
+            "needs_confirmation comes back proposed for the user's review, not sent.",
             "bank": "The banked_answer, used exactly as it is (needs_adaptation false).",
             "user_stated": "The candidate told you. Needs note quoting their words. Use this "
             "to enter what they answered after a needs_user question. It is also saved as a "
@@ -227,8 +246,16 @@ async def prepare_answer_task(
             "Answer from recorded facts and say it directly: the option, yes, or the number. "
             "No explanation or argument inside the answer.",
             "Do not reinterpret, combine or stretch facts. A number comes from a recorded "
-            "figure, not from adding up different things. If the fact is not recorded, use "
-            "basis unknown.",
+            "figure or a derived fact, not from adding up different things yourself. If the "
+            "fact is not recorded and not derived, use basis unknown.",
+            "Answer degree, duration and tool questions from derived_facts when one applies: "
+            "the server already did the reading and the arithmetic. Cite it by derived_key "
+            "with basis derived.",
+            "The answer text lands in the form exactly as written and must read as the "
+            "candidate's own plain words: the option, the number, yes or no, or natural "
+            "prose. Never put quotation marks, citations, brackets or evidence phrasing in "
+            "the answer itself - evidence lives only in evidence_quote and note, which are "
+            "internal and never reach the form.",
             "Use a banked_answer as it stands.",
             "For an hourly rate or salary, use basis market. Research first, using pay_research: "
             "what this company pays for this role for remote work, comparing contractors in "
@@ -273,6 +300,7 @@ async def record_answers(
     job = await uow.repositories.jobs.get(job_id, candidate_id=candidate_id)
     posting = "" if job is None else job.description_text
     source_text = inputs.resume_text + "\n" + "\n".join(await _profile_facts(uow, candidate_id))
+    derived = {f.key: f for f in derive_cv_facts(inputs.resume_text)}
     seen: set[str] = set()
     results: list[dict[str, Any]] = []
     for item in answers:
@@ -289,6 +317,7 @@ async def record_answers(
             posting=posting,
             company=inputs.company,
             bank=bank,
+            derived=derived,
         )
         results.append(checked)
         if checked["basis"] == "user_stated" and checked["status"] == "accepted":
@@ -350,6 +379,7 @@ async def _check(  # noqa: PLR0911, PLR0912
     posting: str,
     company: str,
     bank: AnswerBank | None,
+    derived: dict[str, DerivedFact],
 ) -> dict[str, Any]:
     basis = str(item.get("basis", ""))
     answer = str(item.get("answer", "")).strip()
@@ -377,6 +407,23 @@ async def _check(  # noqa: PLR0911, PLR0912
             )
         answer = match
         base["answer"] = answer
+    if any(mark in answer for mark in ('"', "\u201c", "\u201d", "\u00ab", "\u00bb")):
+        raise PermanentError(
+            "the answer text lands in the form as written: it must be the candidate's "
+            "plain words, with no quotation marks or evidence text",
+            details={"id": question.id},
+        )
+    if basis == "derived":
+        return await _check_derived(
+            question,
+            item,
+            answer=answer,
+            quote=quote,
+            derived=derived,
+            bank=bank,
+            company=company,
+            base=base,
+        )
     if basis == "profile":
         if not quote or not _is_source_quote(source_text, quote):
             raise PermanentError(
@@ -450,6 +497,91 @@ async def _check(  # noqa: PLR0911, PLR0912
         "status": "accepted",
         "flagged": True,
         "reason": f"Market figure, not checked by this server. Source stated: {note}",
+    }
+
+
+_DEGREE_KEYWORDS: Final = {
+    "phd": ("phd", "ph.d", "doctor"),
+    "master": ("master", "mba", "m.sc", "msc", "m.eng"),
+    "bachelor": ("bachelor", "b.sc", "bsc", "b.eng", "b.tech"),
+}
+
+
+def _bucket_contains(label: str, years: float) -> bool:
+    numbers = [int(n) for n in re.findall(r"\d+", label)]
+    if not numbers:
+        return False
+    if len(numbers) == 1:
+        if "+" in label:
+            return years >= numbers[0]
+        return round(years) == numbers[0]
+    low, high = numbers[0], numbers[1]
+    return low <= years <= high
+
+
+def _derived_mismatch(question: _Question, fact: DerivedFact, answer: str) -> str | None:
+    """Why the answer does not match the derived fact, or None when it does."""
+    folded = answer.casefold()
+    if fact.kind == "education":
+        keywords = _DEGREE_KEYWORDS.get(fact.canonical, ())
+        if keywords and not any(word in folded for word in keywords):
+            return f"the derived fact is a {fact.canonical}'s degree, which the answer is not"
+    elif fact.kind == "duration":
+        years = fact.months / 12
+        if question.options:
+            if not _bucket_contains(answer, years):
+                return (
+                    f"the derived duration is {fact.value} ({fact.months} months), "
+                    f"outside the answer's bucket"
+                )
+        elif str(int(years)) not in folded and fact.value.casefold() not in folded:
+            return f"the answer does not state the derived duration ({fact.value})"
+    elif fact.kind == "tools" and question.options:
+        if not folded.startswith("yes"):
+            return "the derived fact answers yes; the answer must be the yes option"
+    return None
+
+
+async def _check_derived(
+    question: _Question,
+    item: dict[str, Any],
+    *,
+    answer: str,
+    quote: str,
+    derived: dict[str, DerivedFact],
+    bank: AnswerBank | None,
+    company: str,
+    base: dict[str, Any],
+) -> dict[str, Any]:
+    key = str(item.get("derived_key", "")).strip()
+    fact = derived.get(key)
+    if fact is None:
+        raise PermanentError(
+            "unknown derived fact key; use a key from derived_facts",
+            details={"id": question.id, "derived_key": key},
+        )
+    if not quote or quote not in fact.quotes or not _is_source_quote("\n".join(fact.quotes), quote):
+        raise PermanentError(
+            "the evidence is not one of the derived fact's verbatim CV quotes",
+            details={"id": question.id, "derived_key": key},
+        )
+    mismatch = _derived_mismatch(question, fact, answer)
+    if mismatch is not None:
+        raise PermanentError(mismatch, details={"id": question.id, "derived_key": key})
+    if fact.needs_confirmation:
+        return {
+            **base,
+            "status": "accepted",
+            "flagged": True,
+            "reason": f"Computed from the CV, but its reading is the candidate's call. {fact.note}",
+        }
+    banked = await _bank(bank, question, answer, company)
+    return {
+        **base,
+        "status": "accepted",
+        "flagged": False,
+        "reason": f"Computed from the CV by the server. {fact.note}",
+        "banked": banked,
     }
 
 

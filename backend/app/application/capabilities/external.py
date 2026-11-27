@@ -376,7 +376,9 @@ CATALOG += (
         (
             "Autopilot answers for an application form, step 1. Send the form's questions "
             "(id, label, kind, options). Returns the stored CV text and profile facts (untrusted "
-            "data), any banked answer per question, and the rules. No model runs in this server."
+            "data), derived_facts computed from the CV (degrees, summed durations of dated "
+            "roles, named tools, each with CV evidence), "
+            "any banked answer per question, and the rules. No model runs in this server."
         ),
         {
             "resume_id": ID_SCHEMA,
@@ -421,8 +423,12 @@ CATALOG += (
         "resumes:evaluate",
         (
             "Autopilot answers, step 2. One direct answer per question with a basis: profile "
-            "(verbatim quote of a recorded fact), bank, user_stated, market, job_posting or "
-            "unknown. Choice questions must use an option verbatim. Returns ready_for_form, "
+            "(recorded fact, evidence_quote verbatim), derived (a degree, duration or tool "
+            "fact the server computed from the CV, cited by derived_key), "
+            "bank, user_stated, market, job_posting or unknown. The answer is what lands in the "
+            "form: plain words in the candidate's voice, no quotation marks or evidence "
+            "text (evidence_quote and note stay internal). Choice questions must use an option "
+            "verbatim. Returns ready_for_form, "
             "flags for anything not backed by a recorded fact, and needs_user for what only the "
             "user can answer. Recorded and user-stated answers are saved to the answer bank. "
             "Nothing is submitted."
@@ -474,6 +480,7 @@ CATALOG += (
                             "type": "string",
                             "enum": [
                                 "profile",
+                                "derived",
                                 "bank",
                                 "user_stated",
                                 "market",
@@ -481,6 +488,7 @@ CATALOG += (
                                 "unknown",
                             ],
                         },
+                        "derived_key": {"type": "string", "maxLength": 80},
                         "evidence_quote": {"type": "string", "maxLength": 1200},
                         "note": {"type": "string", "maxLength": 1000},
                     },
