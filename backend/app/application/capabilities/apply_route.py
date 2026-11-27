@@ -22,7 +22,10 @@ _PROVIDERS: Final[dict[str, tuple[tuple[str, ...], str, str]]] = {
     "greenhouse": (
         ("greenhouse.io",),
         "Some boards add reCAPTCHA or an email security code on submit.",
-        "Not measured on live boards.",
+        "Observed by a browser run: react-select dropdowns need the menu opened and the option "
+        "clicked (typing alone does not set them); option lists can be virtualized, so scroll or "
+        "type to filter; a stale hidden phone-country listbox can match DOM queries, so filter "
+        "to visible elements only.",
     ),
     "lever": (
         ("lever.co",),
