@@ -351,6 +351,49 @@ class TestDetectGarbledOutput:
         assert detect_garbled_output("") == []
 
 
+class TestLigatureSubstitution:
+    """A font with a broken ligature map: the text looks like text."""
+
+    # Lines as pdftotext and pypdf both read a real CV whose Carlito
+    # ligature glyphs had the wrong ToUnicode entries.
+    GARBLED = (
+        "Senior AI/Fullstack Engineer with 5+ years of soJware engineering, "
+        "specializing in producMon-grade GenAI applicaMons and agenMc "
+        "architectures. ProRcient in Python; deployed on a pla`orm with "
+        "workZows and pa[erns."
+    )
+
+    def test_swapped_ligatures_are_reported_as_words(self) -> None:
+        markers = {violation.marker for violation in detect_garbled_output(self.GARBLED)}
+        assert {
+            "soJware",
+            "producMon",
+            "applicaMons",
+            "agenMc",
+            "ProRcient",
+            "pla`orm",
+            "workZows",
+            "pa[erns",
+        } <= markers
+
+    def test_the_repaired_text_is_clean(self) -> None:
+        repaired = (
+            "Senior AI/Fullstack Engineer with 5+ years of software engineering, "
+            "specializing in production-grade GenAI applications and agentic "
+            "architectures. Proficient in Python; deployed on a platform with "
+            "workflows and patterns."
+        )
+        assert detect_garbled_output(repaired) == []
+
+    def test_technology_names_with_inner_capitals_are_not_flagged(self) -> None:
+        text = "GitHub PostgreSQL AsyncIO WebSockets ChromaDB LangChain LiteLLM FastAPI RAGAS CI/CD"
+        assert detect_garbled_output(text) == []
+
+    def test_a_symbol_between_letters_is_reported_even_for_an_unknown_word(self) -> None:
+        violations = detect_garbled_output("A zebra`ish word")
+        assert [violation.marker for violation in violations] == ["zebra`ish"]
+
+
 class TestValidateReadingOrder:
     def test_single_column_text_is_valid(self) -> None:
         report = validate_reading_order("Jane Candidate\nSenior Engineer\nCairo, Egypt\n")
