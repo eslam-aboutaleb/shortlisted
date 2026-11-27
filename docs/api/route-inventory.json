@@ -708,6 +708,18 @@
     "handler": "app.interfaces.api.routers.settings.replace_settings"
   },
   {
+    "path": "/api/settings/options",
+    "method": "GET",
+    "operation_id": "read_options_api_settings_options_get",
+    "handler": "app.interfaces.api.routers.options.read_options"
+  },
+  {
+    "path": "/api/settings/options",
+    "method": "PATCH",
+    "operation_id": "patch_options_api_settings_options_patch",
+    "handler": "app.interfaces.api.routers.options.patch_options"
+  },
+  {
     "path": "/api/settings/system",
     "method": "GET",
     "operation_id": "read_system_stop_api_settings_system_get",

@@ -96,13 +96,29 @@ class ToolCall(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
 
 
+async def _refresh_scope_overrides(request: Request) -> None:
+    """Load the dashboard's scope switches for this request, when a SQL store exists."""
+    from app.infrastructure.db.runtime_options import load_overrides
+
+    try:
+        async with _uow(request) as uow:
+            repositories = uow.repositories
+            assert repositories is not None
+            request.state.option_overrides = await load_overrides(repositories.settings)
+    except Exception:
+        request.state.option_overrides = {}
+
+
 def _scopes(request: Request) -> list[str]:
+    from app.infrastructure.db.runtime_options import effective_scopes
+
     config = request.app.state.settings.mcp_server
     if not config.enabled:
         return []
+    overrides = getattr(request.state, "option_overrides", None) or {}
     return [
         scope
-        for scope in config.scopes
+        for scope in effective_scopes(list(config.scopes), overrides)
         if (config.read_enabled or not scope.endswith(":read"))
         and (config.discovery_enabled or scope not in {"discovery:write", "campaigns:write"})
         and (
@@ -536,6 +552,7 @@ def _job_handlers(
 @router.get("/tools", summary="Tools visible to this connection")
 async def list_tools(request: Request, principal: Any = Depends_principal) -> dict[str, Any]:
     _require_enabled(request)
+    await _refresh_scope_overrides(request)
     dispatcher = _build_dispatcher(request, principal)
     return {"tools": [tool.descriptor() for tool in await dispatcher.visible_tools()]}
 
@@ -545,4 +562,5 @@ async def call_tool(
     name: str, body: ToolCall, request: Request, principal: Any = Depends_principal
 ) -> dict[str, Any]:
     _require_enabled(request)
+    await _refresh_scope_overrides(request)
     return await _build_dispatcher(request, principal).call(name, body.arguments)

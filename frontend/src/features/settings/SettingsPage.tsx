@@ -29,6 +29,7 @@
 
 import { useEffect, useState } from "react";
 import { LlmBudgetPanel } from "./LlmBudgetPanel";
+import { OptionsPanel } from "./OptionsPanel";
 
 import { PageHeader } from "@/components/layout/AppShell";
 import { ErrorState, LoadingState } from "@/components/ui/page-states";
@@ -217,6 +218,7 @@ export function SettingsPage() {
       />
       <ReadinessNotice />
       <LlmBudgetPanel />
+      <OptionsPanel />
 
       <SystemStopPanel />
 

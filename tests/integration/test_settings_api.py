@@ -151,3 +151,28 @@ def test_every_response_carries_a_trace_id(client: TestClient) -> None:
     assert conflict.status_code == 409
     assert conflict.headers.get("X-Trace-Id")
     assert conflict.json()["trace_id"]
+
+
+def test_options_round_trip_and_submit_stays_locked(client: TestClient) -> None:
+    before = client.get("/api/settings/options").json()
+    assert all(feed["enabled"] for feed in before["feeds"])
+
+    changed = client.patch(
+        "/api/settings/options",
+        json={"feeds": {"remoteok": False}, "mcp_scopes": {"discovery:write": False}},
+    )
+    assert changed.status_code == 200
+    again = client.get("/api/settings/options").json()
+    assert {f["name"]: f["enabled"] for f in again["feeds"]}["remoteok"] is False
+    scopes = {s["scope"]: s for s in again["mcp"]["scopes"]}
+    assert scopes["discovery:write"]["enabled"] is False
+    assert scopes["applications:submit"] == {
+        "scope": "applications:submit",
+        "enabled": False,
+        "locked": True,
+    }
+
+    refused = client.patch(
+        "/api/settings/options", json={"mcp_scopes": {"applications:submit": True}}
+    )
+    assert refused.status_code == 422
