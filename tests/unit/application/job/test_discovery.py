@@ -1127,7 +1127,8 @@ def test_normalization_strips_a_heading_glued_to_the_first_requirement() -> None
     raw = _raw_job(
         index=1,
         description_html=(
-            "<p>About the role.</p><h3>Requirements</h3><ul><li>5+ years of Python required</li></ul>"
+            "<p>About the role.</p><h3>Requirements</h3>"
+            "<ul><li>5+ years of Python required</li></ul>"
         ),
     )
 
