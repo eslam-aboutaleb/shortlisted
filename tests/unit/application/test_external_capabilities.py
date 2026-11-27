@@ -150,6 +150,7 @@ async def test_each_scope_exposes_only_its_own_tools() -> None:
         "screen_jobs",
         "get_answer_task",
         "submit_answers",
+        "record_cv_facts",
     }
     assert "get_rating_task" not in await names(["resumes:write"])
     assert await names(["applications:read"]) == {

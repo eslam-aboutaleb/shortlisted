@@ -98,3 +98,38 @@ async def test_cv_fill_never_overwrites_a_stated_value() -> None:
         assert (
             next(s for s in view["slots"] if s["key"] == "location")["value"] == "Alexandria, Egypt"
         )
+
+
+async def test_host_cv_facts_need_a_real_quote_and_never_overwrite() -> None:
+    from app.domain.common.errors import PermanentError
+
+    job = _job()
+    async with _seed(job) as uow:
+        with pytest.raises(PermanentError):
+            await sf.record_cv_facts(
+                uow,
+                _CANDIDATE,
+                [{"label": "Languages", "value": "French", "evidence_quote": "fluent French"}],
+            )
+        await sf.set_standing_fact(uow, _CANDIDATE, "languages", "Arabic, English")
+        await uow.commit()
+        result = await sf.record_cv_facts(
+            uow,
+            _CANDIDATE,
+            [
+                {"label": "Languages", "value": "Arabic", "evidence_quote": "Senior AI Fullstack"},
+                {
+                    "label": "Target role",
+                    "value": "AI engineer",
+                    "evidence_quote": "Senior AI Fullstack",
+                },
+            ],
+        )
+        await uow.commit()
+        assert result == {"saved": ["Target role"], "kept_existing": ["Languages"]}
+        view = await sf.list_standing_facts(uow, _CANDIDATE)
+        assert (
+            next(s for s in view["slots"] if s["key"] == "languages")["value"] == "Arabic, English"
+        )
+        other = next(o for o in view["other"] if o["label"] == "Target role")
+        assert (other["value"], other["source"]) == ("AI engineer", "cv")

@@ -279,11 +279,23 @@ def _rating_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandl
         except PermanentError as exc:
             raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
 
+    async def record_cv_facts_tool(args: dict[str, Any]) -> dict[str, Any]:
+        from app.application.answers.standing_facts import record_cv_facts
+
+        try:
+            async with _uow(request) as uow:
+                result = await record_cv_facts(uow, principal.candidate_id, list(args["facts"]))
+                await uow.commit()
+                return result
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
+
     async def get_apply_route(args: dict[str, Any]) -> dict[str, Any]:
         return apply_route(str(args["apply_url"]))
 
     return {
         "get_apply_route": get_apply_route,
+        "record_cv_facts": record_cv_facts_tool,
         "get_answer_task": get_answer_task,
         "submit_answers": submit_answers,
         "get_rating_task": get_rating_task,
