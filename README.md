@@ -40,26 +40,20 @@ make dev        # API on :8000, worker, scheduled discovery, UI on :5173
 Open http://localhost:5173. On a loopback install there is no login screen.
 No model key is required on the server: searching, screening, rating, answers
 and preparation are either deterministic or evaluated by the agent you connect
-(see step 3). Job discovery from your own search provider is optional; set
-`APP_DISCOVERY__WEB_SEARCH_ENABLED=true` and `APP_DISCOVERY__SERPAPI_API_KEY`.
+(see step 3). The free job feeds (Remotive, Arbeitnow, Remote OK) are on by
+default, so search works with no configuration. Environment variables are only
+for secrets and infrastructure: the database and Redis URLs, the master key,
+and optional paid keys such as a SerpAPI key for web search.
 
 ### 3. Connect an agent (MCP)
 
-The assistant is an MCP server. Any MCP client that supports tool calling can
-drive it, including small models: the server holds the workflow, the
-eligibility checks and the submission rules, and the host only calls tools and
-writes answers. Start the API with the MCP facade on:
-
-```bash
-export APP_MCP_SERVER__ENABLED=true
-export APP_MCP_SERVER__DISCOVERY_ENABLED=true
-export APP_MCP_SERVER__PREPARATION_ENABLED=true
-export APP_MCP_SERVER__WORKER_ENABLED=true
-export APP_MCP_SERVER__SCOPES='["jobs:read","operations:read","discovery:write","resumes:write","applications:prepare","applications:read","applications:write"]'
-make dev-api
-```
-
-Then point the client at the stdio server (full example, hosted HTTP and the
+The assistant is an MCP server, on by default on loopback, with no environment
+variables to set. Any MCP client that supports tool calling can drive it,
+including small models: the server holds the workflow, the eligibility checks
+and the submission rules, and the host only calls tools and writes answers.
+The default grant covers search, screening, rating, preparation and review
+links. The submit scope is off by default: submission is a human action in the
+web UI. With `make dev` running, point the client at the stdio server (full example, hosted HTTP and the
 scope list are in [docs/mcp/integrations.md](docs/mcp/integrations.md)):
 
 ```json
