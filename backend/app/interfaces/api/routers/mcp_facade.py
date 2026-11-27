@@ -19,6 +19,7 @@ from app.application.answers.host_answers import prepare_answer_task, record_ans
 from app.application.answers.records import restored_review_origin
 from app.application.application.interrupts import HmacTokenSigner
 from app.application.application.read import get_owned_application, read_owned_applications
+from app.application.capabilities.apply_route import apply_route
 from app.application.capabilities.campaigns import list_external_campaigns, public_campaign
 from app.application.capabilities.external import (
     ErrorCode,
@@ -267,7 +268,11 @@ def _rating_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandl
         except PermanentError as exc:
             raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
 
+    async def get_apply_route(args: dict[str, Any]) -> dict[str, Any]:
+        return apply_route(str(args["apply_url"]))
+
     return {
+        "get_apply_route": get_apply_route,
         "get_answer_task": get_answer_task,
         "submit_answers": submit_answers,
         "get_rating_task": get_rating_task,
