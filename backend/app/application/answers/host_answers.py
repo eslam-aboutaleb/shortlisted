@@ -105,6 +105,7 @@ class _Question:
     kind: str
     options: tuple[str, ...]
     category: QuestionCategory
+    required: bool = True
 
 
 def _questions(raw: list[dict[str, Any]]) -> dict[str, _Question]:
@@ -125,7 +126,8 @@ def _questions(raw: list[dict[str, Any]]) -> dict[str, _Question]:
         if kind in {"radio", "select"} and len(options) < 2:
             raise PermanentError("a choice question needs its options", details={"id": qid})
         category = classify_question(label, options=options, field_type=_KINDS[kind])
-        found[qid] = _Question(qid, label, kind, options, category)
+        required = item.get("required", True)
+        found[qid] = _Question(qid, label, kind, options, category, required is not False)
     return found
 
 
@@ -236,6 +238,7 @@ async def prepare_answer_task(
                 "kind": q.kind,
                 "options": list(q.options),
                 "category": q.category.value,
+                "required": q.required,
                 "user_decision_only": is_restricted(q.category),
                 "banked_answer": banked.get(q.id),
                 "answer_format": (
@@ -287,6 +290,11 @@ async def prepare_answer_task(
             "logistics, motivation and why-fit text, availability and rate come from his "
             "standing answers and his CV. Use basis inferred with a note naming the CV "
             "evidence.",
+            "Each question carries required. Ask the candidate only about a required question "
+            "that is in neither the CV, derived_facts nor his banked facts. Send required "
+            "false for optional fields; an optional field with nothing to say is left blank "
+            "and he is not asked. Graduation years, degree fields and dates are in the CV "
+            "evidence: use derived_facts (education.graduation_year) with basis derived.",
             "Never make up a checkable fact: grades, GPA, graduation year, degrees, "
             "employers, titles, dates, certifications, licences, or a specific number of "
             "years he does not have. If it is not in the CV, derived_facts or his banked "
@@ -403,6 +411,7 @@ async def record_answers(
         "proposed_for_user_review": proposed,
         "flags": flags,
         "needs_user": needs_user,
+        "skipped_optional": [r["question_id"] for r in results if r["status"] == "skipped"],
         "banked": sum(1 for r in results if r.get("banked")),
         "complete": not needs_user and not flags,
         "submitted": False,
@@ -416,7 +425,7 @@ async def record_answers(
     }
 
 
-async def _check(  # noqa: PLR0911, PLR0912
+async def _check(  # noqa: PLR0911, PLR0912, PLR0915
     question: _Question,
     item: dict[str, Any],
     *,
@@ -437,6 +446,14 @@ async def _check(  # noqa: PLR0911, PLR0912
 
     if basis not in BASES:
         raise PermanentError("unknown basis", details={"id": question.id, "basis": basis})
+    if not question.required and (basis == "unknown" or not answer):
+        return {
+            **base,
+            "answer": "",
+            "status": "skipped",
+            "flagged": False,
+            "reason": "Optional and not in the CV or his facts: left blank, he is not asked.",
+        }
     if is_restricted(question.category):
         return needs_user("EEO and legal questions are the user's to answer.")
     if basis == "unknown" or not answer:
@@ -586,7 +603,10 @@ def _bucket_contains(label: str, years: float) -> bool:
 def _derived_mismatch(question: _Question, fact: DerivedFact, answer: str) -> str | None:
     """Why the answer does not match the derived fact, or None when it does."""
     folded = answer.casefold()
-    if fact.kind == "education":
+    if fact.kind == "education" and fact.canonical == "year":
+        if fact.value not in folded:
+            return f"the derived graduation year is {fact.value}"
+    elif fact.kind == "education":
         keywords = _DEGREE_KEYWORDS.get(fact.canonical, ())
         if keywords and not any(word in folded for word in keywords):
             return f"the derived fact is a {fact.canonical}'s degree, which the answer is not"
@@ -600,9 +620,8 @@ def _derived_mismatch(question: _Question, fact: DerivedFact, answer: str) -> st
                 )
         elif str(int(years)) not in folded and fact.value.casefold() not in folded:
             return f"the answer does not state the derived duration ({fact.value})"
-    elif fact.kind == "tools" and question.options:
-        if not folded.startswith("yes"):
-            return "the derived fact answers yes; the answer must be the yes option"
+    elif fact.kind == "tools" and question.options and not folded.startswith("yes"):
+        return "the derived fact answers yes; the answer must be the yes option"
     return None
 
 

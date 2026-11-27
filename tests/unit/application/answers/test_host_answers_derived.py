@@ -324,3 +324,74 @@ class TestInferred:
     async def test_inferred_needs_a_note(self) -> None:
         with pytest.raises(PermanentError, match="CV evidence"):
             await self._one("Are you comfortable with Docker?", "Yes", "")
+
+
+class TestGraduationYearAndOptional:
+    async def _run(self, questions: list[dict[str, Any]], answers: list[dict[str, Any]]) -> Any:
+        job = _job()
+        async with _seed(job) as uow:
+            return await record_answers(
+                uow=uow,
+                candidate_id=_CANDIDATE,
+                resume_id=_RESUME,
+                job_id=job.id,
+                questions=questions,
+                answers=answers,
+            )
+
+    async def test_graduation_year_comes_from_the_cv(self) -> None:
+        job = _job()
+        async with _seed(job) as uow:
+            task = await prepare_answer_task(
+                uow=uow,
+                candidate_id=_CANDIDATE,
+                resume_id=_RESUME,
+                job_id=job.id,
+                questions=[{"id": "gy", "label": "Graduation year", "kind": "text"}],
+            )
+        by_key = {f["key"]: f for f in task["derived_facts"]}
+        assert by_key["education.graduation_year"]["value"] == "2025"
+        assert by_key["education.graduation_year.bachelor"]["value"] == "2019"
+        result = await self._run(
+            [{"id": "gy", "label": "Graduation year", "kind": "text"}],
+            [
+                {
+                    "question_id": "gy",
+                    "basis": "derived",
+                    "derived_key": "education.graduation_year",
+                    "answer": "2025",
+                    "evidence_quote": _DEGREE_QUOTE,
+                }
+            ],
+        )
+        assert result["ready_for_form"] == {"gy": "2025"}
+        assert result["needs_user"] == []
+
+    async def test_wrong_graduation_year_is_rejected(self) -> None:
+        with pytest.raises(PermanentError, match="graduation year"):
+            await self._run(
+                [{"id": "gy", "label": "Graduation year", "kind": "text"}],
+                [
+                    {
+                        "question_id": "gy",
+                        "basis": "derived",
+                        "derived_key": "education.graduation_year",
+                        "answer": "2024",
+                        "evidence_quote": _DEGREE_QUOTE,
+                    }
+                ],
+            )
+
+    async def test_optional_unknown_is_skipped_not_asked(self) -> None:
+        result = await self._run(
+            [
+                {"id": "opt", "label": "Portfolio website", "kind": "text", "required": False},
+                {"id": "req", "label": "Portfolio website 2", "kind": "text"},
+            ],
+            [
+                {"question_id": "opt", "basis": "unknown", "answer": ""},
+                {"question_id": "req", "basis": "unknown", "answer": ""},
+            ],
+        )
+        assert result["skipped_optional"] == ["opt"]
+        assert [n["question_id"] for n in result["needs_user"]] == ["req"]
