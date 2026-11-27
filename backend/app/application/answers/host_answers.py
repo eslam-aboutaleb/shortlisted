@@ -30,6 +30,13 @@ interpretation of the CV and it is not argued for inside the answer.
   `derived_key`; the server recomputes it and checks the answer against it.
   A fact marked `needs_confirmation` is proposed for the user's review, not
   sent.
+* **`inferred`: obvious from his actual work, said modestly.** Skills, tools,
+  logistics and framing (motivation, why-fit) that the CV's work plausibly
+  implies. Needs `note` naming the CV evidence it follows from. Goes straight
+  to the form. Never allowed for a checkable fact (grade, GPA, graduation
+  year, degree, employer, title, dates, certification, licence) or for a
+  specific number of years: those come back `needs_user`, are asked once,
+  and are then banked through `user_stated`.
 * **`unknown`: nothing records the fact.** It comes back as `needs_user`, so
   the candidate is asked once, and the answer then goes in through
   `user_stated` and is banked. Nothing is inferred to fill a gap.
@@ -66,7 +73,16 @@ from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId, FactId, JobId, ResumeId
 from app.domain.ports import FieldKind, UnitOfWork
 
-BASES: Final = ("profile", "derived", "bank", "user_stated", "market", "job_posting", "unknown")
+BASES: Final = (
+    "profile",
+    "derived",
+    "inferred",
+    "bank",
+    "user_stated",
+    "market",
+    "job_posting",
+    "unknown",
+)
 MAX_QUESTIONS: Final = 40
 MAX_ANSWER_CHARS: Final = 4000
 MIN_NOTE_CHARS: Final = 10
@@ -89,6 +105,7 @@ class _Question:
     kind: str
     options: tuple[str, ...]
     category: QuestionCategory
+    required: bool = True
 
 
 def _questions(raw: list[dict[str, Any]]) -> dict[str, _Question]:
@@ -109,7 +126,8 @@ def _questions(raw: list[dict[str, Any]]) -> dict[str, _Question]:
         if kind in {"radio", "select"} and len(options) < 2:
             raise PermanentError("a choice question needs its options", details={"id": qid})
         category = classify_question(label, options=options, field_type=_KINDS[kind])
-        found[qid] = _Question(qid, label, kind, options, category)
+        required = item.get("required", True)
+        found[qid] = _Question(qid, label, kind, options, category, required is not False)
     return found
 
 
@@ -132,6 +150,13 @@ async def _profile_facts(uow: UnitOfWork, candidate_id: CandidateId) -> list[str
 
 _EDUCATION = re.compile(r"degree|master|bachelor|phd|qualification|education|graduat", re.I)
 _EXPERIENCE = re.compile(r"year|experience|worked|employ", re.I)
+#: Facts an employer can check. An answer to these is never inferred.
+_CHECKABLE = re.compile(
+    r"\bgpa\b|\bgrade|graduat|degree|diploma|certif|licen[cs]e|\bemployer|"
+    r"job title|current title|company name|start date|end date|date of birth|"
+    r"how many years|number of years|years of|salary history|previous (?:salary|pay)",
+    re.I,
+)
 
 
 async def _save_user_fact(
@@ -213,6 +238,7 @@ async def prepare_answer_task(
                 "kind": q.kind,
                 "options": list(q.options),
                 "category": q.category.value,
+                "required": q.required,
                 "user_decision_only": is_restricted(q.category),
                 "banked_answer": banked.get(q.id),
                 "answer_format": (
@@ -231,6 +257,11 @@ async def prepare_answer_task(
             "evidence_quote copied from that fact's quotes. Answer with the fact's value, "
             "mapped to the question's options for a choice question. A fact marked "
             "needs_confirmation comes back proposed for the user's review, not sent.",
+            "inferred": "Obvious from his actual work: an adjacent or implied skill or tool "
+            "(stated modestly), a yes/no logistics question, motivation or why-fit text. "
+            "Needs note naming the CV evidence. Goes to the form. Not allowed for grades, "
+            "GPA, graduation year, degrees, employers, titles, dates, certifications, "
+            "licences or a specific number of years: use basis unknown for those.",
             "bank": "The banked_answer, used exactly as it is (needs_adaptation false).",
             "user_stated": "The candidate told you. Needs note quoting their words. Use this "
             "to enter what they answered after a needs_user question. It is also saved as a "
@@ -251,16 +282,25 @@ async def prepare_answer_task(
             "Answer degree, duration and tool questions from derived_facts when one applies: "
             "the server already did the reading and the arithmetic. Cite it by derived_key "
             "with basis derived.",
-            "Infer what the CV's evidence makes obvious. A candidate whose CV shows AI, ML or "
-            "backend engineering work uses the matching tools (coding agents, LLM APIs, "
-            "agent frameworks, cloud and CI tooling) and has the matching skills, so answer "
-            "yes to those questions from derived_facts or the CV. Ask only when the CV gives "
-            "nothing to infer from. Inference covers tools and skills the work implies, never "
-            "an employer, title, degree, date, number or credential the CV does not state.",
-            "In autopilot the goal is an interview: pick the truthful answer that presents "
-            "the candidate best, from his CV and his stated facts, and use his standing "
-            "answers (hours per week, start time, data-processing consent) from the bank. "
-            "Nothing is invented and nothing is stretched past what is true.",
+            "Answer on your own; do not ask the candidate about a skill, tool, logistics or "
+            "framing question. The goal is to pass screening and the interview decides the "
+            "rest, so choose the strongest truthful answer. Skills and tools adjacent to or "
+            "plausibly implied by his actual work are fine to state modestly (Docker and "
+            "cloud work implies basic Kubernetes familiarity, not expertise). Yes/no "
+            "logistics, motivation and why-fit text, availability and rate come from his "
+            "standing answers and his CV. Use basis inferred with a note naming the CV "
+            "evidence.",
+            "Each question carries required. Ask the candidate only about a required question "
+            "that is in neither the CV, derived_facts nor his banked facts. Send required "
+            "false for optional fields; an optional field with nothing to say is left blank "
+            "and he is not asked. Graduation years, degree fields and dates are in the CV "
+            "evidence: use derived_facts (education.graduation_year) with basis derived.",
+            "Never make up a checkable fact: grades, GPA, graduation year, degrees, "
+            "employers, titles, dates, certifications, licences, or a specific number of "
+            "years he does not have. If it is not in the CV, derived_facts or his banked "
+            "facts, use basis unknown: he is asked once, the answer is banked as a fact "
+            "beside the CV and never asked again. Loosen by inference and framing, never by "
+            "fabrication.",
             "The answer text lands in the form exactly as written and must read as the "
             "candidate's own plain words: the option, the number, yes or no, or natural "
             "prose. Never put quotation marks, citations, brackets or evidence phrasing in "
@@ -371,6 +411,7 @@ async def record_answers(
         "proposed_for_user_review": proposed,
         "flags": flags,
         "needs_user": needs_user,
+        "skipped_optional": [r["question_id"] for r in results if r["status"] == "skipped"],
         "banked": sum(1 for r in results if r.get("banked")),
         "complete": not needs_user and not flags,
         "submitted": False,
@@ -384,7 +425,7 @@ async def record_answers(
     }
 
 
-async def _check(  # noqa: PLR0911, PLR0912
+async def _check(  # noqa: PLR0911, PLR0912, PLR0915
     question: _Question,
     item: dict[str, Any],
     *,
@@ -405,6 +446,14 @@ async def _check(  # noqa: PLR0911, PLR0912
 
     if basis not in BASES:
         raise PermanentError("unknown basis", details={"id": question.id, "basis": basis})
+    if not question.required and (basis == "unknown" or not answer):
+        return {
+            **base,
+            "answer": "",
+            "status": "skipped",
+            "flagged": False,
+            "reason": "Optional and not in the CV or his facts: left blank, he is not asked.",
+        }
     if is_restricted(question.category):
         return needs_user("EEO and legal questions are the user's to answer.")
     if basis == "unknown" or not answer:
@@ -426,6 +475,25 @@ async def _check(  # noqa: PLR0911, PLR0912
             "plain words, with no quotation marks or evidence text",
             details={"id": question.id},
         )
+    if basis == "inferred":
+        if _CHECKABLE.search(question.label):
+            return needs_user(
+                "A checkable fact (grade, degree, date, employer, title, certification or a "
+                "number of years) is never inferred. Ask the candidate once; it is then banked."
+            )
+        if len(note) < MIN_NOTE_CHARS:
+            raise PermanentError(
+                "an inferred answer needs a note naming the CV evidence it follows from",
+                details={"id": question.id},
+            )
+        banked = await _bank(bank, question, answer, company)
+        return {
+            **base,
+            "status": "accepted",
+            "flagged": False,
+            "reason": f"Inferred from his work: {note}",
+            "banked": banked,
+        }
     if basis == "derived":
         return await _check_derived(
             question,
@@ -535,7 +603,10 @@ def _bucket_contains(label: str, years: float) -> bool:
 def _derived_mismatch(question: _Question, fact: DerivedFact, answer: str) -> str | None:
     """Why the answer does not match the derived fact, or None when it does."""
     folded = answer.casefold()
-    if fact.kind == "education":
+    if fact.kind == "education" and fact.canonical == "year":
+        if fact.value not in folded:
+            return f"the derived graduation year is {fact.value}"
+    elif fact.kind == "education":
         keywords = _DEGREE_KEYWORDS.get(fact.canonical, ())
         if keywords and not any(word in folded for word in keywords):
             return f"the derived fact is a {fact.canonical}'s degree, which the answer is not"
@@ -549,9 +620,8 @@ def _derived_mismatch(question: _Question, fact: DerivedFact, answer: str) -> st
                 )
         elif str(int(years)) not in folded and fact.value.casefold() not in folded:
             return f"the answer does not state the derived duration ({fact.value})"
-    elif fact.kind == "tools" and question.options:
-        if not folded.startswith("yes"):
-            return "the derived fact answers yes; the answer must be the yes option"
+    elif fact.kind == "tools" and question.options and not folded.startswith("yes"):
+        return "the derived fact answers yes; the answer must be the yes option"
     return None
 
 
