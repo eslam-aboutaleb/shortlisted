@@ -124,11 +124,14 @@ def test_settings_fields_alone_do_not_generate_a_configured_descriptor() -> None
     assert catalog["serpapi_google_jobs"].status is CatalogStatus.CONFIGURED
 
 
-def test_empty_deployment_configures_nothing() -> None:
+FREE_FEEDS = {"remotive", "arbeitnow", "remoteok"}
+
+
+def test_empty_deployment_configures_only_the_free_feeds() -> None:
     catalog = _catalog(_settings())
-    configured = [p for p, d in catalog.items() if d.configured]
-    assert configured == []
-    for provider_id in IMPLEMENTED:
+    configured = {p for p, d in catalog.items() if d.configured}
+    assert configured == FREE_FEEDS
+    for provider_id in IMPLEMENTED - FREE_FEEDS:
         descriptor = catalog[provider_id]
         if descriptor.compliance_allowed:
             assert descriptor.status is CatalogStatus.REQUIRES_SERVER_ADMIN, provider_id
