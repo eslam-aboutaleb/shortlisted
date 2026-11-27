@@ -728,13 +728,12 @@ class BoardFeedConfig(_Group):
     and no key. So there is no list to name - the only decision left is this
     deployment's own, which is what `enabled` is.
 
-    Off by default, and off is a real off: with it off the composition root
-    builds no source for the feed and nothing is watched. Following a whole
-    aggregator nobody asked about is a compliance question, not a
-    convenience, so the operator says so first.
+    On by default: these are free, keyless public feeds, so search works out
+    of the box with no environment variables. Switching it off is a real off:
+    the composition root builds no source for the feed and nothing is watched.
     """
 
-    enabled: bool = False
+    enabled: bool = True
 
 
 class RemotiveConfig(BoardFeedConfig):
@@ -899,18 +898,20 @@ class AnswersSettings(_Group):
 class McpServerSettings(_Group):
     """Inbound MCP server controls (distinct from the outbound `sources.mcp` searcher).
 
-    Disabled by default. Scopes are the grants a local connection holds; each
-    tool re-checks them on every call.
+    The local (loopback) facade is on by default so an agent can connect with
+    no environment variables. Hosted exposure stays off, and so does the
+    submit scope: submission is a human action in the web UI. Scopes are the
+    grants a local connection holds; each tool re-checks them on every call.
     """
 
-    enabled: bool = False
+    enabled: bool = True
     #: Release A: scoped read tools. Switching it off hides and refuses them.
     read_enabled: bool = True
-    discovery_enabled: bool = False
+    discovery_enabled: bool = True
     accept_new_commands: bool = True
-    preparation_enabled: bool = False
+    preparation_enabled: bool = True
     browser_enabled: bool = False
-    worker_enabled: bool = False
+    worker_enabled: bool = True
     hosted_enabled: bool = False
     oidc_issuer: str = ""
     oauth_resource: str = ""
@@ -920,9 +921,23 @@ class McpServerSettings(_Group):
     allowed_origins: list[str] = Field(default_factory=list)
     requests_per_minute: int = Field(default=120, ge=1, le=1000)
     worker_poll_seconds: int = Field(default=5, ge=1, le=60)
-    scopes: list[str] = Field(default_factory=lambda: ["jobs:read"])
+    scopes: list[str] = Field(
+        default_factory=lambda: [
+            "jobs:read",
+            "operations:read",
+            "operations:cancel",
+            "discovery:write",
+            "campaigns:read",
+            "campaigns:write",
+            "resumes:write",
+            "resumes:evaluate",
+            "applications:prepare",
+            "applications:read",
+            "applications:write",
+        ]
+    )
     #: Absolute base of the web UI, used to build review links. Empty = no links.
-    ui_base_url: str = ""
+    ui_base_url: str = "http://localhost:5173"
 
 
 class Settings(BaseSettings):
