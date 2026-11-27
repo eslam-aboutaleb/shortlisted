@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, Final
 
 from jsonschema import Draft202012Validator
 
@@ -777,6 +777,40 @@ ToolHandler = Callable[[dict[str, Any]], Awaitable[Any]]
 ScopeProvider = Callable[[], Iterable[str]]
 
 
+#: What a host needs to drive the plugin. The server holds the state and the rules;
+#: the host only has to call tools with schema-valid arguments and fill answers in.
+HOST_REQUIREMENTS: Final[dict[str, Any]] = {
+    "structured_tool_calling": True,
+    "json_schema_adherence": "arguments are validated; a bad call returns invalid_arguments",
+    "min_context_tokens": 16000,
+    "transports": ["stdio", "streamable-http"],
+    "server_model_key_needed": False,
+    "browser": "only the host's own browser leg, for filling the employer form",
+    "note": (
+        "Search, screening, rating, answers and preparation are host-evaluated or "
+        "deterministic: no model key on the server. Eligibility, evidence checks, "
+        "experience arithmetic and submission rules run in the server."
+    ),
+}
+
+#: The autopilot order, one bounded step per tool. Steps whose tool is not
+#: visible to the caller are reported in `autopilot_missing`.
+AUTOPILOT_CHAIN: Final[tuple[str, ...]] = (
+    "search_jobs",
+    "get_operation",
+    "screen_jobs",
+    "get_rating_task",
+    "submit_rating",
+    "prepare_application",
+    "get_answer_task",
+    "submit_answers",
+    "get_apply_route",
+    "open_application",
+    "submit_application",
+    "get_application_confirmation",
+)
+
+
 @dataclass(slots=True)
 class ExternalDispatcher:
     """Lists and runs tools for one authenticated caller.
@@ -802,10 +836,14 @@ class ExternalDispatcher:
         return [tool for tool in scoped if await self.is_available(tool.name)]
 
     async def capabilities(self) -> dict[str, Any]:
+        visible = [t.name for t in await self.visible_tools()]
         return {
             "catalog_version": SCHEMA_VERSION,
             "scopes": sorted(set(self.granted_scopes())),
-            "tools": [t.name for t in await self.visible_tools()],
+            "tools": visible,
+            "host_requirements": HOST_REQUIREMENTS,
+            "autopilot_chain": [name for name in AUTOPILOT_CHAIN if name in visible],
+            "autopilot_missing": [name for name in AUTOPILOT_CHAIN if name not in visible],
         }
 
     async def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
