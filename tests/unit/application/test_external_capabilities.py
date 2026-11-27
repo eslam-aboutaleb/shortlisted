@@ -37,7 +37,10 @@ def test_catalog_submission_is_gated_and_approval_is_never_a_tool() -> None:
     assert destructive == {"submit_application"}
     submit = next(t for t in CATALOG if t.name == "submit_application")
     assert submit.required_scope == "applications:submit"
-    assert submit.input_schema["properties"]["confirm"] == {"type": "boolean", "enum": [True]}
+    assert submit.input_schema["properties"]["confirm"] == {
+        "type": "boolean",
+        "enum": [True],
+    }
     assert {"confirm", "preview_token"} <= set(submit.input_schema["required"])
     assert next(t for t in CATALOG if t.name == "search_jobs").annotations.open_world
 
@@ -73,7 +76,13 @@ async def test_scope_removed_between_discovery_and_call_is_honoured() -> None:
 
 @pytest.mark.parametrize(
     "arguments",
-    [{"limit": 0}, {"limit": 51}, {"extra": 1}, {"candidate_id": "x"}, {"search": "x" * 201}],
+    [
+        {"limit": 0},
+        {"limit": 51},
+        {"extra": 1},
+        {"candidate_id": "x"},
+        {"search": "x" * 201},
+    ],
 )
 async def test_invalid_arguments_are_rejected(arguments: dict[str, Any]) -> None:
     result = await _dispatcher(["jobs:read"]).call("list_jobs", arguments)
@@ -134,7 +143,13 @@ async def test_each_scope_exposes_only_its_own_tools() -> None:
     assert await names(["profile:read"]) == {"get_search_preferences", "get_profile"}
     # Returning the CV text is its own grant, not a side effect of resumes:write.
     assert "screen_jobs" not in await names(["jobs:read"])
-    assert await names(["resumes:evaluate"]) == {"get_rating_task", "submit_rating", "screen_jobs"}
+    assert await names(["resumes:evaluate"]) == {
+        "get_rating_task",
+        "submit_rating",
+        "screen_jobs",
+        "get_answer_task",
+        "submit_answers",
+    }
     assert "get_rating_task" not in await names(["resumes:write"])
     assert await names(["applications:read"]) == {
         "list_applications",
@@ -166,7 +181,10 @@ async def test_each_scope_exposes_only_its_own_tools() -> None:
 
 async def test_application_tools_require_their_scope_on_every_call() -> None:
     dispatcher = _dispatcher(["jobs:read"])
-    for name, args in (("inspect_application", {"application_id": "a"}), ("get_profile", {})):
+    for name, args in (
+        ("inspect_application", {"application_id": "a"}),
+        ("get_profile", {}),
+    ):
         assert (await dispatcher.call(name, args))["error"]["code"] == ErrorCode.NOT_FOUND
 
 
