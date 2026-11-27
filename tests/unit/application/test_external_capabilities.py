@@ -132,6 +132,9 @@ async def test_each_scope_exposes_only_its_own_tools() -> None:
         return {t.name for t in await _dispatcher(scopes).visible_tools()} - {"get_capabilities"}
 
     assert await names(["profile:read"]) == {"get_search_preferences", "get_profile"}
+    # Returning the CV text is its own grant, not a side effect of resumes:write.
+    assert await names(["resumes:evaluate"]) == {"get_rating_task", "submit_rating"}
+    assert "get_rating_task" not in await names(["resumes:write"])
     assert await names(["applications:read"]) == {
         "list_applications",
         "inspect_application",
@@ -151,6 +154,7 @@ async def test_each_scope_exposes_only_its_own_tools() -> None:
             "campaigns:read",
             "campaigns:write",
             "resumes:write",
+            "resumes:evaluate",
             "applications:prepare",
             "applications:write",
             "applications:submit",

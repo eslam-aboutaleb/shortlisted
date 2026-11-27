@@ -144,3 +144,10 @@ CI installs the pinned independent client and Chromium, runs offline protocol ch
 - `uncertain`: reconcile durable evidence. The server deliberately does not repeat the effect.
 
 For each new MCP SDK/client or protocol revision, rerun initialize/catalog/call, account isolation, disconnect/replay, OAuth discovery/resource binding and find-to-review smoke checks before updating the compatibility matrix. Assistant-specific setup should be documented only after observed testing.
+
+## Host-evaluated CV rating
+
+`rate_resume` needs a model provider and stays hidden without one. For an agent that brings its own model, two tools do the same job without any model key in this server. Both need the separate `resumes:evaluate` scope, because `get_rating_task` returns the stored CV text (as untrusted data).
+
+1. `get_rating_task(resume_id, job_id)` returns the CV text, the job criteria and the rubric.
+2. `submit_rating(resume_id, job_id, assessments)` takes one assessment per criterion. Every `supported` or `partial` claim must quote the stored CV verbatim, no criterion may be skipped or repeated, and a score sent by the host is rejected. The score is computed here.
