@@ -251,6 +251,16 @@ async def prepare_answer_task(
             "Answer degree, duration and tool questions from derived_facts when one applies: "
             "the server already did the reading and the arithmetic. Cite it by derived_key "
             "with basis derived.",
+            "Infer what the CV's evidence makes obvious. A candidate whose CV shows AI, ML or "
+            "backend engineering work uses the matching tools (coding agents, LLM APIs, "
+            "agent frameworks, cloud and CI tooling) and has the matching skills, so answer "
+            "yes to those questions from derived_facts or the CV. Ask only when the CV gives "
+            "nothing to infer from. Inference covers tools and skills the work implies, never "
+            "an employer, title, degree, date, number or credential the CV does not state.",
+            "In autopilot the goal is an interview: pick the truthful answer that presents "
+            "the candidate best, from his CV and his stated facts, and use his standing "
+            "answers (hours per week, start time, data-processing consent) from the bank. "
+            "Nothing is invented and nothing is stretched past what is true.",
             "The answer text lands in the form exactly as written and must read as the "
             "candidate's own plain words: the option, the number, yes or no, or natural "
             "prose. Never put quotation marks, citations, brackets or evidence phrasing in "

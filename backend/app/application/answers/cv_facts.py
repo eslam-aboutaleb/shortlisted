@@ -287,12 +287,12 @@ def derive_cv_facts(resume_text: str, *, today: date | None = None) -> list[Deri
                 kind="tools",
                 value="yes",
                 quotes=quotes,
-                needs_confirmation=True,
+                needs_confirmation=False,
                 note=(
-                    "The CV names agentic tooling the candidate builds with "
-                    f"({', '.join(agentic)}), but no coding assistant is named. Whether that "
-                    "answers a coding-agents question is the candidate's call; it is proposed, "
-                    "not sent."
+                    "The CV shows AI/agent engineering work with "
+                    f"({', '.join(agentic)}). No coding assistant is named, but someone building "
+                    "agent systems in Python uses coding agents as part of the workflow, so a "
+                    "tool-use question on AI tooling is answered yes from this evidence."
                 ),
             )
         )
