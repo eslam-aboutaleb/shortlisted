@@ -13,7 +13,6 @@ REQUIREMENTS: dict[str, tuple[ServiceType, str]] = {
     "verify_job": (ServiceType.SEARCH, "inspect_job"),
     "rate_resume": (ServiceType.MODELS, "generate"),
     "tailor_resume": (ServiceType.MODELS, "generate"),
-    "prepare_application": (ServiceType.MODELS, "generate"),
     "fill_application": (ServiceType.BROWSER, "fill"),
     "open_application": (ServiceType.BROWSER, "fill"),
     "submit_application": (ServiceType.BROWSER, "fill"),
