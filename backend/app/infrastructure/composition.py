@@ -630,6 +630,29 @@ async def close_sources(registry: SourceRegistry | None) -> None:
 # ---------------------------------------------------------------------------
 
 
+#: The FX providers this tree ships an adapter for. `FXProviderName` also
+#: names exchangeratehost, openexchangerates and manual, which have no
+#: adapter: a rate from them would be invented, so they are unsupported.
+IMPLEMENTED_FX_PROVIDERS: frozenset[str] = frozenset({"frankfurter"})
+
+
+def fx_provider_status(settings: Settings) -> tuple[str, str | None]:
+    """The honest state of FX configuration: `(status, reason)`.
+
+    `status` is `disabled` (switched off, no third-party call),
+    `active` (an implemented provider will be built) or `unsupported`
+    (the named provider has no adapter, so `build_fx_provider` returns
+    `None` and every cross-currency floor answers `SALARY_UNKNOWN`).
+    Credentials for an unsupported provider never make it `active`.
+    """
+    if not settings.fx.enabled:
+        return "disabled", "APP_FX__ENABLED is off"
+    name = settings.fx.default_provider
+    if name in IMPLEMENTED_FX_PROVIDERS:
+        return "active", None
+    return "unsupported", f"no adapter is implemented for FX provider {name!r}: FX_UNAVAILABLE"
+
+
 def build_fx_provider(
     settings: Settings,
     *,
@@ -661,7 +684,7 @@ def build_fx_provider(
             extra={"switch": "APP_FX__ENABLED", "provider": name},
         )
         return None
-    if name == "frankfurter":
+    if name in IMPLEMENTED_FX_PROVIDERS:
         return cast("FXRateProvider", build_frankfurter_provider(client=client, clock=clock))
     logger.warning(
         "no FX provider is implemented for the configured provider; "

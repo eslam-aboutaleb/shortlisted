@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
 
 from app.application.connections.diagnostics import BrowserProbeResult, FunctionalBrowserProbe
 from app.application.connections.effective import (
@@ -216,6 +217,83 @@ def _provider_response(
         revision=preference.revision if preference else 0,
         test_only=readiness.test_only,
         configuration_mode=readiness.configuration_mode,
+    )
+
+
+class SourceCatalogEntry(BaseModel):
+    """One advertised provider's honest state. No board tokens, no secrets."""
+
+    provider_id: str
+    label: str
+    kind: str
+    transport: str
+    status: str
+    implemented: bool
+    configured: bool
+    compliance_allowed: bool
+    board_count: int
+    supports_search: bool
+    requires_credentials: bool
+    config_fields: list[str]
+    detail: str | None
+
+
+class SourceBlocker(BaseModel):
+    code: str
+    message: str
+
+
+class SourceCatalogResponse(BaseModel):
+    search_ready: bool
+    blocker: SourceBlocker | None
+    providers: list[SourceCatalogEntry]
+
+
+@router.get("/search/catalog", response_model=SourceCatalogResponse)
+async def source_catalog(
+    request: Request, principal: Any = Depends_principal
+) -> SourceCatalogResponse:
+    """Every provider the deployment advertises, labelled from real adapters.
+
+    `search_ready` is true only when an implemented, compliance-allowed
+    provider is configured; credentials for an adapter this build does not
+    ship never count. Names of environment variables are returned, values
+    and board lists are not.
+    """
+    del principal
+    from app.infrastructure.sources.catalog import CatalogStatus, build_source_catalog
+
+    descriptors = build_source_catalog(request.app.state.settings)
+    ready = any(d.status is CatalogStatus.CONFIGURED for d in descriptors)
+    return SourceCatalogResponse(
+        search_ready=ready,
+        blocker=None
+        if ready
+        else SourceBlocker(
+            code="NO_JOB_SOURCE_CONFIGURED",
+            message=(
+                "No job source is configured. Ask the server administrator to enable "
+                "an approved source; nothing will be searched until then."
+            ),
+        ),
+        providers=[
+            SourceCatalogEntry(
+                provider_id=d.provider_id,
+                label=d.label,
+                kind=d.kind,
+                transport=d.transport,
+                status=d.status.value,
+                implemented=d.implemented,
+                configured=d.configured,
+                compliance_allowed=d.compliance_allowed,
+                board_count=d.board_count,
+                supports_search=d.supports_search,
+                requires_credentials=d.requires_credentials,
+                config_fields=list(d.config_fields),
+                detail=d.detail,
+            )
+            for d in descriptors
+        ],
     )
 
 
