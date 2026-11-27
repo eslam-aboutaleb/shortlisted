@@ -161,6 +161,19 @@ def preparation_handlers(
     return {"prepare_application": prepare}
 
 
+async def _with_dashboard_options(config: Settings, engine: Any) -> Settings:
+    """Apply the job-feed switches saved in the dashboard to this run's settings."""
+    from app.infrastructure.db.runtime_options import apply_overrides, load_overrides
+
+    try:
+        async with SqlAlchemyUnitOfWork(engine=engine) as uow:
+            repositories = uow.repositories
+            assert repositories is not None
+            return apply_overrides(config, await load_overrides(repositories.settings))
+    except Exception:
+        return config
+
+
 async def execute(
     settings: Settings | None = None, *, principal: str | None = None
 ) -> dict[str, int]:
@@ -168,6 +181,7 @@ async def execute(
     if not config.mcp_server.worker_enabled:
         return {"processed": 0}
     engine = build_engine(config)
+    config = await _with_dashboard_options(config, engine)
     registry = build_source_registry(config, job_sources=build_configured_sources(config))
     try:
         store = SqlOperationStore(async_sessionmaker(engine, expire_on_commit=False))

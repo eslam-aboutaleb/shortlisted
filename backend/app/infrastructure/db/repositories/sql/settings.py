@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -87,6 +89,32 @@ class SqlSettingsRepository:
             )
             return BASELINE_VERSION + 1
         raise _conflict(expected_version, int(stored))
+
+    async def get_blob(self, owner: str, key: str) -> dict[str, Any] | None:
+        """A JSON document stored under (owner, key), or None."""
+        row = (
+            await self._session.execute(
+                select(SettingModel)
+                .where(SettingModel.candidate_id == owner, SettingModel.key == key)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        return dict(row.value) if row is not None else None
+
+    async def put_blob(self, owner: str, key: str, value: dict[str, Any]) -> None:
+        row = (
+            await self._session.execute(
+                select(SettingModel).where(
+                    SettingModel.candidate_id == owner, SettingModel.key == key
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            self._session.add(SettingModel(candidate_id=owner, key=key, value=value, version=1))
+        else:
+            row.value = value
+            row.version = int(row.version) + 1
+        await self._session.flush()
 
 
 def _conflict(expected_version: int, actual_version: int) -> PermanentError:
