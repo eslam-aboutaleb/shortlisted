@@ -1,19 +1,28 @@
-# AI Job Search & Application Agent
+# Job Hunting Assistant
 
-Local-first, single-candidate job search and application agent. Finds roles,
-scores fit, prepares applications, and stops for your review before anything is
-submitted.
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+**A job-hunting plugin for the AI agent you already use.** It is not a standalone
+agent. You connect it to Claude Code or Codex (or any MCP client), and your agent
+uses its tools to find roles, screen and rate them against your CV, prepare
+applications and answer form questions. The plugin runs on your computer, has a
+**web dashboard** for your CV, settings, standing answers and review, and has an
+opt-in **autopilot** option for hands-off runs.
 
 Two properties shape every design decision:
 
-- **Nothing is submitted without you.** The default mode is `PREPARE_ONLY`. The
-  pipeline prepares an application to `READY_FOR_REVIEW`; a human clicks
-  Submit. There is no autonomous-submission code path.
+- **Nothing is submitted without you.** By default the plugin prepares an
+  application to `READY_FOR_REVIEW`; a human clicks Submit. The submit scope is
+  off for connected agents.
 - **Nothing is invented about you.** Every claim in an application is verified
   against your own CV text by a deterministic check before it can be used. An
-  unverified claim blocks the field rather than reaching an employer. The check
-  is not optional either: a planner built without it refuses to run, so the
-  property cannot depend on every call site remembering it.
+  unverified claim blocks the field rather than reaching an employer.
+
+## What you get
+
+- **Plugin tools (MCP):** search, screen, rate, prepare, answer forms, open the apply page.
+- **Dashboard:** upload your CV, set targets and standing answers, switch job feeds and agent access, review every application with its evidence.
+- **Autopilot (opt-in):** your agent runs the whole chain on its own, answers forms and asks you only what it cannot know. See [Autopilot](#autopilot).
 
 ## User guide
 
@@ -24,8 +33,8 @@ You need Python 3.12 (managed by `uv`), Node 22, pnpm 9+ and Docker Desktop
 [technical README](docs/technical-readme.md#requirements).
 
 ```bash
-git clone https://github.com/eslam-aboutaleb/job-hunting-assistant.git
-cd job-hunting-assistant
+git clone https://github.com/eslam-aboutaleb/shortlisted.git
+cd shortlisted
 bash scripts/bootstrap.sh      # toolchain and dependencies
 make up                        # PostgreSQL and Redis
 cp .env.example .env           # local defaults work as they are
@@ -47,31 +56,66 @@ scopes a connected agent holds, on the dashboard: **Settings, Job sources and
 agent access**. Secrets and infrastructure settings are in the
 [technical README](docs/technical-readme.md).
 
-### 3. Connect an agent (MCP)
+### 3. Connect it to Claude Code or Codex
 
-The assistant is an MCP server, on by default on loopback, with no environment
-variables to set. Any MCP client that supports tool calling can drive it,
-including small models: the server holds the workflow, the eligibility checks
-and the submission rules, and the host only calls tools and writes answers.
-The default grant covers search, screening, rating, preparation and review
-links. The submit scope is off by default: submission is a human action in the
-web UI. With `make dev` running, point the client at the stdio server (full example, hosted HTTP and the
-scope list are in [docs/mcp/integrations.md](docs/mcp/integrations.md)):
+The plugin is an MCP server. It is on by default on your computer, with no
+environment variables to set. Start it first with `make dev` (the API must be
+running), then register it with your agent. Use the absolute path of your
+checkout in place of `/absolute/path`.
 
-```json
-{ "mcpServers": { "job-hunting-assistant": {
-  "command": "uv",
-  "args": ["run", "--project", "/absolute/path/job-hunting-assistant/backend", "python", "-m", "app.interfaces.mcp"],
-  "env": { "JOB_AGENT_MCP_BACKEND_URL": "http://127.0.0.1:8000" }
-} } }
+**Claude Code**
+
+```bash
+claude mcp add --transport stdio --scope user \
+  --env JOB_AGENT_MCP_BACKEND_URL=http://127.0.0.1:8000 \
+  job-hunting-assistant -- \
+  uv run --project /absolute/path/shortlisted/backend python -m app.interfaces.mcp
 ```
 
-Ask the agent to call `get_capabilities` first. It lists the tools it can see
-and the ones it is missing a grant for. The autopilot order is
-`search_jobs`, `screen_jobs`, `submit_rating`, `prepare_application`,
-`submit_answers`, `answer_pending_questions`, `get_apply_route`,
-`open_application`. Host requirements and measured size budgets are in
+Then run `/mcp` inside Claude Code to check that `job-hunting-assistant` is connected.
+(`--scope user` makes it available in every project; drop it to keep it to the current one.)
+
+**Codex**
+
+```bash
+codex mcp add job-hunting-assistant \
+  --env JOB_AGENT_MCP_BACKEND_URL=http://127.0.0.1:8000 -- \
+  uv run --project /absolute/path/shortlisted/backend python -m app.interfaces.mcp
+```
+
+Or add it to `~/.codex/config.toml` yourself:
+
+```toml
+[mcp_servers.job-hunting-assistant]
+command = "uv"
+args = ["run", "--project", "/absolute/path/shortlisted/backend", "python", "-m", "app.interfaces.mcp"]
+env = { JOB_AGENT_MCP_BACKEND_URL = "http://127.0.0.1:8000" }
+```
+
+**Other MCP clients** use the same command, arguments and environment variable in
+their `mcpServers` JSON (example in [docs/mcp/integrations.md](docs/mcp/integrations.md)).
+
+Then ask your agent: "Call `get_capabilities` and tell me what you can do." It
+lists the tools it can see and any it is missing a grant for. The default grant
+covers search, screening, rating, preparation and review links. You can change
+what a connected agent may do on the dashboard: **Settings, Job sources and agent
+access**. Small models work too: the plugin holds the workflow, the eligibility
+checks and the submission rules, and the agent only calls tools and writes answers.
+Host requirements and size budgets are in
 [docs/mcp/host-requirements.md](docs/mcp/host-requirements.md).
+
+### Autopilot
+
+Autopilot is an option, off by default. With it, your connected agent runs the
+chain end to end without prompting: `search_jobs`, `screen_jobs`,
+`submit_rating`, `prepare_application`, `submit_answers`,
+`answer_pending_questions`, `get_apply_route`, `open_application`. It answers form
+questions from your CV and recorded facts, asks you once for anything it cannot
+know, and remembers the answer. A CAPTCHA, login or security code is never solved
+or bypassed: the agent stops and hands the page to you. Submitting stays a human
+action unless you deliberately enable the autonomous mode in the settings
+(master switch, daily cap, dry run on by default, kill switch). See
+[docs/technical-readme.md](docs/technical-readme.md) for those settings.
 
 ### 4. Onboarding
 
@@ -124,11 +168,4 @@ you pressing Submit.
 
 ## License
 
-This software is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE).
-
-Commercial use, including incorporation into commercial products or services, requires a separate commercial license from the copyright holder, except for purposes expressly permitted by the license (including its Noncommercial Organizations provision). Noncommercial use, modification, and redistribution are permitted subject to the full license terms.
-
-For commercial licensing, contact [eslam-aboutaleb](https://github.com/eslam-aboutaleb).
-
-Third-party dependencies and separately identified third-party code retain their own licenses. This license applies only to rights the copyright holder is entitled to license. Previously granted licenses for earlier versions are not revoked by this change.
-
+[MIT](LICENSE). Copyright (c) 2026 Eslam Aboutaleb.
