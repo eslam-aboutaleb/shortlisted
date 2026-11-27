@@ -16,7 +16,7 @@ from app.application.capabilities.external import (
 #: chain tools and leave most of the window for the CV, the job and the answers.
 MAX_CHAIN_SCHEMA_TOKENS = 3500
 MAX_TOOL_SCHEMA_TOKENS = 800
-MAX_CHAIN_STEPS = 12
+MAX_CHAIN_STEPS = 13
 
 
 def _tokens(tool) -> int:  # type: ignore[no-untyped-def]

@@ -296,6 +296,28 @@ def _rating_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandl
         except PermanentError as exc:
             raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
 
+    def _signing_key() -> bytes:
+        return str(request.app.state.settings.security.master_key).encode()
+
+    async def answer_pending_questions(args: dict[str, Any]) -> dict[str, Any]:
+        from app.application.answers.host_answers import answer_pending
+
+        try:
+            async with _uow(request) as uow:
+                result = await answer_pending(
+                    uow=uow,
+                    candidate_id=principal.candidate_id,
+                    resume_id=ResumeId(str(args["resume_id"])),
+                    job_id=JobId(str(args["job_id"])),
+                    items=list(args["answers"]),
+                    signing_key=_signing_key(),
+                    bank=_bank(uow),
+                )
+                await uow.commit()
+                return result
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
+
     async def submit_answers(args: dict[str, Any]) -> dict[str, Any]:
         try:
             async with _uow(request) as uow:
@@ -308,6 +330,7 @@ def _rating_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandl
                     questions=list(args["questions"]),
                     answers=list(args["answers"]),
                     bank=bank,
+                    signing_key=_signing_key(),
                 )
                 await uow.commit()
                 return result
@@ -333,6 +356,7 @@ def _rating_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandl
         "record_cv_facts": record_cv_facts_tool,
         "get_answer_task": get_answer_task,
         "submit_answers": submit_answers,
+        "answer_pending_questions": answer_pending_questions,
         "get_rating_task": get_rating_task,
         "submit_rating": submit_rating,
         "screen_jobs": screen,
