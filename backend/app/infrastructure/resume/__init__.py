@@ -39,12 +39,14 @@ from app.infrastructure.resume.rendering import (
     PlaywrightResumeRenderer,
     RenderBlock,
     RenderLine,
+    RoundTripReport,
     VerifiedPdfRender,
     build_render_blocks,
     render_resume_docx,
     render_resume_html,
     render_resume_pdf,
     render_resume_pdf_verified,
+    verify_text_round_trip,
 )
 
 __all__ = [
@@ -61,6 +63,7 @@ __all__ = [
     "ReadingOrderReport",
     "RenderBlock",
     "RenderLine",
+    "RoundTripReport",
     "VerifiedPdfRender",
     "build_render_blocks",
     "compute_keyword_coverage",
@@ -75,4 +78,5 @@ __all__ = [
     "validate_reading_order",
     "verify_contact_details",
     "verify_date_fields_ascii",
+    "verify_text_round_trip",
 ]
