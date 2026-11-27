@@ -269,3 +269,51 @@ async def clear_standing_fact(uow: UnitOfWork, candidate_id: CandidateId, key: s
     if target is None:
         return 0
     return int(await uow.repositories.career_facts.delete(target.id, candidate_id=candidate_id))
+
+
+def _fold(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+async def record_cv_facts(
+    uow: UnitOfWork, candidate_id: CandidateId, facts: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """The host adds facts it read in the CV. Each needs a verbatim CV quote.
+
+    Saved as "from CV", editable on the dashboard. A fact whose slot or title
+    already has a value is kept as it is: what the user stated is never replaced.
+    """
+    cv_text = _fold(await _latest_cv(uow, candidate_id))
+    if not cv_text:
+        raise PermanentError("no CV text is stored to read facts from")
+    existing = await _user_facts(uow, candidate_id)
+    taken_slots = {slot.key for f in existing if (slot := slot_for_title(f.title))}
+    taken_titles = {_fold(f.title) for f in existing}
+    saved: list[str] = []
+    kept: list[str] = []
+    for item in facts:
+        label = _clean(str(item.get("label", "")))
+        value = _clean(str(item.get("value", "")))
+        quote = _fold(str(item.get("evidence_quote", "")))
+        if len(quote) < 4 or quote not in cv_text:
+            raise PermanentError(
+                "a CV fact needs a verbatim quote from the CV", details={"label": label}
+            )
+        slot = slot_for_title(label)
+        if (slot and slot.key in taken_slots) or _fold(label) in taken_titles:
+            kept.append(label)
+            continue
+        fact = CareerFact(
+            id=FactId(str(uuid4())),
+            candidate_id=candidate_id,
+            category=FactCategory.ACHIEVEMENT,
+            title=slot.label if slot else label[:200],
+            description=_compose(value, "cv", str(item.get("evidence_quote", ""))[:160]),
+            origin=FactOrigin.USER,
+        )
+        await uow.repositories.career_facts.add(fact)
+        if slot:
+            taken_slots.add(slot.key)
+        taken_titles.add(_fold(fact.title))
+        saved.append(label)
+    return {"saved": saved, "kept_existing": kept}
