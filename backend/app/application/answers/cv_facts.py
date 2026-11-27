@@ -168,6 +168,11 @@ def _periods(lines: list[str], today: date) -> list[_Period]:
     return found
 
 
+def _end_year(line: str) -> int | None:
+    years = [int(y) for y in re.findall(r"\b(?:19|20)\d{2}\b", line)]
+    return years[-1] if years else None
+
+
 def _month_number(name: str | None) -> int:
     return _MONTHS.get((name or "").strip()[:3].casefold(), 1)
 
@@ -247,6 +252,33 @@ def derive_cv_facts(resume_text: str, *, today: date | None = None) -> list[Deri
                 canonical=highest,
             )
         )
+        for level, rx in _DEGREE_LEVELS:
+            dline: str | None = next((dl for dl in degree_lines if rx.search(dl)), None)
+            year = _end_year(dline) if dline else None
+            if dline and year:
+                facts.append(
+                    DerivedFact(
+                        key=f"education.graduation_year.{level}",
+                        kind="education",
+                        value=str(year),
+                        quotes=(dline,),
+                        needs_confirmation=False,
+                        note=f"End year of the {level}'s degree dline: {dline}",
+                        canonical="year",
+                    )
+                )
+                if level == highest:
+                    facts.append(
+                        DerivedFact(
+                            key="education.graduation_year",
+                            kind="education",
+                            value=str(year),
+                            quotes=(dline,),
+                            needs_confirmation=False,
+                            note=f"End year of the highest degree: {dline}",
+                            canonical="year",
+                        )
+                    )
         facts.append(
             DerivedFact(
                 key="education.degrees",
