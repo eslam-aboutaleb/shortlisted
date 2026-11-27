@@ -191,8 +191,11 @@ class TestRecordDerived:
 
     async def test_degree_goes_ready_durations_and_tools_are_proposed(self) -> None:
         result = await self._record(self._derived_answers())
-        assert result["ready_for_form"] == {"qualification": "Master's degree"}
-        assert result["proposed_for_user_review"] == {"ml_years": "1-2", "coding_agents": "Yes"}
+        assert result["ready_for_form"] == {
+            "qualification": "Master's degree",
+            "coding_agents": "Yes",
+        }
+        assert result["proposed_for_user_review"] == {"ml_years": "1-2"}
         assert {n["question_id"] for n in result["needs_user"]} == {"hours", "gdpr"}
 
     async def test_wrong_bucket_is_rejected(self) -> None:

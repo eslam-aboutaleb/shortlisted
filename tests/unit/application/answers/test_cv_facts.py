@@ -69,10 +69,10 @@ class TestEducation:
 
 
 class TestTools:
-    def test_agentic_frameworks_are_proposed_not_sent(self) -> None:
+    def test_agentic_frameworks_answer_tool_questions(self) -> None:
         fact = _by_key(CV)["tools.agentic_frameworks"]
         assert fact.value == "yes"  # type: ignore[attr-defined]
-        assert fact.needs_confirmation is True  # type: ignore[attr-defined]
+        assert fact.needs_confirmation is False  # type: ignore[attr-defined]
         assert "tools.coding_agents" not in _by_key(CV)
 
     def test_named_coding_assistant_is_direct(self) -> None:
