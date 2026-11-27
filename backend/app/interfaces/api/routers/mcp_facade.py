@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -52,6 +53,16 @@ from app.interfaces.api.routers.deps import Depends_principal
 from app.interfaces.mcp import apply as apply_tools
 
 router = APIRouter(prefix="/mcp/v1", tags=["mcp"])
+
+
+def _application_id(args: dict[str, Any]) -> ApplicationId:
+    """A malformed id can never name an application: not_found, not an internal error."""
+    raw = str(args.get("application_id", ""))
+    try:
+        UUID(raw)
+    except ValueError as exc:
+        raise ToolError(ErrorCode.NOT_FOUND, "No such application.") from exc
+    return ApplicationId(raw)
 
 
 def get_uow() -> SqlAlchemyUnitOfWork:
@@ -146,7 +157,7 @@ def _apply_sync_handlers(*, request: Request, principal: Any) -> dict[str, ToolH
         return await apply_tools.read_answers(
             _uow(request),
             candidate_id=CandidateId(str(principal.candidate_id)),
-            application_id=ApplicationId(str(args["application_id"])),
+            application_id=_application_id(args),
         )
 
     async def answer_application(args: dict[str, Any]) -> dict[str, Any]:
@@ -154,7 +165,7 @@ def _apply_sync_handlers(*, request: Request, principal: Any) -> dict[str, ToolH
             _uow(request),
             request.app.state.run_registry,
             candidate_id=CandidateId(str(principal.candidate_id)),
-            application_id=ApplicationId(str(args["application_id"])),
+            application_id=_application_id(args),
             answers={str(key): str(value) for key, value in (args.get("answers") or {}).items()},
         )
 
@@ -165,7 +176,7 @@ def _apply_sync_handlers(*, request: Request, principal: Any) -> dict[str, ToolH
             HmacTokenSigner(request.app.state.settings.security.master_key.encode()),
             SystemClock(),
             candidate_id=CandidateId(str(principal.candidate_id)),
-            application_id=ApplicationId(str(args["application_id"])),
+            application_id=_application_id(args),
             resume_id=str(args["resume_id"]) if args.get("resume_id") else None,
         )
 
@@ -173,7 +184,7 @@ def _apply_sync_handlers(*, request: Request, principal: Any) -> dict[str, ToolH
         return await apply_tools.read_confirmation(
             _uow(request),
             candidate_id=CandidateId(str(principal.candidate_id)),
-            application_id=ApplicationId(str(args["application_id"])),
+            application_id=_application_id(args),
         )
 
     return {
@@ -345,7 +356,7 @@ def _job_handlers(
             record = await get_owned_application(
                 repository=uow.repositories.applications,
                 candidate_id=principal.candidate_id,
-                application_id=ApplicationId(str(args["application_id"])),
+                application_id=_application_id(args),
             )
         if record is None:
             raise ToolError(ErrorCode.NOT_FOUND, "No such application.")
@@ -385,13 +396,13 @@ def _job_handlers(
     async def get_application_review(args: dict[str, Any]) -> dict[str, Any]:
         data = await inspect_application(args)
         saved = await _operation_store(request).find_for_application(
-            str(principal.candidate_id), str(args["application_id"])
+            str(principal.candidate_id), str(_application_id(args))
         )
         async with _uow(request) as uow:
             assert uow.repositories is not None
             rows = await uow.repositories.answers.list_for_application(
                 candidate_id=principal.candidate_id,
-                application_id=ApplicationId(str(args["application_id"])),
+                application_id=_application_id(args),
             )
             resume_id = (saved.result or {}).get("resume_id") if saved is not None else None
             document = (
