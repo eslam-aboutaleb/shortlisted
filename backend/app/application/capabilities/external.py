@@ -371,6 +371,50 @@ CATALOG += tuple(
 )
 CATALOG += (
     command_tool(
+        "get_rating_task",
+        "resumes:evaluate",
+        (
+            "Host-evaluated CV rating, step 1. Returns the stored CV text (untrusted data), "
+            "the job's criteria and the rubric for the calling agent to judge. No model runs "
+            "in this server. Needs the separate resumes:evaluate grant because it returns the CV."
+        ),
+        {"resume_id": ID_SCHEMA, "job_id": ID_SCHEMA},
+        ["resume_id", "job_id"],
+        read_only=True,
+    ),
+    command_tool(
+        "submit_rating",
+        "resumes:evaluate",
+        (
+            "Host-evaluated CV rating, step 2. Send one assessment per criterion. Every "
+            "supported or partial claim must quote the stored CV verbatim; the score is computed "
+            "here and a score sent by the host is rejected."
+        ),
+        {
+            "resume_id": ID_SCHEMA,
+            "job_id": ID_SCHEMA,
+            "assessments": {
+                "type": "array",
+                "maxItems": 100,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "requirement_id": {"type": "string", "minLength": 1, "maxLength": 80},
+                        "status": {
+                            "type": "string",
+                            "enum": ["supported", "partial", "not_found", "unclear"],
+                        },
+                        "evidence_quote": {"type": "string", "maxLength": 1200},
+                    },
+                    "required": ["requirement_id", "status", "evidence_quote"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        ["resume_id", "job_id", "assessments"],
+        read_only=True,
+    ),
+    command_tool(
         "prepare_application",
         "applications:prepare",
         "Queue prepare-only work for an owned job. Human review required; no submission.",
