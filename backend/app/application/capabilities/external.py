@@ -426,8 +426,9 @@ CATALOG += (
             "(recorded fact, evidence_quote verbatim), derived (a degree, duration or tool "
             "fact the server computed from the CV, cited by derived_key), "
             "bank, user_stated, market, job_posting or unknown. The answer is what lands in the "
-            "form: plain words in the candidate's voice, no quotation marks or evidence "
-            "text (evidence_quote and note stay internal). Choice questions must use an option "
+            "form: plain words in the candidate's voice; inferred covers adjacent skills, "
+            "logistics and framing but never grades, degrees, dates or employers, "
+            "no quotation marks or evidence text (evidence_quote and note stay internal). Choice questions must use an option "
             "verbatim. Returns ready_for_form, "
             "flags for anything not backed by a recorded fact, and needs_user for what only the "
             "user can answer. Recorded and user-stated answers are saved to the answer bank. "
@@ -481,6 +482,7 @@ CATALOG += (
                             "enum": [
                                 "profile",
                                 "derived",
+                                "inferred",
                                 "bank",
                                 "user_stated",
                                 "market",
