@@ -295,7 +295,12 @@ def _job(entry: dict[str, Any], account: str, url: str, *, description: str) -> 
         remote=is_remote,
         posted_at=_datetime(entry.get("published")),
         employment_type=_text(entry.get("type")),
-        tags=_tags(entry),
+        # Workable exposes no skill labels on a posting; its department,
+        # workplace and employment type are posting metadata, not candidate
+        # skills, so they stay in `raw` and never become tags. Tags feed the
+        # stored job's skills, which screening and ranking compare against
+        # the CV: metadata there would drop or misrank every Workable job.
+        tags=(),
         raw=dict(entry),
     )
 
@@ -322,18 +327,6 @@ def _location(entry: dict[str, Any]) -> str | None:
         if label and label not in named:
             named.append(label)
     return "; ".join(named) or None
-
-
-def _tags(entry: dict[str, Any]) -> tuple[str, ...]:
-    tags: list[str] = []
-    department = entry.get("department")
-    if isinstance(department, list):
-        tags.extend(str(item) for item in department if str(item).strip())
-    for key in ("workplace", "type"):
-        value = _text(entry.get(key))
-        if value:
-            tags.append(value)
-    return tuple(tags)
 
 
 def _datetime(value: Any) -> datetime | None:
