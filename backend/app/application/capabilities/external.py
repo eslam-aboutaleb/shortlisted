@@ -517,6 +517,36 @@ CATALOG += (
         read_only=False,
     ),
     command_tool(
+        "record_cv_facts",
+        "resumes:evaluate",
+        (
+            "Add facts you read in the CV (location, languages, nationality only if a CV line "
+            "states it, and any other form-relevant fact) to the candidate's standing answers. "
+            "Each needs a verbatim CV quote. They show on the dashboard as from CV and he can "
+            "edit them. A value he already stated or edited is never replaced."
+        ),
+        {
+            "resume_id": ID_SCHEMA,
+            "facts": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 30,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "label": {"type": "string", "minLength": 1, "maxLength": 200},
+                        "value": {"type": "string", "minLength": 1, "maxLength": 300},
+                        "evidence_quote": {"type": "string", "minLength": 4, "maxLength": 1200},
+                    },
+                    "required": ["label", "value", "evidence_quote"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        ["resume_id", "facts"],
+        read_only=False,
+    ),
+    command_tool(
         "get_apply_route",
         "jobs:read",
         (

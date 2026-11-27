@@ -744,6 +744,24 @@
     "handler": "app.interfaces.api.routers.linkedin_session.begin_session_handoff"
   },
   {
+    "path": "/api/standing-facts",
+    "method": "GET",
+    "operation_id": "read_standing_facts_api_standing_facts_get",
+    "handler": "app.interfaces.api.routers.standing_facts.read_standing_facts"
+  },
+  {
+    "path": "/api/standing-facts/{key}",
+    "method": "DELETE",
+    "operation_id": "delete_standing_fact_api_standing_facts__key__delete",
+    "handler": "app.interfaces.api.routers.standing_facts.delete_standing_fact"
+  },
+  {
+    "path": "/api/standing-facts/{key}",
+    "method": "PUT",
+    "operation_id": "put_standing_fact_api_standing_facts__key__put",
+    "handler": "app.interfaces.api.routers.standing_facts.put_standing_fact"
+  },
+  {
     "path": "/api/work-items",
     "method": "GET",
     "operation_id": "work_items_api_work_items_get",

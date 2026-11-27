@@ -50,6 +50,7 @@ import { readSystemStop, type SystemStopState } from "@/features/settings/system
 import { greetingAt } from "./greeting";
 import { CapabilityNotice } from "./CapabilityNotice";
 import { FirstRunPanel, SetupHint } from "./FirstRunPanel";
+import { StandingFactsPanel } from "./StandingFactsPanel";
 import { AttentionArea, AttentionLoading, AttentionRefusal } from "./AttentionArea";
 
 export interface DashboardPageProps {
@@ -139,6 +140,8 @@ export function DashboardPage({ now = new Date() }: DashboardPageProps = {}) {
           </section>
 
           <AttentionArea summary={summary.data} />
+
+          <StandingFactsPanel />
 
           <RecommendedJobs recommendations={summary.data.recommendations} />
           <SearchActivity />
