@@ -38,7 +38,7 @@ from urllib.parse import urlparse
 
 import structlog
 from bs4 import BeautifulSoup
-from bs4.element import Tag
+from bs4.element import NavigableString, Tag
 
 from app.domain.ats.form import FieldResolution, ResolutionStrategy
 from app.domain.common.errors import PermanentError
@@ -332,6 +332,9 @@ def _group_label(tag: Tag, soup: Tag) -> tuple[str, str | None]:
             text = legend.get_text(strip=True)
             if text:
                 return text, "label"
+        named = _labelled_by(fieldset, soup)
+        if named:
+            return named, "label"
     return _label_for(tag, soup)
 
 
@@ -374,6 +377,34 @@ def _field_id(tag: Tag, index: int) -> str:
     return f"{slug or 'field'}-{index}"
 
 
+def _visible_text(tag: Tag) -> str:
+    """A tag's text without decorative `<svg>` content.
+
+    An icon's `<desc>` fallback ("SVGs not supported by this browser"
+    on Workable) is text to a parser and nothing to a person, and it
+    would otherwise become part of an option's or a question's label.
+    """
+    parts = [
+        str(piece)
+        for piece in tag.descendants
+        if isinstance(piece, NavigableString) and piece.find_parent("svg") is None
+    ]
+    return "".join(parts).strip()
+
+
+def _labelled_by(tag: Tag, soup: Tag) -> str:
+    """The text of the elements `aria-labelledby` names, in order."""
+    ids = (_attr(tag, "aria-labelledby") or "").split()
+    texts = []
+    for element_id in ids:
+        target = soup.find(id=element_id)
+        if target is not None:
+            text = _visible_text(target)
+            if text:
+                texts.append(text)
+    return " ".join(texts)
+
+
 def _label_for(tag: Tag, soup: Tag) -> tuple[str, str | None]:
     """The control's label and how it was found.
 
@@ -385,14 +416,17 @@ def _label_for(tag: Tag, soup: Tag) -> tuple[str, str | None]:
     control_id = _attr(tag, "id")
     if control_id:
         for label in soup.find_all("label", attrs={"for": control_id}):
-            text = label.get_text(strip=True)
+            text = _visible_text(label)
             if text:
                 return text, "label"
     wrapping = tag.find_parent("label")
     if wrapping is not None:
-        text = wrapping.get_text(strip=True)
+        text = _visible_text(wrapping)
         if text:
             return text, "label"
+    named = _labelled_by(tag, soup)
+    if named:
+        return named, "label"
     for attribute, source in (
         ("aria-label", "aria"),
         ("placeholder", "placeholder"),
