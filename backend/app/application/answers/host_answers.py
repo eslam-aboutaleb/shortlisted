@@ -58,12 +58,15 @@ nothing here fills a form.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass, replace
 from typing import Any, Final
 from uuid import uuid4
 
 from app.application.answers.cv_facts import DerivedFact, derive_cv_facts
+from app.application.application.interrupts import HmacTokenSigner
 from app.application.resume.rating import _is_source_quote, _load_inputs
 from app.domain.application_answer.answer_bank import AnswerBank
 from app.domain.application_answer.classification import QuestionCategory, classify_question
@@ -342,6 +345,7 @@ async def record_answers(
     questions: list[dict[str, Any]],
     answers: list[dict[str, Any]],
     bank: AnswerBank | None = None,
+    signing_key: bytes | None = None,
 ) -> dict[str, Any]:
     """Check a host agent's answers, flag what no recorded fact supports, bank what it does."""
     parsed = _questions(questions)
@@ -399,6 +403,9 @@ async def record_answers(
             "question_id": r["question_id"],
             "label": parsed[r["question_id"]].label,
             "reason": r["reason"],
+            **_pending_proof(
+                signing_key, candidate_id, resume_id, job_id, parsed[r["question_id"]]
+            ),
         }
         for r in results
         if r["status"] == "needs_user"
@@ -682,3 +689,83 @@ async def _bank(bank: AnswerBank | None, question: _Question, answer: str, compa
     except PermanentError:
         return False
     return True
+
+
+def _revision(question: _Question) -> str:
+    """Names this exact question: a changed label, kind or option set changes it."""
+    body = json.dumps([question.id, question.label, question.kind, list(question.options)])
+    return hashlib.sha256(body.encode()).hexdigest()[:12]
+
+
+def _proof_payload(
+    candidate_id: CandidateId, resume_id: ResumeId, job_id: JobId, question: _Question
+) -> bytes:
+    return f"pending|{candidate_id}|{resume_id}|{job_id}|{_revision(question)}".encode()
+
+
+def _pending_proof(
+    key: bytes | None,
+    candidate_id: CandidateId,
+    resume_id: ResumeId,
+    job_id: JobId,
+    question: _Question,
+) -> dict[str, Any]:
+    if not key:
+        return {}
+    signer = HmacTokenSigner(key)
+    return {
+        "revision": _revision(question),
+        "resume_token": signer.sign(_proof_payload(candidate_id, resume_id, job_id, question)),
+    }
+
+
+async def answer_pending(
+    *,
+    uow: UnitOfWork,
+    candidate_id: CandidateId,
+    resume_id: ResumeId,
+    job_id: JobId,
+    items: list[dict[str, Any]],
+    signing_key: bytes,
+    bank: AnswerBank | None = None,
+) -> dict[str, Any]:
+    """Record what the candidate said to questions an earlier submit_answers left open.
+
+    Each item carries the question as it was asked and the resume_token that came with it.
+    A token from another candidate, job or CV, or for a question whose text, kind or options
+    changed since, is refused. Delivering the same answer twice leaves one fact and one bank
+    entry. The browser run is the host's; this only completes the answers.
+    """
+    signer = HmacTokenSigner(signing_key)
+    questions: list[dict[str, Any]] = []
+    answers: list[dict[str, Any]] = []
+    for item in items:
+        raw = dict(item.get("question") or {})
+        parsed = _questions([raw])
+        question = next(iter(parsed.values()))
+        payload = _proof_payload(candidate_id, resume_id, job_id, question)
+        if not signer.verify(payload, str(item.get("resume_token", ""))):
+            raise PermanentError(
+                "this question is stale or was not asked of this candidate for this job",
+                details={"id": question.id},
+            )
+        questions.append(raw)
+        answers.append(
+            {
+                "question_id": question.id,
+                "basis": "user_stated",
+                "answer": str(item.get("answer", "")),
+                "note": str(item.get("note", "")),
+            }
+        )
+    result = await record_answers(
+        uow=uow,
+        candidate_id=candidate_id,
+        resume_id=resume_id,
+        job_id=job_id,
+        questions=questions,
+        answers=answers,
+        bank=bank,
+        signing_key=signing_key,
+    )
+    return {**result, "completed_questions": [a["question_id"] for a in answers]}

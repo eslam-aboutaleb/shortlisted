@@ -7,7 +7,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -439,3 +439,93 @@ class TestRestrictedUserStated:
                 ],
             )
         assert [n["question_id"] for n in result["needs_user"]] == ["eth"]
+
+
+class TestPendingQuestions:
+    _KEY = b"unit-test-signing-key-0123456789"
+    _Q: ClassVar[dict[str, Any]] = {
+        "id": "tz",
+        "label": "Which timezone do you work in?",
+        "kind": "text",
+    }
+
+    async def _ask(self, uow: Any, job: Any) -> dict[str, Any]:
+        out = await record_answers(
+            uow=uow,
+            candidate_id=_CANDIDATE,
+            resume_id=_RESUME,
+            job_id=job.id,
+            questions=[self._Q],
+            answers=[{"question_id": "tz", "basis": "unknown", "answer": ""}],
+            signing_key=self._KEY,
+        )
+        return out["needs_user"][0]
+
+    async def test_answer_after_restart_resumes_with_user_provenance(self) -> None:
+        from app.application.answers.host_answers import answer_pending
+
+        job = _job()
+        async with _seed(job) as uow:
+            pending = await self._ask(uow, job)
+            assert pending["resume_token"] and pending["revision"]
+            result = await answer_pending(
+                uow=uow,
+                candidate_id=_CANDIDATE,
+                resume_id=_RESUME,
+                job_id=job.id,
+                items=[
+                    {
+                        "question": self._Q,
+                        "resume_token": pending["resume_token"],
+                        "answer": "Cairo time, UTC+2",
+                        "note": "He said: Cairo time, UTC+2",
+                    }
+                ],
+                signing_key=self._KEY,
+            )
+            assert result["ready_for_form"] == {"tz": "Cairo time, UTC+2"}
+            assert result["completed_questions"] == ["tz"]
+
+    async def test_stale_or_forged_token_is_refused(self) -> None:
+        from app.application.answers.host_answers import answer_pending
+
+        job = _job()
+        async with _seed(job) as uow:
+            pending = await self._ask(uow, job)
+            changed = {**self._Q, "label": "Which timezone do you prefer?"}
+            for question, token in (
+                (changed, pending["resume_token"]),
+                (self._Q, "0" * 64),
+            ):
+                with pytest.raises(PermanentError, match="stale"):
+                    await answer_pending(
+                        uow=uow,
+                        candidate_id=_CANDIDATE,
+                        resume_id=_RESUME,
+                        job_id=job.id,
+                        items=[
+                            {
+                                "question": question,
+                                "resume_token": token,
+                                "answer": "x",
+                                "note": "x",
+                            }
+                        ],
+                        signing_key=self._KEY,
+                    )
+            with pytest.raises(PermanentError, match="stale"):
+                await answer_pending(
+                    uow=uow,
+                    candidate_id=_CANDIDATE,
+                    resume_id=_RESUME,
+                    job_id=_job().id,
+                    items=[
+                        {
+                            "question": self._Q,
+                            "resume_token": pending["resume_token"],
+                            "answer": "x",
+                            "note": "x",
+                        }
+                    ],
+                    signing_key=self._KEY,
+                )

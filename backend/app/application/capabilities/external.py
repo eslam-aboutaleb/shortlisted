@@ -547,6 +547,66 @@ CATALOG += (
         read_only=False,
     ),
     command_tool(
+        "answer_pending_questions",
+        "resumes:evaluate",
+        (
+            "Record the candidate's own answers to questions submit_answers left in needs_user. "
+            "Send each question exactly as asked with the resume_token that came with it, the "
+            "answer in the candidate's words and a note saying how he said it. A stale or "
+            "forged token is refused; sending the same answer twice changes nothing. A "
+            "declined or missing answer stays open, never an answer. The browser run and any "
+            "CAPTCHA or login stay with the host and the candidate."
+        ),
+        {
+            "resume_id": ID_SCHEMA,
+            "job_id": ID_SCHEMA,
+            "answers": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 40,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "question": {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "string", "minLength": 1, "maxLength": 120},
+                                "label": {"type": "string", "minLength": 1, "maxLength": 2000},
+                                "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                        "text",
+                                        "textarea",
+                                        "radio",
+                                        "select",
+                                        "checkbox",
+                                        "number",
+                                        "url",
+                                    ],
+                                },
+                                "options": {
+                                    "type": "array",
+                                    "maxItems": 50,
+                                    "items": {"type": "string", "maxLength": 300},
+                                },
+                                "required": {"type": "boolean"},
+                            },
+                            "required": ["id", "label"],
+                            "additionalProperties": False,
+                        },
+                        "resume_token": {"type": "string", "minLength": 16, "maxLength": 200},
+                        "answer": {"type": "string", "minLength": 1, "maxLength": 4000},
+                        "note": {"type": "string", "minLength": 1, "maxLength": 1000},
+                    },
+                    "required": ["question", "resume_token", "answer", "note"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        ["resume_id", "job_id", "answers"],
+        read_only=False,
+    ),
+    command_tool(
         "get_apply_route",
         "jobs:read",
         (
@@ -816,6 +876,7 @@ AUTOPILOT_CHAIN: Final[tuple[str, ...]] = (
     "prepare_application",
     "get_answer_task",
     "submit_answers",
+    "answer_pending_questions",
     "get_apply_route",
     "open_application",
     "submit_application",

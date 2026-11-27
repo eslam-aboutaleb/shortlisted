@@ -13,7 +13,7 @@ The server holds workflow state, eligibility, evidence checks, experience arithm
 `get_capabilities` returns `host_requirements`, `autopilot_chain` (the chain tools visible to the caller, in order) and `autopilot_missing` (chain tools the caller cannot see, for example a missing scope or provider). A host that sees a non-empty `autopilot_missing` knows which grant to ask for before starting.
 
 ## Measured, with no model
-`tests/unit/application/test_host_requirements.py` fixes the budgets: at most 12 chain steps, 3.5k schema tokens for the chain, 800 for any one tool. A tool or description that grows past them fails the test.
+`tests/unit/application/test_host_requirements.py` fixes the budgets: at most 13 chain steps, 3.5k schema tokens for the chain, 800 for any one tool. A tool or description that grows past them fails the test.
 
 ## Not measured yet
 Task-completion rates per model need a live host and real model calls. This repo has no such evals; the numbers above are size and step budgets only.
