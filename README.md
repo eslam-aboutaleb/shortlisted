@@ -15,6 +15,106 @@ Two properties shape every design decision:
   is not optional either: a planner built without it refuses to run, so the
   property cannot depend on every call site remembering it.
 
+## User guide
+
+### 1. Install
+
+You need Python 3.12 (managed by `uv`), Node 22, pnpm 9+ and Docker Desktop
+(PostgreSQL 16 with pgvector, and Redis). See [Requirements](#requirements).
+
+```bash
+git clone https://github.com/eslam-aboutaleb/job-hunting-assistant.git
+cd job-hunting-assistant
+bash scripts/bootstrap.sh      # toolchain and dependencies
+make up                        # PostgreSQL and Redis
+cp .env.example .env           # edit it: master key, optional search key
+make migrate
+```
+
+### 2. Run
+
+```bash
+make dev        # API on :8000, worker, scheduled discovery, UI on :5173
+```
+
+Open http://localhost:5173. On a loopback install there is no login screen.
+No model key is required on the server: searching, screening, rating, answers
+and preparation are either deterministic or evaluated by the agent you connect
+(see step 3). Job discovery from your own search provider is optional; set
+`APP_DISCOVERY__WEB_SEARCH_ENABLED=true` and `APP_DISCOVERY__SERPAPI_API_KEY`.
+
+### 3. Connect an agent (MCP)
+
+The assistant is an MCP server. Any MCP client that supports tool calling can
+drive it, including small models: the server holds the workflow, the
+eligibility checks and the submission rules, and the host only calls tools and
+writes answers. Start the API with the MCP facade on:
+
+```bash
+export APP_MCP_SERVER__ENABLED=true
+export APP_MCP_SERVER__DISCOVERY_ENABLED=true
+export APP_MCP_SERVER__PREPARATION_ENABLED=true
+export APP_MCP_SERVER__WORKER_ENABLED=true
+export APP_MCP_SERVER__SCOPES='["jobs:read","operations:read","discovery:write","resumes:write","applications:prepare","applications:read","applications:write"]'
+make dev-api
+```
+
+Then point the client at the stdio server (full example, hosted HTTP and the
+scope list are in [docs/mcp/integrations.md](docs/mcp/integrations.md)):
+
+```json
+{ "mcpServers": { "job-hunting-assistant": {
+  "command": "uv",
+  "args": ["run", "--project", "/absolute/path/job-hunting-assistant/backend", "python", "-m", "app.interfaces.mcp"],
+  "env": { "JOB_AGENT_MCP_BACKEND_URL": "http://127.0.0.1:8000" }
+} } }
+```
+
+Ask the agent to call `get_capabilities` first. It lists the tools it can see
+and the ones it is missing a grant for. The autopilot order is
+`search_jobs`, `screen_jobs`, `submit_rating`, `prepare_application`,
+`submit_answers`, `answer_pending_questions`, `get_apply_route`,
+`open_application`. Host requirements and measured size budgets are in
+[docs/mcp/host-requirements.md](docs/mcp/host-requirements.md).
+
+### 4. Onboarding
+
+The first visit starts an eight-step wizard: upload your CV, then target
+roles, locations and remote type, salary, per-cycle application cap, excluded
+companies and filters. A review screen shows the whole draft before anything
+runs. Remote jobs are never dropped by screening.
+
+### 5. Review before submit
+
+An application is prepared to `READY_FOR_REVIEW` and stops. Open
+**Applications**, pick one, and read every answer next to the evidence from
+your own CV. Nothing is submitted until you press Submit. If an employer form
+shows a CAPTCHA, login or security code, the assistant fills what it can,
+stops before submitting, and hands the page to you. It never solves or bypasses
+one.
+
+### 6. Standing answers
+
+Questions that employers ask again and again (work authorization, gender,
+languages, degree grades, salary) are stored once as **standing answers**.
+Edit them on the dashboard, in **Answer bank**, or let the agent record a fact
+you state in chat. Values you type are never overwritten by values derived
+from your CV. Anything the assistant cannot answer from a recorded fact or your
+CV is listed as a pending question, asked once, and remembered. It never
+invents a value.
+
+### 7. Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| `make up` fails: port 5432 or 6379 in use | Change `POSTGRES_PORT` / `REDIS_PORT` in `.env` and the matching `APP_DATABASE__*` / `APP_REDIS__*` URLs. |
+| `bootstrap.sh --check` reports a missing tool | Install the named tool (Python 3.12 via `uv`, Node 22, pnpm via `corepack`) and re-run it. |
+| API refuses to start on a non-loopback host | Set `APP_SERVER__ALLOW_REMOTE_BIND=true` only if you mean it. |
+| MCP client sees no tools | Check `APP_MCP_SERVER__ENABLED=true`, the scopes list, and that `JOB_AGENT_MCP_BACKEND_URL` points at the running API. |
+| A tool call returns `invalid_arguments` | The arguments did not match the tool schema; nothing was saved. Call the tool again with valid arguments. |
+| Search or an operation never finishes | Start the Celery worker and beat (`make dev` does); queued MCP operations are polled by the worker. |
+| No jobs found | Enable web search and set a search key (step 2), or import a job by URL. |
+
 ## Features
 
 **Onboarding wizard.** An eight-step guided flow — CV upload, target roles,
@@ -169,7 +269,8 @@ write was not persisted.
 ## Quick start
 
 ```bash
-git clone <this repo> && cd job_hunting_assitant
+git clone https://github.com/eslam-aboutaleb/job-hunting-assistant.git
+cd job-hunting-assistant
 bash scripts/bootstrap.sh      # installs the toolchain and dependencies
 make up                        # start PostgreSQL and Redis
 cp .env.example .env           # then edit: add your LLM key and master key
@@ -227,7 +328,7 @@ backend/app/
   prompts/        versioned prompt files
 frontend/src/     React 19 + Vite + Tailwind v4 shell
 tests/            unit, integration, browser, evals
-docs/             architecture, api, ats-adapters, ai-evaluation
+docs/             api and mcp contracts, mcp client setup, host requirements
 ```
 
 The dependency rule is `interfaces -> application -> domain <- infrastructure`,
@@ -245,8 +346,8 @@ The gates in use:
 
 | Gate          | Command          | State                                                       |
 | ------------- | ---------------- | ----------------------------------------------------------- |
-| Unit          | `make test-unit` | 2276 passed, 8 xfailed                                      |
-| Evals         | `make evals`     | 158 passed (offline, scripted provider)                     |
+| Unit          | `make test-unit` | offline, no Docker, no network                              |
+| Evals         | `make evals`     | offline, scripted provider                                  |
 | Real provider | `make evals`     | 8 tests, `llm`-marked — run, or skip, on `APP_LLM__API_KEY` |
 | Lint/format   | `make lint`      | ruff + eslint clean                                         |
 | Types         | `make typecheck` | mypy strict + tsc clean                                     |
@@ -268,8 +369,8 @@ access is needed. `make docker-test` runs the offline gate inside the
 multi-stage suite image (`Dockerfile.test`) with no host Python at all, and
 `make docker-test-browser` does the same for the Chromium stage.
 
-See [`docs/architecture.md`](docs/architecture.md) for the traceability table,
-the pinned dependency set, and the hazards recorded while building this.
+See [`JOB_AGENT_PLAN.md`](JOB_AGENT_PLAN.md) for the plan, the traceability to
+issues, and the hazards recorded while building this.
 
 ## Privacy
 
