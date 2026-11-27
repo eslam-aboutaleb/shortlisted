@@ -395,3 +395,47 @@ class TestGraduationYearAndOptional:
         )
         assert result["skipped_optional"] == ["opt"]
         assert [n["question_id"] for n in result["needs_user"]] == ["req"]
+
+
+class TestRestrictedUserStated:
+    async def test_user_stated_ethnicity_goes_to_the_form(self) -> None:
+        q = [{"id": "eth", "label": "Ethnicity / race", "kind": "text"}]
+        job = _job()
+        async with _seed(job) as uow:
+            result = await record_answers(
+                uow=uow,
+                candidate_id=_CANDIDATE,
+                resume_id=_RESUME,
+                job_id=job.id,
+                questions=q,
+                answers=[
+                    {
+                        "question_id": "eth",
+                        "basis": "user_stated",
+                        "answer": "Arab / Middle Eastern (Egyptian)",
+                        "note": "User said so on WhatsApp",
+                    }
+                ],
+            )
+        assert result["ready_for_form"] == {"eth": "Arab / Middle Eastern (Egyptian)"}
+
+    async def test_inferred_ethnicity_still_asks_the_user(self) -> None:
+        q = [{"id": "eth", "label": "Ethnicity / race", "kind": "text"}]
+        job = _job()
+        async with _seed(job) as uow:
+            result = await record_answers(
+                uow=uow,
+                candidate_id=_CANDIDATE,
+                resume_id=_RESUME,
+                job_id=job.id,
+                questions=q,
+                answers=[
+                    {
+                        "question_id": "eth",
+                        "basis": "inferred",
+                        "answer": "Arab",
+                        "note": "Egyptian CV",
+                    }
+                ],
+            )
+        assert [n["question_id"] for n in result["needs_user"]] == ["eth"]
