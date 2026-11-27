@@ -297,6 +297,15 @@ _EXPERIENCE_RE: Final[re.Pattern[str]] = re.compile(
 #: clause split mid-sentence only loses a requirement, and losing a
 #: stated requirement under-filters rather than vetoing a good posting.
 _CLAUSE_RE: Final[re.Pattern[str]] = re.compile(r"[\n;•]|(?<=\.)\s+|\s+[-*]\s+")
+#: A bare heading glued to the first requirement by HTML-to-text
+#: conversion ("Requirements Master's degree or PhD in ...") is not part
+#: of the requirement. The clause splitter has no boundary between a
+#: heading and the sentence that follows it, so the heading word is
+#: dropped here; a clause that is only the heading drops to empty and
+#: is skipped.
+_HEADING_RE: Final[re.Pattern[str]] = re.compile(
+    "^(?:requirements?|qualifications)\\b\\s*[:\\u2013-]?\\s*", re.IGNORECASE
+)
 #: A clause that takes its own signal back is not a requirement:
 #: "German is not required", "no degree needed", "experience not
 #: necessary", "we don't require a certificate". Keeping one would list
@@ -1366,7 +1375,7 @@ def _stated_requirements(description: str) -> tuple[tuple[str, ...], tuple[str, 
     required: list[str] = []
     preferred: list[str] = []
     for clause in _CLAUSE_RE.split(description):
-        sentence = clause.strip(" -•*.,:").strip()
+        sentence = _HEADING_RE.sub("", clause.strip(" -•*.,:")).strip()
         if not sentence:
             continue
         lowered = sentence.casefold()
