@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import io
 import re
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Final
@@ -103,6 +104,12 @@ ATS_SAFE_TEMPLATE = """\
       line-height: 1.45;
       color: #111111;
       background: #ffffff;
+      /* A font whose ligature glyphs have a bad Unicode map makes
+         `ti`, `fi`, `ft` extract as other letters, and an ATS reads
+         `producMon`. Spelling every ligature out as plain letters
+         means there is no ligature glyph to mis-map. */
+      font-variant-ligatures: none;
+      font-feature-settings: "liga" 0, "clig" 0, "dlig" 0;
     }
     h1 { font-size: 16pt; margin: 0 0 2pt 0; }
     h2 {
@@ -250,6 +257,63 @@ async def render_resume_pdf(blocks: Sequence[ContentBlock], *, title: str = "Res
             await browser.close()
 
 
+_ROUND_TRIP_WORD: Final[re.Pattern[str]] = re.compile(r"\w+", re.UNICODE)
+#: How many differing words a round-trip report lists. The counts
+#: are always complete; only the sample is capped.
+_ROUND_TRIP_SAMPLE: Final[int] = 20
+
+
+@dataclass(frozen=True, slots=True)
+class RoundTripReport:
+    """Whether the PDF's text layer reads back as the source text.
+
+    Words are compared as a multiset, case-folded, ignoring
+    punctuation, bullets and line breaks, so wrapping and layout
+    never matter but a changed, dropped or garbled word does.
+    `missing` are source words the PDF does not carry, `unexpected`
+    are words the PDF carries that the source does not.
+    """
+
+    matches: bool
+    source_words: int
+    extracted_words: int
+    missing: tuple[str, ...] = ()
+    unexpected: tuple[str, ...] = ()
+    missing_count: int = 0
+    unexpected_count: int = 0
+
+
+def verify_text_round_trip(
+    blocks: Sequence[ContentBlock], extracted_text: str, *, title: str = "Resume"
+) -> RoundTripReport:
+    """Compare the source blocks' text with the text read back from the PDF."""
+    expected: list[str] = []
+    render_blocks = build_render_blocks(blocks)
+    if not render_blocks or not render_blocks[0].name:
+        expected.extend(_ROUND_TRIP_WORD.findall(title.casefold()))
+    for block in render_blocks:
+        if block.name:
+            expected.extend(_ROUND_TRIP_WORD.findall(block.name.casefold()))
+        if block.heading:
+            expected.extend(_ROUND_TRIP_WORD.findall(block.heading.casefold()))
+        for line in block.lines:
+            expected.extend(_ROUND_TRIP_WORD.findall(line.text.casefold()))
+    actual = _ROUND_TRIP_WORD.findall(extracted_text.casefold())
+    expected_counts = Counter(expected)
+    actual_counts = Counter(actual)
+    missing_counter = expected_counts - actual_counts
+    unexpected_counter = actual_counts - expected_counts
+    return RoundTripReport(
+        matches=not missing_counter and not unexpected_counter,
+        source_words=len(expected),
+        extracted_words=len(actual),
+        missing=tuple(sorted(missing_counter)[:_ROUND_TRIP_SAMPLE]),
+        unexpected=tuple(sorted(unexpected_counter)[:_ROUND_TRIP_SAMPLE]),
+        missing_count=sum(missing_counter.values()),
+        unexpected_count=sum(unexpected_counter.values()),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class VerifiedPdfRender:
     """A rendered PDF plus the verdict of verifying it.
@@ -264,6 +328,7 @@ class VerifiedPdfRender:
     report: AtsValidationReport
     iterations: int
     date_fixes_applied: int
+    round_trip: RoundTripReport | None = None
 
 
 async def render_resume_pdf_verified(
@@ -308,6 +373,7 @@ async def render_resume_pdf_verified(
         report=report,
         iterations=iterations,
         date_fixes_applied=fixes_applied,
+        round_trip=verify_text_round_trip(current, extract_pdf_text(pdf_bytes), title=title),
     )
 
 
