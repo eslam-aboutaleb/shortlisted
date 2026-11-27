@@ -61,9 +61,18 @@ ALL_KINDS: tuple[tuple[str, str], ...] = (
 )
 
 
+_FEEDS_OFF = {name: {"enabled": False} for name in ("remotive", "arbeitnow", "remoteok")}
+
+
 def _settings(**overrides: object) -> Settings:
-    """Settings with no dotenv, so the environment is the only other input."""
-    return Settings(_env_file=None, llm={"models": MODEL_ROLES}, **overrides)
+    """Settings with no dotenv; the free board-wide feeds start switched off.
+
+    The feeds are on by default in the product (see
+    `test_free_board_feeds_are_on_by_default`), so these tests switch them off
+    first and each test turns on only the feed it is about.
+    """
+    sources = {**_FEEDS_OFF, **dict(overrides.pop("sources", {}) or {})}  # type: ignore[call-overload]
+    return Settings(_env_file=None, llm={"models": MODEL_ROLES}, sources=sources, **overrides)
 
 
 def _configured(**overrides: object) -> Settings:
@@ -96,6 +105,20 @@ def _registrations(sources: tuple[Any, ...]) -> list[tuple[str, str]]:
 # ---------------------------------------------------------------------------
 
 
+def test_free_board_feeds_are_on_by_default() -> None:
+    """Free, keyless feeds work with no environment variables at all."""
+    settings = Settings(_env_file=None, llm={"models": MODEL_ROLES})
+
+    assert settings.sources.remotive.enabled is True
+    assert settings.sources.arbeitnow.enabled is True
+    assert settings.sources.remoteok.enabled is True
+    assert sorted(source.name for source in build_configured_sources(settings)) == [
+        "arbeitnow",
+        "remoteok",
+        "remotive",
+    ]
+
+
 def test_every_board_source_is_off_by_default() -> None:
     """The empty default, so a deployment watches nothing it never named.
 
@@ -109,10 +132,6 @@ def test_every_board_source_is_off_by_default() -> None:
     assert settings.sources.lever.companies == ()
     assert settings.sources.bamboohr.tenants == ()
     assert settings.sources.teamtailor.boards == ()
-    assert settings.sources.remotive.enabled is False
-    assert settings.sources.arbeitnow.enabled is False
-    assert settings.sources.remoteok.enabled is False
-
     assert build_configured_sources(settings) == ()
 
 
