@@ -1,6 +1,6 @@
 # MCP server contracts
 
-Implementation checklist: [tasks/todo.md](../../tasks/todo.md). Operator and client setup: [integrations.md](integrations.md).
+Operator and client setup: [integrations.md](integrations.md).
 
 ## Protocol and compatibility
 

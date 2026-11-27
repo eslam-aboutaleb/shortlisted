@@ -2,6 +2,7 @@
 name = "job-agent"
 version = "0.1.0"
 description = "AI job search and application agent (local-first, single candidate)"
+license = "MIT"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     # web / api

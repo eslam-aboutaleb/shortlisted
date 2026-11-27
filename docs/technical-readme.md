@@ -119,8 +119,6 @@ access is needed. `make docker-test` runs the offline gate inside the
 multi-stage suite image (`Dockerfile.test`) with no host Python at all, and
 `make docker-test-browser` does the same for the Chromium stage.
 
-See [`JOB_AGENT_PLAN.md`](../JOB_AGENT_PLAN.md) for the plan, the traceability to
-issues, and the hazards recorded while building this.
 
 ## Privacy
 

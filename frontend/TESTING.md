@@ -89,8 +89,7 @@ artifact directories are now separate to prevent concurrent trace deletion.
 ## Deployment and rollback
 
 The production fixture isolation change itself needs no migration. The subsequent
-P0 safety work adds revisions 0021–0023; follow [P0 implementation evidence](../P0_IMPLEMENTATION.md)
-for the combined deployment order. Deploy the new
+P0 safety work adds revisions 0021–0023; apply them in order. Deploy the new
 frontend artifact, removing the old public worker asset. The first visit from a
 controlled browser may reload once to detach its old worker. Existing saved
 preferences and candidate sessions are preserved.
