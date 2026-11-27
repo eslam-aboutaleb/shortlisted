@@ -23,7 +23,8 @@ try {
     const tools = await client.listTools();
     assert.deepEqual(tools.tools.map((tool) => tool.name).sort(), [
         "get_capabilities",
-        "get_job",
+        "get_apply_route",
+        "get_capabilities",
         "list_jobs",
     ]);
     assert.equal(client.getServerVersion().name, "job-hunting-assistant");
