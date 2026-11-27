@@ -9,6 +9,7 @@ reduced to stable error codes. Disabled by default; a disabled facade answers
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import asdict
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -32,6 +33,7 @@ from app.application.capabilities.reads import (
     public_application,
 )
 from app.application.job.campaign_management import inspect_owned_campaign
+from app.application.resume.rating import prepare_host_rating, record_host_rating
 from app.application.settings.use_cases import get_settings
 from app.domain.common.clock import SystemClock
 from app.domain.common.errors import PermanentError
@@ -86,7 +88,10 @@ def _scopes(request: Request) -> list[str]:
         for scope in config.scopes
         if (config.read_enabled or not scope.endswith(":read"))
         and (config.discovery_enabled or scope not in {"discovery:write", "campaigns:write"})
-        and (config.preparation_enabled or scope not in {"resumes:write", "applications:prepare"})
+        and (
+            config.preparation_enabled
+            or scope not in {"resumes:write", "resumes:evaluate", "applications:prepare"}
+        )
         and (config.browser_enabled or scope != "browser:write")
     ]
 
@@ -171,6 +176,38 @@ def _apply_sync_handlers(*, request: Request, principal: Any) -> dict[str, ToolH
         "get_application_preview": get_application_preview,
         "get_application_confirmation": get_application_confirmation,
     }
+
+
+def _rating_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]:
+    """Host-evaluated CV rating: the calling agent judges, this server validates."""
+
+    async def get_rating_task(args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            async with _uow(request) as uow:
+                return await prepare_host_rating(
+                    uow=uow,
+                    candidate_id=principal.candidate_id,
+                    resume_id=ResumeId(str(args["resume_id"])),
+                    job_id=JobId(str(args["job_id"])),
+                )
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.NOT_FOUND, str(exc)) from exc
+
+    async def submit_rating(args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            async with _uow(request) as uow:
+                rating = await record_host_rating(
+                    uow=uow,
+                    candidate_id=principal.candidate_id,
+                    resume_id=ResumeId(str(args["resume_id"])),
+                    job_id=JobId(str(args["job_id"])),
+                    assessments=list(args["assessments"]),
+                )
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
+        return {"rating": asdict(rating), "evaluated_by": "host_agent"}
+
+    return {"get_rating_task": get_rating_task, "submit_rating": submit_rating}
 
 
 def _job_handlers(
@@ -362,6 +399,7 @@ def _job_handlers(
         "prepare_application": prepare_application,
         "get_application_review": get_application_review,
         "rate_resume": rate_resume,
+        **_rating_handlers(request=request, principal=principal),
         "tailor_resume": tailor_resume,
         "create_campaign": create_campaign,
         "list_campaigns": list_campaigns,
