@@ -825,7 +825,30 @@ export interface WorkItemsPage {
   next_cursor: string | null;
 }
 
+export interface StandingFact {
+  readonly key: string;
+  readonly fact_id: string | null;
+  readonly label: string;
+  readonly value: string;
+  /** "cv" = read from the CV, "user" = said or edited by the candidate, "" = empty. */
+  readonly source: "cv" | "user" | "";
+  readonly hint?: string;
+}
+
+export interface StandingFacts {
+  readonly slots: readonly StandingFact[];
+  readonly other: readonly StandingFact[];
+}
+
 export const api = {
+  standingFacts: () => request<StandingFacts>("/standing-facts"),
+  putStandingFact: (key: string, value: string) =>
+    request<StandingFact>(`/standing-facts/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      body: JSON.stringify({ value }),
+    }),
+  deleteStandingFact: (key: string) =>
+    request<void>(`/standing-facts/${encodeURIComponent(key)}`, { method: "DELETE" }),
   workItems: async (params: Record<string, string> = {}) => {
     const page = await request<WorkItemsPage>(`/work-items${query(params)}`);
     if (
