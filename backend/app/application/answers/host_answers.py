@@ -207,8 +207,6 @@ async def prepare_answer_task(
     banked: dict[str, dict[str, Any]] = {}
     if bank is not None:
         for q in parsed.values():
-            if is_restricted(q.category):
-                continue
             match = await bank.find_deterministic(
                 q.label, field_kind=_KINDS[q.kind], company=inputs.company or None
             )
@@ -454,7 +452,7 @@ async def _check(  # noqa: PLR0911, PLR0912, PLR0915
             "flagged": False,
             "reason": "Optional and not in the CV or his facts: left blank, he is not asked.",
         }
-    if is_restricted(question.category):
+    if is_restricted(question.category) and basis != "user_stated":
         return needs_user("EEO and legal questions are the user's to answer.")
     if basis == "unknown" or not answer:
         return needs_user("Nothing in the CV or the posting supports an answer.")
