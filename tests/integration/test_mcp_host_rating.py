@@ -106,3 +106,45 @@ async def test_a_host_agent_rates_a_cv_with_no_model_and_cannot_invent_evidence(
         assert "Python" not in str(denied)
     finally:
         await engine.dispose()
+
+
+async def test_screen_jobs_runs_through_the_dispatcher_without_returning_the_cv(settings):
+    engine = build_engine(settings)
+    owner = CandidateId(str(uuid4()))
+    resume = replace(_document(), id=ResumeId(str(uuid4())), candidate_id=owner)
+    fits = replace(
+        _job(owner, 1, title="Python Engineer"), skills=("python", "fastapi"), requirements=()
+    )
+    misses = replace(
+        _job(owner, 2, title="Dotnet Engineer"), skills=(".net", "c#", "azure"), requirements=()
+    )
+
+    def factory():
+        return SqlAlchemyUnitOfWork(engine=engine)
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(dependency_overrides={get_uow: factory}, state=SimpleNamespace())
+    )
+    dispatcher = ExternalDispatcher(
+        granted_scopes=lambda: ["resumes:evaluate"],
+        handlers=_rating_handlers(
+            request=request,  # type: ignore[arg-type]
+            principal=SimpleNamespace(candidate_id=owner),
+        ),
+    )
+    try:
+        async with factory() as uow:
+            await uow.repositories.resumes.add(resume)
+            await uow.repositories.jobs.upsert(fits)
+            await uow.repositories.jobs.upsert(misses)
+            await uow.commit()
+        out = await dispatcher.call(
+            "screen_jobs",
+            {"resume_id": str(resume.id), "job_ids": [str(misses.id), str(fits.id)]},
+        )
+        assert out["status"] == "succeeded", out
+        assert out["data"]["survivors"] == [str(fits.id)]
+        assert [r["decision"] for r in out["data"]["results"]] == ["keep", "drop"]
+        assert resume.text not in str(out)
+    finally:
+        await engine.dispose()
