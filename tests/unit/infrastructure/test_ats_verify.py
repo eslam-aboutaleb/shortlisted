@@ -38,7 +38,9 @@ from app.infrastructure.resume.ats_verify import (
 )
 from app.infrastructure.resume.rendering import (
     _fix_date_fields,
+    render_resume_html,
     render_resume_pdf_verified,
+    verify_text_round_trip,
 )
 
 pytestmark = pytest.mark.unit
@@ -351,6 +353,49 @@ class TestDetectGarbledOutput:
         assert detect_garbled_output("") == []
 
 
+class TestLigatureSubstitution:
+    """A font with a broken ligature map: the text looks like text."""
+
+    # Lines as pdftotext and pypdf both read a real CV whose Carlito
+    # ligature glyphs had the wrong ToUnicode entries.
+    GARBLED = (
+        "Senior AI/Fullstack Engineer with 5+ years of soJware engineering, "
+        "specializing in producMon-grade GenAI applicaMons and agenMc "
+        "architectures. ProRcient in Python; deployed on a pla`orm with "
+        "workZows and pa[erns."
+    )
+
+    def test_swapped_ligatures_are_reported_as_words(self) -> None:
+        markers = {violation.marker for violation in detect_garbled_output(self.GARBLED)}
+        assert {
+            "soJware",
+            "producMon",
+            "applicaMons",
+            "agenMc",
+            "ProRcient",
+            "pla`orm",
+            "workZows",
+            "pa[erns",
+        } <= markers
+
+    def test_the_repaired_text_is_clean(self) -> None:
+        repaired = (
+            "Senior AI/Fullstack Engineer with 5+ years of software engineering, "
+            "specializing in production-grade GenAI applications and agentic "
+            "architectures. Proficient in Python; deployed on a platform with "
+            "workflows and patterns."
+        )
+        assert detect_garbled_output(repaired) == []
+
+    def test_technology_names_with_inner_capitals_are_not_flagged(self) -> None:
+        text = "GitHub PostgreSQL AsyncIO WebSockets ChromaDB LangChain LiteLLM FastAPI RAGAS CI/CD"
+        assert detect_garbled_output(text) == []
+
+    def test_a_symbol_between_letters_is_reported_even_for_an_unknown_word(self) -> None:
+        violations = detect_garbled_output("A zebra`ish word")
+        assert [violation.marker for violation in violations] == ["zebra`ish"]
+
+
 class TestValidateReadingOrder:
     def test_single_column_text_is_valid(self) -> None:
         report = validate_reading_order("Jane Candidate\nSenior Engineer\nCairo, Egypt\n")
@@ -593,3 +638,32 @@ class TestRenderResumePdfVerified:
         blocks = (ContentBlock(id="exp", text="Senior Engineer"),)
         with pytest.raises(ValueError):
             await render_resume_pdf_verified(blocks, max_iterations=0)
+
+
+class TestTextRoundTrip:
+    def test_identical_text_matches_regardless_of_layout(self) -> None:
+        blocks = (
+            ContentBlock(id="exp", heading="Experience", text="- Built production-grade software"),
+        )
+        report = verify_text_round_trip(
+            blocks, "Resume\nExperience\n \u2022 Built production-\ngrade software", title="Resume"
+        )
+        assert report.matches
+        assert report.missing == () and report.unexpected == ()
+
+    def test_a_garbled_word_is_reported_on_both_sides(self) -> None:
+        blocks = (ContentBlock(id="exp", text="Built production software"),)
+        report = verify_text_round_trip(blocks, "Built producMon soJware", title="Resume")
+        assert not report.matches
+        assert report.missing == ("production", "software")
+        assert report.unexpected == ("producmon", "sojware")
+        assert report.missing_count == 2
+
+    def test_a_dropped_word_is_reported(self) -> None:
+        blocks = (ContentBlock(id="exp", text="Built the service"),)
+        report = verify_text_round_trip(blocks, "Built service", title="Resume")
+        assert report.missing == ("the",)
+
+    def test_the_template_turns_ligatures_off(self) -> None:
+        html = render_resume_html((ContentBlock(id="exp", text="Software"),))
+        assert "font-variant-ligatures: none" in html

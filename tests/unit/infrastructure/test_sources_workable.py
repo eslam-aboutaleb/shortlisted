@@ -125,7 +125,11 @@ async def test_search_maps_the_listing_and_keeps_every_country() -> None:
     assert job.employment_type == "contract"
     assert job.posted_at == datetime(2026, 10, 26, tzinfo=UTC)
     assert job.description_html == ""  # the listing carries none, and none is invented
-    assert "Talent Solutions" in job.tags
+    # Department/workplace/type are posting metadata, not candidate skills;
+    # they stay in raw and never become tags, or screening and ranking would
+    # compare "remote" and "contract" against the CV.
+    assert job.tags == ()
+    assert job.raw.get("department") == ["Talent Solutions"]
 
 
 async def test_search_follows_the_next_page_token_up_to_the_limit() -> None:
