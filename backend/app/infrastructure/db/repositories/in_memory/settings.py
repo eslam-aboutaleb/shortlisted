@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId
 from app.domain.job_search.preferences import SearchPreferences
@@ -60,6 +62,18 @@ class InMemorySettingsRepository(MemoryRepository):
             }
         )
         return BASELINE_VERSION + 1
+
+    async def get_blob(self, owner: str, key: str) -> dict[str, Any] | None:
+        row = await self._find(candidate_id=owner, key=key)
+        return dict(row["value"]) if row is not None else None
+
+    async def put_blob(self, owner: str, key: str, value: dict[str, Any]) -> None:
+        rows = self._session.committed.setdefault(self.table, [])
+        for index, row in enumerate(rows):
+            if row.get("candidate_id") == owner and row.get("key") == key:
+                rows[index] = {**row, "value": dict(value), "version": int(row["version"]) + 1}
+                return
+        rows.append({"candidate_id": owner, "key": key, "value": dict(value), "version": 1})
 
 
 def _conflict(expected_version: int, actual_version: int) -> PermanentError:
