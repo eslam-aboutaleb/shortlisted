@@ -278,13 +278,235 @@ def verify_date_fields_ascii(pdf_text: str) -> list[DateFieldViolation]:
     return violations
 
 
-def detect_garbled_output(pdf_text: str) -> list[GarbledViolation]:
-    """Find garbled-output markers: `(cid:NNN)` and U+FFFD.
+#: What a font with a broken ligature map emits instead of a
+#: ligature: the glyph's code lands on an unrelated letter or
+#: symbol (`ti` read as `M`, `ft` as `J`, `fi` as `R`, `fl` as
+#: `Z`, `tt` as `[`, `tf` as a backtick, `ff` as `d`). The text
+#: still looks like text to a length or `(cid:)` check, which
+#: is why it needs its own detector.
+_LIGATURE_SUBSTITUTIONS: Final[tuple[tuple[str, str], ...]] = (
+    ("M", "ti"),
+    ("L", "ti"),
+    ("J", "ft"),
+    ("R", "fi"),
+    ("V", "fi"),
+    ("Z", "fl"),
+    ("[", "tt"),
+    ("`", "tf"),
+    ("d", "ff"),
+)
 
-    Both mean the extractor could not map a glyph to
-    Unicode - an ATS reading the same text sees the
-    marker, not the character. Every marker is reported
-    with its position and surrounding context.
+#: Ligature-bearing words common in CVs. A token is a suspected
+#: ligature substitution only when swapping one ligature into it
+#: yields one of these and the token itself is not one: no
+#: dictionary is shipped, so this is a precise, narrow list, not
+#: a spell check. Unlisted garbled words are still caught by the
+#: symbol rule below.
+_LIGATURE_WORDS: Final[frozenset[str]] = frozenset(
+    {
+        "software",
+        "workflow",
+        "workflows",
+        "platform",
+        "platforms",
+        "field",
+        "fields",
+        "efforts",
+        "effort",
+        "proficient",
+        "proficiency",
+        "classified",
+        "certified",
+        "certification",
+        "certifications",
+        "profile",
+        "profiles",
+        "benefit",
+        "benefits",
+        "configuration",
+        "configurations",
+        "first",
+        "flow",
+        "flows",
+        "flexible",
+        "final",
+        "find",
+        "file",
+        "files",
+        "filter",
+        "after",
+        "often",
+        "craft",
+        "shift",
+        "left",
+        "soft",
+        "official",
+        "offline",
+        "different",
+        "efficient",
+        "efficiency",
+        "significant",
+        "specific",
+        "specifically",
+        "traffic",
+        "staff",
+        "stuff",
+        "affect",
+        "effective",
+        "effectively",
+        "offered",
+        "office",
+        "fixed",
+        "fix",
+        "flask",
+        "fleet",
+        "fluent",
+        "foundation",
+        "foundations",
+        "satisfaction",
+        "verification",
+        "notification",
+        "notifications",
+        "identification",
+        "classification",
+        "modification",
+        "justify",
+        "ticket",
+        "tickets",
+        "ticketing",
+        "production",
+        "agentic",
+        "automation",
+        "integration",
+        "integrations",
+        "application",
+        "applications",
+        "orchestration",
+        "evaluation",
+        "generation",
+        "authentication",
+        "optimization",
+        "collaboration",
+        "documentation",
+        "implementation",
+        "implemented",
+        "architecting",
+        "reformulation",
+        "function",
+        "functions",
+        "patterns",
+        "pattern",
+        "attention",
+        "attitude",
+        "settings",
+        "setting",
+        "testing",
+        "writing",
+        "meeting",
+        "getting",
+        "matter",
+        "better",
+        "letter",
+        "scientist",
+        "scientific",
+        "retrieval",
+        "multi",
+        "multimodal",
+    }
+)
+
+#: A word with a letter-run on both sides of one odd character.
+_WORD_TOKEN: Final[re.Pattern[str]] = re.compile(r"[A-Za-z][A-Za-z`\[\]{}|^~]*[A-Za-z]")
+#: A symbol that never sits inside an English word.
+_SYMBOL_IN_WORD: Final[re.Pattern[str]] = re.compile(r"(?<=[A-Za-z])[`\[\]{}|^~](?=[A-Za-z])")
+
+
+def _repairs_to_known_word(token: str) -> bool:
+    """Whether swapping one ligature into `token` makes a known word.
+
+    Tries each substitution at every position. A token that is
+    already a known word is never suspect.
+    """
+    if token.lower() in _LIGATURE_WORDS:
+        return False
+    for char, ligature in _LIGATURE_SUBSTITUTIONS:
+        start = token.find(char)
+        while start != -1:
+            if 0 < start < len(token) - 1 or char in "MLJRVZ":
+                candidate = token[:start] + ligature + token[start + 1 :]
+                if candidate.lower() in _LIGATURE_WORDS:
+                    return True
+                # Two substitutions in one word: `agenMc`, `mulMmodal`.
+                for char2, ligature2 in _LIGATURE_SUBSTITUTIONS:
+                    pos2 = candidate.find(char2)
+                    if pos2 != -1 and candidate.lower() != candidate:
+                        again = candidate[:pos2] + ligature2 + candidate[pos2 + 1 :]
+                        if again.lower() in _LIGATURE_WORDS:
+                            return True
+            start = token.find(char, start + 1)
+    return False
+
+
+def detect_ligature_substitution(pdf_text: str) -> list[GarbledViolation]:
+    """Find words whose ligature glyphs were extracted as other characters.
+
+    Two signals, both narrow on purpose (a false alarm on `GitHub`
+    would train the user to ignore the warning):
+
+    * a symbol such as a backtick or bracket between letters, and
+    * a word that becomes a known CV word once one or two
+      ligatures (`ti`, `ft`, `fi`, `fl`, `tt`, `tf`, `ff`) are
+      put back, as `producMon` becomes `production`.
+
+    Text that was extracted this way reads fine to a human skim and
+    passes the `(cid:)` check, but an ATS keyword match on
+    `production` or `software` fails.
+    """
+    violations: list[GarbledViolation] = []
+    seen: set[int] = set()
+    for match in _SYMBOL_IN_WORD.finditer(pdf_text):
+        seen.add(match.start())
+        violations.append(
+            GarbledViolation(
+                marker=_word_around(pdf_text, match.start()),
+                position=match.start(),
+                context=_context_around(pdf_text, match.start(), match.end()),
+            )
+        )
+    for match in _WORD_TOKEN.finditer(pdf_text):
+        token = match.group(0)
+        if any(match.start() <= pos < match.end() for pos in seen):
+            continue
+        if _repairs_to_known_word(token):
+            violations.append(
+                GarbledViolation(
+                    marker=token,
+                    position=match.start(),
+                    context=_context_around(pdf_text, match.start(), match.end()),
+                )
+            )
+    return violations
+
+
+def _word_around(text: str, index: int) -> str:
+    start = index
+    while start > 0 and not text[start - 1].isspace():
+        start -= 1
+    end = index
+    while end < len(text) and not text[end].isspace():
+        end += 1
+    return text[start:end].strip(".,;:()")
+
+
+def detect_garbled_output(pdf_text: str) -> list[GarbledViolation]:
+    """Find garbled-output markers: `(cid:NNN)`, U+FFFD and ligature swaps.
+
+    All mean the extractor could not map a glyph to
+    Unicode correctly - an ATS reading the same text sees the
+    marker or the wrong letter, not the character. Every
+    marker is reported with its position and surrounding
+    context. See `detect_ligature_substitution` for the
+    heuristic part.
     """
     violations: list[GarbledViolation] = []
     for match in _CID_MARKER.finditer(pdf_text):
@@ -303,6 +525,7 @@ def detect_garbled_output(pdf_text: str) -> list[GarbledViolation]:
                 context=_context_around(pdf_text, match.start(), match.end()),
             )
         )
+    violations.extend(detect_ligature_substitution(pdf_text))
     violations.sort(key=lambda violation: violation.position)
     return violations
 
