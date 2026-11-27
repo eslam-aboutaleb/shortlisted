@@ -22,6 +22,7 @@ try {
     await client.connect(transport);
     const tools = await client.listTools();
     assert.deepEqual(tools.tools.map((tool) => tool.name).sort(), [
+        "get_apply_route",
         "get_capabilities",
         "get_job",
         "list_jobs",
