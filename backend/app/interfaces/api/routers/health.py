@@ -114,8 +114,9 @@ async def readiness(request: Request, response: Response) -> ReadinessResponse:
                 None
                 if job_search_ready
                 else (
-                    "No configured job source. Set up a supported provider in deployment "
-                    "settings; SerpAPI Google Jobs is the built-in web-search source."
+                    "No configured job source, so nothing will be searched. Enable an "
+                    "approved provider in deployment settings; GET "
+                    "/api/connections/search/catalog lists what each one needs."
                 )
             ),
         ),
