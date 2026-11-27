@@ -64,15 +64,11 @@ async def test_a_host_agent_answers_a_form_and_cannot_invent_cv_evidence(setting
         return SqlAlchemyUnitOfWork(engine=engine)
 
     request = SimpleNamespace(
-        app=SimpleNamespace(
-            dependency_overrides={get_uow: factory}, state=SimpleNamespace()
-        ),
+        app=SimpleNamespace(dependency_overrides={get_uow: factory}, state=SimpleNamespace()),
     )
     dispatcher = ExternalDispatcher(
         granted_scopes=lambda: ["resumes:evaluate"],
-        handlers=_rating_handlers(
-            request=request, principal=SimpleNamespace(candidate_id=owner)
-        ),  # type: ignore[arg-type]
+        handlers=_rating_handlers(request=request, principal=SimpleNamespace(candidate_id=owner)),  # type: ignore[arg-type]
     )
     try:
         async with factory() as uow:
@@ -187,9 +183,7 @@ async def test_a_host_agent_answers_a_form_and_cannot_invent_cv_evidence(setting
         assert stated["status"] == "succeeded", stated
         assert stated["data"]["ready_for_form"] == {"years": "6"}
         again = await dispatcher.call("get_answer_task", base)
-        assert any(
-            "6 years of AI/ML" in f for f in again["data"]["untrusted_profile_facts"]
-        )
+        assert any("6 years of AI/ML" in f for f in again["data"]["untrusted_profile_facts"])
 
         stranger = SimpleNamespace(candidate_id=CandidateId(str(uuid4())))
         foreign = ExternalDispatcher(
