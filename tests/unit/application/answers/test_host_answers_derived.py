@@ -270,3 +270,57 @@ class TestHumanVoice:
                     questions=questions,
                     answers=answers,
                 )
+
+
+class TestInferred:
+    async def _one(self, label: str, answer: str, note: str, kind: str = "text") -> dict[str, Any]:
+        job = _job()
+        questions = [{"id": "q", "label": label, "kind": kind}]
+        answers = [{"question_id": "q", "basis": "inferred", "answer": answer, "note": note}]
+        async with _seed(job) as uow:
+            return await record_answers(
+                uow=uow,
+                candidate_id=_CANDIDATE,
+                resume_id=_RESUME,
+                job_id=job.id,
+                questions=questions,
+                answers=answers,
+            )
+
+    async def test_adjacent_skill_goes_to_the_form(self) -> None:
+        result = await self._one(
+            "Describe your Kubernetes experience",
+            "I have worked with Docker and cloud deployments and am comfortable with the basics.",
+            "CV shows Docker, Cloud Run and Terraform deployments",
+            kind="textarea",
+        )
+        assert result["ready_for_form"]["q"].startswith("I have worked with Docker")
+        assert result["needs_user"] == []
+
+    async def test_motivation_text_goes_to_the_form(self) -> None:
+        result = await self._one(
+            "Why do you want to work with us?",
+            "I build agent systems for a living and this role is exactly that work.",
+            "CV: multi-agent systems with Google ADK and LangGraph",
+            kind="textarea",
+        )
+        assert "q" in result["ready_for_form"]
+
+    @pytest.mark.parametrize(
+        "label",
+        [
+            "What was your GPA?",
+            "Graduation year",
+            "How many years of Kubernetes experience do you have?",
+            "List your certifications",
+            "Who is your current employer?",
+        ],
+    )
+    async def test_checkable_facts_are_never_inferred(self, label: str) -> None:
+        result = await self._one(label, "3", "CV shows related work")
+        assert result["ready_for_form"] == {}
+        assert [n["question_id"] for n in result["needs_user"]] == ["q"]
+
+    async def test_inferred_needs_a_note(self) -> None:
+        with pytest.raises(PermanentError, match="CV evidence"):
+            await self._one("Are you comfortable with Docker?", "Yes", "")
