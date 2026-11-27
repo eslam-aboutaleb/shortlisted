@@ -999,6 +999,7 @@ export const handlers = [
     ]),
   ),
 
+  http.get("/api/standing-facts", () => HttpResponse.json({ slots: [], other: [] })),
   http.get("/api/profile", () => HttpResponse.json(PROFILE)),
   http.get("/api/profile/facts", () => HttpResponse.json([])),
 
