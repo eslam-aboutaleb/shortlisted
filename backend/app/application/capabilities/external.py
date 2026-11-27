@@ -501,6 +501,19 @@ CATALOG += (
         read_only=False,
     ),
     command_tool(
+        "get_apply_route",
+        "jobs:read",
+        (
+            "Before applying through a host browser: the employer form's provider, the human "
+            "step to expect (CAPTCHA, login, security code) and the handoff rule. A CAPTCHA is "
+            "never solved or bypassed: fill, stop before submit and hand the prefilled "
+            "application to the candidate. Reads only the URL; no browser or model."
+        ),
+        {"apply_url": {"type": "string", "minLength": 8, "maxLength": 2000}},
+        ["apply_url"],
+        read_only=True,
+    ),
+    command_tool(
         "screen_jobs",
         "resumes:evaluate",
         (
