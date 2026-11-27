@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.application.answers.host_answers import prepare_answer_task, record_answers
 from app.application.answers.records import restored_review_origin
 from app.application.application.interrupts import HmacTokenSigner
 from app.application.application.read import get_owned_application, read_owned_applications
@@ -37,14 +38,17 @@ from app.application.capabilities.screening import DEFAULT_MIN_COVERAGE, screen_
 from app.application.job.campaign_management import inspect_owned_campaign
 from app.application.resume.rating import prepare_host_rating, record_host_rating
 from app.application.settings.use_cases import get_settings
-from app.domain.common.clock import SystemClock
+from app.domain.application_answer.answer_bank import AnswerBank
+from app.domain.common.clock import SystemClock, UuidGenerator
 from app.domain.common.errors import PermanentError, TransientError
 from app.domain.common.ids import ApplicationId, CandidateId, JobId, ResumeId
 from app.domain.ports import JobSource
 from app.infrastructure.db.engine import get_session_factory
+from app.infrastructure.db.repositories.sql.answer_bank import SqlAnswerBankRepository
 from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.provider_registry import provider_availability
+from app.interfaces.api.routers.answer_bank import UnavailableEmbeddings
 from app.interfaces.api.routers.deps import Depends_principal
 from app.interfaces.mcp import apply as apply_tools
 
@@ -257,7 +261,50 @@ def _rating_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandl
         except PermanentError as exc:
             raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
 
+    def _bank(uow: Any) -> AnswerBank:
+        return AnswerBank(
+            repository=SqlAnswerBankRepository(uow.session),
+            embeddings=UnavailableEmbeddings(),
+            candidate_id=principal.candidate_id,
+            clock=SystemClock(),
+            ids=UuidGenerator(),
+        )
+
+    async def get_answer_task(args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            async with _uow(request) as uow:
+                return await prepare_answer_task(
+                    bank=_bank(uow),
+                    uow=uow,
+                    candidate_id=principal.candidate_id,
+                    resume_id=ResumeId(str(args["resume_id"])),
+                    job_id=JobId(str(args["job_id"])),
+                    questions=list(args["questions"]),
+                )
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
+
+    async def submit_answers(args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            async with _uow(request) as uow:
+                bank = _bank(uow)
+                result = await record_answers(
+                    uow=uow,
+                    candidate_id=principal.candidate_id,
+                    resume_id=ResumeId(str(args["resume_id"])),
+                    job_id=JobId(str(args["job_id"])),
+                    questions=list(args["questions"]),
+                    answers=list(args["answers"]),
+                    bank=bank,
+                )
+                await uow.commit()
+                return result
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
+
     return {
+        "get_answer_task": get_answer_task,
+        "submit_answers": submit_answers,
         "get_rating_task": get_rating_task,
         "submit_rating": submit_rating,
         "screen_jobs": screen,
