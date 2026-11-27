@@ -1118,6 +1118,25 @@ def test_normalization_extracts_the_stated_requirements_from_the_description() -
     assert job.preferred_requirements == ("Kubernetes preferred",)
 
 
+def test_normalization_strips_a_heading_glued_to_the_first_requirement() -> None:
+    """HTML-to-text conversion can glue a section heading to the first
+    requirement ("Requirements Master's degree or PhD in ..."). The
+    heading is not part of the requirement: a rating or an answer that
+    quotes it would repeat the page's structure, not its demand.
+    """
+    raw = _raw_job(
+        index=1,
+        description_html=(
+            "<p>About the role.</p><h3>Requirements</h3>"
+            "<ul><li>5+ years of Python required</li></ul>"
+        ),
+    )
+
+    job = normalize_raw_job(raw, id_generator=SequentialGenerator(prefix="job"))
+
+    assert job.requirements == ("5+ years of Python required",)
+
+
 def test_normalization_finds_an_experience_floor_without_a_polarity_word() -> None:
     raw = _raw_job(index=1, description_html="<p>Minimum 5 years of experience.</p>")
 

@@ -420,6 +420,12 @@
     "handler": "app.interfaces.api.routers.connections.functional_parser_test"
   },
   {
+    "path": "/api/connections/search/catalog",
+    "method": "GET",
+    "operation_id": "source_catalog_api_connections_search_catalog_get",
+    "handler": "app.interfaces.api.routers.connections.source_catalog"
+  },
+  {
     "path": "/api/connections/{service_type}/configure",
     "method": "POST",
     "operation_id": "configure_connection_api_connections__service_type__configure_post",
