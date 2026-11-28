@@ -103,6 +103,7 @@ async def inspect_search_results(
             "company": job.company,
             "url": job.job_url,
             "location": list(job.location),
+            "remote_type": getattr(job.remote_type, "value", str(job.remote_type)),
             "eligibility": "excluded" if review.reasons else "unknown",
             "salary": job.salary.to_dict() if job.salary else None,
             "evidence": {"url": job.job_url, "excerpt": evidence.get("excerpt", "")},
