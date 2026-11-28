@@ -253,7 +253,16 @@ def _docker_available() -> bool:
 
 @pytest.fixture(scope="session")
 def postgres_container() -> Iterator[str]:
-    """A disposable PostgreSQL 16 + pgvector, or a skip."""
+    """A disposable PostgreSQL 16 + pgvector, or a skip.
+
+    `TEST_POSTGRES_URL` (a `postgresql+psycopg://` URL to a server that
+    may create databases and the `vector` extension) stands in for the
+    container on a machine with no Docker.
+    """
+    override = os.environ.get("TEST_POSTGRES_URL")
+    if override:
+        yield override
+        return
     if not _docker_available():
         pytest.skip("Docker is not available; integration tests are skipped")
     from testcontainers.community.postgres import PostgresContainer
@@ -265,7 +274,14 @@ def postgres_container() -> Iterator[str]:
 
 @pytest.fixture(scope="session")
 def redis_container() -> Iterator[str]:
-    """A disposable Redis, or a skip."""
+    """A disposable Redis, or a skip.
+
+    `TEST_REDIS_URL` stands in for the container on a machine with no Docker.
+    """
+    override = os.environ.get("TEST_REDIS_URL")
+    if override:
+        yield override
+        return
     if not _docker_available():
         pytest.skip("Docker is not available; integration tests are skipped")
     from testcontainers.community.redis import RedisContainer
