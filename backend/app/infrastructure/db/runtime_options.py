@@ -81,6 +81,10 @@ def effective_scopes(
         if scope not in LOCKED_OFF_SCOPES and switches.get(scope, True)
     ]
     if autopilot_enabled:
+        # The autopilot chain fills the form before it submits, so it needs the
+        # browser leg too; without it the host can never reach a reviewable page.
+        if "browser:write" not in granted and switches.get("browser:write", True):
+            granted.append("browser:write")
         granted += [
             scope
             for scope in sorted(LOCKED_OFF_SCOPES)

@@ -40,11 +40,13 @@ from app.workers.runtime import UnavailableFXRateProvider
 
 
 def _scope_configured(scope: str | None, settings: Settings) -> bool:
-    """A configured scope, or the submit scope while autopilot is enabled."""
+    """A configured scope, or the scopes autopilot brings while it is enabled."""
     from app.infrastructure.db.runtime_options import LOCKED_OFF_SCOPES
 
     if scope in LOCKED_OFF_SCOPES:
         return settings.autopilot.enabled
+    if scope == "browser:write" and settings.autopilot.enabled:
+        return True
     return scope in settings.mcp_server.scopes
 
 

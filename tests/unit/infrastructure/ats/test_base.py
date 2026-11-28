@@ -665,3 +665,37 @@ def test_a_self_describing_checkbox_keeps_its_own_label() -> None:
     )
     (field,) = extract_form_from_html(html, step_index=0).fields
     assert field.label == "I require visa sponsorship"
+
+
+def test_a_react_select_focus_shim_is_not_a_question() -> None:
+    html = (
+        "<form><label for='loc'>Location *</label><input id='loc' name='loc'>"
+        "<input aria-hidden='true' tabindex='-1' required value=''></form>"
+    )
+    form = extract_form_from_html(html, step_index=0)
+    assert [f.name for f in form.fields] == ["loc"]
+
+
+def test_a_required_marker_is_not_part_of_the_label_lookup() -> None:
+    page = FakePage("<form></form>")
+    adapter = BaseATSAdapter()
+    field = ApplicationField(
+        field_id="x", label="Expected Salary *", kind=FieldKind.TEXT, required=True
+    )
+    adapter._probe(page, ResolutionStrategy.LABEL, field)
+    assert ("get_by_label", "Expected Salary") in page.attempts
+
+
+def test_greenhouse_question_ids_are_stable_and_bracketed_ids_use_an_attribute_selector() -> None:
+    html = (
+        "<form><label for='question_39228437002'>Expected Salary*</label>"
+        "<input id='question_39228437002' name='question_39228437002' type='text'>"
+        "<fieldset><legend>Transfer</legend>"
+        "<input type='checkbox' id='question_1[]_22' name='question_1[]'>"
+        "<label for='question_1[]_22'>Confirm</label></fieldset></form>"
+    )
+    fields = extract_form_from_html(html, step_index=0).fields
+    assert [f.selector for f in fields] == [
+        "#question_39228437002",
+        '[id="question_1[]_22"]',
+    ]

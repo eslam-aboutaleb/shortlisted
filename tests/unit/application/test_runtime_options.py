@@ -85,7 +85,17 @@ async def test_submit_is_granted_only_while_autopilot_is_on() -> None:
 
     assert "applications:submit" in on
     assert "applications:submit" not in off
-    assert [s for s in on if s != "applications:submit"] == off
+    assert [s for s in on if s not in {"applications:submit", "browser:write"}] == off
+
+
+async def test_autopilot_brings_the_browser_leg_it_needs_to_fill() -> None:
+    configured = list(_settings().mcp_server.scopes)
+
+    assert "browser:write" in options.effective_scopes(configured, {}, autopilot_enabled=True)
+    assert "browser:write" not in options.effective_scopes(configured, {})
+    assert "browser:write" not in options.effective_scopes(
+        configured, {"scopes": {"browser:write": False}}, autopilot_enabled=True
+    )
 
 
 async def test_the_dashboard_can_still_switch_submit_off_under_autopilot() -> None:
