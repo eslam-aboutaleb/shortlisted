@@ -82,7 +82,11 @@ async def inspect_search_results(
             "checked_at": evidence.get("checked_at"),
             "checks": review.checks,
             "excluded_reasons": list(review.reasons),
-            "ranking": {"basis": "query_terms_then_recency", "reasons": list(entry.reasons)},
+            "ranking": {
+                "basis": "query_terms_then_recency",
+                "reasons": list(entry.reasons),
+                "title_matches": entry.in_title,
+            },
         }
         await uow.repositories.jobs.save_listing_details(
             job_to_record(
