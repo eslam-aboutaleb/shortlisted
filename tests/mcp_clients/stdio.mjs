@@ -27,7 +27,7 @@ try {
         "get_job",
         "list_jobs",
     ]);
-    assert.equal(client.getServerVersion().name, "job-hunting-assistant");
+    assert.equal(client.getServerVersion().name, "shortlisted");
     const jobs = await client.callTool({ name: "list_jobs", arguments: {} });
     assert.equal(jobs.isError, false);
     assert.equal(jobs.structuredContent.status, "succeeded");

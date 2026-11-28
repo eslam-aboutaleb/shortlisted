@@ -9,7 +9,7 @@ from typing import Any, Protocol
 from mcp import types
 from mcp.server.lowlevel import Server
 
-SERVER_NAME = "job-hunting-assistant"
+SERVER_NAME = "shortlisted"
 
 
 class CapabilityClient(Protocol):

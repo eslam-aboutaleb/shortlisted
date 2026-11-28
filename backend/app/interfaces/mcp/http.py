@@ -160,7 +160,7 @@ def install_hosted_mcp(api: FastAPI) -> HostedTransport:
             "authorization_servers": [config.oidc_issuer],
             "scopes_supported": config.scopes,
             "bearer_methods_supported": ["header"],
-            "resource_name": "Job Hunting Assistant",
+            "resource_name": "Shortlisted",
         }
 
     return transport
