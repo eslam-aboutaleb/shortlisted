@@ -131,6 +131,9 @@ class AshbySource:
         # One search pass asks every query wording of the same board, and
         # a board is served whole: reuse the answer for a short while
         # instead of fetching the identical payload once per query.
+        return await self._board_jobs()
+
+    async def _board_jobs(self) -> list[RawJob]:
         async with self._board_lock:
             cached = self._board
             if cached is not None and self._clock() - cached[0] < BOARD_CACHE_SECONDS:
@@ -182,22 +185,9 @@ class AshbySource:
                 "the URL names a different Ashby board",
                 details={"url": job_url, "board": self._board_slug},
             )
-        await self._limiter.acquire(HOST)
-        response = await self._request(
-            "GET",
-            f"{API}/{self._board_slug}",
-            params={"includeCompensation": "true"},
-        )
-        payload = _json(response)
-        listings = payload.get("jobs")
-        if not isinstance(listings, list):
-            raise PermanentError(
-                "malformed Ashby board payload: jobs is not a list",
-                details={"board": self._board_slug},
-            )
-        for entry in listings:
-            if isinstance(entry, dict) and str(entry.get("id", "")) == posting_id:
-                return _job(entry, self._company)
+        for job in await self._board_jobs():
+            if job.external_id == posting_id:
+                return job
         raise PermanentError(
             "no Ashby posting with that id on this board",
             details={"url": job_url, "board": self._board_slug},

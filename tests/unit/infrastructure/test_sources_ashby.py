@@ -405,3 +405,26 @@ async def test_queries_that_arrive_together_still_fetch_the_board_once() -> None
 
     assert len(requests) == 1
     assert all(len(r) == 2 for r in results)
+
+
+async def test_looking_up_many_postings_fetches_the_board_once() -> None:
+    requests: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(str(request.url))
+        return httpx.Response(200, json=_LISTING)
+
+    source = AshbySource(
+        BOARD_SLUG,
+        company="Acme",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        rate_limit_per_host_rps=1000,
+        monotonic=_Ticking(),
+        sleeper=_Sleeper(),
+    )
+
+    first = await source.get_job(f"https://jobs.ashbyhq.com/{BOARD_SLUG}/abc-123")
+    second = await source.get_job(f"https://jobs.ashbyhq.com/{BOARD_SLUG}/def-456")
+
+    assert (first.external_id, second.external_id) == ("abc-123", "def-456")
+    assert len(requests) == 1
