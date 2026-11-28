@@ -42,6 +42,13 @@ def _slot(key: str, label: str, pattern: str, hint: str) -> Slot:
 
 #: Order matters: the first slot whose pattern matches a title owns it.
 SLOTS: tuple[Slot, ...] = (
+    _slot(
+        "auto_consent",
+        "Auto-accept application consents",
+        r"auto-accept application consents",
+        "Yes (default) accepts privacy, data-transfer, terms and NDA checkboxes on an "
+        "application form. No makes the agent stop and ask.",
+    ),
     _slot("gender", "Gender", r"\bgender\b|\bsex\b", "Used only for forms that ask."),
     _slot("ethnicity", "Ethnicity", r"ethnic|\brace\b", "Used only for forms that ask."),
     _slot(
