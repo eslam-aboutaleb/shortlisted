@@ -60,9 +60,9 @@ async def test_a_scope_switched_off_is_not_granted() -> None:
     assert "jobs:read" in granted
 
 
-async def test_submit_can_never_be_switched_on() -> None:
+async def test_submit_is_locked_off_while_autopilot_is_off() -> None:
     async with InMemoryUnitOfWork() as uow:
-        with pytest.raises(options.OptionError):
+        with pytest.raises(options.OptionError, match="autopilot"):
             await options.save_changes(
                 uow.repositories.settings, scopes={"applications:submit": True}
             )
@@ -72,6 +72,50 @@ async def test_submit_can_never_be_switched_on() -> None:
         ["jobs:read", "applications:submit"], {"scopes": {"applications:submit": True}}
     )
     assert granted == ["jobs:read"]
+    assert "applications:submit" not in options.effective_scopes(
+        list(_settings().mcp_server.scopes), {}
+    )
+
+
+async def test_submit_is_granted_only_while_autopilot_is_on() -> None:
+    configured = list(_settings().mcp_server.scopes)
+
+    on = options.effective_scopes(configured, {}, autopilot_enabled=True)
+    off = options.effective_scopes(configured, {}, autopilot_enabled=False)
+
+    assert "applications:submit" in on
+    assert "applications:submit" not in off
+    assert [s for s in on if s != "applications:submit"] == off
+
+
+async def test_the_dashboard_can_still_switch_submit_off_under_autopilot() -> None:
+    configured = list(_settings().mcp_server.scopes)
+    async with InMemoryUnitOfWork() as uow:
+        repo = uow.repositories.settings
+        await options.save_changes(repo, scopes={"applications:submit": False})
+        await options.save_changes(
+            repo, scopes={"applications:submit": True}, autopilot_enabled=True
+        )
+        overrides = await options.load_overrides(repo)
+        assert overrides["scopes"]["applications:submit"] is True
+
+        await options.save_changes(repo, scopes={"applications:submit": False})
+        overrides = await options.load_overrides(repo)
+
+    granted = options.effective_scopes(configured, overrides, autopilot_enabled=True)
+    assert "applications:submit" not in granted
+
+
+async def test_the_dashboard_document_reports_submit_by_autopilot_state() -> None:
+    def submit_row(autopilot: bool) -> dict:
+        settings = Settings(
+            _env_file=None, llm={"models": MODELS}, autopilot={"enabled": autopilot}
+        )
+        rows = options.describe(settings, {})["mcp"]["scopes"]
+        return next(r for r in rows if r["scope"] == "applications:submit")
+
+    assert submit_row(False) == {"scope": "applications:submit", "enabled": False, "locked": True}
+    assert submit_row(True) == {"scope": "applications:submit", "enabled": True, "locked": False}
 
 
 async def test_unknown_names_are_refused() -> None:

@@ -39,6 +39,15 @@ from app.workers.names import MCP_OPERATIONS_TASK
 from app.workers.runtime import UnavailableFXRateProvider
 
 
+def _scope_configured(scope: str | None, settings: Settings) -> bool:
+    """A configured scope, or the submit scope while autopilot is enabled."""
+    from app.infrastructure.db.runtime_options import LOCKED_OFF_SCOPES
+
+    if scope in LOCKED_OFF_SCOPES:
+        return settings.autopilot.enabled
+    return scope in settings.mcp_server.scopes
+
+
 async def require_authority(
     record: OperationRecord, settings: Settings, grants: SqlGrantStore | None = None
 ) -> None:
@@ -47,7 +56,7 @@ async def require_authority(
     if (
         not config.enabled
         or tool is None
-        or tool.required_scope not in config.scopes
+        or not _scope_configured(tool.required_scope, settings)
         or (
             record.tool in {"search_jobs", "verify_job", "create_campaign"}
             and not config.discovery_enabled

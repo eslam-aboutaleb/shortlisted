@@ -55,7 +55,7 @@ export function OptionsPanel() {
               <li key={item.scope} className="flex items-center justify-between text-sm">
                 <span>
                   <code>{item.scope}</code>
-                  {item.locked ? " (always off: submitting is your action)" : ""}
+                  {item.locked ? " (off until autopilot is enabled)" : ""}
                 </span>
                 <Switch
                   aria-label={`${item.scope} scope`}

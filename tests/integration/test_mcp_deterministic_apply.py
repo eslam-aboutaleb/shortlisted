@@ -84,7 +84,9 @@ def _record(owner: CandidateId, job_id: JobId, *, mode: OperationMode) -> Applic
     )
 
 
-def _app(settings, owner: CandidateId, *, browser_enabled: bool = True) -> FastAPI:
+def _app(
+    settings, owner: CandidateId, *, browser_enabled: bool = True, autopilot: bool = False
+) -> FastAPI:
     engine = build_engine(settings)
     store = SqlOperationStore(async_sessionmaker(engine, expire_on_commit=False))
     app = FastAPI()
@@ -94,7 +96,8 @@ def _app(settings, owner: CandidateId, *, browser_enabled: bool = True) -> FastA
                 enabled=True,
                 browser_enabled=browser_enabled,
                 scopes=list(SCOPES),
-            )
+            ),
+            "autopilot": settings.autopilot.model_copy(update={"enabled": autopilot}),
         }
     )
     app.state.run_registry = RunRegistry()
@@ -130,12 +133,63 @@ async def test_catalog_scopes_and_browser_gating(settings):
             # open_application stands or hides with fill_application: same
             # provider requirement, same fail-closed rule.
             assert ("open_application" in tools) == ("fill_application" in tools)
-            # Submission is a human action in the web UI: the scope is locked
-            # off even when the configuration lists it, so the tool is never
-            # offered to a connected agent.
+            # With autopilot off the submit scope is locked off even when the
+            # configuration lists it, so the tool is never offered.
             assert "submit_application" not in tools
+
     finally:
         await app.state.test_engine.dispose()
+
+
+async def test_submit_is_offered_only_while_autopilot_is_enabled(settings):
+    owner = CandidateId(str(uuid4()))
+    app = _app(settings, owner, autopilot=True)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://test"
+        ) as client:
+            tools = {t["name"]: t for t in (await client.get("/api/mcp/v1/tools")).json()["tools"]}
+            assert tools["submit_application"]["required_scope"] == "applications:submit"
+    finally:
+        await app.state.test_engine.dispose()
+
+
+async def test_the_worker_refuses_a_queued_submit_unless_autopilot_is_enabled(settings):
+    from datetime import timedelta
+
+    from app.application.capabilities.external import ErrorCode, ToolError
+    from app.application.capabilities.operations import OperationRecord, OperationState
+    from app.workers.mcp_operations import require_authority
+
+    now = datetime.now(UTC)
+    record = OperationRecord(
+        id=f"op-{uuid4().hex[:8]}",
+        principal=str(CandidateId(str(uuid4()))),
+        tool="submit_application",
+        idempotency_key=f"idem-{uuid4().hex[:8]}",
+        input_hash="x",
+        state=OperationState.QUEUED,
+        created_at=now,
+        updated_at=now,
+        expires_at=now + timedelta(hours=1),
+    )
+    config = McpServerSettings(enabled=True, browser_enabled=True)
+
+    async def attempt(autopilot: bool) -> None:
+        await require_authority(
+            record,
+            settings.model_copy(
+                update={
+                    "mcp_server": config,
+                    "autopilot": settings.autopilot.model_copy(update={"enabled": autopilot}),
+                }
+            ),
+        )
+
+    with pytest.raises(ToolError) as refused:
+        await attempt(False)
+    assert refused.value.code is ErrorCode.POLICY_BLOCKED
+    await attempt(True)
 
 
 async def test_argument_refusals_happen_before_anything_queues(settings):
@@ -164,7 +218,7 @@ async def test_argument_refusals_happen_before_anything_queues(settings):
             assert locked["error"]["code"] == "not_found", locked
             bad_mode = await call(
                 "open_application",
-                {"idempotency_key": "a", "job_id": str(uuid4()), "mode": "autopilot"},
+                {"idempotency_key": "a", "job_id": str(uuid4()), "mode": "yolo"},
             )
             assert bad_mode["error"]["code"] == "invalid_arguments"
             empty = await call(
