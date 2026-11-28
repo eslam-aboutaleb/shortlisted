@@ -76,10 +76,14 @@ class ManagedBrowserCommands:
             )
             if record is None:
                 raise ToolError(ErrorCode.NOT_FOUND, "No such application.")
-            if record.mode not in {OperationMode.FILL_ONLY, OperationMode.REVIEW_AND_SUBMIT}:
+            if record.mode not in {
+                OperationMode.FILL_ONLY,
+                OperationMode.REVIEW_AND_SUBMIT,
+                OperationMode.AUTOPILOT,
+            }:
                 raise ToolError(
                     ErrorCode.POLICY_BLOCKED,
-                    "Select an explicit fill-only or review-and-submit run in the web UI first.",
+                    "Select a fill-only, review-and-submit or autopilot run in the web UI first.",
                 )
             await context.checkpoint(
                 {

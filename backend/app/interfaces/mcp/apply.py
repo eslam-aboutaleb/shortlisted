@@ -30,6 +30,7 @@ from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.application.answers.records import ApplicationAnswerRecord
+from app.application.application.autopilot import AutopilotPolicy
 from app.application.application.execute import FillApplicationUseCase, StartApplicationUseCase
 from app.application.application.interrupts import TokenSigner
 from app.application.application.managed_helpers import execution_request, pause_of
@@ -69,6 +70,7 @@ from app.domain.ports import (
     UnitOfWork,
 )
 from app.domain.resume import to_selection_resume
+from app.infrastructure.application.autopilot_log import SqlAutopilotEventLog
 from app.infrastructure.application.state_machine import ApplicationStateMachineAdapter
 from app.infrastructure.application.submission_authorization import SqlSubmissionAuthorizer
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -83,9 +85,13 @@ BrowserRelease = Callable[[str, str], Awaitable[None]]
 _MODES: dict[str, OperationMode] = {
     "fill_only": OperationMode.FILL_ONLY,
     "review_and_submit": OperationMode.REVIEW_AND_SUBMIT,
+    "autopilot": OperationMode.AUTOPILOT,
 }
 
 _MAX_ANSWERS = 100
+
+#: Phrases that mark the autopilot gate's own refusals.
+_AUTOPILOT_REFUSALS = ("the autopilot", "autopilot mode")
 
 
 class DeterministicApplyCommands:
@@ -138,8 +144,10 @@ class DeterministicApplyCommands:
         if mode is None:
             raise ToolError(
                 ErrorCode.INVALID_ARGUMENTS,
-                "mode must be fill_only or review_and_submit.",
+                "mode must be fill_only, review_and_submit or autopilot.",
             )
+        if mode is OperationMode.AUTOPILOT:
+            self._autopilot_policy()
         user_answers = args.get("user_answers") or {}
         job, record, replay = await self._record_for_open(
             context, owner, job_id, mode, url_override=str(args.get("url") or "")
@@ -519,6 +527,87 @@ class DeterministicApplyCommands:
             },
         )
 
+    def _autopilot_policy(self) -> AutopilotPolicy:
+        """The autopilot bounds, or a refusal when autopilot is not enabled."""
+        settings = self.request_factory().app.state.settings
+        if not settings.autopilot.enabled:
+            # The tool is not even offered in this state; a stale queued
+            # command or a direct call meets the same answer.
+            raise ToolError(
+                ErrorCode.POLICY_BLOCKED,
+                "Submitting over MCP is available only while autopilot is enabled "
+                "(APP_AUTOPILOT__ENABLED=true). Submit from the web UI instead.",
+            )
+        return AutopilotPolicy.from_settings(settings)
+
+    def _submit_result(
+        self, record: ApplicationRecord, outcome: Any, policy: AutopilotPolicy
+    ) -> OperationOutcome:
+        return OperationOutcome(
+            OperationState.UNCERTAIN
+            if outcome.status is ApplicationStatus.SUBMISSION_UNCERTAIN
+            else OperationState.SUCCEEDED,
+            {
+                "application_id": str(record.id),
+                "status": outcome.status.value,
+                "submitted": outcome.submitted,
+                "duplicate": outcome.duplicate,
+                "dry_run": policy.dry_run and not outcome.submitted,
+                "confirmation": (
+                    outcome.confirmation.as_payload() if outcome.confirmation is not None else None
+                ),
+                "review_url": application_review_url(self.ui_base_url, str(record.id)),
+            },
+        )
+
+    @staticmethod
+    def _confirmed_token(args: dict[str, Any]) -> str:
+        """The preview token, once the caller has confirmed; refuse otherwise."""
+        if args.get("confirm") is not True:
+            raise ToolError(
+                ErrorCode.INVALID_ARGUMENTS,
+                "Pass confirm: true with the preview token to submit.",
+            )
+        token = args.get("preview_token")
+        if not token:
+            raise ToolError(
+                ErrorCode.INVALID_ARGUMENTS,
+                "Review the final values with get_application_preview and pass its preview_token.",
+            )
+        return str(token)
+
+    @staticmethod
+    def _already_submitted(record: ApplicationRecord) -> OperationOutcome:
+        return OperationOutcome(
+            OperationState.SUCCEEDED,
+            {
+                "application_id": str(record.id),
+                "status": ApplicationStatus.SUBMITTED.value,
+                "submitted": True,
+                "duplicate": True,
+                "dry_run": False,
+                "confirmation": None,
+            },
+        )
+
+    @staticmethod
+    async def _autopilot_record(
+        work: UnitOfWork, application_id: ApplicationId, owner: CandidateId
+    ) -> ApplicationRecord:
+        """The owned application, which must have been prepared in AUTOPILOT mode."""
+        record: ApplicationRecord | None = await work.repositories.applications.get(
+            application_id, candidate_id=owner
+        )
+        if record is None:
+            raise ToolError(ErrorCode.NOT_FOUND, "No such application.")
+        if record.mode is not OperationMode.AUTOPILOT:
+            raise ToolError(
+                ErrorCode.POLICY_BLOCKED,
+                "Only an application prepared in AUTOPILOT mode can be submitted over "
+                "MCP. Submit this one from the web UI.",
+            )
+        return record
+
     async def submit(self, context: OperationContext) -> OperationOutcome:
         """Click the submit control for a snapshot the caller confirmed.
 
@@ -531,39 +620,16 @@ class DeterministicApplyCommands:
         """
         owner = CandidateId(context.record.principal)
         args = context.record.arguments
-        if args.get("confirm") is not True:
-            raise ToolError(
-                ErrorCode.INVALID_ARGUMENTS,
-                "Pass confirm: true with the preview token to submit.",
-            )
-        token = args.get("preview_token")
-        if not token:
-            raise ToolError(
-                ErrorCode.INVALID_ARGUMENTS,
-                "Review the final values with get_application_preview and pass its preview_token.",
-            )
+        policy = self._autopilot_policy()
+        token = self._confirmed_token(args)
         application_id = ApplicationId(str(args["application_id"]))
         async with self.registry.submit_guard(application_id), self.uow_factory() as work:
-            record: ApplicationRecord | None = await work.repositories.applications.get(
-                application_id,
-                candidate_id=owner,
-            )
-            if record is None:
-                raise ToolError(ErrorCode.NOT_FOUND, "No such application.")
+            record = await self._autopilot_record(work, application_id, owner)
             if record.status is ApplicationStatus.SUBMITTED:
                 # The browser that submitted it is gone, so a second submit
                 # has nothing left to click. The answer is the same
                 # `duplicate` the use case reports for the same state.
-                return OperationOutcome(
-                    OperationState.SUCCEEDED,
-                    {
-                        "application_id": str(record.id),
-                        "status": ApplicationStatus.SUBMITTED.value,
-                        "submitted": True,
-                        "duplicate": True,
-                        "confirmation": None,
-                    },
-                )
+                return self._already_submitted(record)
             entry = self.registry.get(application_id)
             if entry is not None and entry.outcome is not None and entry.outcome.dry_run:
                 # Every MCP fill is a dry run: evidence for the caller, never
@@ -621,6 +687,8 @@ class DeterministicApplyCommands:
                     uow=cast(SqlAlchemyUnitOfWork, work),
                     candidate_id=owner,
                 ),
+                autopilot=policy,
+                autopilot_log=SqlAutopilotEventLog(self.db_engine),
             )
             guard = self.registry.submit_guard(record.id)
             try:
@@ -651,6 +719,14 @@ class DeterministicApplyCommands:
                 # submit starts a fresh real run from them.
                 await work.commit()
                 raise ToolError(ErrorCode.USER_ACTION_REQUIRED, str(exc)) from exc
+            except PermanentError as exc:
+                await work.commit()
+                if any(phrase in str(exc) for phrase in _AUTOPILOT_REFUSALS):
+                    # The autopilot bounds said no (daily cap, switch off). The
+                    # refusal receipt is already in the audit log; the caller
+                    # gets a plain policy answer, not an unknown outcome.
+                    raise ToolError(ErrorCode.POLICY_BLOCKED, str(exc)) from exc
+                raise
             except BaseException:
                 # Anything else has already been recorded on the row, and
                 # the commit is what makes that record real. Without it the
@@ -665,23 +741,7 @@ class DeterministicApplyCommands:
                 await work.commit()
             finally:
                 await self._release_held_run(record, entry)
-            return OperationOutcome(
-                OperationState.UNCERTAIN
-                if outcome.status is ApplicationStatus.SUBMISSION_UNCERTAIN
-                else OperationState.SUCCEEDED,
-                {
-                    "application_id": str(record.id),
-                    "status": outcome.status.value,
-                    "submitted": outcome.submitted,
-                    "duplicate": outcome.duplicate,
-                    "confirmation": (
-                        outcome.confirmation.as_payload()
-                        if outcome.confirmation is not None
-                        else None
-                    ),
-                    "review_url": application_review_url(self.ui_base_url, str(record.id)),
-                },
-            )
+            return self._submit_result(record, outcome, policy)
 
 
 async def read_answers(
