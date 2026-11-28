@@ -27,6 +27,7 @@ from app.infrastructure.ats.base import (
     MAX_SELECTOR_DEPTH,
     BaseATSAdapter,
     guard_selector,
+    extract_form_from_html,
 )
 
 
@@ -588,3 +589,79 @@ async def test_signup_where_there_is_no_form_touches_nothing() -> None:
     )
     assert created is False
     assert page.actions == []
+
+
+def test_aria_required_controls_are_required() -> None:
+    """React-built boards (Greenhouse job-boards) mark mandatory inputs
+    with aria-required and no native required attribute."""
+    html = (
+        '<form><label for="a">Email*</label>'
+        '<input id="a" name="email" aria-required="true">'
+        '<label for="b">Website</label><input id="b" name="site" aria-required="false">'
+        '<label for="c">Phone</label><input id="c" name="phone" required></form>'
+    )
+    form = extract_form_from_html(html, step_index=0)
+    required = {f.name: f.required for f in form.fields}
+    assert required == {"email": True, "site": False, "phone": True}
+
+
+class _LatePaintPage(FakePage):
+    """A single-page app: the form only exists once the page has waited."""
+
+    def __init__(self, html: str) -> None:
+        super().__init__("<html><body><div id='root'></div></body></html>")
+        self._late = html
+        self.waits: list[str] = []
+
+    async def wait_for_selector(self, selector: str, *, timeout: int) -> None:
+        self.waits.append(f"selector:{timeout}")
+        self._html = self._late
+
+    async def wait_for_load_state(self, state: str, *, timeout: int) -> None:
+        self.waits.append(f"{state}:{timeout}")
+
+
+async def test_extraction_waits_for_a_single_page_app_to_paint_its_form() -> None:
+    page = _LatePaintPage('<form><label for="a">Name</label><input id="a" name="name"></form>')
+    form = await BaseATSAdapter().extract_form(page, step_index=0)
+    assert [f.name for f in form.fields] == ["name"]
+    assert [w.split(":")[0] for w in page.waits] == ["selector", "networkidle"]
+
+
+async def test_extraction_reads_a_page_that_never_paints_a_control() -> None:
+    page = FakePage("<html><body><p>closed</p></body></html>")
+    form = await BaseATSAdapter().extract_form(page, step_index=0)
+    assert form.fields == ()
+
+
+def test_a_legendless_fieldset_takes_its_question_label() -> None:
+    html = (
+        "<form><fieldset><label for='q'>Are you legally authorized to work?</label>"
+        "<input type='radio' id='q-0' name='q'><label for='q-0'>Yes</label>"
+        "<input type='radio' id='q-1' name='q'><label for='q-1'>No</label></fieldset></form>"
+    )
+    form = extract_form_from_html(html, step_index=0)
+    (field,) = form.fields
+    assert field.label == "Are you legally authorized to work?"
+    assert list(field.options) == ["Yes", "No"]
+
+
+def test_a_lone_checkbox_in_a_legended_fieldset_is_labelled_by_the_question() -> None:
+    html = (
+        "<form><fieldset><legend>Point of Data Transfer *</legend>"
+        "<input type='checkbox' id='c' name='c' required><label for='c'>Confirm</label>"
+        "</fieldset></form>"
+    )
+    (field,) = extract_form_from_html(html, step_index=0).fields
+    assert field.label == "Point of Data Transfer *"
+    assert field.required is True
+
+
+def test_a_self_describing_checkbox_keeps_its_own_label() -> None:
+    html = (
+        "<form><fieldset><legend>Work authorization</legend>"
+        "<input type='checkbox' id='a' name='s'><label for='a'>I require visa sponsorship</label>"
+        "</fieldset></form>"
+    )
+    (field,) = extract_form_from_html(html, step_index=0).fields
+    assert field.label == "I require visa sponsorship"

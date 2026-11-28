@@ -292,6 +292,53 @@ def _radio_group(tag: Tag, soup: Tag) -> list[Tag] | None:
     return group if len(group) > 1 else None
 
 
+_FORM_CONTROL_WAIT_MS = 10_000
+_FORM_SETTLE_WAIT_MS = 4_000
+
+
+async def _await_form_controls(page: Any) -> None:
+    """Best-effort wait for a rendered form control, then network idle."""
+    try:
+        await page.wait_for_selector(
+            "input:not([type=hidden]), textarea, select", timeout=_FORM_CONTROL_WAIT_MS
+        )
+        await page.wait_for_load_state("networkidle", timeout=_FORM_SETTLE_WAIT_MS)
+    except Exception:  # noqa: BLE001 - a slow page is read as it stands
+        return
+
+
+_BARE_CONSENT_LABELS = frozenset(
+    {"confirm", "yes", "i agree", "agree", "i confirm", "accept", "i accept", "ok", "i consent"}
+)
+
+
+def _checkbox_question(tag: Tag, label: str) -> str:
+    """Give a bare option ("Confirm") the question it answers.
+
+    An option that only says "Confirm" or "I agree" means nothing without
+    the legend of its fieldset, so the legend becomes the label. A
+    self-describing option ("I require visa sponsorship") keeps its own.
+    """
+    if label.strip(" .*").lower() not in _BARE_CONSENT_LABELS:
+        return label
+    fieldset = tag.find_parent("fieldset")
+    legend = fieldset.find("legend") if fieldset is not None else None
+    question = legend.get_text(" ", strip=True) if legend is not None else ""
+    return question or label
+
+
+def _is_required(tag: Tag) -> bool:
+    """Whether a control is mandatory.
+
+    Native ``required`` is not the only signal: React-built boards
+    (Greenhouse job-boards) mark mandatory inputs with
+    ``aria-required="true"`` and no ``required`` attribute.
+    """
+    if tag.has_attr("required"):
+        return True
+    return (_attr(tag, "aria-required") or "").strip().lower() == "true"
+
+
 def _radio_field(group: list[Tag], soup: Tag, *, step_index: int) -> ApplicationField:
     """One field for a whole radio group.
 
@@ -310,7 +357,7 @@ def _radio_field(group: list[Tag], soup: Tag, *, step_index: int) -> Application
         name=name or None,
         label=label,
         kind=FieldKind.RADIO,
-        required=any(member.has_attr("required") for member in group),
+        required=any(_is_required(member) for member in group),
         options=options,
         radio_options=options,
         current_value=_current_value(head),
@@ -335,6 +382,15 @@ def _group_label(tag: Tag, soup: Tag) -> tuple[str, str | None]:
         named = _labelled_by(fieldset, soup)
         if named:
             return named, "label"
+        # Ashby-style groups: no <legend>, the question is a direct-child
+        # <label> that points at no member control.
+        member_ids = {
+            _attr(member, "id") for member in fieldset.find_all("input") if _attr(member, "id")
+        }
+        for child in fieldset.find_all("label", recursive=False):
+            text = child.get_text(" ", strip=True)
+            if text and _attr(child, "for") not in member_ids and child.find("input") is None:
+                return text, "label"
     return _label_for(tag, soup)
 
 
@@ -342,6 +398,8 @@ def _extract_field(tag: Tag, soup: Tag, *, step_index: int, index: int) -> Appli
     field_id = _field_id(tag, index)
     label, label_source = _label_for(tag, soup)
     kind, input_type = _kind_for(tag)
+    if kind is FieldKind.CHECKBOX:
+        label = _checkbox_question(tag, label)
     return ApplicationField(
         field_id=field_id,
         name=_attr(tag, "name"),
@@ -350,7 +408,7 @@ def _extract_field(tag: Tag, soup: Tag, *, step_index: int, index: int) -> Appli
         aria_label=_attr(tag, "aria-label"),
         input_type=input_type,
         kind=kind,
-        required=tag.has_attr("required"),
+        required=_is_required(tag),
         options=_options_for(tag, soup),
         current_value=_current_value(tag),
         confidence=_LABEL_CONFIDENCE.get(label_source or "", 0.4),
@@ -707,7 +765,15 @@ class BaseATSAdapter:
     # -- extraction --------------------------------------------------------
 
     async def extract_form(self, page: Any, *, step_index: int) -> ApplicationForm:
-        """Map the page's DOM to typed fields (spec §25)."""
+        """Map the page's DOM to typed fields (spec §25).
+
+        Single-page-app boards (Ashby, newer Greenhouse) paint the form
+        after ``domcontentloaded``; reading the DOM at that moment yields
+        an empty form. Wait, bounded, for the first control and for the
+        network to settle. A page that never shows a control still gets
+        read, so a genuinely empty page reports as empty, not as an error.
+        """
+        await _await_form_controls(page)
         return extract_form_from_html(await page.content(), step_index=step_index)
 
     # -- the selector strategy (spec §94) --------------------------------
