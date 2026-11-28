@@ -23,12 +23,12 @@ Configure the client to launch:
 ```json
 {
     "mcpServers": {
-        "job-hunting-assistant": {
+        "shortlisted": {
             "command": "uv",
             "args": [
                 "run",
                 "--project",
-                "/absolute/path/job-hunting-assistant/backend",
+                "/absolute/path/shortlisted/backend",
                 "python",
                 "-m",
                 "app.interfaces.mcp"

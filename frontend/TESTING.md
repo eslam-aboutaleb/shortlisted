@@ -1,6 +1,6 @@
 # Production fixture isolation
 
-Implements [issue #19 (P0, implementation priority 01)](https://github.com/eslam-aboutaleb/job-hunting-assistant/issues/19).
+Implements issue #19 (P0, implementation priority 01).
 
 Production and ordinary development now use the configured backend regardless of
 browser storage or query parameters. Vite eliminates the E2E bootstrap import

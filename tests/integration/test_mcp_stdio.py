@@ -115,7 +115,7 @@ def _params(url: str, token: str = TOKEN) -> StdioServerParameters:
 async def test_initialize_list_and_call_over_stdio(backend_url: str) -> None:
     async with _connect(_params(backend_url)) as session:
         init = await session.initialize()
-        assert init.serverInfo.name == "job-hunting-assistant"
+        assert init.serverInfo.name == "shortlisted"
 
         tools = {t.name: t for t in (await session.list_tools()).tools}
         assert set(tools) == {"get_apply_route", "get_capabilities", "list_jobs", "get_job"}

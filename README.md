@@ -1,4 +1,4 @@
-# Job Hunting Assistant
+# Shortlisted
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -70,17 +70,17 @@ checkout in place of `/absolute/path`.
 ```bash
 claude mcp add --transport stdio --scope user \
   --env JOB_AGENT_MCP_BACKEND_URL=http://127.0.0.1:8000 \
-  job-hunting-assistant -- \
+  shortlisted -- \
   uv run --project /absolute/path/shortlisted/backend python -m app.interfaces.mcp
 ```
 
-Then run `/mcp` inside Claude Code to check that `job-hunting-assistant` is connected.
+Then run `/mcp` inside Claude Code to check that `shortlisted` is connected.
 (`--scope user` makes it available in every project; drop it to keep it to the current one.)
 
 **Codex**
 
 ```bash
-codex mcp add job-hunting-assistant \
+codex mcp add shortlisted \
   --env JOB_AGENT_MCP_BACKEND_URL=http://127.0.0.1:8000 -- \
   uv run --project /absolute/path/shortlisted/backend python -m app.interfaces.mcp
 ```
@@ -88,7 +88,7 @@ codex mcp add job-hunting-assistant \
 Or add it to `~/.codex/config.toml` yourself:
 
 ```toml
-[mcp_servers.job-hunting-assistant]
+[mcp_servers.shortlisted]
 command = "uv"
 args = ["run", "--project", "/absolute/path/shortlisted/backend", "python", "-m", "app.interfaces.mcp"]
 env = { JOB_AGENT_MCP_BACKEND_URL = "http://127.0.0.1:8000" }
