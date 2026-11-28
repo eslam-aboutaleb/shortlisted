@@ -307,7 +307,16 @@ __all__ = [
 #: single-page board whose script bundle is refused paints an empty form.
 _RECAPTCHA_HOSTS = frozenset({"www.google.com", "www.gstatic.com", "www.recaptcha.net"})
 VENDOR_ASSET_HOSTS: dict[str, frozenset[str]] = {
-    "ashbyhq.com": frozenset({"cdn.ashbyprd.com", "app.ashbyhq.com"}) | _RECAPTCHA_HOSTS,
+    "ashbyhq.com": frozenset(
+        {
+            "cdn.ashbyprd.com",
+            "app.ashbyhq.com",
+            # Where Ashby's own form sends the CV. Without it the upload
+            # looks fine on the page and the form reports "Resume missing".
+            "ashbyhq-infra-prd-main-app-uploaded-files-us-east-1.s3.us-east-1.amazonaws.com",
+        }
+    )
+    | _RECAPTCHA_HOSTS,
     "greenhouse.io": frozenset({"job-boards.cdn.greenhouse.io"}) | _RECAPTCHA_HOSTS,
 }
 

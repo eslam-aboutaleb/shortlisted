@@ -75,6 +75,13 @@ class _FakePage:
         self.uploaded_bytes: list[bytes] = []
         self.screenshots: list[tuple[str, bool]] = []
         self.reject_uploads = False
+        self.waited_for: list[str] = []
+        self.wait_fails = False
+
+    async def wait_for_function(self, _expression: str, **options: Any) -> None:
+        self.waited_for.append(options["arg"])
+        if self.wait_fails:
+            raise TimeoutError("the form never showed the file")
 
     def locator(self, _selector: str) -> _FakeLocator:
         return _FakeLocator(self)
@@ -359,6 +366,50 @@ class TestUploadResume:
         assert len(uploaded) == 1
         assert Path(uploaded[0]).parent == tmp_path / "profile" / "scratch"
         assert manager.page.uploaded_bytes == [b"%PDF-1.7 resume bytes"]
+
+    async def test_the_upload_waits_until_the_form_shows_the_file(self, tmp_path: Path) -> None:
+        """Ashby takes the CV in the background: a submit clicked at once says
+        "Resume missing", so the session waits for the file's name on the page."""
+        session, manager, *_ = _session(tmp_path)
+        await manager.launch(target_host="boards.example.test")
+
+        await session.upload_resume(resume_id=ResumeId("resume-1"))
+
+        assert manager.page.waited_for == [Path(manager.page.uploaded_paths[0]).name]
+
+    async def test_a_form_that_never_shows_the_name_does_not_fail_the_upload(
+        self, tmp_path: Path
+    ) -> None:
+        session, manager, *_ = _session(tmp_path)
+        await manager.launch(target_host="boards.example.test")
+        manager.page.wait_fails = True
+
+        await session.upload_resume(resume_id=ResumeId("resume-1"))
+
+        assert len(manager.page.uploaded_paths) == 1
+
+    async def test_the_uploaded_file_carries_a_document_extension(self, tmp_path: Path) -> None:
+        """Ashby silently drops a `.bin` upload, so the name must say it is a PDF."""
+        session, manager, *_ = _session(tmp_path)
+        await manager.launch(target_host="boards.example.test")
+
+        await session.upload_resume(resume_id=ResumeId("resume-1"))
+
+        assert Path(manager.page.uploaded_paths[0]).suffix == ".pdf"
+
+    @pytest.mark.parametrize(
+        ("data", "suffix"),
+        [
+            (b"%PDF-1.7 x", ".pdf"),
+            (b"PK\x03\x04 word", ".docx"),
+            (b"\xd0\xcf\x11\xe0 old", ".doc"),
+            (b"unknown", ".pdf"),
+        ],
+    )
+    def test_the_extension_is_read_from_the_bytes(self, data: bytes, suffix: str) -> None:
+        from app.infrastructure.browser.session import _document_suffix
+
+        assert _document_suffix(data) == suffix
 
     async def test_the_decrypted_resume_does_not_outlive_the_upload(self, tmp_path: Path) -> None:
         """A CV is decrypted to reach the vendor's file control, so it must not
