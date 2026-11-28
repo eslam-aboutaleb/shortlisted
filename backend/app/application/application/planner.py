@@ -46,6 +46,7 @@ from enum import StrEnum
 from typing import Final
 
 from app.application.answers.generate import AnswerGenerationService
+from app.application.answers.standing_rules import StandingRules
 from app.application.answers.validate import TruthfulnessValidator
 from app.application.application.complexity import (
     ATSSignals,
@@ -339,6 +340,7 @@ class ApplicationPlanner:
         resume_selection: ResumeSelectionStrategy | None = None,
         user_answers: Mapping[str, str] | None = None,
         previous_user_answers: Sequence[PreviousUserAnswer] = (),
+        standing: StandingRules | None = None,
     ) -> None:
         if validator is None:
             raise PermanentError(
@@ -346,6 +348,7 @@ class ApplicationPlanner:
                 "a planner without one would plan generated text unchecked",
             )
         self._answers = answers
+        self._standing = standing
         self._validator = validator
         self._resume_selection = resume_selection
         self._user_answers = dict(user_answers or {})
@@ -437,6 +440,18 @@ class ApplicationPlanner:
                 origin=FieldOrigin.USER_PROVIDED,
                 confidence=1.0,
             )
+        if self._standing is not None:
+            decided = self._standing.answer_for(question, kind=field.kind, label=field.label)
+            if decided is not None:
+                answer, why = decided
+                return _planned(
+                    field,
+                    question,
+                    answer=answer,
+                    origin=FieldOrigin.USER_PROVIDED,
+                    confidence=1.0,
+                    note=f"standing answer: {why}",
+                )
         if field.needs_user_review:
             return _needs_user(
                 field,
