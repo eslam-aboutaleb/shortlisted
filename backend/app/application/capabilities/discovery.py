@@ -8,7 +8,7 @@ from app.application.capabilities.delivery import OperationContext, OperationHan
 from app.application.capabilities.external import ErrorCode, ToolError, truncate_text
 from app.application.capabilities.reads import public_job
 from app.application.connections.effective import EffectiveCapability, guard_sources
-from app.application.job.discovery_loop import discover_until_target
+from app.application.job.discovery_loop import discover_until_target, open_to_remote_candidate
 from app.application.job.refresh import refresh_owned_listings
 from app.application.job.search_workflow import search_owned_jobs
 from app.domain.common.ids import CandidateId, JobId
@@ -138,6 +138,8 @@ class DiscoveryCommands:
             if (item.get("verification") or {}).get("geographic_hiring") == "excluded":
                 return False
             if not (item.get("ranking") or {}).get("title_matches"):
+                return False
+            if not open_to_remote_candidate(item):
                 return False
             async with self.uow_factory() as uow:
                 return not await uow.repositories.applications.has_confirmed_submission(
