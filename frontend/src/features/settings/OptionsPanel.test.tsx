@@ -74,6 +74,28 @@ describe("job sources and agent access panel", () => {
     expect(submit).not.toBeChecked();
   });
 
+  it("lets the submit scope be switched when autopilot unlocks it", async () => {
+    server.use(
+      http.get("/api/settings/options", () =>
+        HttpResponse.json(
+          document({
+            mcp: {
+              enabled: true,
+              scopes: [{ scope: "applications:submit", enabled: true, locked: false }],
+            },
+          }),
+        ),
+      ),
+    );
+    renderPanel();
+
+    const submit = await screen.findByRole("switch", {
+      name: "applications:submit scope",
+    });
+    expect(submit).toBeEnabled();
+    expect(submit).toBeChecked();
+  });
+
   it("says so when the options cannot be read", async () => {
     server.use(
       http.get("/api/settings/options", () =>

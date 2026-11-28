@@ -120,7 +120,11 @@ def _scopes(request: Request) -> list[str]:
     overrides = getattr(request.state, "option_overrides", None) or {}
     return [
         scope
-        for scope in effective_scopes(list(config.scopes), overrides)
+        for scope in effective_scopes(
+            list(config.scopes),
+            overrides,
+            autopilot_enabled=request.app.state.settings.autopilot.enabled,
+        )
         if (config.read_enabled or not scope.endswith(":read"))
         and (config.discovery_enabled or scope not in {"discovery:write", "campaigns:write"})
         and (

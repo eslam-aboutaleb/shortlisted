@@ -7,8 +7,9 @@ The values sit in the existing `settings` table under one key, with no
 candidate attached because this install serves a single candidate.
 
 An override only narrows or flips what `Settings` already allows. The submit
-scope can never be turned on from here: submission is a human action in the web
-UI, so `applications:submit` is locked off.
+scope is tied to the autopilot master switch (`APP_AUTOPILOT__ENABLED`): with
+autopilot off, `applications:submit` is locked off and cannot be turned on
+here; with it on, the scope is granted and the dashboard may switch it off.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ OPTIONS_OWNER = "system"
 #: Free, keyless job feeds the dashboard can switch.
 FEEDS: tuple[str, ...] = ("remotive", "arbeitnow", "remoteok")
 
-#: Scopes that can never be granted from the dashboard.
+#: Scopes that are granted only while autopilot is enabled.
 LOCKED_OFF_SCOPES: frozenset[str] = frozenset({"applications:submit"})
 
 #: Every scope the dashboard lists: the default grant, then the locked one.
@@ -44,14 +45,18 @@ async def save_changes(
     *,
     feeds: dict[str, bool] | None = None,
     scopes: dict[str, bool] | None = None,
+    autopilot_enabled: bool = False,
 ) -> dict[str, Any]:
     """Merge a partial change into the stored overrides and return the result."""
     for name in feeds or {}:
         if name not in FEEDS:
             raise OptionError(f"unknown job feed: {name}")
     for scope, on in (scopes or {}).items():
-        if scope in LOCKED_OFF_SCOPES and on:
-            raise OptionError(f"{scope} is locked off: submission is a human action in the web UI")
+        if scope in LOCKED_OFF_SCOPES and on and not autopilot_enabled:
+            raise OptionError(
+                f"{scope} is locked off: it is granted only while autopilot is enabled "
+                "(APP_AUTOPILOT__ENABLED=true)"
+            )
         if scope not in TOGGLEABLE_SCOPES and scope not in LOCKED_OFF_SCOPES:
             raise OptionError(f"unknown scope: {scope}")
     value = await load_overrides(repo)
@@ -61,14 +66,27 @@ async def save_changes(
     return value
 
 
-def effective_scopes(configured: list[str], overrides: dict[str, Any]) -> list[str]:
-    """The configured scopes with the dashboard's switches applied, submit never on."""
+def effective_scopes(
+    configured: list[str], overrides: dict[str, Any], *, autopilot_enabled: bool = False
+) -> list[str]:
+    """The configured scopes with the dashboard's switches applied.
+
+    `applications:submit` is granted only while autopilot is enabled, and then
+    unless the dashboard switched it off. With autopilot off it is never on.
+    """
     switches: dict[str, bool] = overrides.get("scopes", {})
-    return [
+    granted = [
         scope
         for scope in configured
         if scope not in LOCKED_OFF_SCOPES and switches.get(scope, True)
     ]
+    if autopilot_enabled:
+        granted += [
+            scope
+            for scope in sorted(LOCKED_OFF_SCOPES)
+            if switches.get(scope, True) and scope not in granted
+        ]
+    return granted
 
 
 def effective_feeds(settings: Settings, overrides: dict[str, Any]) -> dict[str, bool]:
@@ -94,6 +112,7 @@ def describe(settings: Settings, overrides: dict[str, Any]) -> dict[str, Any]:
     """The dashboard document: each option, its state and whether it is locked."""
     switches: dict[str, bool] = overrides.get("scopes", {})
     configured = set(settings.mcp_server.scopes)
+    autopilot = settings.autopilot.enabled
     return {
         "feeds": [
             {"name": name, "enabled": on}
@@ -110,7 +129,11 @@ def describe(settings: Settings, overrides: dict[str, Any]) -> dict[str, Any]:
                 for scope in TOGGLEABLE_SCOPES
             ]
             + [
-                {"scope": scope, "enabled": False, "locked": True}
+                {
+                    "scope": scope,
+                    "enabled": autopilot and switches.get(scope, True),
+                    "locked": not autopilot,
+                }
                 for scope in sorted(LOCKED_OFF_SCOPES)
             ],
         },

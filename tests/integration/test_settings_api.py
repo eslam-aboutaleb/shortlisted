@@ -153,7 +153,7 @@ def test_every_response_carries_a_trace_id(client: TestClient) -> None:
     assert conflict.json()["trace_id"]
 
 
-def test_options_round_trip_and_submit_stays_locked(client: TestClient) -> None:
+def test_options_round_trip_and_submit_is_locked_without_autopilot(client: TestClient) -> None:
     before = client.get("/api/settings/options").json()
     assert all(feed["enabled"] for feed in before["feeds"])
 
@@ -176,3 +176,40 @@ def test_options_round_trip_and_submit_stays_locked(client: TestClient) -> None:
         "/api/settings/options", json={"mcp_scopes": {"applications:submit": True}}
     )
     assert refused.status_code == 422
+
+
+@pytest.fixture
+async def autopilot_client(settings: Settings) -> AsyncIterator[TestClient]:
+    on = settings.model_copy(
+        update={"autopilot": settings.autopilot.model_copy(update={"enabled": True})}
+    )
+    app = create_app(on)
+    uow = InMemoryUnitOfWork()
+
+    async def override_uow() -> AsyncIterator[InMemoryUnitOfWork]:
+        yield uow
+
+    app.dependency_overrides[get_uow] = override_uow
+    with TestClient(app) as test_client:
+        async with uow:
+            yield test_client
+
+
+def test_submit_scope_follows_the_autopilot_switch(autopilot_client: TestClient) -> None:
+    def submit_row() -> dict:
+        scopes = autopilot_client.get("/api/settings/options").json()["mcp"]["scopes"]
+        return next(s for s in scopes if s["scope"] == "applications:submit")
+
+    assert submit_row() == {"scope": "applications:submit", "enabled": True, "locked": False}
+
+    off = autopilot_client.patch(
+        "/api/settings/options", json={"mcp_scopes": {"applications:submit": False}}
+    )
+    assert off.status_code == 200
+    assert submit_row()["enabled"] is False
+
+    on = autopilot_client.patch(
+        "/api/settings/options", json={"mcp_scopes": {"applications:submit": True}}
+    )
+    assert on.status_code == 200
+    assert submit_row()["enabled"] is True

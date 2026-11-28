@@ -30,11 +30,11 @@ def harness(settings, migrated_db, tmp_path, monkeypatch):
     yield from existing.harness.__wrapped__(settings, migrated_db, tmp_path, monkeypatch)
 
 
-def _consumer(harness):
+def _consumer(harness, extra_scopes=()):
     harness.app.state.settings.mcp_server = McpServerSettings(
         enabled=True,
         browser_enabled=True,
-        scopes=["browser:write", "operations:read", "operations:cancel"],
+        scopes=["browser:write", "operations:read", "operations:cancel", *extra_scopes],
     )
     consumer = harness.client.portal.call(_build, harness.app)
     harness.app.dependency_overrides[mcp_facade.get_operation_store] = lambda: consumer.store
@@ -260,3 +260,186 @@ def test_another_execution_owner_requires_explicit_recovery_without_closing_its_
             consumer.lease.release, application, str(harness.candidate), "other-worker"
         )
         harness.client.portal.call(consumer.engine.dispose)
+
+
+def _enable_autopilot(harness, *, dry_run: bool, daily_cap: int | None = None):
+    settings = harness.app.state.settings
+    harness.app.state.settings = settings.model_copy(
+        update={
+            "autopilot": settings.autopilot.model_copy(
+                update={"enabled": True, "dry_run": dry_run, "daily_cap": daily_cap}
+            )
+        }
+    )
+
+
+def _mcp_fill(harness, consumer, application):
+    """Answer as the candidate and fill over MCP, so nothing submits on the way."""
+    stored = harness.client.put(
+        f"/api/applications/{application}/answers", json={"answers": CANDIDATE_ANSWERS}
+    )
+    assert stored.status_code == 200, stored.text
+    polled, _ = _command(harness, consumer, "fill_application", application)
+    assert polled["state"] == "ready_for_review", polled.get("result")
+
+
+def _mcp_submit(harness, consumer, application, *, key):
+    preview = _call(harness, "get_application_preview", {"application_id": application})
+    assert preview["data"], preview["error"]
+    token = preview["data"]["preview_token"]
+    accepted = _call(
+        harness,
+        "submit_application",
+        {
+            "idempotency_key": key,
+            "application_id": application,
+            "confirm": True,
+            "preview_token": token,
+        },
+    )
+    assert accepted["status"] == "accepted", accepted
+    harness.client.portal.call(consumer.poll)
+    return _call(harness, "get_operation", {"operation_id": accepted["operation_id"]})["data"]
+
+
+def test_mcp_submit_is_not_offered_and_never_clicks_with_autopilot_off(harness: Harness):
+    application = harness.prepare(
+        mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key=str(uuid4())
+    )["application_id"]
+    harness.fill_to_review(application)
+    consumer = _consumer(harness, ("applications:read",))
+    try:
+        tools = {t["name"] for t in harness.client.get("/api/mcp/v1/tools").json()["tools"]}
+        assert "submit_application" not in tools
+        refused = harness.client.post(
+            "/api/mcp/v1/tools/submit_application",
+            json={
+                "arguments": {
+                    "idempotency_key": "off",
+                    "application_id": application,
+                    "confirm": True,
+                    "preview_token": "x",
+                }
+            },
+        )
+        assert refused.json()["status"] != "accepted"
+        assert harness.adapter.submit_calls == 0
+    finally:
+        harness.client.portal.call(consumer.engine.dispose)
+
+
+def test_mcp_submit_clicks_once_with_autopilot_on_and_leaves_an_audit_receipt(harness: Harness):
+    _enable_autopilot(harness, dry_run=False)
+    application = harness.prepare(mode=OperationMode.AUTOPILOT, idempotency_key=str(uuid4()))[
+        "application_id"
+    ]
+    consumer = _consumer(harness, ("applications:read",))
+    try:
+        _mcp_fill(harness, consumer, application)
+        tools = {t["name"] for t in harness.client.get("/api/mcp/v1/tools").json()["tools"]}
+        assert "submit_application" in tools
+        done = _mcp_submit(harness, consumer, application, key="on")
+        assert done["state"] == "succeeded", done.get("result")
+        assert done["result"]["submitted"] is True and done["result"]["dry_run"] is False
+        assert harness.adapter.submit_calls == 1
+        fetched = harness.client.get(f"/api/applications/{application}")
+        assert fetched.json()["status"] == "SUBMITTED"
+        events = harness.client.portal.call(_receipts, harness, application)
+        assert "submitted" in events
+    finally:
+        harness.client.portal.call(consumer.engine.dispose)
+
+
+def test_mcp_submit_under_autopilot_dry_run_stops_before_the_click(harness: Harness):
+    _enable_autopilot(harness, dry_run=True)
+    application = harness.prepare(mode=OperationMode.AUTOPILOT, idempotency_key=str(uuid4()))[
+        "application_id"
+    ]
+    consumer = _consumer(harness, ("applications:read",))
+    try:
+        _mcp_fill(harness, consumer, application)
+        done = _mcp_submit(harness, consumer, application, key="dry")
+        assert done["state"] == "succeeded", done.get("result")
+        assert done["result"]["submitted"] is False and done["result"]["dry_run"] is True
+        assert harness.adapter.submit_calls == 0
+        events = harness.client.portal.call(_receipts, harness, application)
+        assert "dry_run_completed" in events and "submitted" not in events
+    finally:
+        harness.client.portal.call(consumer.engine.dispose)
+
+
+async def _receipts(harness, application):
+    from sqlalchemy import select
+
+    from app.infrastructure.db.engine import build_engine
+    from app.infrastructure.db.models import AutopilotEvent
+
+    engine = build_engine(harness.app.state.settings)
+    try:
+        async with engine.connect() as conn:
+            rows = await conn.execute(
+                select(AutopilotEvent.event).where(AutopilotEvent.application_id == application)
+            )
+            return [row[0] for row in rows]
+    finally:
+        await engine.dispose()
+
+
+def test_mcp_submit_refuses_an_application_not_prepared_in_autopilot_mode(harness: Harness):
+    _enable_autopilot(harness, dry_run=False)
+    application = harness.prepare(
+        mode=OperationMode.REVIEW_AND_SUBMIT, idempotency_key=str(uuid4())
+    )["application_id"]
+    consumer = _consumer(harness, ("applications:read",))
+    try:
+        _mcp_fill(harness, consumer, application)
+        done = _mcp_submit(harness, consumer, application, key="manual")
+        assert done["state"] == "failed", done
+        assert done["result"]["error"]["code"] == "policy_blocked"
+        assert harness.adapter.submit_calls == 0
+        fetched = harness.client.get(f"/api/applications/{application}")
+        assert fetched.json()["status"] != "SUBMITTED"
+    finally:
+        harness.client.portal.call(consumer.engine.dispose)
+
+
+def test_mcp_submit_respects_the_autopilot_daily_cap(harness: Harness):
+    _enable_autopilot(harness, dry_run=False, daily_cap=1)
+    consumer = _consumer(harness, ("applications:read",))
+    try:
+        first = harness.prepare(mode=OperationMode.AUTOPILOT, idempotency_key=str(uuid4()))[
+            "application_id"
+        ]
+        _mcp_fill(harness, consumer, first)
+        assert _mcp_submit(harness, consumer, first, key="cap-1")["state"] == "succeeded"
+        assert harness.adapter.submit_calls == 1
+        assert harness.client.portal.call(_receipts, harness, first).count("submitted") == 1
+        second = harness.prepare(mode=OperationMode.AUTOPILOT, idempotency_key=str(uuid4()))[
+            "application_id"
+        ]
+        _mcp_fill(harness, consumer, second)
+        refused = _mcp_submit(harness, consumer, second, key="cap-2")
+        assert refused["state"] == "failed", refused.get("result")
+        assert harness.adapter.submit_calls == 1
+        assert "refused" in harness.client.portal.call(_receipts, harness, second)
+    finally:
+        harness.client.portal.call(consumer.engine.dispose)
+
+
+def test_in_app_autopilot_submits_on_its_own_and_dry_run_does_not(harness: Harness):
+    _enable_autopilot(harness, dry_run=True)
+    dry = harness.prepare(mode=OperationMode.AUTOPILOT, idempotency_key=str(uuid4()))[
+        "application_id"
+    ]
+    harness.fill_to_review(dry)
+    assert harness.adapter.submit_calls == 0
+    assert "dry_run_completed" in harness.client.portal.call(_receipts, harness, dry)
+
+    _enable_autopilot(harness, dry_run=False)
+    live = harness.prepare(mode=OperationMode.AUTOPILOT, idempotency_key=str(uuid4()))[
+        "application_id"
+    ]
+    harness.fill_to_review(live)
+    assert harness.adapter.submit_calls == 1
+    assert harness.client.get(f"/api/applications/{live}").json()["status"] == "SUBMITTED"
+    assert "submitted" in harness.client.portal.call(_receipts, harness, live)

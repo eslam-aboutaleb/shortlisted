@@ -37,7 +37,10 @@ async def patch_options(
 ) -> dict[str, Any]:
     try:
         overrides = await options.save_changes(
-            uow.repositories.settings, feeds=body.feeds, scopes=body.mcp_scopes
+            uow.repositories.settings,
+            feeds=body.feeds,
+            scopes=body.mcp_scopes,
+            autopilot_enabled=request.app.state.settings.autopilot.enabled,
         )
     except options.OptionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
