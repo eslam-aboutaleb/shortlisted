@@ -51,7 +51,7 @@ from app.infrastructure.sources.client import (
 )
 
 BASE_URL = "https://remoteok.com/api"
-USER_AGENT = "job-hunting-assistant (self-hosted; remoteok attribution kept)"
+USER_AGENT = "shortlisted (self-hosted; remoteok attribution kept)"
 
 #: How many times a 429 is retried before giving up.
 MAX_RATE_LIMIT_RETRIES = 3

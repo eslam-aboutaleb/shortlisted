@@ -172,7 +172,7 @@ def create_app(
     docs_enabled = resolved.environment != "production" if enable_docs is None else enable_docs
 
     app = FastAPI(
-        title="Job Application Agent",
+        title="Shortlisted",
         description=DESCRIPTION,
         version="0.1.0",
         lifespan=_lifespan,
