@@ -18,6 +18,16 @@ from app.domain.connections.capability import ServiceType
 from app.domain.job_search.campaign import CampaignStatus
 from app.domain.ports import EventBus, FXRateProvider, JobSource, UnitOfWork
 
+#: Sources one pass reads. Every configured board is a source of its own
+#: (four Ashby boards are four sources named "ashby"), so a cap of five
+#: silently dropped whole boards before ranking.
+MAX_SOURCES_PER_PASS = 12
+
+
+def bounded_sources(sources: tuple[JobSource, ...]) -> tuple[JobSource, ...]:
+    """The sources one pass reads, in their configured order."""
+    return tuple(sources[:MAX_SOURCES_PER_PASS])
+
 
 def select_sources(
     sources: tuple[JobSource, ...], requested: list[str] | None
@@ -115,7 +125,7 @@ async def search_owned_jobs(
             ),
         )
         run_key = run_key or f"assistant:{candidate_id}:{uuid4()}"
-        sources = sources[:5]
+        sources = bounded_sources(sources)
         summary = await DiscoverJobsUseCase(
             sources=guard_sources(
                 sources, EffectiveCapabilityResolver(uow_factory, str(candidate_id))
