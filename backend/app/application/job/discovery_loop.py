@@ -141,3 +141,39 @@ async def discover_until_target(
         errors=errors[:5],
         sources_queried=queried,
     )
+
+
+#: Location words that put a remote role within reach of a candidate in Egypt.
+OPEN_LOCATION_WORDS = (
+    "global",
+    "worldwide",
+    "anywhere",
+    "emea",
+    "mena",
+    "africa",
+    "middle east",
+    "egypt",
+    "cairo",
+    "international",
+)
+GENERIC_LOCATION_WORDS = ("remote", "hybrid", "fully", "work from home", "wfh")
+
+
+def open_to_remote_candidate(item: dict[str, Any]) -> bool:
+    """True when the role is remote and its location does not shut Egypt out.
+
+    A city on-site role, or a remote role tied to another country ("Canada
+    Only", "United States, Remote"), is not. A role that names no place at
+    all stays open: nothing says Egypt is excluded.
+    """
+    if str(item.get("remote_type", "")).upper() == "ONSITE":
+        return False
+    for place in item.get("location") or []:
+        text = str(place).lower()
+        if any(word in text for word in OPEN_LOCATION_WORDS):
+            continue
+        for word in GENERIC_LOCATION_WORDS:
+            text = text.replace(word, "")
+        if text.strip(" ,;·-/()|"):
+            return False
+    return True
