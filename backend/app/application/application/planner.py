@@ -699,7 +699,8 @@ def _attachment(
     the plugin writes no cover letter of its own. An optional slot stays
     empty; a required one is a decision for the candidate.
     """
-    if _is_cover_letter(field):
+    unlabelled_helper = not field.required and not field.label.strip()
+    if _is_cover_letter(field) or unlabelled_helper:
         return PlannedField(
             field_id=field.field_id,
             label=field.label,
@@ -711,7 +712,11 @@ def _attachment(
             options=field.options,
             step_index=field.page_step,
             section=field.section,
-            note="a cover letter slot: the CV is not attached here",
+            note=(
+                "a cover letter slot: the CV is not attached here"
+                if _is_cover_letter(field)
+                else "an optional upload with no label (an autofill helper): nothing is attached"
+            ),
         )
     return PlannedField(
         field_id=field.field_id,

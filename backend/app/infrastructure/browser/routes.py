@@ -27,6 +27,7 @@ application unusable. A blocked top-level navigation aborts the whole load.
 from __future__ import annotations
 
 import ipaddress
+import logging
 from dataclasses import dataclass, field
 from enum import StrEnum
 from urllib.parse import urlparse
@@ -76,6 +77,8 @@ class EgressDecision:
 #: Ranges a job page must never reach. Loopback and RFC1918 are here because
 #: this application *runs* Postgres on loopback and a page that reached it
 #: could read or destroy the candidate's data.
+_LOG = logging.getLogger(__name__)
+
 _BLOCKED_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
     ipaddress.ip_network("0.0.0.0/8"),
     ipaddress.ip_network("10.0.0.0/8"),
@@ -277,6 +280,7 @@ def make_route_handler(policy: EgressPolicy, *, on_decision: object = None) -> o
             await route.continue_()  # type: ignore[attr-defined]
             return
         BROWSER_EGRESS_BLOCKED.labels(reason=decision.reason_name).inc()
+        _LOG.warning("egress blocked: %s (%s)", str(url)[:200], decision.reason_name)
         # Abort in both cases. For a top-level navigation that stops the load
         # dead, which is what we want: the run must not sit on an error page and
         # try to "fill" it. For a sub-resource it costs one missing asset, which
@@ -296,3 +300,23 @@ __all__ = [
     "EgressPolicy",
     "make_route_handler",
 ]
+
+
+#: The CDNs an ATS's own pages cannot render without, keyed by the vendor's
+#: host suffix. Declared per vendor, never inferred and never a wildcard: a
+#: single-page board whose script bundle is refused paints an empty form.
+_RECAPTCHA_HOSTS = frozenset({"www.google.com", "www.gstatic.com", "www.recaptcha.net"})
+VENDOR_ASSET_HOSTS: dict[str, frozenset[str]] = {
+    "ashbyhq.com": frozenset({"cdn.ashbyprd.com", "app.ashbyhq.com"}) | _RECAPTCHA_HOSTS,
+    "greenhouse.io": frozenset({"job-boards.cdn.greenhouse.io"}) | _RECAPTCHA_HOSTS,
+}
+
+
+def vendor_asset_hosts(target_host: str) -> set[str]:
+    """The declared asset hosts of the ATS that serves `target_host`."""
+    host = target_host.lower().rstrip(".")
+    found: set[str] = set()
+    for suffix, hosts in VENDOR_ASSET_HOSTS.items():
+        if host == suffix or host.endswith("." + suffix):
+            found |= hosts
+    return found
