@@ -751,10 +751,20 @@ async def test_a_cover_letter_upload_slot_never_gets_the_cv(fake_llm: FakeLLMPro
         submit_label="Submit",
     )
 
-    plan = await _planner(fake_llm).plan(
-        _job(), form, resumes=(BACKEND_RESUME,), user_answers={}
-    )
+    plan = await _planner(fake_llm).plan(_job(), form, resumes=(BACKEND_RESUME,), user_answers={})
 
     assert plan.field("resume").resume_id == BACKEND_RESUME.id
     assert plan.field("cover_letter").resume_id is None
     assert plan.field("cover_letter").origin is FieldOrigin.NEEDS_USER
+
+
+async def test_an_optional_unlabelled_upload_is_not_given_the_cv(
+    fake_llm: FakeLLMProvider,
+) -> None:
+    _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM])
+    form = _form(_field("field-0", "", FieldKind.FILE))
+
+    plan = await _planner(fake_llm).plan(_job(), form, resumes=(BACKEND_RESUME, DATA_RESUME))
+
+    assert plan.field("field-0").resume_id is None
+    assert plan.field("resume").resume_id is not None

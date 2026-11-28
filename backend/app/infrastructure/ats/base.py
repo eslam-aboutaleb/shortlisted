@@ -216,6 +216,65 @@ def _id_selector(field_id: str) -> str:
     return f"[id={json.dumps(field_id)}]"
 
 
+def captcha_kind(html: str) -> str | None:
+    """``"visible"``, ``"invisible"`` or None for the CAPTCHA a page embeds."""
+    soup = BeautifulSoup(html, "html.parser")
+    sources = [(_attr(frame, "src") or "") for frame in soup.find_all("iframe")]
+    for source in sources:
+        if "hcaptcha" in source:
+            return "visible"
+        if "recaptcha" in source and "size=invisible" not in source and "bframe" not in source:
+            return "visible"
+    for widget in soup.find_all(attrs={"data-sitekey": True}):
+        if (_attr(widget, "data-size") or "").lower() != "invisible":
+            return "visible"
+    embedded = (
+        any("recaptcha" in source for source in sources)
+        or bool(soup.find_all(class_=re.compile(r"captcha", re.I)))
+        or soup.find(id=re.compile(r"captcha", re.I)) is not None
+    )
+    return "invisible" if embedded else None
+
+
+_CHALLENGE_JS = """
+() => {
+  const out = [];
+  for (const f of document.querySelectorAll('iframe')) {
+    const src = f.src || '';
+    const title = (f.title || '').toLowerCase();
+    const isRecaptcha = src.includes('recaptcha') &&
+      (src.includes('bframe') || title.includes('challenge'));
+    const isHcaptcha = src.includes('hcaptcha') && src.includes('challenge');
+    if (!isRecaptcha && !isHcaptcha) continue;
+    const r = f.getBoundingClientRect();
+    let el = f, shown = r.width > 100 && r.height > 100;
+    while (el && shown) {
+      const st = getComputedStyle(el);
+      if (st.visibility === 'hidden' || st.display === 'none' ||
+          parseFloat(st.opacity) === 0) shown = false;
+      el = el.parentElement;
+    }
+    if (shown) out.push(isHcaptcha ? 'hcaptcha' : 'recaptcha');
+  }
+  return out[0] || null;
+}
+"""
+
+
+async def visible_captcha_challenge(page: Any) -> str | None:
+    """``"recaptcha"`` or ``"hcaptcha"`` when a challenge is on screen now.
+
+    An invisible, score-based widget keeps its challenge frame hidden and
+    shows nothing unless it distrusts the visitor; only a challenge a person
+    could actually see (or must solve) counts. Never solves anything.
+    """
+    try:
+        found = await page.evaluate(_CHALLENGE_JS)
+    except Exception:
+        return None
+    return found if found in ("recaptcha", "hcaptcha") else None
+
+
 def _label_text(label: str) -> str:
     """The label as a page's accessibility tree names the control.
 
@@ -292,6 +351,10 @@ def _is_focus_shim(tag: Tag) -> bool:
     react-select renders a hidden, unfocusable, unnamed ``required`` input
     next to its real control; it is not a question and has no label.
     """
+    ident = (_attr(tag, "id") or _attr(tag, "name") or "").lower()
+    if ident.startswith(("g-recaptcha-response", "h-captcha-response")):
+        # The token a CAPTCHA widget writes for the page itself; not a question.
+        return True
     return (
         (_attr(tag, "aria-hidden") or "").lower() == "true"
         and _attr(tag, "tabindex") == "-1"
@@ -310,9 +373,11 @@ def _controls(scope: Tag) -> list[Tag]:
     controls: list[Tag] = []
     radio_groups: set[str] = set()
     for tag in scope.find_all(["input", "select", "textarea"]):
+        if _is_focus_shim(tag):
+            continue
         if tag.name == "input":
             input_type = (_attr(tag, "type") or "text").lower()
-            if input_type in _SKIPPED_INPUT_TYPES or _is_focus_shim(tag):
+            if input_type in _SKIPPED_INPUT_TYPES:
                 continue
             if input_type == "radio":
                 name = _attr(tag, "name") or ""
@@ -347,7 +412,7 @@ async def _await_form_controls(page: Any) -> None:
             "input:not([type=hidden]), textarea, select", timeout=_FORM_CONTROL_WAIT_MS
         )
         await page.wait_for_load_state("networkidle", timeout=_FORM_SETTLE_WAIT_MS)
-    except Exception:  # noqa: BLE001 - a slow page is read as it stands
+    except Exception:
         return
 
 
@@ -380,7 +445,33 @@ def _is_required(tag: Tag) -> bool:
     """
     if tag.has_attr("required"):
         return True
-    return (_attr(tag, "aria-required") or "").strip().lower() == "true"
+    if (_attr(tag, "aria-required") or "").strip().lower() == "true":
+        return True
+    return _entry_title_is_required(tag)
+
+
+_REQUIRED_CLASS = re.compile(r"(?:^|[_-])required(?:[_-]|$)", re.IGNORECASE)
+
+
+def _entry_title_is_required(tag: Tag) -> bool:
+    """Ashby marks a mandatory question on its title, not on the control.
+
+    The control sits in a field entry (a ``*fieldEntry*`` / ``*field-entry*``
+    wrapper) whose title label carries a ``required`` class.
+    """
+    for parent in tag.parents:
+        classes = " ".join(parent.get("class") or []) if hasattr(parent, "get") else ""
+        if "fieldentry" in classes.lower().replace("-", ""):
+            return any(
+                _REQUIRED_CLASS.search(cls)
+                for label in parent.find_all("label", recursive=False)
+                for cls in (label.get("class") or [])
+            ) or any(
+                _REQUIRED_CLASS.search(cls)
+                for label in parent.find_all("label", limit=1)
+                for cls in (label.get("class") or [])
+            )
+    return False
 
 
 def _radio_field(group: list[Tag], soup: Tag, *, step_index: int) -> ApplicationField:
@@ -397,7 +488,7 @@ def _radio_field(group: list[Tag], soup: Tag, *, step_index: int) -> Application
     options = tuple(label for label in (_label_for(member, soup)[0] for member in group) if label)
     label, label_source = _group_label(head, soup)
     return ApplicationField(
-        field_id=name or _field_id(head, 0),
+        field_id=_stable_id(name) or _field_id(head, 0),
         name=name or None,
         label=label,
         kind=FieldKind.RADIO,
@@ -467,13 +558,26 @@ def _extract_field(tag: Tag, soup: Tag, *, step_index: int, index: int) -> Appli
     )
 
 
+_PER_LOAD_PREFIX = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}_")
+
+
+def _stable_id(value: str) -> str:
+    """An id without the random per-page-load UUID some boards prefix on it.
+
+    Ashby prefixes radio names and checkbox ids with a fresh UUID on every
+    load; an answer keyed to that id would match nothing on the next load,
+    which is the load a real submission runs on.
+    """
+    return _PER_LOAD_PREFIX.sub("", value)
+
+
 def _field_id(tag: Tag, index: int) -> str:
     """The control's stable identifier: its id, its name, or a
     deterministic synthesis from its position."""
     for attribute in ("id", "name"):
         value = _attr(tag, attribute)
         if value:
-            return value
+            return _stable_id(value)
     label, _ = _label_for(tag, tag.parent if tag.parent is not None else tag)
     slug = re.sub(r"[^a-z0-9]+", "-", label.strip().lower()).strip("-")
     return f"{slug or 'field'}-{index}"
@@ -792,15 +896,14 @@ class BaseATSAdapter:
         return _detect_wall(soup)
 
     async def detect_captcha(self, page: Any) -> bool:
-        """True when the page embeds a CAPTCHA widget."""
-        soup = BeautifulSoup(await page.content(), "html.parser")
-        for iframe in soup.find_all("iframe"):
-            source = _attr(iframe, "src") or ""
-            if "recaptcha" in source or "hcaptcha" in source:
-                return True
-        if soup.find_all(class_=re.compile(r"captcha", re.I)):
-            return True
-        return soup.find(id=re.compile(r"captcha", re.I)) is not None
+        """True when the page shows a CAPTCHA challenge a person would have to solve.
+
+        An invisible, score-based widget (reCAPTCHA badge, ``size=invisible``)
+        asks nothing of the candidate, so it is not a stop: the form is filled
+        and submitted as usual, and only a challenge that actually appears
+        halts the run. Visible widgets and hCaptcha do.
+        """
+        return captcha_kind(await page.content()) == "visible"
 
     async def detect_submission(self, page: Any) -> bool:
         """True when the page confirms the application was received."""
@@ -1110,6 +1213,10 @@ class BaseATSAdapter:
                 return True
         return False
 
+    async def captcha_challenge(self, page: Any) -> str | None:
+        """The visible CAPTCHA challenge on screen, or None."""
+        return await visible_captcha_challenge(page)
+
     async def confirmation_text(self, page: Any) -> str:
         """The confirmation message the page shows, or ''."""
         soup = BeautifulSoup(await page.content(), "html.parser")
@@ -1122,11 +1229,45 @@ class BaseATSAdapter:
         return body[match.start() : match.end() + 80].strip() if match else ""
 
 
+async def _fill_combobox(locator: Any, answer: str) -> None:
+    """Type into an autocomplete and pick the suggestion that names the answer.
+
+    Typed text alone is not a value: the widget only accepts a chosen option,
+    so a suggestion whose text contains the answer's first part is clicked.
+    No matching suggestion is an error, never a guess at another option.
+    """
+    page = locator.page
+    await locator.click()
+    await locator.fill("")
+    await locator.press_sequentially(answer.split(",")[0].strip(), delay=40)
+    options = page.get_by_role("option")
+    wanted = answer.split(",")[0].strip().lower()
+    try:
+        await options.first.wait_for(state="visible", timeout=8_000)
+    except Exception as error:
+        raise PermanentError(
+            f"no suggestion appeared for {answer!r}", details={"answer": answer}
+        ) from error
+    texts = [(await options.nth(i).inner_text()).strip() for i in range(await options.count())]
+    full = answer.strip().lower()
+    pick = next((i for i, t in enumerate(texts) if t.lower() == full), None)
+    if pick is None:
+        pick = next((i for i, t in enumerate(texts) if wanted in t.lower()), None)
+    if pick is None:
+        raise PermanentError(
+            f"no suggestion matches {answer!r}", details={"suggestions": texts[:8]}
+        )
+    await options.nth(pick).click()
+
+
 async def _fill_locator(locator: Any, field: ApplicationField, answer: str) -> None:
     """Fill one resolved locator, dispatching on the field's kind."""
     kind = field.kind
     if kind in _TEXTUAL_KINDS:
-        await locator.fill(answer)
+        if (await locator.get_attribute("role") or "").lower() == "combobox":
+            await _fill_combobox(locator, answer)
+        else:
+            await locator.fill(answer)
     elif kind in (FieldKind.SELECT, FieldKind.MULTISELECT):
         await locator.select_option(answer)
     elif kind in (FieldKind.CHECKBOX, FieldKind.RADIO):
@@ -1207,4 +1348,10 @@ def _is_truthy(answer: str) -> bool:
     return answer.strip().lower() in ("yes", "true", "1", "on", "y", "t")
 
 
-__all__ = ["MAX_SELECTOR_DEPTH", "BaseATSAdapter", "extract_form_from_html", "guard_selector"]
+__all__ = [
+    "MAX_SELECTOR_DEPTH",
+    "BaseATSAdapter",
+    "extract_form_from_html",
+    "guard_selector",
+    "visible_captcha_challenge",
+]
