@@ -61,6 +61,7 @@ from app.infrastructure.sources.client import (
     build_source_client,
     sleep,
 )
+from app.infrastructure.sources.feed_cache import TtlCache
 
 ENDPOINT = "https://www.arbeitnow.com/api/job-board-api"
 HOST = "www.arbeitnow.com"
@@ -102,6 +103,7 @@ class ArbeitnowSource:
         self._limiter = RateLimiter(rate_limit_per_host_rps, clock=monotonic, sleeper=sleeper)
         self._sleeper = sleeper
         self._jitter = jitter
+        self._pages = TtlCache(monotonic)
 
     @property
     def requires_credentials(self) -> bool:
@@ -125,19 +127,7 @@ class ArbeitnowSource:
         jobs: list[RawJob] = []
         for offset in range(self._max_pages):
             page = query.page + offset
-            await self._limiter.acquire(HOST)
-            response = await self._request(
-                "GET",
-                ENDPOINT,
-                params={"page": page},
-            )
-            payload = _json(response)
-            data = payload.get("data")
-            if not isinstance(data, list):
-                raise PermanentError(
-                    "malformed Arbeitnow payload: data is not a list",
-                    details={"page": page},
-                )
+            data = await self._pages.get(page, lambda page=page: self._load_page(page))
             for entry in data:
                 if not isinstance(entry, dict):
                     raise PermanentError(
@@ -166,19 +156,7 @@ class ArbeitnowSource:
         """
         for offset in range(self._max_pages):
             page = 1 + offset
-            await self._limiter.acquire(HOST)
-            response = await self._request(
-                "GET",
-                ENDPOINT,
-                params={"page": page},
-            )
-            payload = _json(response)
-            data = payload.get("data")
-            if not isinstance(data, list):
-                raise PermanentError(
-                    "malformed Arbeitnow payload: data is not a list",
-                    details={"page": page},
-                )
+            data = await self._pages.get(page, lambda page=page: self._load_page(page))
             for entry in data:
                 if isinstance(entry, dict) and str(entry.get("url", "")) == job_url:
                     job = _job(entry)
@@ -190,6 +168,22 @@ class ArbeitnowSource:
             "no Arbeitnow posting with that URL",
             details={"url": job_url},
         )
+
+    async def _load_page(self, page: int) -> list[Any]:
+        await self._limiter.acquire(HOST)
+        response = await self._request(
+            "GET",
+            ENDPOINT,
+            params={"page": page},
+        )
+        payload = _json(response)
+        data = payload.get("data")
+        if not isinstance(data, list):
+            raise PermanentError(
+                "malformed Arbeitnow payload: data is not a list",
+                details={"page": page},
+            )
+        return data
 
     async def supports_application(self) -> bool:
         """Arbeitnow is an aggregator: its postings apply on the
