@@ -11,9 +11,11 @@ opt-in **autopilot** option for hands-off runs.
 
 Two properties shape every design decision:
 
-- **Nothing is submitted without you.** By default the plugin prepares an
-  application to `READY_FOR_REVIEW`; a human clicks Submit. The submit scope is
-  off for connected agents.
+- **You choose who submits.** There are two modes. In the default **review
+  mode** nothing is submitted without you: the plugin prepares an application to
+  `READY_FOR_REVIEW` and a human clicks Submit (or confirms a preview). In the
+  opt-in **autopilot mode** you approve in advance, and the plugin submits on
+  its own without asking each time. Autopilot is off until you turn it on.
 - **Nothing is invented about you.** Every claim in an application is verified
   against your own CV text by a deterministic check before it can be used. An
   unverified claim blocks the field rather than reaching an employer.
@@ -99,23 +101,45 @@ Then ask your agent: "Call `get_capabilities` and tell me what you can do." It
 lists the tools it can see and any it is missing a grant for. The default grant
 covers search, screening, rating, preparation and review links. You can change
 what a connected agent may do on the dashboard: **Settings, Job sources and agent
-access**. Small models work too: the plugin holds the workflow, the eligibility
+access**. Job search works out of the box: the three free feeds (Remotive, Arbeitnow, RemoteOK) are on in `.env.example`. Small models work too: the plugin holds the workflow, the eligibility
 checks and the submission rules, and the agent only calls tools and writes answers.
 Host requirements and size budgets are in
 [docs/mcp/host-requirements.md](docs/mcp/host-requirements.md).
 
 ### Autopilot
 
-Autopilot is an option, off by default. With it, your connected agent runs the
-chain end to end without prompting: `search_jobs`, `screen_jobs`,
-`submit_rating`, `prepare_application`, `submit_answers`,
-`answer_pending_questions`, `get_apply_route`, `open_application`. It answers form
-questions from your CV and recorded facts, asks you once for anything it cannot
-know, and remembers the answer. A CAPTCHA, login or security code is never solved
-or bypassed: the agent stops and hands the page to you. Submitting stays a human
-action unless you deliberately enable the autonomous mode in the settings
-(master switch, daily cap, dry run on by default, kill switch). See
-[docs/technical-readme.md](docs/technical-readme.md) for those settings.
+Autopilot is an option, off by default. It changes one thing: who submits.
+
+| | Review mode (default) | Autopilot |
+|---|---|---|
+| Prepares and fills the form | yes | yes |
+| Submits | only after you press Submit or confirm a preview | on its own, no per-application approval |
+| How you turn it on | nothing to do | your standing opt-in, below |
+
+With autopilot your connected agent runs the chain end to end without prompting:
+`search_jobs`, `screen_jobs`, `submit_rating`, `prepare_application`,
+`submit_answers`, `answer_pending_questions`, `get_apply_route`,
+`open_application`. It answers form questions from your CV and recorded facts,
+asks you once for anything it cannot know, and remembers the answer. **When
+autopilot is on, applications are submitted without asking you each time.**
+Your approval is the standing opt-in you give in advance.
+
+Set it in `.env` (these are environment variables, not dashboard settings):
+
+```
+APP_APPLICATIONS__DEFAULT_MODE=AUTOPILOT
+APP_AUTOPILOT__ENABLED=true     # master switch; AUTOPILOT refuses to run without it
+APP_AUTOPILOT__DRY_RUN=false    # default true: fills the form, stops before the click, writes an audit receipt
+APP_AUTOPILOT__DAILY_CAP=10     # optional, 1-100 submissions per day
+```
+
+Limits that always apply: dry run is on until you turn it off, the optional
+daily cap, a kill switch (a stop file or the UI toggle) that halts every attempt,
+and an append-only audit log of each action. A CAPTCHA, login or security code is
+never solved or bypassed: the agent fills what it can, stops, and hands the page
+to you. The `submit_application` MCP tool stays hidden until you grant the
+`applications:submit` scope. See [docs/technical-readme.md](docs/technical-readme.md)
+for the full settings.
 
 ### 4. Onboarding
 
@@ -126,9 +150,10 @@ runs. Remote jobs are never dropped by screening.
 
 ### 5. Review before submit
 
-An application is prepared to `READY_FOR_REVIEW` and stops. Open
-**Applications**, pick one, and read every answer next to the evidence from
-your own CV. Nothing is submitted until you press Submit. If an employer form
+In the default review mode an application is prepared to `READY_FOR_REVIEW` and
+stops. Open **Applications**, pick one, and read every answer next to the
+evidence from your own CV. In review mode nothing is submitted until you press
+Submit (autopilot, above, is the only mode that submits without asking). If an employer form
 shows a CAPTCHA, login or security code, the assistant fills what it can,
 stops before submitting, and hands the page to you. It never solves or bypasses
 one.
@@ -163,8 +188,9 @@ invents a value.
 ## Privacy
 
 Everything stays on your computer. The app only listens on loopback, your CV
-and answers are encrypted at rest, and nothing is sent to an employer without
-you pressing Submit.
+and answers are encrypted at rest. In review mode (the default) nothing is sent
+to an employer without you pressing Submit. If you turn on autopilot, it submits
+without asking each time, within the dry-run, daily cap and kill-switch limits.
 
 ## License
 
