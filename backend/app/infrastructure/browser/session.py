@@ -34,6 +34,7 @@ from app.infrastructure.browser.manager import (
     BrowserManager,
     BrowserManagerFactory,
 )
+from app.infrastructure.browser.routes import vendor_asset_hosts
 
 #: Resolves a stored resume to its storage object id.
 ResumeLocator = Callable[[ResumeId], Awaitable[str]]
@@ -77,7 +78,7 @@ class PlaywrightBrowserSession:
         self._manager: BrowserManager = manager_factory.build(
             target_host=target_host,
             session_id=session_id,
-            extra_hosts=set(),
+            extra_hosts=vendor_asset_hosts(target_host),
         )
         self._settings = settings
         self._adapter = adapter
@@ -125,9 +126,31 @@ class PlaywrightBrowserSession:
         scratch = self._scratch(f"resume-{resume_id}-", ".bin")
         try:
             scratch.write_bytes(data)
-            await self.page.locator('input[type="file"]').first.set_input_files(str(scratch))
+            target = await self._resume_input()
+            await target.set_input_files(str(scratch))
         finally:
             scratch.unlink(missing_ok=True)
+
+    async def _resume_input(self) -> Any:
+        """The file control that is the resume slot.
+
+        A page with several file inputs has helpers among them (Ashby's
+        "autofill from resume" upload comes first in the DOM and is not the
+        Resume field), so the input named for a resume wins; a page with one
+        input, or none named for it, keeps the first.
+        """
+        inputs = self.page.locator('input[type="file"]')
+        if await inputs.count() > 1:
+            for scope in (
+                '[data-field-path*="resume" i] input[type="file"]',
+                'input[type="file"][id*="resume" i]',
+                'input[type="file"][name*="resume" i]',
+                'input[type="file"][aria-label*="resume" i]',
+            ):
+                named = self.page.locator(scope)
+                if await named.count() == 1:
+                    return named
+        return inputs.first
 
     async def fill_field(self, field_id: str, value: str) -> None:
         control = await self._control(field_id)

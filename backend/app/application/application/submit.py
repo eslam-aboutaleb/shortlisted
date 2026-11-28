@@ -141,6 +141,18 @@ CONFIRMATION_WAIT_SECONDS: Final[float] = 20.0
 CONFIRMATION_POLL_SECONDS: Final[float] = 1.0
 
 
+class CaptchaChallengeShownError(Exception):
+    """A visible CAPTCHA challenge appeared after the click.
+
+    The run stops here: it is never solved, bypassed or sent to a solver. The
+    caller returns the details to the host agent, who tells the user.
+    """
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(f"a visible {kind} challenge appeared after submit")
+        self.kind = kind
+
+
 async def _await_confirmed(adapter: Any, page: Any) -> bool:
     """Poll the page for the employer's confirmation, bounded.
 
@@ -152,13 +164,26 @@ async def _await_confirmed(adapter: Any, page: Any) -> bool:
     while True:
         if await adapter.detect_submission(page):
             return True
+        probe = getattr(adapter, "captcha_challenge", None)
+        challenge = await probe(page) if probe is not None else None
+        if challenge is not None:
+            raise CaptchaChallengeShownError(challenge)
         if waited >= CONFIRMATION_WAIT_SECONDS:
             break
         await asyncio.sleep(CONFIRMATION_POLL_SECONDS)
         waited += CONFIRMATION_POLL_SECONDS
     with contextlib.suppress(Exception):
         text = await page.inner_text("body")
-        _LOG.warning("no confirmation after submit: url=%s text=%r", page.url, text[:600])
+        alerts = await page.eval_on_selector_all(
+            "[role=alert], [class*=rror], [class*=nvalid], [class*=pam]",
+            "els => els.map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 8)",
+        )
+        _LOG.warning(
+            "no confirmation after submit: url=%s alerts=%r tail=%r",
+            page.url,
+            alerts,
+            text[-500:],
+        )
     return False
 
 
@@ -317,6 +342,7 @@ class SubmissionOutcome:
     duplicate: bool = False
     confirmation: Confirmation | None = None
     events: tuple[DomainEvent, ...] = ()
+    captcha: dict[str, Any] | None = None
 
 
 class SubmitApplicationUseCase:
@@ -817,6 +843,10 @@ class SubmitApplicationUseCase:
         try:
             confirmed = await _await_confirmed(run.adapter, page)
             confirmation = await self._confirmation(run) if confirmed else None
+        except CaptchaChallengeShownError as shown:
+            return await self._uncertain(
+                request, status, events, captcha=await self._captcha_payload(run, shown.kind)
+            )
         except Exception:
             return await self._uncertain(request, status, events)
         if confirmation is None or not confirmation.text.strip() or not confirmation.url:
@@ -867,8 +897,33 @@ class SubmitApplicationUseCase:
             events=tuple(events),
         )
 
+    async def _captcha_payload(self, run: StartedRun, kind: str) -> dict[str, Any]:
+        """What the host agent needs to tell the user about a visible challenge."""
+        page = run.driver.page
+        screenshot: str | None = None
+        with contextlib.suppress(Exception):
+            screenshot = await run.session.capture_state(label="captcha")
+        return {
+            "kind": kind,
+            "visible": True,
+            "page_url": str(getattr(page, "url", "") or ""),
+            "screenshot": screenshot,
+            "solved": False,
+            "what_the_agent_can_do": (
+                "Tell the user a visible CAPTCHA challenge blocked the submit and nothing was "
+                "sent. The plugin never solves it and never uses a solving service. The user can "
+                "complete the application by hand at the page URL, or the agent can move on to "
+                "another job."
+            ),
+        }
+
     async def _uncertain(
-        self, request: SubmissionRequest, status: ApplicationStatus, events: list[DomainEvent]
+        self,
+        request: SubmissionRequest,
+        status: ApplicationStatus,
+        events: list[DomainEvent],
+        *,
+        captcha: dict[str, Any] | None = None,
     ) -> SubmissionOutcome:
         uncertain = await self._transition(
             request, status, ApplicationEvent.SUBMISSION_UNVERIFIED, events
@@ -880,6 +935,7 @@ class SubmitApplicationUseCase:
             status=uncertain,
             submitted=False,
             events=tuple(events),
+            captcha=captcha,
         )
 
     async def _confirmation(self, run: StartedRun) -> Confirmation:

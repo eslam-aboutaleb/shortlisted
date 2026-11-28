@@ -26,9 +26,9 @@ from app.domain.ports import (
 from app.infrastructure.ats.base import (
     MAX_SELECTOR_DEPTH,
     BaseATSAdapter,
-    guard_selector,
     captcha_kind,
     extract_form_from_html,
+    guard_selector,
 )
 
 
@@ -614,11 +614,11 @@ class _LatePaintPage(FakePage):
         self._late = html
         self.waits: list[str] = []
 
-    async def wait_for_selector(self, selector: str, *, timeout: int) -> None:
+    async def wait_for_selector(self, selector: str, *, timeout: int) -> None:  # noqa: ASYNC109
         self.waits.append(f"selector:{timeout}")
         self._html = self._late
 
-    async def wait_for_load_state(self, state: str, *, timeout: int) -> None:
+    async def wait_for_load_state(self, state: str, *, timeout: int) -> None:  # noqa: ASYNC109
         self.waits.append(f"{state}:{timeout}")
 
 
@@ -720,3 +720,37 @@ async def test_an_invisible_badge_does_not_stop_the_run_but_a_visible_widget_doe
     assert await adapter.detect_captcha(FakePage(visible)) is True
     assert await adapter.detect_captcha(FakePage(hcaptcha)) is True
     assert captcha_kind("<body><form></form></body>") is None
+
+
+def test_the_captcha_response_field_is_not_a_question() -> None:
+    html = (
+        "<form><label for='n'>Name</label><input id='n' name='n'>"
+        "<textarea id='g-recaptcha-response-100000' name='g-recaptcha-response'></textarea></form>"
+    )
+    assert [f.name for f in extract_form_from_html(html, step_index=0).fields] == ["n"]
+
+
+def test_a_question_titled_required_in_its_field_entry_is_required() -> None:
+    html = (
+        "<form><div class='_fieldEntry_x ashby-field-entry'>"
+        "<label class='_heading_1 _required_2' for='q'>Authorized?</label>"
+        "<fieldset><input type='radio' name='g' id='a'><label for='a'>Yes</label>"
+        "<input type='radio' name='g' id='b'><label for='b'>No</label></fieldset></div>"
+        "<div class='_fieldEntry_x'><label class='_heading_1' for='t'>Twitter</label>"
+        "<input id='t' name='t'></div></form>"
+    )
+    fields = {f.name: f for f in extract_form_from_html(html, step_index=0).fields}
+    assert fields["g"].required is True
+    assert fields["t"].required is False
+
+
+def test_a_per_load_uuid_prefix_is_not_part_of_a_field_id() -> None:
+    uid = "2900b1c8-9b9e-445b-a844-b0a26ad58766"
+    html = (
+        f"<form><fieldset><label>Authorized?</label>"
+        f"<input type='radio' name='{uid}_q1' id='{uid}_q1-0'><label for='{uid}_q1-0'>Yes</label>"
+        f"<input type='radio' name='{uid}_q1' id='{uid}_q1-1'><label for='{uid}_q1-1'>No</label>"
+        f"</fieldset><input type='checkbox' id='{uid}__consent-0'></form>"
+    )
+    ids = [f.field_id for f in extract_form_from_html(html, step_index=0).fields]
+    assert ids == ["q1", "_consent-0"]
