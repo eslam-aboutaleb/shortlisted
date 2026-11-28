@@ -216,6 +216,26 @@ def _id_selector(field_id: str) -> str:
     return f"[id={json.dumps(field_id)}]"
 
 
+def captcha_kind(html: str) -> str | None:
+    """``"visible"``, ``"invisible"`` or None for the CAPTCHA a page embeds."""
+    soup = BeautifulSoup(html, "html.parser")
+    sources = [(_attr(frame, "src") or "") for frame in soup.find_all("iframe")]
+    for source in sources:
+        if "hcaptcha" in source:
+            return "visible"
+        if "recaptcha" in source and "size=invisible" not in source and "bframe" not in source:
+            return "visible"
+    for widget in soup.find_all(attrs={"data-sitekey": True}):
+        if (_attr(widget, "data-size") or "").lower() != "invisible":
+            return "visible"
+    embedded = (
+        any("recaptcha" in source for source in sources)
+        or bool(soup.find_all(class_=re.compile(r"captcha", re.I)))
+        or soup.find(id=re.compile(r"captcha", re.I)) is not None
+    )
+    return "invisible" if embedded else None
+
+
 def _label_text(label: str) -> str:
     """The label as a page's accessibility tree names the control.
 
@@ -792,15 +812,14 @@ class BaseATSAdapter:
         return _detect_wall(soup)
 
     async def detect_captcha(self, page: Any) -> bool:
-        """True when the page embeds a CAPTCHA widget."""
-        soup = BeautifulSoup(await page.content(), "html.parser")
-        for iframe in soup.find_all("iframe"):
-            source = _attr(iframe, "src") or ""
-            if "recaptcha" in source or "hcaptcha" in source:
-                return True
-        if soup.find_all(class_=re.compile(r"captcha", re.I)):
-            return True
-        return soup.find(id=re.compile(r"captcha", re.I)) is not None
+        """True when the page shows a CAPTCHA challenge a person would have to solve.
+
+        An invisible, score-based widget (reCAPTCHA badge, ``size=invisible``)
+        asks nothing of the candidate, so it is not a stop: the form is filled
+        and submitted as usual, and only a challenge that actually appears
+        halts the run. Visible widgets and hCaptcha do.
+        """
+        return captcha_kind(await page.content()) == "visible"
 
     async def detect_submission(self, page: Any) -> bool:
         """True when the page confirms the application was received."""
