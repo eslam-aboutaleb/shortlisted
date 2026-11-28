@@ -53,6 +53,25 @@ def _label_prefix(label: str) -> str:
     return cleaned[:_MAX_LABEL_CHARS]
 
 
+_UPLOAD_SETTLE_MS = 15_000
+
+
+def _document_suffix(data: bytes) -> str:
+    """The file extension a stored CV needs, read from its own bytes.
+
+    A vendor form decides whether an upload is a document by the name it
+    arrives under: Ashby drops a file called `.bin` without an error, so the
+    form reads as "Resume missing" at submit. The bytes say what the file is.
+    """
+    if data.startswith(b"%PDF"):
+        return ".pdf"
+    if data.startswith(b"PK\x03\x04"):
+        return ".docx"
+    if data.startswith(b"\xd0\xcf\x11\xe0"):
+        return ".doc"
+    return ".pdf"
+
+
 class PlaywrightBrowserSession:
     """`BrowserSession` over real Chromium, driven by an ATS adapter.
 
@@ -123,13 +142,32 @@ class PlaywrightBrowserSession:
         """
         object_id = await self._resume_locator(resume_id)
         data = await self._storage.get(object_id, owner=self._owner)
-        scratch = self._scratch(f"resume-{resume_id}-", ".bin")
+        scratch = self._scratch(f"resume-{resume_id}-", _document_suffix(data))
         try:
             scratch.write_bytes(data)
             target = await self._resume_input()
             await target.set_input_files(str(scratch))
+            await self._wait_until_shown(scratch.name)
         finally:
             scratch.unlink(missing_ok=True)
+
+    async def _wait_until_shown(self, filename: str) -> None:
+        """Give the vendor form time to finish taking the file.
+
+        Ashby uploads the CV in the background after the file control fires:
+        a submit clicked straight away reads "Resume missing". The form shows
+        the file's name once it holds it, so wait for that, up to a bound. A
+        form that never shows the name (another vendor's layout) is not an
+        error: the wait ends and the run goes on as before.
+        """
+        try:
+            await self.page.wait_for_function(
+                "name => document.body && document.body.innerText.includes(name)",
+                arg=filename,
+                timeout=_UPLOAD_SETTLE_MS,
+            )
+        except Exception:  # best-effort settle, never a failure
+            return
 
     async def _resume_input(self) -> Any:
         """The file control that is the resume slot.
