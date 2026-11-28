@@ -768,3 +768,40 @@ async def test_an_optional_unlabelled_upload_is_not_given_the_cv(
 
     assert plan.field("field-0").resume_id is None
     assert plan.field("resume").resume_id is not None
+
+
+async def test_standing_answers_settle_eligibility_and_consent_without_asking(
+    fake_llm: FakeLLMProvider,
+) -> None:
+    from app.application.answers.standing_rules import StandingRules
+
+    _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM])
+    form = _form(
+        _field(
+            "auth",
+            "Are you legally authorized to work in the country where you currently live?",
+            FieldKind.RADIO,
+            required=True,
+            options=("Yes", "No"),
+            radio_options=("Yes", "No"),
+        ),
+        _field(
+            "spons",
+            "Will you now or in the future require employer sponsorship for a work visa?",
+            FieldKind.RADIO,
+            required=True,
+            options=("Yes", "No"),
+            radio_options=("Yes", "No"),
+        ),
+        _field("consent", "I agree", FieldKind.CHECKBOX, required=True),
+        _field("nda", "I agree to a non-compete for 24 months", FieldKind.CHECKBOX, required=True),
+    )
+    planner = _planner(fake_llm, standing=StandingRules.from_record(location="Cairo, Egypt"))
+
+    plan = await planner.plan(_job(), form, resumes=(BACKEND_RESUME,))
+
+    assert plan.field("auth").answer == "Yes"
+    assert plan.field("spons").answer == "No"
+    assert plan.field("consent").answer == "Yes"
+    assert plan.field("consent").origin is FieldOrigin.USER_PROVIDED
+    assert plan.field("nda").origin is not FieldOrigin.USER_PROVIDED

@@ -4,9 +4,11 @@ from collections.abc import Callable
 
 from app.application.answers.generate import AnswerGenerationService
 from app.application.answers.review import ReviewLoop
+from app.application.answers.standing_facts import parse_description, slot_for_title
+from app.application.answers.standing_rules import StandingRules
 from app.application.answers.validate import TruthfulnessValidator
 from app.application.application.planner import ApplicationPlanner, PreviousUserAnswer
-from app.domain.candidate.career import CareerKnowledgeBase
+from app.domain.candidate.career import CareerKnowledgeBase, FactOrigin
 from app.domain.common.ids import CandidateId
 from app.domain.job.job import Job
 from app.domain.ports import LLMProvider, UnitOfWork
@@ -27,6 +29,16 @@ async def build_owned_planner(
         candidate_id=candidate_id,
         company_normalized=job.company_normalized,
     )
+    stated = {
+        slot.key: parse_description(fact.description)[0]
+        for fact in facts
+        if fact.origin is FactOrigin.USER and (slot := slot_for_title(fact.title)) is not None
+    }
+    profile_location = profile.identity.location if profile is not None else ""
+    standing = StandingRules.from_record(
+        location=profile_location or stated.get("location", ""),
+        auto_consent_value=stated.get("auto_consent", ""),
+    )
     knowledge = CareerKnowledgeBase(candidate_id=candidate_id, facts=tuple(facts), profile=profile)
     return ApplicationPlanner(
         answers=AnswerGenerationService(
@@ -39,6 +51,7 @@ async def build_owned_planner(
         ),
         validator=TruthfulnessValidator(llm, knowledge),
         resume_selection=GeneralStrategy(),
+        standing=standing,
         previous_user_answers=tuple(
             PreviousUserAnswer(question=row.question_text, answer=row.value) for row in previous
         ),
