@@ -557,6 +557,7 @@ class DeterministicApplyCommands:
                     outcome.confirmation.as_payload() if outcome.confirmation is not None else None
                 ),
                 "review_url": application_review_url(self.ui_base_url, str(record.id)),
+                **({"captcha": outcome.captcha} if getattr(outcome, "captcha", None) else {}),
             },
         )
 

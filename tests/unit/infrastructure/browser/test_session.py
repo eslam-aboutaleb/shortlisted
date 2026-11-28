@@ -55,6 +55,9 @@ class _FakeLocator:
     def first(self) -> _FakeLocator:
         return self
 
+    async def count(self) -> int:
+        return 1
+
     async def set_input_files(self, path: str) -> None:
         self._page.uploaded_paths.append(path)
         if self._page.reject_uploads:
