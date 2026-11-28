@@ -676,6 +676,14 @@ def _restricted(
     )
 
 
+def _is_cover_letter(field: ApplicationField) -> bool:
+    """Whether a FILE control is the cover-letter slot, by id, name or label."""
+    identity = " ".join(
+        part for part in (field.field_id, field.name or "", field.label) if part
+    ).lower()
+    return "cover" in identity
+
+
 def _attachment(
     field: ApplicationField,
     question: ApplicationQuestion,
@@ -686,7 +694,25 @@ def _attachment(
     The answer stays empty on purpose. The browser attaches the
     stored object by id, so a path in the plan would be both useless
     and a place for the wrong file to leak through.
+
+    A cover-letter slot never gets the CV: the CV is not a cover letter, and
+    the plugin writes no cover letter of its own. An optional slot stays
+    empty; a required one is a decision for the candidate.
     """
+    if _is_cover_letter(field):
+        return PlannedField(
+            field_id=field.field_id,
+            label=field.label,
+            kind=field.kind,
+            required=field.required,
+            category=question.category,
+            origin=FieldOrigin.NEEDS_USER,
+            resume_id=None,
+            options=field.options,
+            step_index=field.page_step,
+            section=field.section,
+            note="a cover letter slot: the CV is not attached here",
+        )
     return PlannedField(
         field_id=field.field_id,
         label=field.label,

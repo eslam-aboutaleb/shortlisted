@@ -123,7 +123,13 @@ class ApiBrowserConsumer:
                 if isinstance(result, OperationOutcome):
                     return result
                 return OperationOutcome(OperationState.SUCCEEDED, result)
-            except (Exception, asyncio.CancelledError):
+            except (Exception, asyncio.CancelledError) as exc:
+                logger.warning(
+                    "MCP browser operation %s (%s) failed: %r",
+                    context.record.tool,
+                    context.record.id,
+                    exc,
+                )
                 record = await context.service.get(context.record.principal, context.record.id)
                 if (record.result or {}).get("browser_session_id") and not await self.close_bound(
                     record
