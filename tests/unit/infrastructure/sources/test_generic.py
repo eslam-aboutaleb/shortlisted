@@ -92,7 +92,7 @@ async def test_get_job_falls_back_to_title_and_og_tags() -> None:
 
     source = _source(httpx.MockTransport(handler))
     job = await source.get_job("https://globex.example/jobs/fe")
-    assert job.title == "Frontend Developer at Globex"
+    assert job.title == "Frontend Developer"
     assert job.company_raw == "Globex Careers"
     assert job.description_html == _PLAIN_PAGE
 
@@ -285,3 +285,36 @@ async def test_a_url_with_no_host_is_rejected() -> None:
 
     with pytest.raises(PermanentError):
         await source.get_job("https://")
+
+
+def test_a_greenhouse_page_title_is_split_into_job_and_company() -> None:
+    from app.infrastructure.sources.generic import _job_from_page
+
+    html = (
+        "<html><head><title>Job Application for Applied AI Engineer at DistantJob</title>"
+        "</head></html>"
+    )
+    raw = _job_from_page(html, "https://job-boards.greenhouse.io/distantjob/jobs/8941192002")
+    assert raw.title == "Applied AI Engineer"
+    assert raw.company_raw == "DistantJob"
+
+
+def test_the_board_slug_names_the_company_when_the_page_does_not() -> None:
+    from app.infrastructure.sources.generic import _job_from_page
+
+    html = "<html><head><title>Backend Engineer</title></head></html>"
+    raw = _job_from_page(html, "https://job-boards.greenhouse.io/acme-corp/jobs/1")
+    assert (raw.title, raw.company_raw) == ("Backend Engineer", "Acme Corp")
+    other = _job_from_page(html, "https://careers.example.com/jobs/1")
+    assert other.company_raw == ""
+
+
+def test_og_title_wins_over_the_page_title() -> None:
+    from app.infrastructure.sources.generic import _job_from_page
+
+    html = (
+        "<head><title>Careers</title>"
+        '<meta property="og:title" content="Data Scientist at Globex"></head>'
+    )
+    raw = _job_from_page(html, "https://careers.example.com/jobs/2")
+    assert (raw.title, raw.company_raw) == ("Data Scientist", "Globex")
