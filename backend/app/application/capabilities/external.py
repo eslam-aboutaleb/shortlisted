@@ -805,6 +805,19 @@ CATALOG += (
         ["application_id"],
         read_only=True,
     ),
+    command_tool(
+        "check_confirmation_mail",
+        "applications:write",
+        "For a SUBMISSION_UNCERTAIN application, search the connected mailbox "
+        "(read-only, headers first) for the employer's ATS receipt email. A "
+        "receipt inside the window after the click marks the application "
+        "SUBMITTED with the sender, subject and any reference number recorded "
+        "as mail-header evidence. No receipt leaves it uncertain; silence is "
+        "never read as a failed submit.",
+        {"application_id": ID_SCHEMA},
+        ["application_id"],
+        open_world=True,
+    ),
 )
 
 TOOLS_BY_NAME = {tool.name: tool for tool in CATALOG}

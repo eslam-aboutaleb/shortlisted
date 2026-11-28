@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import asdict
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -37,6 +38,7 @@ from app.application.capabilities.reads import (
     public_application,
 )
 from app.application.capabilities.screening import DEFAULT_MIN_COVERAGE, screen_jobs
+from app.application.confirmation import check as confirmation_check
 from app.application.job.campaign_management import inspect_owned_campaign
 from app.application.resume.rating import prepare_host_rating, record_host_rating
 from app.application.settings.use_cases import get_settings
@@ -45,6 +47,7 @@ from app.domain.common.clock import SystemClock, UuidGenerator
 from app.domain.common.errors import PermanentError, TransientError
 from app.domain.common.ids import ApplicationId, CandidateId, JobId, ResumeId
 from app.domain.ports import JobSource
+from app.infrastructure.composition import build_mail_search
 from app.infrastructure.db.engine import get_session_factory
 from app.infrastructure.db.repositories.sql.answer_bank import SqlAnswerBankRepository
 from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
@@ -209,7 +212,30 @@ def _apply_sync_handlers(*, request: Request, principal: Any) -> dict[str, ToolH
             application_id=_application_id(args),
         )
 
+    async def check_confirmation_mail(args: dict[str, Any]) -> dict[str, Any]:
+        settings = request.app.state.settings
+        mail = build_mail_search(settings, candidate_id=str(principal.candidate_id))
+        if mail is None:
+            # Optional, never a stop: autopilot carries on with the next job.
+            return {
+                "application_id": str(_application_id(args)),
+                "checked": False,
+                "reason": "no mailbox server is connected; the application stays as it is "
+                "and the run carries on",
+            }
+        try:
+            return await confirmation_check.check_confirmation_mail(
+                _uow(request),
+                mail,
+                candidate_id=CandidateId(str(principal.candidate_id)),
+                application_id=_application_id(args),
+                window=timedelta(hours=settings.mail_confirmation.window_hours),
+            )
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.NOT_FOUND, str(exc)) from exc
+
     return {
+        "check_confirmation_mail": check_confirmation_mail,
         "list_application_answers": list_application_answers,
         "answer_application": answer_application,
         "get_application_preview": get_application_preview,
