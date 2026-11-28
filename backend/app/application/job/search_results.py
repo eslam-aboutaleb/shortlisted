@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
+from app.application.job.discovery_loop import open_to_remote_candidate
 from app.application.job.interest import dismissed_job_ids
 from app.application.job.records import job_to_record, record_to_job
 from app.application.job.refresh import refresh_owned_listings
@@ -19,6 +20,17 @@ from app.domain.job_search.preferences import SearchPreferences
 from app.domain.ports import FXRateProvider, JobSource, UnitOfWork
 
 
+def only_remote_open(jobs: tuple[Job, ...]) -> tuple[Job, ...]:
+    """The jobs that are remote and whose location does not shut Egypt out."""
+    return tuple(
+        job
+        for job in jobs
+        if open_to_remote_candidate(
+            {"remote_type": job.remote_type.value, "location": list(job.location)}
+        )
+    )
+
+
 async def inspect_search_results(
     candidates: tuple[Job, ...],
     *,
@@ -29,8 +41,14 @@ async def inspect_search_results(
     fx: FXRateProvider,
     uow_factory: Callable[[], UnitOfWork],
     uow: UnitOfWork,
+    remote_open_only: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     assert uow.repositories is not None
+    if remote_open_only:
+        # Only ten postings are inspected per pass. When the caller wants
+        # roles a remote candidate can take, drop the on-site and
+        # country-locked ones first so they do not use up those ten places.
+        candidates = only_remote_open(candidates)
     selected = JobRanker.rank_by_query(candidates, preferences=preferences)[
         : min(preferences.limits.shortlist, 10)
     ]

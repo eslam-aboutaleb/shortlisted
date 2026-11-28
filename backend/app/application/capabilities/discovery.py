@@ -153,7 +153,7 @@ class DiscoveryCommands:
         looped = await discover_until_target(
             one_pass,
             qualifies,
-            base_args=dict(context.record.arguments),
+            base_args={**context.record.arguments, "remote_open_only": True},
             source_names=[source.name for source in guarded],
             target=target,
             progress=progress,

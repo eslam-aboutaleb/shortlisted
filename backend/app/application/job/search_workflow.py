@@ -167,6 +167,7 @@ async def search_owned_jobs(
             fx=fx,
             uow_factory=uow_factory,
             uow=uow,
+            remote_open_only=bool(args.get("remote_open_only")),
         )
         await uow.commit()
     return {
