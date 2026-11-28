@@ -175,3 +175,21 @@ async def test_the_target_is_held_to_the_allowed_range() -> None:
     )
 
     assert result.target == 10
+
+
+def test_remote_roles_that_name_no_closed_country_are_open() -> None:
+    from app.application.job.discovery_loop import open_to_remote_candidate as ok
+
+    assert ok({"remote_type": "REMOTE", "location": []})
+    assert ok({"remote_type": "REMOTE", "location": ["Remote", "Global"]})
+    assert ok({"remote_type": "UNKNOWN", "location": ["Remote", "EMEA"]})
+    assert ok({"remote_type": "REMOTE", "location": ["Egypt", "Remote"]})
+
+
+def test_onsite_and_country_locked_roles_are_not_open() -> None:
+    from app.application.job.discovery_loop import open_to_remote_candidate as ok
+
+    assert not ok({"remote_type": "ONSITE", "location": []})
+    assert not ok({"remote_type": "ONSITE", "location": ["Munich"]})
+    assert not ok({"remote_type": "REMOTE", "location": ["Canada Only"]})
+    assert not ok({"remote_type": "REMOTE", "location": ["United States · Remote"]})
