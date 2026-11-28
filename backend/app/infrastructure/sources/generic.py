@@ -40,6 +40,9 @@ _JSON_LD_PATTERN = re.compile(
 )
 
 _TITLE_PATTERN = re.compile(r"<title[^>]*>(.*?)</title>", re.DOTALL | re.IGNORECASE)
+_OG_TITLE_PATTERN = re.compile(
+    r"<meta[^>]+property=[\"']og:title[\"'][^>]+content=[\"']([^\"']*)[\"']", re.IGNORECASE
+)
 _OG_SITE_PATTERN = re.compile(
     r"""<meta[^>]*property=["']og:site_name["'][^>]*content=["'](.*?)["']""",
     re.IGNORECASE,
@@ -249,16 +252,52 @@ def _job_from_json_ld(posting: dict[str, Any], html: str, job_url: str) -> RawJo
     )
 
 
+_APPLICATION_TITLE = re.compile(
+    r"^(?:job\s+application\s+for|apply\s+(?:for|to))\s+(?P<title>.+?)\s+(?:at|@)\s+(?P<company>.+)$",
+    re.IGNORECASE,
+)
+_PLAIN_AT_TITLE = re.compile(r"^(?P<title>.+?)\s+(?:at|@)\s+(?P<company>[^|\-]+)$", re.IGNORECASE)
+_BOARD_HOSTS = ("greenhouse.io", "lever.co", "ashbyhq.com", "workable.com", "smartrecruiters.com")
+
+
+def _split_title(raw_title: str) -> tuple[str, str]:
+    """``(job title, company)`` from a page title like "Job Application for X at Y"."""
+    cleaned = re.sub(r"\s+", " ", raw_title).strip()
+    for pattern in (_APPLICATION_TITLE, _PLAIN_AT_TITLE):
+        match = pattern.match(cleaned)
+        if match:
+            return match.group("title").strip(), match.group("company").strip()
+    return cleaned, ""
+
+
+def _company_from_board_url(job_url: str) -> str:
+    """The employer slug of a known job-board URL, the last resort for a company name."""
+    parts = urlparse(job_url)
+    host = (parts.hostname or "").lower()
+    if not any(host == board or host.endswith("." + board) for board in _BOARD_HOSTS):
+        return ""
+    segment = next((piece for piece in parts.path.split("/") if piece), "")
+    return segment.replace("-", " ").replace("_", " ").strip().title()
+
+
 def _job_from_heuristics(html: str, job_url: str) -> RawJob:
-    title = _TITLE_PATTERN.search(html)
-    company = _OG_SITE_PATTERN.search(html)
+    page_title = _TITLE_PATTERN.search(html)
+    og_title = _OG_TITLE_PATTERN.search(html)
+    raw_title = _strip_tags(og_title.group(1)) if og_title else ""
+    if not raw_title and page_title:
+        raw_title = _strip_tags(page_title.group(1))
+    title, company_from_title = _split_title(raw_title)
+    site = _OG_SITE_PATTERN.search(html)
+    company = (
+        (site.group(1) if site else "") or company_from_title or _company_from_board_url(job_url)
+    )
     return RawJob(
         source="generic",
         external_id=job_url,
         url=job_url,
-        title=_strip_tags(title.group(1)) if title else "",
+        title=title,
         description_html=html,
-        company_raw=company.group(1) if company else "",
+        company_raw=company,
         raw={"html": html},
     )
 
