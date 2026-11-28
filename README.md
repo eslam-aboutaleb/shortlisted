@@ -137,8 +137,9 @@ Limits that always apply: dry run is on until you turn it off, the optional
 daily cap, a kill switch (a stop file or the UI toggle) that halts every attempt,
 and an append-only audit log of each action. A CAPTCHA, login or security code is
 never solved or bypassed: the agent fills what it can, stops, and hands the page
-to you. The `submit_application` MCP tool stays hidden until you grant the
-`applications:submit` scope. See [docs/technical-readme.md](docs/technical-readme.md)
+to you. The `applications:submit` scope is locked off over MCP, so the
+`submit_application` tool is never offered to a connected agent: autopilot
+submits from inside the app, not through that tool. See [docs/technical-readme.md](docs/technical-readme.md)
 for the full settings.
 
 ### 4. Onboarding
