@@ -8,6 +8,7 @@ from app.application.capabilities.delivery import OperationContext, OperationHan
 from app.application.capabilities.external import ErrorCode, ToolError, truncate_text
 from app.application.capabilities.reads import public_job
 from app.application.connections.effective import EffectiveCapability, guard_sources
+from app.application.job.discovery_loop import discover_until_target
 from app.application.job.refresh import refresh_owned_listings
 from app.application.job.search_workflow import search_owned_jobs
 from app.domain.common.ids import CandidateId, JobId
@@ -54,15 +55,28 @@ class DiscoveryCommands:
             raise ToolError(ErrorCode.INVALID_ARGUMENTS, "Choose an ISO residence country.")
         run_key = f"mcp:{context.record.id}"
         await context.checkpoint({"run_key": run_key, "phase": "discovery"})
-        result = await search_owned_jobs(
-            candidate_id=CandidateId(context.record.principal),
-            args=context.record.arguments,
-            uow_factory=self.uow_factory,
-            sources=guard_sources(self.sources, OperationCapabilityResolver(context)),
-            fx=self.fx,
-            events=self.events,
-            run_key=run_key,
-        )
+        guarded = guard_sources(self.sources, OperationCapabilityResolver(context))
+        owner = CandidateId(context.record.principal)
+
+        async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
+            return await search_owned_jobs(
+                candidate_id=owner,
+                args=args,
+                uow_factory=self.uow_factory,
+                sources=guarded,
+                fx=self.fx,
+                events=self.events,
+                run_key=run_key,
+            )
+
+        target = context.record.arguments.get("target")
+        loop_info: dict[str, Any] | None = None
+        if target:
+            result, loop_info = await self._until_target(
+                context, one_pass, guarded, owner, int(target)
+            )
+        else:
+            result = await one_pass(context.record.arguments)
         await context.check_cancelled()
         jobs = []
         async with self.uow_factory() as uow:
@@ -97,6 +111,57 @@ class DiscoveryCommands:
             "errors": result.get("errors", [])[:5],
             "untrusted_fields": ["jobs"],
             "submitted": False,
+            **({"discovery": loop_info} if loop_info is not None else {}),
+        }
+
+    async def _until_target(
+        self,
+        context: OperationContext,
+        one_pass: Any,
+        guarded: tuple[Any, ...],
+        owner: CandidateId,
+        target: int,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Search again, rotating wording and sources, until enough jobs qualify.
+
+        A job qualifies when the search did not exclude it, hiring is not
+        known to exclude the candidate's country, it is not already applied
+        to, and a role word is in its title. Nothing here submits anything.
+        """
+
+        async def qualifies(item: dict[str, Any]) -> bool:
+            if (item.get("verification") or {}).get("geographic_hiring") == "excluded":
+                return False
+            if not (item.get("ranking") or {}).get("title_matches"):
+                return False
+            async with self.uow_factory() as uow:
+                return not await uow.repositories.applications.has_confirmed_submission(
+                    candidate_id=owner, job_id=JobId(str(item["id"]))
+                )
+
+        async def progress(entry: dict[str, Any]) -> None:
+            await context.checkpoint({"run_key": f"mcp:{context.record.id}", **entry})
+            await context.check_cancelled()
+
+        looped = await discover_until_target(
+            one_pass,
+            qualifies,
+            base_args=dict(context.record.arguments),
+            source_names=[source.name for source in guarded],
+            target=target,
+            progress=progress,
+        )
+        result = {
+            "status": "completed" if looped.sources_queried else "unavailable",
+            "jobs": looped.jobs,
+            "sources_queried": looped.sources_queried,
+            "errors": looped.errors,
+        }
+        return result, {
+            "target": looped.target,
+            "target_met": looped.target_met,
+            "stopped_because": looped.stopped_because,
+            "rounds": looped.rounds,
         }
 
     async def verify(self, context: OperationContext) -> dict[str, Any]:
