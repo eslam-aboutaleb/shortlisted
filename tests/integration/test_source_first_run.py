@@ -30,6 +30,16 @@ def _app(settings: Settings, engine) -> FastAPI:
     return app
 
 
+def _feeds_off(sources):
+    """The free feeds are on by default; a test about "nothing configured" turns them off."""
+    return sources.model_copy(
+        update={
+            name: getattr(sources, name).model_copy(update={"enabled": False})
+            for name in ("remotive", "arbeitnow", "remoteok")
+        }
+    )
+
+
 async def _catalog(app: FastAPI) -> dict:
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://t") as c:
         response = await c.get("/api/connections/search/catalog")
@@ -41,7 +51,10 @@ async def test_empty_deployment_reports_no_source_blocker_not_search_ready(setti
     engine = build_engine(settings)
     try:
         body = await _catalog(
-            _app(settings.model_copy(update={"sources": type(settings.sources)()}), engine)
+            _app(
+                settings.model_copy(update={"sources": _feeds_off(type(settings.sources)())}),
+                engine,
+            )
         )
     finally:
         await engine.dispose()
@@ -56,9 +69,11 @@ async def test_unimplemented_credentials_do_not_make_search_ready(settings):
     engine = build_engine(settings)
     configured = settings.model_copy(
         update={
-            "sources": type(settings.sources)(
-                adzuna={"adzuna_app_id": "id", "adzuna_app_key": "key"},
-                usajobs={"usajobs_api_key": "k", "usajobs_email": "a@b.test"},
+            "sources": _feeds_off(
+                type(settings.sources)(
+                    adzuna={"adzuna_app_id": "id", "adzuna_app_key": "key"},
+                    usajobs={"usajobs_api_key": "k", "usajobs_email": "a@b.test"},
+                )
             )
         }
     )

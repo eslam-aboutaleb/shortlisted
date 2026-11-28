@@ -3,9 +3,9 @@
 These tests cover what is true without driving a browser: the catalog and
 its scopes, the argument refusals that happen before anything queues, the
 answer round-trip that stores the caller's words as the candidate's own,
-and the acceptance of the two queued commands. The browser legs of the
-journey - open, fill, preview, the click itself - are covered by the live
-end-to-end run, not mocked here.
+and the acceptance of the queued open command (submit is locked off over
+MCP). The browser legs of the journey - open, fill, preview, the click
+itself - are covered by the live end-to-end run, not mocked here.
 """
 
 from datetime import UTC, datetime
@@ -127,17 +127,19 @@ async def test_catalog_scopes_and_browser_gating(settings):
             assert tools["answer_application"]["required_scope"] == "applications:write"
             assert TOOLS_BY_NAME["open_application"].required_scope == "applications:write"
             assert TOOLS_BY_NAME["submit_application"].required_scope == "applications:submit"
-            # The browser pair stands or hides with fill_application: same
-            # provider requirement, same fail-closed rule. With playwright
-            # installed and no override saved, all three are visible.
+            # open_application stands or hides with fill_application: same
+            # provider requirement, same fail-closed rule.
             assert ("open_application" in tools) == ("fill_application" in tools)
-            assert ("submit_application" in tools) == ("fill_application" in tools)
+            # Submission is a human action in the web UI: the scope is locked
+            # off even when the configuration lists it, so the tool is never
+            # offered to a connected agent.
+            assert "submit_application" not in tools
     finally:
         await app.state.test_engine.dispose()
 
 
 async def test_argument_refusals_happen_before_anything_queues(settings):
-    """A submit without a real confirmation, and an unknown mode, never queue."""
+    """An unknown mode and an empty answer set never queue; submit is not offered at all."""
     owner = CandidateId(str(uuid4()))
     app = _app(settings, owner)
     try:
@@ -150,22 +152,16 @@ async def test_argument_refusals_happen_before_anything_queues(settings):
                     await client.post(f"/api/mcp/v1/tools/{tool}", json={"arguments": arguments})
                 ).json()
 
-            for arguments in (
-                {"idempotency_key": "a", "application_id": str(uuid4())},
-                {
-                    "idempotency_key": "a",
-                    "application_id": str(uuid4()),
-                    "confirm": False,
-                    "preview_token": "x",
-                },
+            locked = await call(
+                "submit_application",
                 {
                     "idempotency_key": "a",
                     "application_id": str(uuid4()),
                     "confirm": True,
+                    "preview_token": "x",
                 },
-            ):
-                refused = await call("submit_application", arguments)
-                assert refused["error"]["code"] == "invalid_arguments", refused
+            )
+            assert locked["error"]["code"] == "not_found", locked
             bad_mode = await call(
                 "open_application",
                 {"idempotency_key": "a", "job_id": str(uuid4()), "mode": "autopilot"},
@@ -272,24 +268,12 @@ async def test_open_and_submit_queue_acceptance(settings):
                 {"idempotency_key": "open-1", "job_id": str(uuid4()), "mode": "fill_only"},
             )
             assert conflict["error"]["code"] == "conflict", conflict
-            submitted = await call(
-                "submit_application",
-                {
-                    "idempotency_key": "submit-1",
-                    "application_id": str(uuid4()),
-                    "confirm": True,
-                    "preview_token": "opaque",
-                },
-            )
-            assert submitted["status"] == "accepted"
-            queued = await call("get_operation", {"operation_id": submitted["operation_id"]})
-            assert queued["data"]["state"] == "queued"
             # This suite shares one database, and a queued op is durable
             # redelivery by design: a later test's consumer claims the
             # oldest queued op first, so an acceptance that only proves
             # queueing must also clear what it queued, or a test three
             # files away inherits these two.
-            queued_ids = [opened["operation_id"], submitted["operation_id"]]
+            queued_ids = [opened["operation_id"]]
             async with app.state.test_engine.begin() as conn:
                 await conn.execute(
                     sql_delete(McpOperationAudit).where(

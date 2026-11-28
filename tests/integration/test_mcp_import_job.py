@@ -37,7 +37,7 @@ _DETAIL = {
     "published": "2026-10-26T00:00:00.000Z",
     "locations": [{"city": "", "country": "Egypt", "countryCode": "EG", "hidden": False}],
     "description": _DESCRIPTION,
-    "requirements": "<ul><li>Strong Python programming skills.</li></ul>",
+    "requirements": "<ul><li>Strong Python programming skills required.</li></ul>",
     "benefits": "",
 }
 _URL = "https://apply.workable.com/gramian/j/3630C28B2A"
