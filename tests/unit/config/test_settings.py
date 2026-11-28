@@ -151,3 +151,14 @@ def test_the_compliance_allow_list_round_trips() -> None:
     assert "lever" in build().compliance.allowed_sources
     configured = build(compliance={"allowed_sources": ["greenhouse", "lever"]})
     assert configured.compliance.allowed_sources == ("greenhouse", "lever")
+
+
+def test_autopilot_submits_once_enabled_and_dry_run_is_an_opt_in():
+    from app.config.settings import AutopilotSettings
+
+    autopilot = AutopilotSettings()
+
+    assert autopilot.enabled is False  # the master switch is the user's opt-in
+    assert autopilot.dry_run is False  # enabled means it submits
+    assert autopilot.daily_cap is None
+    assert AutopilotSettings(dry_run=True).dry_run is True

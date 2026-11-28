@@ -129,12 +129,11 @@ Set it in `.env` (these are environment variables, not dashboard settings):
 ```
 APP_APPLICATIONS__DEFAULT_MODE=AUTOPILOT
 APP_AUTOPILOT__ENABLED=true     # master switch; AUTOPILOT refuses to run without it
-APP_AUTOPILOT__DRY_RUN=false    # default true: fills the form, stops before the click, writes an audit receipt
+# APP_AUTOPILOT__DRY_RUN=true  # opt-in: fills the form, stops before the click, writes an audit receipt
 APP_AUTOPILOT__DAILY_CAP=10     # optional, 1-100 submissions per day
 ```
 
-Limits that always apply: dry run is on until you turn it off, the optional
-daily cap, a kill switch (a stop file or the UI toggle) that halts every attempt,
+Limits that always apply: the optional daily cap (none by default), a kill switch (a stop file or the UI toggle) that halts every attempt,
 and an append-only audit log of each action. A CAPTCHA, login or security code is
 never solved or bypassed: the agent fills what it can, stops, and hands the page
 to you.
@@ -145,7 +144,7 @@ only while `APP_AUTOPILOT__ENABLED=true`; with autopilot off it is locked off an
 never offered. Over MCP the agent opens the application with `mode: autopilot`,
 fills it, reads `get_application_preview` and calls `submit_application` with
 that preview token. It can only submit an application prepared in AUTOPILOT mode,
-and the same dry run, daily cap, kill switch and audit log apply as in the app.
+and the same daily cap, kill switch, optional dry run and audit log apply as in the app.
 The dashboard can still switch the scope off. See [docs/technical-readme.md](docs/technical-readme.md)
 for the full settings.
 
@@ -198,7 +197,7 @@ invents a value.
 Everything stays on your computer. The app only listens on loopback, your CV
 and answers are encrypted at rest. In review mode (the default) nothing is sent
 to an employer without you pressing Submit. If you turn on autopilot, it submits
-without asking each time, within the dry-run, daily cap and kill-switch limits.
+without asking each time, within the daily cap and kill-switch limits.
 
 ## License
 
