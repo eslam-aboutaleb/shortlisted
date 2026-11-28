@@ -344,3 +344,40 @@ async def test_an_empty_board_slug_is_unconfigured() -> None:
     )
     assert await source.is_configured() is False
     assert source.requires_credentials is False
+
+
+class _Ticking:
+    """A clock the test moves by hand."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def test_queries_of_one_pass_share_one_board_fetch_until_it_goes_stale() -> None:
+    requests: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(str(request.url))
+        return httpx.Response(200, json=_LISTING)
+
+    clock = _Ticking()
+    source = AshbySource(
+        BOARD_SLUG,
+        company="Acme",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        rate_limit_per_host_rps=1000,
+        monotonic=clock,
+        sleeper=_Sleeper(),
+    )
+
+    first = await source.search(JobQuery(keywords=("python",)))
+    second = await source.search(JobQuery(keywords=("ai",)))
+    assert len(requests) == 1
+    assert [j.external_id for j in second] == [j.external_id for j in first]
+
+    clock.now += 500
+    await source.search(JobQuery(keywords=("python",)))
+    assert len(requests) == 2

@@ -81,6 +81,10 @@ _JOB_URL_PATTERN = re.compile(r"jobs\.ashbyhq\.com/([^/?#]+)/([^/?#]+)")
 _Jitter = Callable[[], float]
 
 
+#: How long one fetched board is reused by later queries of the same pass.
+BOARD_CACHE_SECONDS = 120.0
+
+
 class AshbySource:
     """The public posting API of one Ashby board."""
 
@@ -104,6 +108,8 @@ class AshbySource:
         self._limiter = RateLimiter(rate_limit_per_host_rps, clock=monotonic, sleeper=sleeper)
         self._sleeper = sleeper
         self._jitter = jitter
+        self._clock = monotonic
+        self._board: tuple[float, list[RawJob]] | None = None
 
     @property
     def requires_credentials(self) -> bool:
@@ -120,6 +126,17 @@ class AshbySource:
         query's keywords and location are the application
         layer's to filter on, not this adapter's.
         """
+        # One search pass asks every query wording of the same board, and
+        # a board is served whole: reuse the answer for a short while
+        # instead of fetching the identical payload once per query.
+        cached = self._board
+        if cached is not None and self._clock() - cached[0] < BOARD_CACHE_SECONDS:
+            return list(cached[1])
+        jobs = await self._fetch_board()
+        self._board = (self._clock(), jobs)
+        return list(jobs)
+
+    async def _fetch_board(self) -> list[RawJob]:
         await self._limiter.acquire(HOST)
         response = await self._request(
             "GET",
