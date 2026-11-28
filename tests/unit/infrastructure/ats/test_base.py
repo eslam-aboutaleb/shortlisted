@@ -27,6 +27,7 @@ from app.infrastructure.ats.base import (
     MAX_SELECTOR_DEPTH,
     BaseATSAdapter,
     guard_selector,
+    captcha_kind,
     extract_form_from_html,
 )
 
@@ -699,3 +700,23 @@ def test_greenhouse_question_ids_are_stable_and_bracketed_ids_use_an_attribute_s
         "#question_39228437002",
         '[id="question_1[]_22"]',
     ]
+
+
+def test_an_invisible_recaptcha_badge_is_not_a_challenge() -> None:
+    html = (
+        '<html><body><div class="grecaptcha-badge"></div><iframe title="reCAPTCHA" '
+        'src="https://www.recaptcha.net/recaptcha/enterprise/anchor?k=x&size=invisible">'
+        "</iframe><textarea id='g-recaptcha-response'></textarea></body></html>"
+    )
+    assert captcha_kind(html) == "invisible"
+
+
+async def test_an_invisible_badge_does_not_stop_the_run_but_a_visible_widget_does() -> None:
+    adapter = BaseATSAdapter()
+    invisible = '<body><iframe src="https://x/recaptcha/enterprise/anchor?size=invisible"></iframe>'
+    visible = '<body><div class="g-recaptcha" data-sitekey="k"></div>'
+    hcaptcha = '<body><iframe src="https://newassets.hcaptcha.com/captcha/v1"></iframe>'
+    assert await adapter.detect_captcha(FakePage(invisible)) is False
+    assert await adapter.detect_captcha(FakePage(visible)) is True
+    assert await adapter.detect_captcha(FakePage(hcaptcha)) is True
+    assert captcha_kind("<body><form></form></body>") is None
