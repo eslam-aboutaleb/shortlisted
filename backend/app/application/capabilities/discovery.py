@@ -58,7 +58,12 @@ class DiscoveryCommands:
         guarded = guard_sources(self.sources, OperationCapabilityResolver(context))
         owner = CandidateId(context.record.principal)
 
+        target_set = bool(context.record.arguments.get("target"))
+        passes = 0
+
         async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
+            nonlocal passes
+            passes += 1
             return await search_owned_jobs(
                 candidate_id=owner,
                 args=args,
@@ -66,7 +71,7 @@ class DiscoveryCommands:
                 sources=guarded,
                 fx=self.fx,
                 events=self.events,
-                run_key=run_key,
+                run_key=f"{run_key}:pass{passes}" if target_set else run_key,
             )
 
         target = context.record.arguments.get("target")

@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from app.application.capabilities.discovery import DiscoveryCommands
+from app.domain.common.ids import CandidateId
+
+pytestmark = pytest.mark.unit
+
+
+class FakeUow:
+    def __init__(self, applied: set[str]) -> None:
+        confirmed = applied
+
+        class Applications:
+            async def has_confirmed_submission(self, *, candidate_id: Any, job_id: Any) -> bool:
+                del candidate_id
+                return str(job_id) in confirmed
+
+        self.repositories = SimpleNamespace(applications=Applications())
+
+    async def __aenter__(self) -> FakeUow:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+
+class FakeContext:
+    def __init__(self) -> None:
+        self.record = SimpleNamespace(id="op1", arguments={"query": "python"})
+        self.checkpoints: list[dict[str, Any]] = []
+
+    async def check_cancelled(self) -> None:
+        return None
+
+    async def checkpoint(self, data: dict[str, Any]) -> None:
+        self.checkpoints.append(data)
+
+
+def item(job_id: str, *, hiring: str = "unknown", title_matches: int = 1) -> dict[str, Any]:
+    return {
+        "id": job_id,
+        "verification": {"geographic_hiring": hiring},
+        "ranking": {"title_matches": title_matches},
+    }
+
+
+def commands(applied: set[str]) -> DiscoveryCommands:
+    return DiscoveryCommands(
+        uow_factory=lambda: FakeUow(applied),  # type: ignore[arg-type, return-value]
+        sources=(),
+        fx=None,  # type: ignore[arg-type]
+        events=None,  # type: ignore[arg-type]
+    )
+
+
+async def test_only_open_unapplied_title_matching_jobs_count_toward_the_target() -> None:
+    context = FakeContext()
+    jobs = [
+        item("good1"),
+        item("excluded", hiring="excluded"),
+        item("applied"),
+        item("offtitle", title_matches=0),
+        item("good2"),
+    ]
+
+    async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
+        return {"jobs": jobs, "sources_queried": 1, "errors": []}
+
+    result, info = await commands({"applied"})._until_target(
+        context, one_pass, (SimpleNamespace(name="ashby"),), CandidateId("owner"), 2
+    )
+
+    assert [j["id"] for j in result["jobs"]] == ["good1", "good2"]
+    assert info["target_met"] and info["stopped_because"] == "target_met"
+    assert context.checkpoints and context.checkpoints[-1]["qualifying_total"] == 2
+
+
+async def test_no_source_answering_reports_unavailable() -> None:
+    async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
+        return {"jobs": [], "sources_queried": 0, "errors": []}
+
+    result, info = await commands(set())._until_target(
+        FakeContext(), one_pass, (SimpleNamespace(name="x"),), CandidateId("owner"), 1
+    )
+
+    assert result["status"] == "unavailable" and not info["target_met"]
