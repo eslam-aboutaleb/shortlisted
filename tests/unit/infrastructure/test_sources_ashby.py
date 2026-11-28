@@ -381,3 +381,27 @@ async def test_queries_of_one_pass_share_one_board_fetch_until_it_goes_stale() -
     clock.now += 500
     await source.search(JobQuery(keywords=("python",)))
     assert len(requests) == 2
+
+
+async def test_queries_that_arrive_together_still_fetch_the_board_once() -> None:
+    import asyncio
+
+    requests: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(str(request.url))
+        return httpx.Response(200, json=_LISTING)
+
+    source = AshbySource(
+        BOARD_SLUG,
+        company="Acme",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        rate_limit_per_host_rps=1000,
+        monotonic=_Ticking(),
+        sleeper=_Sleeper(),
+    )
+
+    results = await asyncio.gather(*(source.search(JobQuery(keywords=(w,))) for w in "abcd"))
+
+    assert len(requests) == 1
+    assert all(len(r) == 2 for r in results)

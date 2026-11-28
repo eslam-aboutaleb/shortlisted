@@ -29,6 +29,7 @@ shorter timeout would race.
 
 from __future__ import annotations
 
+import asyncio
 import math
 import random
 import re
@@ -110,6 +111,7 @@ class AshbySource:
         self._jitter = jitter
         self._clock = monotonic
         self._board: tuple[float, list[RawJob]] | None = None
+        self._board_lock = asyncio.Lock()
 
     @property
     def requires_credentials(self) -> bool:
@@ -129,12 +131,13 @@ class AshbySource:
         # One search pass asks every query wording of the same board, and
         # a board is served whole: reuse the answer for a short while
         # instead of fetching the identical payload once per query.
-        cached = self._board
-        if cached is not None and self._clock() - cached[0] < BOARD_CACHE_SECONDS:
-            return list(cached[1])
-        jobs = await self._fetch_board()
-        self._board = (self._clock(), jobs)
-        return list(jobs)
+        async with self._board_lock:
+            cached = self._board
+            if cached is not None and self._clock() - cached[0] < BOARD_CACHE_SECONDS:
+                return list(cached[1])
+            jobs = await self._fetch_board()
+            self._board = (self._clock(), jobs)
+            return list(jobs)
 
     async def _fetch_board(self) -> list[RawJob]:
         await self._limiter.acquire(HOST)
