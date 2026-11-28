@@ -575,9 +575,10 @@ class AutopilotSettings(_Group):
     * ``daily_cap`` bounds submissions the mode may make per candidate
       per day, independently of the general quota. ``None`` - the
       default - leaves the mode uncapped; set a number to bound it.
-    * ``dry_run`` defaults true: an autopilot run navigates and fills
-      for real but replaces the submit click with an audit entry,
-      until the candidate turns it off.
+    * ``dry_run`` defaults false: once the candidate has enabled the
+      mode, an autopilot run submits. Setting it true makes a run
+      navigate and fill for real but replace the submit click with an
+      audit entry, for trying a new setup out.
     * ``gmail_verification_enabled`` + ``gmail_address`` allow the
       verification-code reader: read-only Gmail access, searched only
       for mail from the ATS sender domain in the minutes after a
@@ -591,7 +592,7 @@ class AutopilotSettings(_Group):
 
     enabled: bool = False
     daily_cap: int | None = Field(default=None, ge=1, le=100)
-    dry_run: bool = True
+    dry_run: bool = False
     gmail_verification_enabled: bool = False
     gmail_address: str = ""
     gmail_client_id: str = ""

@@ -219,7 +219,7 @@ limit). A deterministic fake provider backs the tests.
 human confirms a preview token before submit) or `AUTOPILOT`. Autopilot submits
 through your standing opt-in instead of a per-application click. It needs
 `APP_AUTOPILOT__ENABLED=true` or it refuses; `APP_AUTOPILOT__DRY_RUN` defaults
-to true (fill, stop before the click, audit receipt); `APP_AUTOPILOT__DAILY_CAP`
+to false, so an enabled autopilot submits; true is an opt-in trial (fill, stop before the click, audit receipt); `APP_AUTOPILOT__DAILY_CAP`
 (1-100) is optional; a kill switch halts every attempt and an append-only audit
 log records each one. CAPTCHA, login and security codes are never bypassed.
 Per-cycle caps (discover/shortlist/
