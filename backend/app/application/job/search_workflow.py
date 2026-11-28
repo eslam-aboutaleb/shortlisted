@@ -108,7 +108,7 @@ async def search_owned_jobs(
             eligibility_country=country or effective.eligibility_country,
             limits=replace(
                 effective.limits,
-                discover=min(effective.limits.discover, 10),
+                discover=min(effective.limits.discover, 40),
                 shortlist=min(effective.limits.shortlist, 10),
                 prepare=min(effective.limits.prepare, 1),
                 submit=min(effective.limits.submit, 1),
