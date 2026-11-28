@@ -59,6 +59,7 @@ from app.infrastructure.sources.client import (
     build_source_client,
     sleep,
 )
+from app.infrastructure.sources.feed_cache import TtlCache
 
 BASE_URL = "https://remotive.com/api"
 
@@ -91,6 +92,7 @@ class RemotiveSource:
         self._limiter = RateLimiter(rate_limit_per_host_rps, clock=monotonic, sleeper=sleeper)
         self._sleeper = sleeper
         self._jitter = jitter
+        self._feed = TtlCache(monotonic)
 
     @property
     def requires_credentials(self) -> bool:
@@ -108,15 +110,7 @@ class RemotiveSource:
         keywords and location are the application
         layer's to filter on, not this adapter's.
         """
-        await self._limiter.acquire(self._host())
-        response = await self._request("GET", self._endpoint)
-        payload = _json(response)
-        listings = payload.get("jobs")
-        if not isinstance(listings, list):
-            raise PermanentError(
-                "malformed Remotive payload: jobs is not a list",
-                details={"url": self._endpoint},
-            )
+        listings = await self._feed.get("feed", self._listings)
         jobs: list[RawJob] = []
         for entry in listings:
             if not isinstance(entry, dict):
@@ -137,15 +131,7 @@ class RemotiveSource:
         same payload, one request, no invented
         endpoint.
         """
-        await self._limiter.acquire(self._host())
-        response = await self._request("GET", self._endpoint)
-        payload = _json(response)
-        listings = payload.get("jobs")
-        if not isinstance(listings, list):
-            raise PermanentError(
-                "malformed Remotive payload: jobs is not a list",
-                details={"url": self._endpoint},
-            )
+        listings = await self._feed.get("feed", self._listings)
         for entry in listings:
             if isinstance(entry, dict) and str(entry.get("url", "")) == job_url:
                 job = _job(entry)
@@ -155,6 +141,18 @@ class RemotiveSource:
             "no Remotive posting with that URL",
             details={"url": job_url},
         )
+
+    async def _listings(self) -> list[Any]:
+        await self._limiter.acquire(self._host())
+        response = await self._request("GET", self._endpoint)
+        payload = _json(response)
+        listings = payload.get("jobs")
+        if not isinstance(listings, list):
+            raise PermanentError(
+                "malformed Remotive payload: jobs is not a list",
+                details={"url": self._endpoint},
+            )
+        return listings
 
     async def supports_application(self) -> bool:
         """Remotive is an aggregator: its postings apply on the employer's

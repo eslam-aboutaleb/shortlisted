@@ -49,6 +49,7 @@ from app.infrastructure.sources.client import (
     build_source_client,
     sleep,
 )
+from app.infrastructure.sources.feed_cache import TtlCache
 
 BASE_URL = "https://remoteok.com/api"
 USER_AGENT = "shortlisted (self-hosted; remoteok attribution kept)"
@@ -82,6 +83,7 @@ class RemoteOkSource:
         self._limiter = RateLimiter(rate_limit_per_host_rps, clock=monotonic, sleeper=sleeper)
         self._sleeper = sleeper
         self._jitter = jitter
+        self._feed = TtlCache(monotonic)
 
     @property
     def requires_credentials(self) -> bool:
@@ -117,6 +119,9 @@ class RemoteOkSource:
             self._client = None
 
     async def _fetch_all(self) -> list[RawJob]:
+        return list(await self._feed.get("feed", self._load_all))
+
+    async def _load_all(self) -> list[RawJob]:
         await self._limiter.acquire(self._host())
         response = await self._request(self._endpoint)
         payload = _json(response)
