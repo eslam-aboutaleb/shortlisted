@@ -739,7 +739,7 @@ CATALOG += (
         {
             "idempotency_key": KEY_SCHEMA,
             "job_id": ID_SCHEMA,
-            "mode": {"type": "string", "enum": ["fill_only", "review_and_submit"]},
+            "mode": {"type": "string", "enum": ["fill_only", "review_and_submit", "autopilot"]},
             "url": {"type": "string", "maxLength": 2048},
             "user_answers": ANSWERS_SCHEMA,
         },

@@ -137,9 +137,16 @@ Limits that always apply: dry run is on until you turn it off, the optional
 daily cap, a kill switch (a stop file or the UI toggle) that halts every attempt,
 and an append-only audit log of each action. A CAPTCHA, login or security code is
 never solved or bypassed: the agent fills what it can, stops, and hands the page
-to you. The `applications:submit` scope is locked off over MCP, so the
-`submit_application` tool is never offered to a connected agent: autopilot
-submits from inside the app, not through that tool. See [docs/technical-readme.md](docs/technical-readme.md)
+to you.
+
+Autopilot works from inside the app and through the MCP plugin. The
+`applications:submit` scope, and with it the `submit_application` tool, exists
+only while `APP_AUTOPILOT__ENABLED=true`; with autopilot off it is locked off and
+never offered. Over MCP the agent opens the application with `mode: autopilot`,
+fills it, reads `get_application_preview` and calls `submit_application` with
+that preview token. It can only submit an application prepared in AUTOPILOT mode,
+and the same dry run, daily cap, kill switch and audit log apply as in the app.
+The dashboard can still switch the scope off. See [docs/technical-readme.md](docs/technical-readme.md)
 for the full settings.
 
 ### 4. Onboarding
