@@ -164,6 +164,7 @@ class QueryRankedJob:
     job: Job
     matched_terms: tuple[str, ...]
     reasons: tuple[str, ...]
+    in_title: int = 0
 
 
 class JobRanker:
@@ -206,6 +207,7 @@ class JobRanker:
         wanted = _tokens((*preferences.included_roles, *preferences.technologies))
         entries = []
         for job in jobs:
+            in_title = wanted & _tokens((job.title,))
             matched = tuple(sorted(wanted & _tokens((job.title, job.description, *job.skills))))
             entries.append(
                 QueryRankedJob(
@@ -216,12 +218,15 @@ class JobRanker:
                         "Posted: " + (job.posted_at.isoformat() if job.posted_at else "unknown"),
                         "Personal fit has not been scored",
                     ),
+                    in_title=len(in_title),
                 )
             )
         return sorted(
             entries,
             key=lambda entry: (
-                -len(entry.matched_terms),
+                # A word in the title says what the role is; a word in a long
+                # description only says the company mentions it.
+                -(3 * entry.in_title + len(entry.matched_terms)),
                 -entry.job.posted_at.timestamp() if entry.job.posted_at else math.inf,
                 entry.job.fingerprint,
             ),
