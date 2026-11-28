@@ -53,6 +53,27 @@ def test_query_order_uses_named_terms_before_recency_and_never_invents_a_fit_sco
     assert not hasattr(ranked[0], "fit_score")
 
 
+def test_a_query_word_in_the_title_outweighs_the_same_words_in_a_long_description():
+    """A finance role whose description mentions python and machine learning must not
+    outrank the engineering role the candidate asked for."""
+    ids = SequentialGenerator("title")
+    engineer = normalize_raw_job(
+        _raw_job(index=1, title="Python Machine Learning Engineer"), id_generator=ids
+    )
+    mentions = normalize_raw_job(_raw_job(index=2, title="Payroll Analyst"), id_generator=ids)
+    mentions = replace(
+        mentions,
+        description="python machine learning engineer python machine learning engineer",
+        posted_at=NOW,
+    )
+    engineer = replace(engineer, description="Build services.", posted_at=NOW - timedelta(days=30))
+    ranked = JobRanker.rank_by_query(
+        [mentions, engineer],
+        preferences=SearchPreferences(included_roles=("Python", "Machine Learning", "Engineer")),
+    )
+    assert [entry.job.id for entry in ranked] == [engineer.id, mentions.id]
+
+
 @pytest.mark.parametrize(
     ("status", "geography", "employer", "salary", "expected"),
     [
