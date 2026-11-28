@@ -545,7 +545,7 @@ def test_the_app_builds_with_no_providers_at_all(settings: Settings) -> None:
     dependency answers the honest "nothing here" value: no sources, no scorer,
     and a provider that quotes no rate rather than a fabricated one.
     """
-    app = create_app(settings, llm_provider=FakeLLMProvider())
+    app = create_app(_feeds_off(settings), llm_provider=FakeLLMProvider())
 
     assert app.state.sources is None
     assert app.state.scorer is None
@@ -669,16 +669,36 @@ def test_build_greenhouse_sources_needs_a_board(settings: Settings) -> None:
 SECOND_BOARD = "northwind-labs"
 
 
+def _feeds_off(settings: Settings) -> Settings:
+    """A copy with the three free feeds switched off.
+
+    They are on by default now, so the tests that pin "nothing but the named
+    boards" or "no providers at all" must say so explicitly.
+    """
+    sources = settings.sources
+    return settings.model_copy(
+        update={
+            "sources": sources.model_copy(
+                update={
+                    name: getattr(sources, name).model_copy(update={"enabled": False})
+                    for name in ("remotive", "arbeitnow", "remoteok")
+                }
+            )
+        }
+    )
+
+
 def _with_boards(settings: Settings, *tokens: str) -> Settings:
-    """A copy of `settings` whose Greenhouse board list is `tokens`.
+    """A copy of `settings` whose Greenhouse board list is `tokens`, free feeds off.
 
     `model_copy` rather than a fresh `Settings`, so the session-scoped fixture -
     its database URLs and its compliance allow-list - stays put and only the
     list under test changes.
     """
-    return settings.model_copy(
+    quiet = _feeds_off(settings)
+    return quiet.model_copy(
         update={
-            "sources": settings.sources.model_copy(
+            "sources": quiet.sources.model_copy(
                 update={"greenhouse": GreenhouseConfig(boards=tokens)}
             )
         }
@@ -741,7 +761,7 @@ def test_the_api_registers_nothing_when_no_board_is_configured(settings: Setting
     assert settings.sources.greenhouse.boards == ()
     assert settings.discovery.web_search_enabled is False
 
-    app = create_app(settings)
+    app = create_app(_feeds_off(settings))
 
     assert app.state.sources is None
 

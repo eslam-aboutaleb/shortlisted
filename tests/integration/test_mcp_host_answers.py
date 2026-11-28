@@ -64,7 +64,9 @@ async def test_a_host_agent_answers_a_form_and_cannot_invent_cv_evidence(setting
         return SqlAlchemyUnitOfWork(engine=engine)
 
     request = SimpleNamespace(
-        app=SimpleNamespace(dependency_overrides={get_uow: factory}, state=SimpleNamespace()),
+        app=SimpleNamespace(
+            dependency_overrides={get_uow: factory}, state=SimpleNamespace(settings=settings)
+        ),
     )
     dispatcher = ExternalDispatcher(
         granted_scopes=lambda: ["resumes:evaluate"],

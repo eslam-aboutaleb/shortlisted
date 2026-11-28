@@ -72,11 +72,13 @@ async def test_celery_worker_polls_committed_search_after_request_process_exits(
         await engine.dispose()
 
 
-def test_polling_schedule_is_opt_in_and_routes_to_consumed_discovery_queue(settings):
+def test_polling_schedule_is_on_by_default_and_can_be_switched_off(settings):
     from app.infrastructure.queue.celery_app import create_celery_app
     from app.workers.names import MCP_OPERATIONS_TASK
 
-    assert "mcp-operations" not in create_celery_app(settings).conf.beat_schedule
+    assert "mcp-operations" in create_celery_app(settings).conf.beat_schedule
+    off = settings.model_copy(update={"mcp_server": McpServerSettings(worker_enabled=False)})
+    assert "mcp-operations" not in create_celery_app(off).conf.beat_schedule
     config = settings.model_copy(update={"mcp_server": McpServerSettings(worker_enabled=True)})
     entry = create_celery_app(config).conf.beat_schedule["mcp-operations"]
     assert entry["task"] == MCP_OPERATIONS_TASK
