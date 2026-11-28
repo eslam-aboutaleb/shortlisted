@@ -214,9 +214,15 @@ caches by sha256 content hash in a bounded LRU (so a rebuild re-embeds
 nothing unchanged and a long-lived process cannot grow the cache without
 limit). A deterministic fake provider backs the tests.
 
-**Human-in-the-loop.** The default mode is `PREPARE_ONLY`: the pipeline
-prepares an application to `READY_FOR_REVIEW` and stops. There is no
-autonomous-submission code path. Per-cycle caps (discover/shortlist/
+**Submission modes.** `APP_APPLICATIONS__DEFAULT_MODE` is `PREPARE_ONLY`
+(default: prepares to `READY_FOR_REVIEW` and stops), `REVIEW_AND_SUBMIT` (a
+human confirms a preview token before submit) or `AUTOPILOT`. Autopilot submits
+through your standing opt-in instead of a per-application click. It needs
+`APP_AUTOPILOT__ENABLED=true` or it refuses; `APP_AUTOPILOT__DRY_RUN` defaults
+to true (fill, stop before the click, audit receipt); `APP_AUTOPILOT__DAILY_CAP`
+(1-100) is optional; a kill switch halts every attempt and an append-only audit
+log records each one. CAPTCHA, login and security codes are never bypassed.
+Per-cycle caps (discover/shortlist/
 prepare/submit) bound what one discovery cycle may do.
 
 For a specific job, **Auto-fill to review** opens the application form, fills
