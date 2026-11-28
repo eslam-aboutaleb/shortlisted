@@ -534,8 +534,9 @@ async def test_the_submitted_at_is_the_confirmation_instant() -> None:
     assert row["status_changed_at"] == NOW
 
 
-async def test_a_missing_confirmation_leaves_the_application_uncertain() -> None:
+async def test_a_missing_confirmation_leaves_the_application_uncertain(monkeypatch) -> None:
     """§54: no confirmation is never `SUBMITTED`."""
+    monkeypatch.setattr("app.application.application.submit.CONFIRMATION_WAIT_SECONDS", 0.0)
     harness = await _harness(confirms=False)
 
     outcome = await harness.use_case.execute(harness.request)
@@ -545,6 +546,25 @@ async def test_a_missing_confirmation_leaves_the_application_uncertain() -> None
     row = await harness.row()
     assert row["status"] == "SUBMISSION_UNCERTAIN"
     assert row.get("failure_evidence") is None
+
+
+async def test_a_confirmation_that_paints_after_the_click_still_counts(monkeypatch) -> None:
+    """A single-page employer form shows its thank-you view a moment after the
+    click; reading the page at the instant of the click is not a verdict."""
+    monkeypatch.setattr("app.application.application.submit.CONFIRMATION_POLL_SECONDS", 0.0)
+    harness = await _harness(confirms=True)
+    seen = {"calls": 0}
+
+    async def late(page: Any) -> bool:
+        seen["calls"] += 1
+        return seen["calls"] >= 3
+
+    harness.adapter.detect_submission = late  # type: ignore[method-assign]
+
+    outcome = await harness.use_case.execute(harness.request)
+
+    assert outcome.submitted is True
+    assert seen["calls"] == 3
 
 
 # ---------------------------------------------------------------------------

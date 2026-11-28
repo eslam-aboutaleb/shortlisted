@@ -738,3 +738,23 @@ async def test_the_plan_exposes_its_lookup_and_gaps_for_the_review_screen(
     }
     assert {planned.field_id for planned in plan.unanswered} >= {"salary", "mystery"}
     assert plan.field("cover").evidence_ids == (FactId("fact-python"),)
+
+
+async def test_a_cover_letter_upload_slot_never_gets_the_cv(fake_llm: FakeLLMProvider) -> None:
+    _scripted_llm(fake_llm, claims=[SUPPORTED_CLAIM])
+    form = ApplicationForm(
+        step_index=0,
+        fields=(
+            _field("resume", "Attach", FieldKind.FILE),
+            _field("cover_letter", "Attach", FieldKind.FILE),
+        ),
+        submit_label="Submit",
+    )
+
+    plan = await _planner(fake_llm).plan(
+        _job(), form, resumes=(BACKEND_RESUME,), user_answers={}
+    )
+
+    assert plan.field("resume").resume_id == BACKEND_RESUME.id
+    assert plan.field("cover_letter").resume_id is None
+    assert plan.field("cover_letter").origin is FieldOrigin.NEEDS_USER

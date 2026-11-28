@@ -68,7 +68,9 @@ blocks on required fields only.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import logging
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -127,6 +129,37 @@ _PROTECTED_CATEGORIES: Final[frozenset[QuestionCategory]] = frozenset(
     {QuestionCategory.SALARY, QuestionCategory.EEO, QuestionCategory.LEGAL}
 )
 _APPROVAL_SOURCES: Final[frozenset[str]] = frozenset({"review", "autopilot"})
+
+
+_LOG = logging.getLogger(__name__)
+
+#: How long a click may take to show its confirmation. Employer pages are
+#: single-page apps: the thank-you view paints a moment after the click, and
+#: reading the page at the instant of the click reports a landed application
+#: as unconfirmed.
+CONFIRMATION_WAIT_SECONDS: Final[float] = 20.0
+CONFIRMATION_POLL_SECONDS: Final[float] = 1.0
+
+
+async def _await_confirmed(adapter: Any, page: Any) -> bool:
+    """Poll the page for the employer's confirmation, bounded.
+
+    When none appears the page's address and a short text excerpt are logged,
+    so an uncertain outcome leaves evidence of what the employer showed
+    instead of a bare status.
+    """
+    waited = 0.0
+    while True:
+        if await adapter.detect_submission(page):
+            return True
+        if waited >= CONFIRMATION_WAIT_SECONDS:
+            break
+        await asyncio.sleep(CONFIRMATION_POLL_SECONDS)
+        waited += CONFIRMATION_POLL_SECONDS
+    with contextlib.suppress(Exception):
+        text = await page.inner_text("body")
+        _LOG.warning("no confirmation after submit: url=%s text=%r", page.url, text[:600])
+    return False
 
 
 class ApprovalDecision:
@@ -782,7 +815,7 @@ class SubmitApplicationUseCase:
                 details={"application_id": str(request.application_id)},
             )
         try:
-            confirmed = await run.adapter.detect_submission(page)
+            confirmed = await _await_confirmed(run.adapter, page)
             confirmation = await self._confirmation(run) if confirmed else None
         except Exception:
             return await self._uncertain(request, status, events)
