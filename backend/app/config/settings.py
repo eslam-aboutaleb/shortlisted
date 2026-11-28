@@ -890,6 +890,28 @@ class ComplianceSettings(_Group):
     )
 
 
+class MailConfirmationSettings(_Group):
+    """The read-only mailbox server that can settle an uncertain submission.
+
+    Off by default. When on, ``check_confirmation_mail`` asks this Gmail-style
+    MCP server (Streamable HTTP, https only) for the ATS receipt after a
+    submit whose confirmation page was not seen. ``search_tool`` and
+    ``read_tool`` are the two read tools it is allowed to call; the argument
+    names differ between servers, so they are settings too. Nothing here can
+    send, label or delete mail.
+    """
+
+    enabled: bool = False
+    endpoint: str = ""
+    search_tool: str = "search_emails"
+    read_tool: str = "read_email"
+    query_arg: str = "query"
+    limit_arg: str = "maxResults"
+    id_arg: str = "messageId"
+    api_key: SecretStr = SecretStr("")
+    window_hours: int = Field(default=6, ge=1, le=72)
+
+
 class AnswersSettings(_Group):
     reviewer_enabled: bool = False
     reviewer_max_revisions: int = Field(default=3, ge=1, le=10)
@@ -981,6 +1003,7 @@ class Settings(BaseSettings):
     test: TestSettings = Field(default_factory=TestSettings)
     sources: SourcesSettings = Field(default_factory=SourcesSettings)
     compliance: ComplianceSettings = Field(default_factory=ComplianceSettings)
+    mail_confirmation: MailConfirmationSettings = Field(default_factory=MailConfirmationSettings)
     mcp_server: McpServerSettings = Field(default_factory=McpServerSettings)
 
     @property

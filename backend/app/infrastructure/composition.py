@@ -54,6 +54,7 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -87,6 +88,8 @@ from app.infrastructure.fx.frankfurter import (
     FrankfurterRateProvider,
     build_frankfurter_provider,
 )
+from app.infrastructure.mcp.client import McpClient
+from app.infrastructure.mcp.mail_search import McpMailSearch
 from app.infrastructure.retrieval.hybrid import HybridRetriever
 from app.infrastructure.sources.arbeitnow import ArbeitnowSource
 from app.infrastructure.sources.ashby import AshbySource
@@ -296,6 +299,34 @@ def build_mcp_source(
         search_arg=config.search_arg,
         api_key=config.api_key,
         client=client,
+    )
+
+
+def build_mail_search(settings: Settings, *, candidate_id: str) -> McpMailSearch | None:
+    """The read-only mailbox search, or None when it is off or has no endpoint.
+
+    The operator's endpoint is its own allowlist: the one host named in
+    settings is the only host the client may reach.
+    """
+    config = settings.mail_confirmation
+    endpoint = config.endpoint.strip()
+    if not config.enabled or not endpoint:
+        return None
+    host = urlsplit(endpoint).hostname or ""
+    client = McpClient(
+        endpoint,
+        candidate_id=candidate_id,
+        allowed_hosts=frozenset({host}),
+        api_key=config.api_key.get_secret_value(),
+        read_tools=frozenset({config.search_tool, config.read_tool}),
+    )
+    return McpMailSearch(
+        client,
+        search_tool=config.search_tool,
+        read_tool=config.read_tool,
+        query_arg=config.query_arg,
+        limit_arg=config.limit_arg,
+        id_arg=config.id_arg,
     )
 
 
