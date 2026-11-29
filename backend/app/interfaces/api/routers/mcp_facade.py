@@ -47,11 +47,15 @@ from app.domain.application_answer.answer_bank import AnswerBank
 from app.domain.common.clock import SystemClock, UuidGenerator
 from app.domain.common.errors import PermanentError, TransientError
 from app.domain.common.ids import ApplicationId, CandidateId, JobId, ResumeId
+from app.domain.job.user_decision import DECISION_KINDS
 from app.domain.ports import JobSource
 from app.infrastructure.composition import build_mail_search
 from app.infrastructure.db.engine import get_session_factory
 from app.infrastructure.db.repositories.sql.answer_bank import SqlAnswerBankRepository
 from app.infrastructure.db.repositories.sql.capability_operations import SqlOperationStore
+from app.infrastructure.db.repositories.sql.user_decision import (
+    SqlUserDecisionRepository,
+)
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.provider_registry import provider_availability
 from app.interfaces.api.routers.answer_bank import UnavailableEmbeddings
@@ -275,6 +279,20 @@ def _import_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandl
             raise ToolError(ErrorCode.UNAVAILABLE, str(exc)) from exc
 
     return {"import_job_by_url": import_job_by_url}
+
+
+def _decision_handlers(*, request: Request, principal: Any) -> dict[str, Any]:
+    async def get_user_decisions(args: dict[str, Any]) -> dict[str, Any]:
+        kind = args.get("kind")
+        if kind is not None and kind not in DECISION_KINDS:
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, "Unknown decision kind.")
+        async with _uow(request) as uow:
+            decisions = await SqlUserDecisionRepository(uow.session).list(
+                str(principal.candidate_id), kind=kind, limit=int(args.get("limit", 100))
+            )
+        return {"decisions": [decision.to_dict() for decision in decisions]}
+
+    return {"get_user_decisions": get_user_decisions}
 
 
 def _tailoring_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]:
@@ -622,6 +640,7 @@ def _job_handlers(
         "rate_resume": rate_resume,
         **_rating_handlers(request=request, principal=principal),
         **_tailoring_handlers(request=request, principal=principal),
+        **_decision_handlers(request=request, principal=principal),
         **_import_handlers(request=request, principal=principal),
         "tailor_resume": tailor_resume,
         "submit_tailoring": submit_tailoring,
