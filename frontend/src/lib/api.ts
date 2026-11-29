@@ -840,7 +840,32 @@ export interface StandingFacts {
   readonly other: readonly StandingFact[];
 }
 
+export type DecisionKind = "approve" | "skip" | "exclude_company";
+
+export interface UserDecision {
+  kind: DecisionKind;
+  subject: string;
+  reason: string | null;
+  decided_at: string | null;
+}
+
 export const api = {
+  decisions: async () => {
+    const body = await request<{ decisions: UserDecision[] }>("/decisions");
+    if (!Array.isArray(body.decisions)) {
+      throw new Error("Decisions returned an invalid response");
+    }
+    return body.decisions;
+  },
+  recordDecision: (kind: DecisionKind, subject: string, reason?: string) =>
+    request<UserDecision>("/decisions", {
+      method: "PUT",
+      body: JSON.stringify({ kind, subject, reason: reason || null }),
+    }),
+  removeDecision: (kind: DecisionKind, subject: string) =>
+    request<{ removed: boolean }>(`/decisions${query({ kind, subject })}`, {
+      method: "DELETE",
+    }),
   standingFacts: () => request<StandingFacts>("/standing-facts"),
   putStandingFact: (key: string, value: string) =>
     request<StandingFact>(`/standing-facts/${encodeURIComponent(key)}`, {
