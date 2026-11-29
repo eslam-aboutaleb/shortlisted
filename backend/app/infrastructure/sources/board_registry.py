@@ -28,6 +28,7 @@ from app.domain.ports import JobQuery, RawJob
 from app.infrastructure.sources.ashby import AshbySource
 from app.infrastructure.sources.greenhouse import GreenhouseSource
 from app.infrastructure.sources.lever import LeverSource
+from app.infrastructure.sources.small_boards import SMALL_BOARD_SOURCES
 from app.infrastructure.sources.workable import WorkableSource
 
 CDX_URL = "https://index.commoncrawl.org/{crawl}-index"
@@ -150,6 +151,8 @@ def adapter_fetcher(client: httpx.AsyncClient) -> BoardFetcher:
             source = GreenhouseSource(slug, company=slug, client=client, rate_limit_per_host_rps=5)
         elif ats == "lever":
             source = LeverSource(slug, client=client, rate_limit_per_host_rps=5)
+        elif ats in SMALL_BOARD_SOURCES:
+            source = SMALL_BOARD_SOURCES[ats](slug, client=client)
         else:
             source = WorkableSource(slug, client=client, rate_limit_per_host_rps=5)
         return await source.search(JobQuery(keywords=("engineer",), limit=100))
