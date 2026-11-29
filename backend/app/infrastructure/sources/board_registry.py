@@ -82,6 +82,7 @@ PREFIXES = "abcdefghijklmnopqrstuvwxyz0123456789"
 
 # The index throttles bursts, so requests are spaced out.
 CDX_PAUSE_SECONDS = 0.5
+CDX_ATTEMPTS = 3
 
 
 async def find_slugs(
@@ -101,22 +102,25 @@ async def find_slugs(
     urls: list[str] = []
 
     async def ask(name: str, host: str, prefix: str) -> None:
+        response: httpx.Response | None = None
         async with gate:
-            try:
-                response = await client.get(
-                    CDX_URL.format(crawl=name),
-                    params={
-                        "url": f"{host}/{prefix}*",
-                        "output": "json",
-                        "fl": "url",
-                        "limit": str(limit),
-                    },
-                )
-            except httpx.HTTPError:
-                return
-            finally:
+            for _attempt in range(CDX_ATTEMPTS):
+                try:
+                    response = await client.get(
+                        CDX_URL.format(crawl=name),
+                        params={
+                            "url": f"{host}/{prefix}*",
+                            "output": "json",
+                            "fl": "url",
+                            "limit": str(limit),
+                        },
+                    )
+                except httpx.HTTPError:
+                    response = None
                 await asyncio.sleep(CDX_PAUSE_SECONDS)
-        if response.status_code != 200:
+                if response is not None and response.status_code < 500:
+                    break
+        if response is None or response.status_code != 200:
             return
         for line in response.text.splitlines():
             try:
