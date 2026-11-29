@@ -68,6 +68,9 @@ if TYPE_CHECKING:
     from app.infrastructure.db.repositories.in_memory.user import (
         InMemoryUserRepository,
     )
+    from app.infrastructure.db.repositories.in_memory.user_decision import (
+        InMemoryUserDecisionRepository,
+    )
     from app.infrastructure.db.repositories.sql.answer import (
         SqlAnswerRepository,
     )
@@ -115,6 +118,9 @@ if TYPE_CHECKING:
     from app.infrastructure.db.repositories.sql.user import (
         SqlUserRepository,
     )
+    from app.infrastructure.db.repositories.sql.user_decision import (
+        SqlUserDecisionRepository,
+    )
 
 
 class _RepositoryBag:
@@ -136,6 +142,7 @@ class _RepositoryBag:
     jobs: SqlJobRepository | InMemoryJobRepository
     job_matches: SqlJobMatchRepository | InMemoryJobMatchRepository
     not_interested: SqlNotInterestedRepository | InMemoryNotInterestedRepository
+    user_decisions: SqlUserDecisionRepository | InMemoryUserDecisionRepository
     search_runs: SqlSearchRunStore | InMemorySearchRunStore
     search_matrix: SqlSearchMatrixStore | InMemorySearchMatrixStore
     job_store: SqlJobStore | InMemoryJobStore
@@ -208,6 +215,7 @@ class _RepositoryBag:
         self.jobs = SqlJobRepository(session)
         self.job_matches = SqlJobMatchRepository(session)
         self.not_interested = SqlNotInterestedRepository(session)
+        self.user_decisions = SqlUserDecisionRepository(session)
         self.search_runs = SqlSearchRunStore(session)
         self.search_matrix = SqlSearchMatrixStore(session)
         self.job_store = SqlJobStore(session)
@@ -279,6 +287,9 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         from app.infrastructure.db.repositories.in_memory.user import (
             InMemoryUserRepository,
         )
+        from app.infrastructure.db.repositories.in_memory.user_decision import (
+            InMemoryUserDecisionRepository,
+        )
 
         self.session = session
         self.candidate_profiles = InMemoryCandidateProfileRepository(session)
@@ -291,6 +302,7 @@ class _InMemoryRepositoryBag(_RepositoryBag):
         self.jobs = InMemoryJobRepository(session)
         self.job_matches = InMemoryJobMatchRepository(session)
         self.not_interested = InMemoryNotInterestedRepository(session)
+        self.user_decisions = InMemoryUserDecisionRepository(session)
         self.search_runs = InMemorySearchRunStore(session)
         self.search_matrix = InMemorySearchMatrixStore(session)
         self.job_store = InMemoryJobStore(session)
