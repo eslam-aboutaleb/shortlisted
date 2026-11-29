@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any, Final
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -193,6 +194,58 @@ def canonical_title_key(title: str) -> str:
     return f"{normalized[:_TITLE_KEY_MAX_LENGTH]}_{digest}"
 
 
+#: Gender markers some boards append to a title: "(m/f/d)", "(all genders)", "(w/m/x)".
+_GENDER_TAG: Final[re.Pattern[str]] = re.compile(
+    r"\(\s*(?:all\s+genders?|[mwfdxh](?:\s*[/|,]\s*[mwfdxh]+)+)\s*\)", re.IGNORECASE
+)
+
+#: Platforms that serve the employer's own posting, best first. A posting read from
+#: one of these beats the same role seen through an aggregator.
+_DIRECT_SOURCES: Final[tuple[str, ...]] = (
+    "greenhouse",
+    "lever",
+    "ashby",
+    "workable",
+    "smartrecruiters",
+    "recruitee",
+    "personio",
+    "bamboohr",
+    "teamtailor",
+    "breezy",
+)
+
+
+def source_rank(source: str) -> int:
+    """How much to trust a source's copy of a posting; lower is better.
+
+    The employer's own board comes first (its description and apply link are the
+    real ones), then the remote-job boards, then the general aggregators.
+    """
+    name = source.strip().lower()
+    if name in _DIRECT_SOURCES:
+        return 0 if name != "breezy" else 1  # Breezy's feed has no description
+    if name in {"remoteok", "remotive"}:
+        return 2
+    if name == "arbeitnow":
+        return 3
+    return 4
+
+
+def canonical_role_key(company: str, title: str, remote_type: str, place: str) -> str:
+    """The identity of a role across sources: same company, title, work mode and place.
+
+    The posting's URL is left out on purpose: the same role on the employer's board
+    and on an aggregator has two URLs and is still one role. Gender markers in the
+    title are dropped. A different place or work mode is a different role.
+    """
+    return stable_hash(
+        canonical_company_key(company),
+        canonical_title_key(_GENDER_TAG.sub("", title)),
+        remote_type.strip().lower(),
+        DEFAULT_NORMALIZER.normalize_key(place),
+    )
+
+
 def job_key(company: str, title: str, url: str) -> str:
     """The canonical key of one posting.
 
@@ -243,9 +296,11 @@ def job_key_audit(existing_fingerprints: list[dict[str, Any]]) -> list[dict[str,
 __all__ = [
     "TRACKING_PARAMS",
     "canonical_company_key",
+    "canonical_role_key",
     "canonical_title_key",
     "canonical_url_key",
     "job_key",
     "job_key_audit",
     "load_company_aliases",
+    "source_rank",
 ]
