@@ -103,6 +103,7 @@ from app.infrastructure.sources.registry import SourceRegistry
 from app.infrastructure.sources.remoteok import RemoteOkSource
 from app.infrastructure.sources.remotive import RemotiveSource
 from app.infrastructure.sources.serpapi import SerpApiGoogleJobsSource
+from app.infrastructure.sources.small_boards import SMALL_BOARD_SOURCES
 from app.infrastructure.sources.teamtailor import TeamtailorSource
 from app.infrastructure.sources.workable import WorkableSource
 
@@ -442,6 +443,9 @@ def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
             build_teamtailor_sources(settings, boards=teamtailor_boards), teamtailor_boards
         )
     )
+    for kind in SMALL_BOARD_SOURCES:
+        named = _joined(getattr(settings.sources, kind).boards, found.get(kind))
+        sources.extend(_stating_their_board(build_small_board_sources(kind, named), named))
     workable_accounts = _joined(settings.sources.workable.accounts, found.get("workable"))
     sources.extend(
         _stating_their_board(
@@ -592,6 +596,18 @@ def build_teamtailor_sources(
     return tuple(
         TeamtailorSource(slug, client=client, company=slug) for slug in dict.fromkeys(slugs)
     )
+
+
+def build_small_board_sources(
+    kind: str,
+    boards: Sequence[str],
+    *,
+    client: httpx.AsyncClient | None = None,
+) -> tuple[JobSource, ...]:
+    """One source per named Recruitee, Breezy, Personio or SmartRecruiters board."""
+    names = [board.strip() for board in boards if board and board.strip()]
+    factory = SMALL_BOARD_SOURCES[kind]
+    return tuple(factory(name, client=client) for name in dict.fromkeys(names))
 
 
 def build_remotive_source(
@@ -1010,6 +1026,7 @@ __all__ = [
     "build_remoteok_source",
     "build_remotive_source",
     "build_serpapi_source",
+    "build_small_board_sources",
     "build_source_registry",
     "build_teamtailor_sources",
     "build_workable_sources",
