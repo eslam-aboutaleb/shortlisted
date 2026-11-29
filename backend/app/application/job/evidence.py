@@ -32,12 +32,21 @@ async def refresh_listing(
     now: datetime,
     ids: IdGenerator,
     timeout_seconds: float = 3,
+    listing_is_current: bool = False,
 ) -> RefreshedListing:
+    """Refresh `job` through its source.
+
+    `listing_is_current` says the posting was read from the employer's own board
+    moments ago and already carries its full text, so a second fetch would tell
+    nothing new: it is recorded as refreshed without a request.
+    """
     current = job
     status = "unknown"
     error: str | None = None
     try:
-        if source is not None:
+        if listing_is_current:
+            status = "refreshed"
+        elif source is not None:
             async with asyncio.timeout(timeout_seconds):
                 if await source.is_configured():
                     raw = await source.get_job(job.job_url)

@@ -853,6 +853,8 @@ class DiscoverJobsUseCase:
                     now=self.clock.now(),
                     ids=self.id_generator,
                     timeout_seconds=min(self.source_timeout_seconds, 3),
+                    # Employer-board listings carry the full text already.
+                    listing_is_current=source_rank(job.source) <= 1 and bool(job.description),
                 )
                 return result.job
 
