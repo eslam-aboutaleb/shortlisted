@@ -91,6 +91,7 @@ from app.domain.common.text_norm import (
     TextNormalizer,
     stable_hash,
 )
+from app.domain.job.canonical_keys import source_rank
 from app.domain.job.company import (
     CompanyRegistry,
     MatchMode,
@@ -966,7 +967,11 @@ class DiscoverJobsUseCase:
         kept. A posting with no URL has nothing to probe and
         stays, and is never counted as checked.
         """
-        probe_urls = [job.job_url for job in kept if job.job_url]
+        # A posting read from the employer's own board a moment ago is live by
+        # construction: the listing is the board. Probing it again would cost one
+        # request per posting for no information, so only copies that came through
+        # an aggregator are probed.
+        probe_urls = [job.job_url for job in kept if job.job_url and source_rank(job.source) > 1]
         # Nothing to probe means no probe call: every posting
         # here stays, and the batch would be an empty ask.
         results: dict[str, bool] = {}
