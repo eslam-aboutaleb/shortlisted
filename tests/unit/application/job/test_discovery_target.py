@@ -89,3 +89,60 @@ async def test_no_source_answering_reports_unavailable() -> None:
     )
 
     assert result["status"] == "unavailable" and not info["target_met"]
+
+
+async def test_skipped_companies_do_not_count_toward_the_target() -> None:
+    jobs = [
+        {**item("clera1"), "company": "Clera"},
+        {**item("fine1"), "company": "Acme Labs"},
+        {**item("clera2"), "company": "  CLERA  Inc"},
+        {**item("fine2"), "company": "Supabase"},
+    ]
+
+    async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
+        return {"jobs": jobs, "sources_queried": 1, "errors": []}
+
+    result, info = await commands(set())._until_target(
+        FakeContext(),
+        one_pass,
+        (SimpleNamespace(name="ashby"),),
+        CandidateId("owner"),
+        2,
+        skipped=("clera",),
+    )
+
+    assert [j["id"] for j in result["jobs"]] == ["fine1", "fine2"]
+    assert info["target_met"]
+
+
+async def test_the_skip_list_is_the_saved_exclusions_plus_this_searchs_own() -> None:
+    class Settings:
+        async def get(self, candidate_id: Any) -> Any:
+            del candidate_id
+            exclusions = SimpleNamespace(names=("Gramian",))
+            return (SimpleNamespace(excluded_companies=exclusions), 1)
+
+    class Uow(FakeUow):
+        def __init__(self) -> None:
+            super().__init__(set())
+            self.repositories.settings = Settings()  # type: ignore[attr-defined]
+
+    context = FakeContext()
+    context.record.arguments = {"query": "x", "exclude_companies": ["Clera", "Welo"]}
+    context.record.principal = "owner"
+    cmds = DiscoveryCommands(
+        uow_factory=lambda: Uow(),  # type: ignore[arg-type, return-value]
+        sources=(),
+        fx=None,  # type: ignore[arg-type]
+        events=None,  # type: ignore[arg-type]
+    )
+
+    assert await cmds._skipped_companies(context) == ("Gramian", "Clera", "Welo")  # type: ignore[arg-type]
+
+
+def test_company_matching_ignores_case_and_spacing() -> None:
+    from app.application.capabilities.screening import excluded_company_name as match
+
+    assert match("  Clera   Inc ", ["welo", "CLERA"]) == "CLERA"
+    assert match("Acme", ["clera", ""]) is None
+    assert match("", ["clera"]) is None

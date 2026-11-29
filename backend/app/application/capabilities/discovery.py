@@ -7,6 +7,7 @@ from typing import Any
 from app.application.capabilities.delivery import OperationContext, OperationHandler
 from app.application.capabilities.external import ErrorCode, ToolError, truncate_text
 from app.application.capabilities.reads import public_job
+from app.application.capabilities.screening import excluded_company_name
 from app.application.connections.effective import EffectiveCapability, guard_sources
 from app.application.job.discovery_loop import discover_until_target, open_to_remote_candidate
 from app.application.job.refresh import refresh_owned_listings
@@ -59,6 +60,7 @@ class DiscoveryCommands:
         owner = CandidateId(context.record.principal)
 
         target_set = bool(context.record.arguments.get("target"))
+        skipped = await self._skipped_companies(context)
         passes = 0
 
         async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
@@ -78,7 +80,7 @@ class DiscoveryCommands:
         loop_info: dict[str, Any] | None = None
         if target:
             result, loop_info = await self._until_target(
-                context, one_pass, guarded, owner, int(target)
+                context, one_pass, guarded, owner, int(target), skipped=skipped
             )
         else:
             result = await one_pass(context.record.arguments)
@@ -89,7 +91,7 @@ class DiscoveryCommands:
                 record = await uow.repositories.jobs.get(
                     JobId(str(item["id"])), candidate_id=CandidateId(context.record.principal)
                 )
-                if record is None:
+                if record is None or excluded_company_name(record.company, skipped):
                     continue
                 applied = await uow.repositories.applications.has_confirmed_submission(
                     candidate_id=CandidateId(context.record.principal),
@@ -119,6 +121,14 @@ class DiscoveryCommands:
             **({"discovery": loop_info} if loop_info is not None else {}),
         }
 
+    async def _skipped_companies(self, context: OperationContext) -> tuple[str, ...]:
+        """Companies to leave out: the saved exclusions plus this search's own list."""
+        asked = tuple(str(v) for v in context.record.arguments.get("exclude_companies") or ())
+        async with self.uow_factory() as uow:
+            stored = await uow.repositories.settings.get(CandidateId(context.record.principal))
+        saved = tuple(stored[0].excluded_companies.names) if stored else ()
+        return (*saved, *asked)
+
     async def _until_target(
         self,
         context: OperationContext,
@@ -126,6 +136,8 @@ class DiscoveryCommands:
         guarded: tuple[Any, ...],
         owner: CandidateId,
         target: int,
+        *,
+        skipped: tuple[str, ...] = (),
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Search again, rotating wording and sources, until enough jobs qualify.
 
@@ -140,6 +152,8 @@ class DiscoveryCommands:
             if not (item.get("ranking") or {}).get("title_matches"):
                 return False
             if not open_to_remote_candidate(item):
+                return False
+            if excluded_company_name(str(item.get("company") or ""), skipped):
                 return False
             async with self.uow_factory() as uow:
                 return not await uow.repositories.applications.has_confirmed_submission(
