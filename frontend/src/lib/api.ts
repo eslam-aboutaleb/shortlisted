@@ -849,7 +849,25 @@ export interface UserDecision {
   decided_at: string | null;
 }
 
+export interface ActivityOperation {
+  operation_id: string;
+  tool: string;
+  state: string;
+  terminal: boolean;
+  created_at: string;
+  updated_at: string;
+  progress: Record<string, string | number>;
+  error_code: string | null;
+}
+
 export const api = {
+  activity: async () => {
+    const body = await request<{ operations: ActivityOperation[] }>("/activity");
+    if (!Array.isArray(body.operations)) {
+      throw new Error("Activity returned an invalid response");
+    }
+    return body.operations;
+  },
   decisions: async () => {
     const body = await request<{ decisions: UserDecision[] }>("/decisions");
     if (!Array.isArray(body.decisions)) {
