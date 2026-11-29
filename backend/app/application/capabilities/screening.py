@@ -17,6 +17,7 @@ from typing import Any, Final
 
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId, JobId, ResumeId
+from app.domain.job.posting_gates import FAIL, posting_findings
 from app.domain.ports import JobRecord, UnitOfWork
 
 MAX_JOBS: Final[int] = 50
@@ -105,6 +106,20 @@ def screen_job(
                 (),
                 (),
             )
+    gates = posting_findings(job.description_text or "", cv_text)
+    failed = [f for f in gates if f.verdict == FAIL]
+    if failed:
+        return ScreenedJob(
+            str(job.id),
+            job.title,
+            job.company,
+            "drop",
+            tuple(f.reason() for f in failed[:3]),
+            None,
+            (),
+            (),
+        )
+    flagged = tuple(f.reason() for f in gates[:3])
     keywords = _keywords(job)
     if not keywords:
         return ScreenedJob(
@@ -112,7 +127,7 @@ def screen_job(
             job.title,
             job.company,
             "needs_judgement",
-            ("the posting lists no short skills or requirements to compare",),
+            ("the posting lists no short skills or requirements to compare", *flagged),
             None,
             (),
             (),
@@ -126,8 +141,17 @@ def screen_job(
     else:
         decision = "keep"
         reason = f"CV mentions {len(matched)} of {len(keywords)} stated skills"
+    if flagged and decision == "keep":
+        decision = "needs_judgement"
     return ScreenedJob(
-        str(job.id), job.title, job.company, decision, (reason,), coverage, matched, missing
+        str(job.id),
+        job.title,
+        job.company,
+        decision,
+        (reason, *flagged),
+        coverage,
+        matched,
+        missing,
     )
 
 

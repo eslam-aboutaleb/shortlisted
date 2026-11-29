@@ -98,3 +98,37 @@ async def test_bad_arguments_are_refused() -> None:
                     resume_id=_RESUME,
                     **{"job_ids": [], **kwargs},
                 )
+
+
+def _with_text(text: str):
+    return replace(_with_skills(("python", "fastapi", "gcp")), description_text=text)
+
+
+def test_a_citizenship_requirement_drops_the_job_with_the_quote() -> None:
+    job = _with_text("You must be a US citizen. Build APIs.")
+    result = screen_job(job, _CV, excluded_companies=(), min_coverage=0.3)
+    assert result.decision == "drop"
+    assert "citizenship or residency is required" in result.reasons[0]
+    assert "You must be a US citizen." in result.reasons[0]
+
+
+def test_a_required_language_the_cv_lacks_drops_the_job() -> None:
+    job = _with_text("Fluent German is required for daily work.")
+    result = screen_job(job, _CV, excluded_companies=(), min_coverage=0.3)
+    assert result.decision == "drop"
+    assert result.reasons[0].startswith("language fail:")
+
+
+def test_right_to_work_wording_asks_for_judgement_instead_of_dropping() -> None:
+    job = _with_text("You need the right to work in the UK.")
+    result = screen_job(job, _CV, excluded_companies=(), min_coverage=0.3)
+    assert result.decision == "needs_judgement"
+    assert any(reason.startswith("eligibility flag:") for reason in result.reasons)
+    assert result.coverage == 1.0
+
+
+def test_a_clean_posting_is_unchanged_by_the_gates() -> None:
+    job = _with_text("Remote worldwide. Build Python APIs.")
+    result = screen_job(job, _CV, excluded_companies=(), min_coverage=0.3)
+    assert result.decision == "keep"
+    assert len(result.reasons) == 1
