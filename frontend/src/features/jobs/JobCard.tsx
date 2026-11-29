@@ -53,6 +53,8 @@ export interface JobCardProps {
   readonly onNotInterested: (job: JobSummary) => void;
   /** Undoes that decision, putting the posting back in the list and recommendations. */
   readonly onRestoreInterest: (job: JobSummary) => void;
+  /** Excludes the posting's company from every later search. Omit to hide the action. */
+  readonly onExcludeCompany?: (job: JobSummary) => void;
   /** True while an action is in flight; disables every action. */
   readonly busy?: boolean;
   /** Multi-select mode enabled (Plan 42). */
@@ -91,6 +93,7 @@ export function JobCard({
   onUnshortlist,
   onNotInterested,
   onRestoreInterest,
+  onExcludeCompany,
   busy = false,
   selectable = false,
   selected = false,
@@ -331,6 +334,16 @@ export function JobCard({
             className="min-h-10 rounded-md border border-border-subtle bg-canvas px-3 py-2 text-sm font-medium transition-colors hover:bg-surface-hover disabled:opacity-50"
           >
             Remove from shortlist
+          </button>
+        ) : null}
+        {onExcludeCompany !== undefined && job.company.trim() !== "" ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onExcludeCompany(job)}
+            className="min-h-10 rounded-md border border-border-subtle bg-canvas px-3 py-2 text-sm font-medium transition-colors hover:bg-surface-hover disabled:opacity-50"
+          >
+            {`Exclude ${job.company} from searches`}
           </button>
         ) : null}
         {decision === null ? (

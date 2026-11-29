@@ -323,3 +323,20 @@ describe("job card — accessibility", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("job card — exclude company", () => {
+  it("offers no exclude action unless the page wires one", async () => {
+    await renderCard();
+    expect(screen.queryByRole("button", { name: /Exclude .* from searches/ })).toBeNull();
+  });
+
+  it("names the company and reports the posting when pressed", async () => {
+    const onExcludeCompany = vi.fn();
+    const job = jobSummary({ id: "example-job" });
+    await renderCard(job, { onExcludeCompany });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Exclude Example Labs from searches" }),
+    );
+    expect(onExcludeCompany).toHaveBeenCalledWith(job);
+  });
+});

@@ -23,6 +23,7 @@
  * narrowed.
  */
 
+import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useSettings } from "@/features/settings/queries";
@@ -30,6 +31,7 @@ import { useSettings } from "@/features/settings/queries";
 import { PageHeader } from "@/components/layout/AppShell";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-states";
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
+import { api } from "@/lib/api";
 import type { ApiProblem, AutoApplyMode, JobSummary, StartResponse } from "@/lib/api";
 import { useStartBatch, useAutomationCapabilities } from "@/features/automation/queries";
 
@@ -151,6 +153,9 @@ export function JobsPage() {
   const page = useMemo(() => jobPageState(query.pages), [query.pages]);
   const shortlist = useShortlistJob();
   const unshortlist = useUnshortlistJob();
+  const excludeCompany = useMutation({
+    mutationFn: (company: string) => api.recordDecision("exclude_company", company),
+  });
   const markNotInterested = useMarkNotInterested();
   const restoreInterest = useClearNotInterested();
   const prepare = usePrepareApplication();
@@ -387,6 +392,16 @@ export function JobsPage() {
                     onToggleSelect={(id) =>
                       setMultiSelect((curr) => toggleJobSelected(curr, id))
                     }
+                    onExcludeCompany={(target) => {
+                      setNotice(null);
+                      setAutoFillResult(null);
+                      excludeCompany.mutate(target.company, {
+                        onSuccess: () =>
+                          setNotice(
+                            `${target.company} is excluded from later searches. You can undo it on the Decisions page.`,
+                          ),
+                      });
+                    }}
                     onNotInterested={(target) => {
                       setNotice(null);
                       setAutoFillResult(null);
