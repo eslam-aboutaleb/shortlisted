@@ -118,7 +118,13 @@ async def test_initialize_list_and_call_over_stdio(backend_url: str) -> None:
         assert init.serverInfo.name == "shortlisted"
 
         tools = {t.name: t for t in (await session.list_tools()).tools}
-        assert set(tools) == {"get_apply_route", "get_capabilities", "list_jobs", "get_job"}
+        assert set(tools) == {
+            "get_apply_route",
+            "get_capabilities",
+            "list_jobs",
+            "get_job",
+            "get_user_decisions",
+        }
         assert tools["list_jobs"].annotations is not None
         assert tools["list_jobs"].annotations.readOnlyHint is True
 
