@@ -9,7 +9,10 @@ from app.application.capabilities.model import OperationModel
 from app.application.connections.effective import require_service
 from app.application.resume.rating import rate_resume_for_job
 from app.application.resume.render import AtsArtifactValidator, ResumeRenderer
-from app.application.resume.tailor_for_job import tailor_resume_for_job
+from app.application.resume.tailor_for_job import (
+    tailor_resume_for_job,
+    tailor_resume_with_operations,
+)
 from app.domain.common.errors import BlockedError, PermanentError
 from app.domain.common.ids import CandidateId, JobId, ResumeId
 from app.domain.connections.capability import ServiceType
@@ -30,7 +33,11 @@ class ResumeCommands:
         self.storage, self.renderer, self.validator = storage, renderer, validator
 
     def handlers(self) -> dict[str, OperationHandler]:
-        return {"rate_resume": self.rate, "tailor_resume": self.tailor}
+        return {
+            "rate_resume": self.rate,
+            "tailor_resume": self.tailor,
+            "submit_tailoring": self.submit_tailoring,
+        }
 
     async def _ready(self, context: OperationContext) -> LLMProvider:
         await context.check_cancelled()
@@ -117,3 +124,35 @@ class ResumeCommands:
         }
         await context.checkpoint({"artifact": artifact, "phase": "artifact_saved"})
         return {"artifact": artifact, "original_unchanged": True}
+
+    async def submit_tailoring(self, context: OperationContext) -> dict[str, Any]:
+        """Save a one-job CV from the host agent's operations; no model runs here."""
+        await context.check_cancelled()
+        arguments = context.record.arguments
+        try:
+            async with self.uow_factory() as uow:
+                result = await tailor_resume_with_operations(
+                    uow=uow,
+                    storage=self.storage,
+                    renderer=self.renderer,
+                    ats_validator=self.validator,
+                    candidate_id=CandidateId(context.record.principal),
+                    resume_id=ResumeId(arguments["resume_id"]),
+                    job_id=JobId(arguments["job_id"]),
+                    raw_operations=arguments.get("operations"),
+                    deterministic=bool(arguments.get("deterministic", False)),
+                )
+        except (BlockedError, PermanentError) as exc:
+            raise ToolError(
+                ErrorCode.POLICY_BLOCKED,
+                f"Tailoring refused, the original is unchanged: {exc}",
+            ) from exc
+        artifact = {
+            "resume_id": str(result.resume.id),
+            "version_id": result.version_id,
+            "parent_resume_id": str(result.resume.parent_resume_id),
+            "kind": result.resume.kind.value,
+            "access": "Authenticated owner access through the existing resume API and web UI.",
+        }
+        await context.checkpoint({"artifact": artifact, "phase": "artifact_saved"})
+        return {"artifact": artifact, "original_unchanged": True, "evaluated_by": "host_agent"}

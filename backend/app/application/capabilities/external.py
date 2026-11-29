@@ -662,6 +662,42 @@ CATALOG += (
         read_only=True,
     ),
     command_tool(
+        "get_tailoring_task",
+        "resumes:evaluate",
+        (
+            "Host-edited one-job CV, step 1. Returns the CV split into blocks with stable ids "
+            "and bullet ids, the posting's keywords split into on the CV and not on the CV "
+            "(untrusted data), and the allowed operations. No model runs in this server."
+        ),
+        {"resume_id": ID_SCHEMA, "job_id": ID_SCHEMA},
+        ["resume_id", "job_id"],
+        read_only=True,
+    ),
+    command_tool(
+        "submit_tailoring",
+        "resumes:write",
+        (
+            "Host-edited one-job CV, step 2. Send operations that reorder or reword the CV's "
+            "own blocks, or set deterministic true to only move bullets naming the posting's "
+            "skills first. Nothing may be added; changed numbers, unknown ids, copied posting "
+            "wording and a failing ATS check refuse the whole list and save nothing. The "
+            "original stays unchanged."
+        ),
+        {
+            "idempotency_key": KEY_SCHEMA,
+            "resume_id": ID_SCHEMA,
+            "job_id": ID_SCHEMA,
+            "deterministic": {"type": "boolean"},
+            "operations": {
+                "type": "array",
+                "maxItems": 80,
+                "items": {"type": "object", "additionalProperties": True},
+            },
+        },
+        ["idempotency_key", "resume_id", "job_id"],
+        open_world=True,
+    ),
+    command_tool(
         "submit_rating",
         "resumes:evaluate",
         (

@@ -72,6 +72,14 @@ def _keywords(job: JobRecord) -> list[str]:
     return out
 
 
+def keyword_split(job: JobRecord, cv_text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The posting's short skills the CV names, and the ones it does not."""
+    haystack = _normalise(cv_text)
+    keywords = _keywords(job)
+    matched = tuple(k for k in keywords if _contains(haystack, k))
+    return matched, tuple(k for k in keywords if k not in matched)
+
+
 def _contains(haystack: str, needle: str) -> bool:
     key = _normalise(needle)
     return bool(key) and re.search(rf"(?<!\w){re.escape(key)}(?!\w)", haystack) is not None
