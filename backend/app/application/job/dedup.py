@@ -31,6 +31,7 @@ from difflib import SequenceMatcher
 from typing import Final
 
 from app.domain.common.text_norm import TextNormalizer
+from app.domain.job.canonical_keys import canonical_role_key, source_rank
 from app.domain.job.company import company_key
 from app.domain.job.job import Job
 
@@ -99,12 +100,47 @@ def dedup(
         else:
             exact.append(Duplicate(kept=first, dropped=job, fingerprint=job.fingerprint))
 
+    unique = _collapse_same_role(unique, exact)
     fuzzy = _fuzzy_candidates(unique, fuzzy_threshold)
     return DedupResult(
         unique=tuple(unique),
         exact_duplicates=tuple(exact),
         fuzzy_candidates=fuzzy,
     )
+
+
+def _role_key(job: Job) -> str | None:
+    """The cross-source identity of a posting, or None when it names too little."""
+    if not job.company.strip() or not job.title.strip():
+        return None
+    place = job.location[0] if job.location else ""
+    return canonical_role_key(job.company, job.title, job.remote_type.value, place)
+
+
+def _collapse_same_role(unique: list[Job], exact: list[Duplicate]) -> list[Job]:
+    """One posting per role across sources: the better source's copy survives.
+
+    Only copies from different sources collapse; two postings from one source
+    stay apart and are left to the fuzzy pass. A copy from the employer's own
+    board replaces an aggregator's copy at the aggregator's position; otherwise
+    the first copy stays. Dropped copies are recorded with the role key.
+    """
+    slots: dict[str, int] = {}
+    result: list[Job | None] = []
+    for job in unique:
+        key = _role_key(job)
+        slot = slots.get(key) if key is not None else None
+        current = result[slot] if slot is not None else None
+        if current is None or current.source == job.source:
+            if key is not None:
+                slots.setdefault(key, len(result))
+            result.append(job)
+        elif source_rank(job.source) < source_rank(current.source):
+            result[slot] = job
+            exact.append(Duplicate(kept=job, dropped=current, fingerprint=key or ""))
+        else:
+            exact.append(Duplicate(kept=current, dropped=job, fingerprint=key or ""))
+    return [job for job in result if job is not None]
 
 
 def _fuzzy_candidates(
