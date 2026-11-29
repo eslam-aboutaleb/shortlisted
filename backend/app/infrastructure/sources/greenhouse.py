@@ -17,6 +17,7 @@ is permanent and a 5xx is transient.
 
 from __future__ import annotations
 
+import html
 import random
 import re
 import time
@@ -95,19 +96,19 @@ class GreenhouseSource:
     async def is_configured(self) -> bool:
         return bool(self._board_token)
 
-    async def search(self, query: JobQuery) -> list[RawJob]:
-        """One page of the board's listings."""
+    async def search(self, query: JobQuery) -> list[RawJob]:  # noqa: ARG002 - whole board
+        """Every listing of the board, descriptions included (one request)."""
         await self._limiter.acquire(HOST)
         response = await self._request(
             "GET",
             f"{BOARDS_API}/{self._board_token}/jobs",
-            params={"page": query.page, "limit": query.limit},
+            params={"content": "true"},
         )
         payload = _json(response)
-        listings = payload.get("content")
+        listings = payload.get("jobs")
         if not isinstance(listings, list):
             raise PermanentError(
-                "malformed Greenhouse board payload: content is not a list",
+                "malformed Greenhouse board payload: jobs is not a list",
                 details={"board": self._board_token},
             )
         return [_listing_job(entry, self._company) for entry in listings]
@@ -225,11 +226,11 @@ def _listing_job(entry: Any, company: str) -> RawJob:
         external_id=str(entry.get("id", "")),
         url=str(entry.get("absolute_url", "")),
         title=str(entry.get("title", "")),
-        description_html="",
+        description_html=_description(entry.get("content")),
         company_raw=company,
         location_raw=location_name,
         remote=_is_remote(location_name),
-        posted_at=_datetime(entry.get("created_at")),
+        posted_at=_datetime(entry.get("first_published") or entry.get("created_at")),
         tags=tuple(str(tag) for tag in entry.get("tags") or ()),
         raw=dict(entry),
     )
@@ -244,7 +245,7 @@ def _detailed_job(payload: dict[str, Any], job_url: str, company: str) -> RawJob
         external_id=str(payload.get("id", "")),
         url=job_url,
         title=str(payload.get("title", "")),
-        description_html=content if isinstance(content, str) else "",
+        description_html=_description(content),
         company_raw=company,
         location_raw=location_name,
         remote=_is_remote(location_name),
@@ -252,6 +253,11 @@ def _detailed_job(payload: dict[str, Any], job_url: str, company: str) -> RawJob
         tags=tuple(str(tag) for tag in payload.get("tags") or ()),
         raw=dict(payload),
     )
+
+
+def _description(content: Any) -> str:
+    """The posting body. The board API sends it HTML-escaped, so it is unescaped once."""
+    return html.unescape(content) if isinstance(content, str) else ""
 
 
 def _is_remote(location_name: str | None) -> bool | None:
