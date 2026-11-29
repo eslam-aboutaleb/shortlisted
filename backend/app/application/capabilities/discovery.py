@@ -15,6 +15,7 @@ from app.application.job.search_workflow import search_owned_jobs
 from app.domain.common.ids import CandidateId, JobId
 from app.domain.connections.capability import ServiceType
 from app.domain.job.remote_eligibility import ISO_COUNTRIES
+from app.domain.job.user_decision import EXCLUDE_COMPANY
 from app.domain.ports import EventBus, FXRateProvider, JobSource, UnitOfWork
 
 
@@ -127,7 +128,16 @@ class DiscoveryCommands:
         async with self.uow_factory() as uow:
             stored = await uow.repositories.settings.get(CandidateId(context.record.principal))
         saved = tuple(stored[0].excluded_companies.names) if stored else ()
-        return (*saved, *asked)
+        decided = await self._decided_companies(context.record.principal)
+        return (*saved, *decided, *asked)
+
+    async def _decided_companies(self, principal: str) -> tuple[str, ...]:
+        """Companies the user excluded through a stored decision."""
+        async with self.uow_factory() as uow:
+            rows = await uow.repositories.user_decisions.list(
+                principal, kind=EXCLUDE_COMPANY, limit=500
+            )
+        return tuple(row.subject for row in rows)
 
     async def _until_target(
         self,
