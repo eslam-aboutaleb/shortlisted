@@ -160,6 +160,24 @@ CATALOG: tuple[ExternalTool, ...] = (
         annotations=ToolAnnotations(read_only=True),
     ),
     ExternalTool(
+        name="get_user_decisions",
+        title="Get the user's decisions",
+        description=(
+            "Read what the user already decided: postings they approved or skipped and "
+            "companies they excluded. Check it before offering a posting again."
+        ),
+        required_scope="jobs:read",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["approve", "skip", "exclude_company"]},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+            },
+            "additionalProperties": False,
+        },
+        annotations=ToolAnnotations(read_only=True),
+    ),
+    ExternalTool(
         name="get_profile",
         title="Get verified profile facts",
         description=(

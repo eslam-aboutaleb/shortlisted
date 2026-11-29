@@ -58,6 +58,7 @@ async def test_discovery_is_filtered_by_scope() -> None:
         "list_jobs",
         "get_job",
         "get_apply_route",
+        "get_user_decisions",
     }
 
 

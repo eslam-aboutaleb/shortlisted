@@ -512,6 +512,29 @@ class JobNotInterested(_Base):
     reason: Mapped[str | None] = mapped_column(Text)
 
 
+class UserDecisionRow(_Base):
+    """A standing decision the candidate made: approve or skip a posting, or exclude a company.
+
+    `subject_key` is the canonical form the unique constraint matches on, so a
+    repeated decision is one row and removing it is a delete.
+    """
+
+    __tablename__ = "user_decisions"
+    __table_args__ = (
+        CheckConstraint("kind IN ('approve','skip','exclude_company')", name="kind"),
+        UniqueConstraint(
+            "candidate_id", "kind", "subject_key", name="uq_user_decisions_candidate_kind_subject"
+        ),
+        Index("ix_user_decisions_candidate_id", "candidate_id"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    subject_key: Mapped[str] = mapped_column(Text, nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text)
+
+
 class Application(_Stamped):
     __tablename__ = "applications"
     __table_args__ = (
@@ -1175,6 +1198,7 @@ __all__ = [
     "ToolConnection",
     "UnmatchedQuestion",
     "User",
+    "UserDecisionRow",
     "WorkflowEvent",
     "WorkflowRun",
 ]
