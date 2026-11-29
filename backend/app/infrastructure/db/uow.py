@@ -203,6 +203,9 @@ class _RepositoryBag:
         from app.infrastructure.db.repositories.sql.user import (
             SqlUserRepository,
         )
+        from app.infrastructure.db.repositories.sql.user_decision import (
+            SqlUserDecisionRepository,
+        )
 
         self.session = session
         self.candidate_profiles = SqlCandidateProfileRepository(session)
