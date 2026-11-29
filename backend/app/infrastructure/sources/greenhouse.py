@@ -49,6 +49,9 @@ DEFAULT_BACKOFF_SECONDS = 2.0
 #: A Greenhouse job URL ends in the numeric job id.
 _JOB_ID_PATTERN = re.compile(r"/jobs/(\d+)")
 
+#: The board a hosted Greenhouse URL belongs to: boards.greenhouse.io/<board>/jobs/<id>.
+_URL_BOARD_PATTERN = re.compile(r"greenhouse\.io/([^/?#]+)/jobs/\d+")
+
 _Jitter = Callable[[], float]
 
 
@@ -116,8 +119,12 @@ class GreenhouseSource:
     async def get_job(self, job_url: str) -> RawJob:
         """The full posting, description included."""
         job_id = _job_id_from_url(job_url)
+        # A hosted URL names its own board; asking this adapter's board about
+        # another company's posting would report a live job as gone.
+        hosted = _URL_BOARD_PATTERN.search(job_url)
+        board = hosted.group(1) if hosted else self._board_token
         await self._limiter.acquire(HOST)
-        response = await self._request("GET", f"{BOARDS_API}/{self._board_token}/jobs/{job_id}")
+        response = await self._request("GET", f"{BOARDS_API}/{board}/jobs/{job_id}")
         return _detailed_job(_json(response), job_url, self._company)
 
     async def supports_application(self) -> bool:
