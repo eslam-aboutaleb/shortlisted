@@ -10,6 +10,7 @@ eligibility itself: a job qualifies only when the caller's own check says so.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -159,6 +160,45 @@ OPEN_LOCATION_WORDS = (
 GENERIC_LOCATION_WORDS = ("remote", "hybrid", "fully", "work from home", "wfh")
 
 
+REGIONS = (
+    r"(?:the )?(?:us|u\.s\.|usa|united states|canada|north america|latam|"
+    r"latin america|uk|united kingdom|europe)"
+)
+MUST_BE = r"(?:must|need to|required to) (?:be )?(?:located|based|reside|live|residing)"
+EXCLUDES_EGYPT = re.compile(
+    r"\b(?:excluding|except|not available in|not open to|unable to hire in)\b"
+    r"[^.\n]{0,80}\b(?:egypt|mena|africa|middle east)\b"
+)
+#: Wording in a posting that shuts a candidate in Egypt out.
+CLOSED_PATTERNS = (
+    re.compile(rf"\b{REGIONS}[- ]only\b"),
+    re.compile(rf"\b{MUST_BE} (?:in|within) {REGIONS}\b"),
+    re.compile(rf"\b{REGIONS}[- ]based (?:candidates|applicants|only)\b"),
+    re.compile(
+        r"\bauthori[sz]ed to work in (?:the )?(?:us|u\.s\.|united states|canada|uk)\b(?! or)"
+    ),
+    re.compile(r"\b(?:est|pst|cst|edt|pdt|et|pt) (?:working )?hours\b"),
+    re.compile(r"\b[89]\s?(?:am)?\s?(?:-|to)\s?[56]\s?(?:pm)?\s?(?:est|pst|cst|et|pt)\b"),
+    EXCLUDES_EGYPT,
+)
+OPEN_PATTERN = re.compile(
+    r"\b(?:worldwide|global(?:ly)?|anywhere|work from anywhere|africa|emea|egypt|cairo)\b"
+)
+
+
+def description_shuts_egypt_out(text: str) -> bool:
+    """True when the posting's own words close the role to Egypt.
+
+    A role that says it hires worldwide or names Egypt/Africa/EMEA stays open
+    unless the same text also excludes those places.
+    """
+    lowered = text.lower()
+    closed = any(pattern.search(lowered) for pattern in CLOSED_PATTERNS)
+    if not closed:
+        return False
+    return bool(EXCLUDES_EGYPT.search(lowered)) or not OPEN_PATTERN.search(lowered)
+
+
 def open_to_remote_candidate(item: dict[str, Any]) -> bool:
     """True when the role is remote and its location does not shut Egypt out.
 
@@ -176,4 +216,4 @@ def open_to_remote_candidate(item: dict[str, Any]) -> bool:
             text = text.replace(word, "")
         if text.strip(" ,;·-/()|"):
             return False
-    return True
+    return not description_shuts_egypt_out(str(item.get("description") or ""))
