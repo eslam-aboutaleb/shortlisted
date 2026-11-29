@@ -11,6 +11,7 @@ leaves the server.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -75,6 +76,15 @@ def _contains(haystack: str, needle: str) -> bool:
     return bool(key) and re.search(rf"(?<!\w){re.escape(key)}(?!\w)", haystack) is not None
 
 
+def excluded_company_name(company: str, names: Iterable[str]) -> str | None:
+    """The excluded name a company matches (case and spacing aside), if any."""
+    haystack = _normalise(company)
+    for name in names:
+        if _normalise(name) and _normalise(name) in haystack:
+            return name
+    return None
+
+
 def screen_job(
     job: JobRecord,
     cv_text: str,
@@ -83,9 +93,8 @@ def screen_job(
     min_coverage: float,
 ) -> ScreenedJob:
     haystack = _normalise(cv_text)
-    company = _normalise(job.company)
     for name in excluded_companies:
-        if _normalise(name) and _normalise(name) in company:
+        if excluded_company_name(job.company, (name,)):
             return ScreenedJob(
                 str(job.id),
                 job.title,

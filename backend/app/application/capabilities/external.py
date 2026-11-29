@@ -292,6 +292,11 @@ CATALOG += (
             "campaign_id": ID_SCHEMA,
             "eligibility_country": {"type": "string", "pattern": "^[A-Z]{2}$"},
             "target": {"type": "integer", "minimum": 1, "maximum": 10},
+            "exclude_companies": {
+                "type": "array",
+                "items": {"type": "string", "minLength": 1, "maxLength": 200},
+                "maxItems": 100,
+            },
         },
         ["idempotency_key", "query"],
         open_world=True,
