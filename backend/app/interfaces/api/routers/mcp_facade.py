@@ -41,6 +41,7 @@ from app.application.capabilities.screening import DEFAULT_MIN_COVERAGE, screen_
 from app.application.confirmation import check as confirmation_check
 from app.application.job.campaign_management import inspect_owned_campaign
 from app.application.resume.rating import prepare_host_rating, record_host_rating
+from app.application.resume.tailor_for_job import prepare_host_tailoring
 from app.application.settings.use_cases import get_settings
 from app.domain.application_answer.answer_bank import AnswerBank
 from app.domain.common.clock import SystemClock, UuidGenerator
@@ -276,6 +277,24 @@ def _import_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandl
     return {"import_job_by_url": import_job_by_url}
 
 
+def _tailoring_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]:
+    """Host-edited CV: the calling agent proposes operations, this server validates."""
+
+    async def get_tailoring_task(args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            async with _uow(request) as uow:
+                return await prepare_host_tailoring(
+                    uow=uow,
+                    candidate_id=principal.candidate_id,
+                    resume_id=ResumeId(str(args["resume_id"])),
+                    job_id=JobId(str(args["job_id"])),
+                )
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.NOT_FOUND, str(exc)) from exc
+
+    return {"get_tailoring_task": get_tailoring_task}
+
+
 def _rating_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]:
     """Host-evaluated CV rating: the calling agent judges, this server validates."""
 
@@ -507,6 +526,9 @@ def _job_handlers(
     async def tailor_resume(args: dict[str, Any]) -> dict[str, Any]:
         return await queue_command("tailor_resume", args)
 
+    async def submit_tailoring(args: dict[str, Any]) -> dict[str, Any]:
+        return await queue_command("submit_tailoring", args)
+
     async def prepare_application(args: dict[str, Any]) -> dict[str, Any]:
         return await queue_command("prepare_application", args)
 
@@ -599,8 +621,10 @@ def _job_handlers(
         "get_application_review": get_application_review,
         "rate_resume": rate_resume,
         **_rating_handlers(request=request, principal=principal),
+        **_tailoring_handlers(request=request, principal=principal),
         **_import_handlers(request=request, principal=principal),
         "tailor_resume": tailor_resume,
+        "submit_tailoring": submit_tailoring,
         "create_campaign": create_campaign,
         "list_campaigns": list_campaigns,
         "inspect_campaign": inspect_campaign,
