@@ -144,6 +144,20 @@ async def test_get_job_fetches_the_full_posting() -> None:
     assert job.remote is True
 
 
+async def test_get_job_asks_the_board_the_url_names() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json=_DETAILED)
+
+    source = _source(httpx.MockTransport(handler))
+    await source.get_job("https://job-boards.greenhouse.io/othercorp/jobs/777?gh_src=x")
+    await source.get_job("https://careers.example.com/jobs/888")
+    assert seen[0].endswith("/v1/boards/othercorp/jobs/777")
+    assert seen[1].endswith(f"/v1/boards/{BOARD_TOKEN}/jobs/888")
+
+
 async def test_get_job_rejects_a_non_greenhouse_url() -> None:
     source = _source(httpx.MockTransport(lambda request: httpx.Response(200, json={})))
     with pytest.raises(PermanentError):
