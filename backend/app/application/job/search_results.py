@@ -26,7 +26,11 @@ def only_remote_open(jobs: tuple[Job, ...]) -> tuple[Job, ...]:
         job
         for job in jobs
         if open_to_remote_candidate(
-            {"remote_type": job.remote_type.value, "location": list(job.location)}
+            {
+                "remote_type": job.remote_type.value,
+                "location": list(job.location),
+                "description": job.description,
+            }
         )
     )
 

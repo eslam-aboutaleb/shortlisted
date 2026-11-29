@@ -193,3 +193,29 @@ def test_onsite_and_country_locked_roles_are_not_open() -> None:
     assert not ok({"remote_type": "ONSITE", "location": ["Munich"]})
     assert not ok({"remote_type": "REMOTE", "location": ["Canada Only"]})
     assert not ok({"remote_type": "REMOTE", "location": ["United States · Remote"]})
+
+
+def test_description_wording_closes_a_role_to_egypt() -> None:
+    from app.application.job.discovery_loop import open_to_remote_candidate as ok
+
+    def role(text: str) -> bool:
+        return ok({"remote_type": "REMOTE", "location": ["Remote"], "description": text})
+
+    assert not role("This role is US only. You must be located in the United States.")
+    assert not role("Candidates must be based in Canada.")
+    assert not role("We need overlap with EST hours every day.")
+    assert not role("You must be authorized to work in the US.")
+    assert not role("Open worldwide, excluding Egypt and the MENA region.")
+    assert not role("Remote across Europe. UK-based candidates only.")
+
+
+def test_description_that_hires_worldwide_stays_open() -> None:
+    from app.application.job.discovery_loop import open_to_remote_candidate as ok
+
+    def role(text: str) -> bool:
+        return ok({"remote_type": "REMOTE", "location": ["Remote"], "description": text})
+
+    assert role("")
+    assert role("Build ML systems with a friendly team.")
+    assert role("We hire worldwide. Overlap with EST hours is a plus, US only for payroll.")
+    assert role("Anywhere in EMEA or Africa. Must be located in Cairo or nearby.")

@@ -841,6 +841,10 @@ class SourcesSettings(_Group):
     so.
     """
 
+    #: A JSON file of boards found by `python -m app.workers.board_scan`.
+    #: Empty means only the boards named above are read.
+    discovered_boards_file: str = ""
+
     adzuna: SourceConfig = Field(default_factory=SourceConfig)
     usajobs: SourceConfig = Field(default_factory=SourceConfig)
     remotive: RemotiveConfig = Field(default_factory=RemotiveConfig)

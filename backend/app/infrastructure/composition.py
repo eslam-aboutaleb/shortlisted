@@ -94,6 +94,7 @@ from app.infrastructure.retrieval.hybrid import HybridRetriever
 from app.infrastructure.sources.arbeitnow import ArbeitnowSource
 from app.infrastructure.sources.ashby import AshbySource
 from app.infrastructure.sources.bamboohr import BambooHRSource
+from app.infrastructure.sources.board_registry import load_boards
 from app.infrastructure.sources.compliance import CompliancePolicy, SourceMode
 from app.infrastructure.sources.lever import LeverSource
 from app.infrastructure.sources.linkedin import LinkedInBrowser, LinkedInSource
@@ -416,14 +417,14 @@ def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
       explicit settings - a key and `APP_DISCOVERY__WEB_SEARCH_ENABLED`
       - and is `None` without them.
     """
-    sources: list[JobSource] = list(
-        build_greenhouse_sources(settings, boards=settings.sources.greenhouse.boards)
-    )
-    ashby_boards = settings.sources.ashby.boards
+    found = load_boards(settings.sources.discovered_boards_file)
+    greenhouse_boards = _joined(settings.sources.greenhouse.boards, found.get("greenhouse"))
+    sources: list[JobSource] = list(build_greenhouse_sources(settings, boards=greenhouse_boards))
+    ashby_boards = _joined(settings.sources.ashby.boards, found.get("ashby"))
     sources.extend(
         _stating_their_board(build_ashby_sources(settings, boards=ashby_boards), ashby_boards)
     )
-    lever_companies = settings.sources.lever.companies
+    lever_companies = _joined(settings.sources.lever.companies, found.get("lever"))
     sources.extend(
         _stating_their_board(
             build_lever_sources(settings, companies=lever_companies), lever_companies
@@ -441,7 +442,7 @@ def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
             build_teamtailor_sources(settings, boards=teamtailor_boards), teamtailor_boards
         )
     )
-    workable_accounts = settings.sources.workable.accounts
+    workable_accounts = _joined(settings.sources.workable.accounts, found.get("workable"))
     sources.extend(
         _stating_their_board(
             build_workable_sources(settings, accounts=workable_accounts), workable_accounts
@@ -463,6 +464,11 @@ def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
     if linkedin is not None:
         sources.append(linkedin)
     return tuple(sources)
+
+
+def _joined(named: Sequence[str], found: Sequence[str] | None) -> tuple[str, ...]:
+    """The boards an operator named, then the discovered ones, each once."""
+    return tuple(dict.fromkeys([*named, *(found or ())]))
 
 
 def build_ashby_sources(
