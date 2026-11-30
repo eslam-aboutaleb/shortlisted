@@ -6,7 +6,7 @@ import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Final
 
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
@@ -24,6 +24,10 @@ from app.domain.llm_budget import (
 )
 from app.infrastructure.db.models import LLMBudgetEntry as Entry
 from app.infrastructure.db.repositories.sql.tool_connection import SqlToolConnectionRepository
+
+#: How long an attempt with unknown usage is treated as possibly still
+#: running. Past this window its reservation is history, not a lock.
+STALE_UNKNOWN_CHARGE_AFTER: Final[timedelta] = timedelta(minutes=30)
 
 
 class SqlBudgetLedger:
@@ -60,15 +64,25 @@ class SqlBudgetLedger:
                 denied = BlockedError(
                     "Models are disabled for your account", rule=decision.reason or "POLICY_BLOCK"
                 )
+            # An attempt whose process died leaves its cost unknown. That row
+            # must stay visible, but it may not block every later attempt for
+            # the candidate: without a run id the check used to cover the whole
+            # day, so one crash at 3pm stopped all model work until someone
+            # edited the database. A live attempt is still blocked, by run id
+            # or, without one, only while it is recent enough to be running.
+            unresolved_predicate = (
+                Entry.run_id == scope.run_id
+                if scope.run_id
+                else (Entry.billing_day == scope.day)
+                & (Entry.created_at >= datetime.now(UTC) - STALE_UNKNOWN_CHARGE_AFTER)
+            )
             unresolved = await session.scalar(
                 select(Entry.id)
                 .where(
                     Entry.candidate_id == scope.candidate_id,
                     Entry.model == quote.model,
                     Entry.state == "UNKNOWN_CHARGE",
-                    Entry.run_id == scope.run_id
-                    if scope.run_id
-                    else Entry.billing_day == scope.day,
+                    unresolved_predicate,
                 )
                 .limit(1)
             )

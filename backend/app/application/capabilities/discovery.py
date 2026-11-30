@@ -12,7 +12,7 @@ from app.application.connections.effective import EffectiveCapability, guard_sou
 from app.application.job.discovery_loop import discover_until_target, open_to_remote_candidate
 from app.application.job.refresh import refresh_owned_listings
 from app.application.job.search_workflow import search_owned_jobs
-from app.application.matching.profile_relevance import query_from_profile
+from app.application.matching.profile_relevance import query_from_profile, query_from_resume_text
 from app.application.matching.role_relevance import QueryRelevance
 from app.domain.candidate.profile import CandidateProfile
 from app.domain.common.ids import CandidateId, JobId
@@ -172,10 +172,22 @@ class DiscoveryCommands:
         )
         if relevance.empty():
             # Discovery mode: the candidate sent a CV and named no role, so the
-            # profile decides what to look for. With no profile either, the
-            # answer stays "nothing stated", which filters nothing.
+            # profile decides what to look for.
             relevance = query_from_profile(await self._profile(owner))
+        if relevance.empty():
+            # The CV is stored the moment it is uploaded; the profile needs a
+            # model to extract it. Reading the parsed text means discovery
+            # works before that model has run, and still works if it never does.
+            text = await self._resume_text(owner)
+            if text:
+                relevance = query_from_resume_text(text)
         return country, remote_only, relevance
+
+    async def _resume_text(self, owner: CandidateId) -> str:
+        """The parsed text of the candidate's original CV, if one is stored."""
+        async with self.uow_factory() as uow:
+            document = await uow.repositories.resumes.get_original(candidate_id=owner)
+        return document.text if document is not None else ""
 
     async def _profile(self, owner: CandidateId) -> CandidateProfile:
         """The stored profile a discovery search may read its roles from."""
