@@ -170,6 +170,13 @@ DEFAULT_RETRY_BASE_SECONDS: Final[float] = 0.5
 #: a discovery cycle open for minutes.
 DEFAULT_RETRY_MAX_SECONDS: Final[float] = 8.0
 
+#: How long one posting refresh may take, in seconds. The refresh reads the
+#: posting's own page, and a source that paces itself per host (Bayt at half
+#: a request a second) spends most of the window queueing for its turn: with a
+#: three-second cap eight of the twenty Egypt postings came back unrefreshed,
+#: while the same twenty all refresh when they are read one at a time.
+REFRESH_TIMEOUT_SECONDS: Final[float] = 8.0
+
 #: The event a skipped source is recorded on. Mirrors the spec §59
 #: dotted vocabulary the pipeline's other events use; it is written here
 #: because `domain/job/events.py` owns the posting-level names only.
@@ -859,7 +866,7 @@ class DiscoverJobsUseCase:
                     country=preferences.eligibility_country,
                     now=self.clock.now(),
                     ids=self.id_generator,
-                    timeout_seconds=min(self.source_timeout_seconds, 3),
+                    timeout_seconds=min(self.source_timeout_seconds, REFRESH_TIMEOUT_SECONDS),
                     # Employer-board listings carry the full text already.
                     listing_is_current=source_rank(job.source) <= 1 and bool(job.description),
                 )

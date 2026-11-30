@@ -198,6 +198,7 @@ def _job_from_ld(item: dict[str, Any], url: str) -> RawJob | None:
     organisation = item.get("hiringOrganization")
     company = _text(organisation.get("name")) if isinstance(organisation, dict) else ""
     employment = item.get("employmentType")
+    remote = True if str(item.get("jobLocationType") or "").upper() == "TELECOMMUTE" else None
     return RawJob(
         source="bayt",
         external_id=_posting_id(url),
@@ -206,7 +207,7 @@ def _job_from_ld(item: dict[str, Any], url: str) -> RawJob | None:
         description_html=_text(item.get("description")),
         company_raw=company,
         location_raw=_place(item.get("jobLocation")),
-        remote=None,
+        remote=remote,
         posted_at=_posted(item.get("datePosted")),
         employment_type=_text(employment) if isinstance(employment, str) else None,
         raw={"experimental": True, "via": "ld+json"},

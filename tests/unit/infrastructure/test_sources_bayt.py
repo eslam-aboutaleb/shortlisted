@@ -78,6 +78,7 @@ _POSTING_PAGE = """
  "description": "<p>Build models. Kubernetes and Python.</p>",
  "datePosted": "2026-11-26",
  "employmentType": "FULL_TIME",
+ "jobLocationType": "TELECOMMUTE",
  "hiringOrganization": {"@type": "Organization", "name": "Acme"},
  "jobLocation": {"@type": "Place", "address": {"@type": "PostalAddress",
    "addressLocality": "Cairo", "addressRegion": "Cairo", "addressCountry": "EG"}}}
@@ -184,6 +185,7 @@ async def test_get_job_matches_by_url_and_the_source_is_keyless() -> None:
     assert job.location_raw == "Cairo, Egypt"
     assert job.posted_at is not None and job.posted_at.date() == date(2026, 11, 26)
     assert job.employment_type == "FULL_TIME"
+    assert job.remote is True
     assert job.raw == {"experimental": True, "via": "ld+json"}
     assert await source.is_configured() is True
     assert source.requires_credentials is False
