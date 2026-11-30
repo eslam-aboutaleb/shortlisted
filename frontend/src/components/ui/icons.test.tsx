@@ -10,9 +10,33 @@ const ICONS = Object.entries(icons).filter(
     typeof entry[1] === "function",
 );
 
+/** The icons the UI primitives import by name: dropping one breaks a screen. */
+const REQUIRED = [
+  "Check",
+  "X",
+  "ChevronDown",
+  "ChevronUp",
+  "Search",
+  "Sparkles",
+  "Send",
+  "Settings",
+  "Briefcase",
+  "FileText",
+  "AlertTriangle",
+  "RefreshCw",
+] as const;
+
 describe("icons", () => {
-  it("exports the full icon set", () => {
-    expect(ICONS.length).toBeGreaterThanOrEqual(30);
+  it("exports every icon the primitives import", () => {
+    for (const name of REQUIRED) {
+      expect(icons).toHaveProperty(name);
+    }
+  });
+
+  it("keeps a set wide enough for the screens", () => {
+    // The set is trimmed to what the UI uses, so the count is a floor that
+    // catches an accidental mass deletion rather than a fixed inventory.
+    expect(ICONS.length).toBeGreaterThanOrEqual(24);
   });
 
   it.each(ICONS)("%s draws an svg with at least one shape", (_name, Icon) => {
