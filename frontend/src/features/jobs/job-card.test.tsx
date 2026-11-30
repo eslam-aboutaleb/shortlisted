@@ -340,3 +340,179 @@ describe("job card — exclude company", () => {
     expect(onExcludeCompany).toHaveBeenCalledWith(job);
   });
 });
+
+describe("job card — salary comparison", () => {
+  const comparison = (
+    classification: "PASSES_CONFIRMED" | "POSSIBLY_MATCHES" | "BELOW_MINIMUM" | "UNKNOWN",
+    reason = "ok",
+    fx: { source: string; rate_timestamp: string; rate: string } | null = null,
+  ) => ({
+    classification,
+    reason,
+    currency: "USD",
+    period: "MONTHLY",
+    floor: "1600",
+    assumptions_version: "v1",
+    fx_rate: fx,
+  });
+
+  it.each([
+    ["PASSES_CONFIRMED", "Meets stated minimum"],
+    ["POSSIBLY_MATCHES", "Possibly matches minimum"],
+    ["BELOW_MINIMUM", "Below minimum"],
+  ] as const)("words %s for the candidate", async (classification, words) => {
+    await renderCard(
+      jobSummary({ id: "j", salary_comparison: comparison(classification) }),
+    );
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.queryByText("FX not verified")).not.toBeInTheDocument();
+  });
+
+  it("says an unknown comparison is not verified when the exchange rate is the cause", async () => {
+    await renderCard(
+      jobSummary({ id: "j", salary_comparison: comparison("UNKNOWN", "fx_unavailable") }),
+    );
+    expect(screen.getByText("Salary comparison unknown")).toBeInTheDocument();
+    expect(screen.getByText("FX not verified")).toBeInTheDocument();
+  });
+
+  it("says an unknown comparison is undisclosed when the posting gave no usable salary", async () => {
+    await renderCard(
+      jobSummary({ id: "j", salary_comparison: comparison("UNKNOWN", "no_salary") }),
+    );
+    expect(screen.getByText("Salary undisclosed or not comparable")).toBeInTheDocument();
+  });
+
+  it("names the exchange-rate source and date it used", async () => {
+    await renderCard(
+      jobSummary({
+        id: "j",
+        salary_comparison: comparison("PASSES_CONFIRMED", "ok", {
+          source: "ECB",
+          rate_timestamp: "2026-10-17T00:00:00Z",
+          rate: "48.5",
+        }),
+      }),
+    );
+    expect(screen.getByText(/FX: ECB ·/)).toBeInTheDocument();
+  });
+});
+
+describe("job card — residence evidence", () => {
+  const evidence = (
+    status: "ELIGIBLE" | "INELIGIBLE" | "UNKNOWN" | "CONFLICT",
+    work = "",
+  ) => ({
+    status,
+    candidate_country_iso2: "EG",
+    allowed_countries: ["EG"],
+    excluded_countries: [],
+    location_scope: "country",
+    work_authorization_text: work,
+    supporting_excerpts: ["Open to candidates in Egypt"],
+    posting_url: "https://boards.example.test/jobs/1",
+    observed_at: "2026-10-17T10:00:00Z",
+    source_name: "the posting",
+    posting_hash: "h",
+    group_version: "v1",
+    verified: status === "ELIGIBLE",
+  });
+
+  it.each([
+    ["ELIGIBLE", "Verified eligible"],
+    ["CONFLICT", "Conflicting evidence"],
+    ["UNKNOWN", "Requires verification"],
+    ["INELIGIBLE", "Requires verification"],
+  ] as const)("summarises %s residence evidence as %s", async (status, words) => {
+    await renderCard(jobSummary({ id: "j", remote_eligibility: evidence(status) }));
+    expect(screen.getByText(new RegExp(`Residence:\\s*${words}`))).toBeInTheDocument();
+  });
+
+  it("links the employer's posting, quotes the excerpt and keeps work authorization separate", async () => {
+    await renderCard(
+      jobSummary({
+        id: "j",
+        remote_eligibility: evidence("ELIGIBLE", "Must be able to work in Egypt"),
+      }),
+    );
+    expect(
+      screen.getByRole("link", { name: "Employer posting evidence" }),
+    ).toHaveAttribute("href", "https://boards.example.test/jobs/1");
+    expect(screen.getByText("Open to candidates in Egypt")).toBeInTheDocument();
+    expect(
+      screen.getByText("Work authorization requires separate verification."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Must be able to work in Egypt")).toBeInTheDocument();
+  });
+});
+
+describe("job card — application route and selection", () => {
+  it("hands a LinkedIn posting to the candidate instead of automating it", async () => {
+    await renderCard(
+      jobSummary({
+        id: "j",
+        status: "SCORED",
+        url: "https://www.linkedin.com/jobs/view/1",
+        apply_url: null,
+        easy_apply: true,
+      }),
+    );
+    expect(screen.getByRole("link", { name: "Open LinkedIn to apply" })).toHaveAttribute(
+      "href",
+      "https://www.linkedin.com/jobs/view/1",
+    );
+    expect(screen.getByText("LinkedIn Easy Apply · manual handoff")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Auto-fill to review" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(/must be completed on LinkedIn/)).toBeInTheDocument();
+  });
+
+  it.each([
+    [true, "Easy Apply listing"],
+    [false, "External application"],
+  ])("labels an external posting with easy_apply=%s", async (easy, words) => {
+    await renderCard(jobSummary({ id: "j", easy_apply: easy }));
+    expect(screen.getByText(words)).toBeInTheDocument();
+  });
+
+  it("calls auto-fill with the posting", async () => {
+    const onAutoFill = vi.fn();
+    const job = jobSummary({ id: "j", status: "SCORED" });
+    await renderCard(job, { onAutoFill });
+    await userEvent.click(screen.getByRole("button", { name: "Auto-fill to review" }));
+    expect(onAutoFill).toHaveBeenCalledWith(job);
+  });
+
+  it("calls prepare and shortlist with the posting", async () => {
+    const job = jobSummary({ id: "j", status: "SCORED" });
+    const { onPrepare, onShortlist } = await renderCard(job);
+    await userEvent.click(screen.getByRole("button", { name: "Prepare application" }));
+    await userEvent.click(screen.getByRole("button", { name: "Shortlist" }));
+    expect(onPrepare).toHaveBeenCalledWith(job);
+    expect(onShortlist).toHaveBeenCalledWith(job);
+  });
+
+  it("lets the candidate select the card when selection is on", async () => {
+    const onToggleSelect = vi.fn();
+    await renderCard(jobSummary({ id: "j7" }), {
+      selectable: true,
+      selected: true,
+      onToggleSelect,
+    });
+    const box = screen.getByRole("checkbox", {
+      name: /Select Senior Backend Engineer at Example Labs/,
+    });
+    expect(box).toBeChecked();
+    await userEvent.click(box);
+    expect(onToggleSelect).toHaveBeenCalledWith("j7");
+  });
+
+  it("calls remove-from-shortlist with the posting", async () => {
+    const onUnshortlist = vi.fn();
+    const job = jobSummary({ id: "j", status: "SHORTLISTED" });
+    await renderCard(job, { onUnshortlist });
+    await userEvent.click(screen.getByRole("button", { name: "Remove from shortlist" }));
+    expect(onUnshortlist).toHaveBeenCalledWith(job);
+  });
+});
