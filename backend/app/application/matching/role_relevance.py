@@ -455,7 +455,15 @@ class QueryRelevance:
                 words.pop()
             if not words or words[-1] not in ROLE_HEAD_NOUNS:
                 continue
-            if all(self._qualifies(word) for word in words[:-1]):
+            qualifiers = words[:-1]
+            # A bare role word is not a role: "Manager, Business Risk and AI
+            # Automation" names the department in its second half and the job
+            # only as "Manager", which is nobody's request. The segment has to
+            # say what the role is, either with a qualifier of its own or with
+            # a role word the candidate asked for ("SDET").
+            if not qualifiers and words[-1] not in self.title_words:
+                continue
+            if all(self._qualifies(word) for word in qualifiers):
                 return True
         return False
 
