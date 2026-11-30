@@ -263,7 +263,9 @@ class JobQuery:
     since: datetime | None = None
     roles: tuple[str, ...] = ()
     locations: tuple[str, ...] = ()
-    remote_scope: RemoteScope = RemoteScope.GLOBAL
+    #: The candidate's remote reach, `UNKNOWN` until they choose one: a query
+    #: built without it asks about every arrangement, never remote-only.
+    remote_scope: RemoteScope = RemoteScope.UNKNOWN
 
 
 @runtime_checkable
