@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import pytest
+
+from app.application.matching.role_relevance import QueryRelevance
+
+pytestmark = pytest.mark.unit
+
+
+def python_query() -> QueryRelevance:
+    return QueryRelevance.build(technologies=("python",))
+
+
+def typescript_query() -> QueryRelevance:
+    return QueryRelevance.build(technologies=("typescript",))
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Backend Engineer",
+        "Senior Backend Developer",
+        "Full Stack Engineer",
+        "Full-Stack Software Engineer",
+        "Automation Engineer",
+        "AI Engineer",
+        "Data Engineer",
+        "Machine Learning Engineer",
+        "Software Engineer, Python",
+        "Python Developer",
+    ],
+)
+def test_a_python_search_brings_back_the_roles_python_is_hired_for(title: str) -> None:
+    assert python_query().accepts(title=title)
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["Backend Engineer", "Frontend Engineer", "Full Stack Developer", "Node Developer"],
+)
+def test_a_typescript_search_brings_back_its_role_families(title: str) -> None:
+    assert typescript_query().accepts(title=title)
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["QA Engineer", "Software Engineer Intern", "Solutions Engineer", "Sales Engineer"],
+)
+def test_roles_the_candidate_did_not_ask_for_stay_out(title: str) -> None:
+    assert not python_query().accepts(title=title, requirement_words=("python",))
+
+
+def test_a_plain_engineering_title_counts_when_the_requirements_name_the_technology() -> None:
+    assert python_query().accepts(
+        title="Software Engineer",
+        requirement_words=("python", "fastapi", "postgres"),
+    )
+
+
+def test_a_plain_engineering_title_without_the_technology_does_not_count() -> None:
+    assert not python_query().accepts(
+        title="Software Engineer",
+        requirement_words=("java", "spring"),
+    )
+
+
+def test_another_family_stays_out_even_when_the_requirements_name_the_technology() -> None:
+    assert not python_query().accepts(
+        title="Site Reliability Engineer",
+        requirement_words=("python", "terraform"),
+    )
+
+
+def test_a_stated_role_matches_its_own_words_without_a_technology() -> None:
+    relevance = QueryRelevance.build(roles=("backend engineer",))
+    assert relevance.accepts(title="Backend Developer")
+    assert not relevance.accepts(title="Product Designer")
+
+
+def test_free_text_narrows_by_its_own_words() -> None:
+    relevance = QueryRelevance.build(query="remote python automation")
+    assert relevance.accepts(title="Automation Engineer")
+    assert not relevance.accepts(title="Account Executive")
+
+
+def test_nothing_stated_filters_nothing() -> None:
+    relevance = QueryRelevance.build()
+    assert relevance.empty()
+    assert relevance.accepts(title="Warehouse Operative")
+
+
+def test_an_unknown_technology_still_matches_its_own_title_word() -> None:
+    relevance = QueryRelevance.build(technologies=("elixir",))
+    assert relevance.accepts(title="Elixir Developer")
+    assert not relevance.accepts(title="Frontend Engineer", requirement_words=("react",))

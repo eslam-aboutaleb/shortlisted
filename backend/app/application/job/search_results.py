@@ -121,6 +121,7 @@ async def inspect_search_results(
                 "basis": "query_terms_then_recency",
                 "reasons": list(entry.reasons),
                 "title_matches": entry.in_title,
+                "requirement_matches": list(entry.in_requirements),
             },
         }
         await uow.repositories.jobs.save_listing_details(

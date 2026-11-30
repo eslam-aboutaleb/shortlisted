@@ -12,6 +12,7 @@ from app.application.connections.effective import EffectiveCapability, guard_sou
 from app.application.job.discovery_loop import discover_until_target, open_to_remote_candidate
 from app.application.job.refresh import refresh_owned_listings
 from app.application.job.search_workflow import search_owned_jobs
+from app.application.matching.role_relevance import QueryRelevance
 from app.domain.common.ids import CandidateId, JobId
 from app.domain.connections.capability import ServiceType
 from app.domain.job.remote_eligibility import ISO_COUNTRIES
@@ -133,7 +134,7 @@ class DiscoveryCommands:
 
     async def _own_choices(
         self, context: OperationContext, owner: CandidateId
-    ) -> tuple[str | None, bool, bool]:
+    ) -> tuple[str | None, bool, QueryRelevance]:
         """The candidate's own residence, remote-only and role choices for this search.
 
         The search's arguments win over the saved preferences. With nothing
@@ -151,13 +152,18 @@ class DiscoveryCommands:
             if asked
             else bool(saved) and {w.value for w in saved.workplace_types} == {"REMOTE"}
         )
-        wants_titles = bool(
-            args.get("query")
-            or args.get("roles")
-            or args.get("technologies")
-            or (saved and (saved.included_roles or saved.technologies))
+        roles = tuple(str(v) for v in args.get("roles") or ()) or (
+            tuple(saved.included_roles) if saved else ()
         )
-        return country, remote_only, wants_titles
+        technologies = tuple(str(v) for v in args.get("technologies") or ()) or (
+            tuple(saved.technologies) if saved else ()
+        )
+        relevance = QueryRelevance.build(
+            roles=roles,
+            technologies=technologies,
+            query=str(args.get("query") or "") or None,
+        )
+        return country, remote_only, relevance
 
     async def _decided_companies(self, principal: str) -> tuple[str, ...]:
         """Companies the user excluded through a stored decision."""
@@ -181,15 +187,21 @@ class DiscoveryCommands:
 
         A job qualifies when the search did not exclude it, hiring is not
         known to exclude the candidate's country, it is not already applied
-        to, and a role word is in its title. Nothing here submits anything.
+        to, and its title is a role the candidate asked for or a neighbouring
+        one the posting's own requirements back up. Nothing here submits
+        anything.
         """
 
-        country, remote_only, wants_titles = await self._own_choices(context, owner)
+        country, remote_only, relevance = await self._own_choices(context, owner)
 
         async def qualifies(item: dict[str, Any]) -> bool:
             if (item.get("verification") or {}).get("geographic_hiring") == "excluded":
                 return False
-            if wants_titles and not (item.get("ranking") or {}).get("title_matches"):
+            ranking = item.get("ranking") or {}
+            if not relevance.accepts(
+                title=str(item.get("title") or ""),
+                requirement_words=ranking.get("requirement_matches") or (),
+            ):
                 return False
             if not open_to_remote_candidate(item, country=country, remote_only=remote_only):
                 return False
