@@ -26,13 +26,25 @@ Two properties shape every design decision:
 - **Dashboard:** upload your CV, set targets and standing answers, switch job feeds and agent access, review every application with its evidence.
 - **Autopilot (opt-in):** your agent runs the whole chain on its own, answers forms and asks you only what it cannot know. See [Autopilot](#autopilot).
 
+## See it working
+
+Your agent does the judging; the dashboard shows what it decided and lets you
+overrule it.
+
+![A real stdio MCP session: the host agent pulls a batch with get_fit_task and returns its verdicts with submit_fit](docs/images/plugin-session.png)
+
+![Recommended jobs on the dashboard, each card labelled with the host agent's own score](docs/images/recommended-jobs.png)
+
+Both screenshots come from a local run of the real app, driven through the real
+MCP server. The postings in them are test fixtures, not live results.
+
 ## User guide
 
 ### 1. Install
 
 You need Python 3.12 (managed by `uv`), Node 22, pnpm 9+ and Docker Desktop
 (PostgreSQL 16 with pgvector, and Redis). Versions and notes are in the
-[technical README](docs/technical-readme.md#requirements).
+[development guide](docs/development.md#requirements).
 
 ```bash
 git clone https://github.com/eslam-aboutaleb/shortlisted.git
@@ -57,7 +69,9 @@ Remotely, plus the experimental Wuzzuf and Bayt) are on by
 default, so search works with no configuration. You can switch feeds, and the
 scopes a connected agent holds, on the dashboard: **Settings, Job sources and
 agent access**. Secrets and infrastructure settings are in the
-[technical README](docs/technical-readme.md).
+[documentation](docs/README.md).
+
+![Settings: free job feeds on the left of each switch, and the scopes a connected agent may use](docs/images/settings-sources.png)
 
 ### 3. Connect it to Claude Code or Codex
 
@@ -146,7 +160,7 @@ never offered. Over MCP the agent opens the application with `mode: autopilot`,
 fills it, reads `get_application_preview` and calls `submit_application` with
 that preview token. It can only submit an application prepared in AUTOPILOT mode,
 and the same daily cap, kill switch, optional dry run and audit log apply as in the app.
-The dashboard can still switch the scope off. See [docs/technical-readme.md](docs/technical-readme.md)
+The dashboard can still switch the scope off. See [docs/features.md](docs/features.md)
 for the full settings.
 
 ### 4. Onboarding
@@ -180,9 +194,9 @@ invents a value.
 
 | Symptom | Fix |
 | --- | --- |
-| `make up` fails: port 5432 or 6379 in use | Another database is using the port. See the ports note in the [technical README](docs/technical-readme.md#configuration-and-secrets). |
+| `make up` fails: port 5432 or 6379 in use | Another database is using the port. See the ports note in the [configuration guide](docs/configuration.md#ports). |
 | `bootstrap.sh --check` reports a missing tool | Install the named tool (Python 3.12 via `uv`, Node 22, pnpm via `corepack`) and re-run it. |
-| API refuses to start on a non-loopback host | It only listens on your computer by default. See the [technical README](docs/technical-readme.md#configuration-and-secrets). |
+| API refuses to start on a non-loopback host | It only listens on your computer by default. See the [configuration guide](docs/configuration.md). |
 | MCP client sees no tools | Make sure `make dev` is running, that `JOB_AGENT_MCP_BACKEND_URL` points at the API, and that the scopes you need are switched on in Settings, Job sources and agent access. |
 | A tool call returns `invalid_arguments` | The arguments did not match the tool schema; nothing was saved. Call the tool again with valid arguments. |
 | Search or an operation never finishes | Start the Celery worker and beat (`make dev` does); queued MCP operations are polled by the worker. |
@@ -190,7 +204,7 @@ invents a value.
 
 ## More
 
-- [Technical README](docs/technical-readme.md): configuration, secrets, developer commands, project layout, test gates.
+- [Documentation](docs/README.md): architecture, configuration, features, privacy, development commands and the test gates.
 - [Connect an MCP client](docs/mcp/integrations.md) and the [tool contracts](docs/mcp/contracts.md).
 
 ## Privacy
