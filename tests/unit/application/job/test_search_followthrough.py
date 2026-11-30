@@ -141,6 +141,12 @@ def test_a_title_in_the_candidates_own_role_family_outranks_one_their_skills_onl
     )
     preferences = SearchPreferences(included_roles=("AI Engineer", "Python", "Terraform"))
 
+    # The infra posting's description names every skill the CV lists; that must
+    # not outrank the title the candidate says they hold.
+    infra = replace(
+        infra,
+        description="python terraform docker cloud infrastructure deployment models ai",
+    )
     without_primary = JobRanker.rank_by_query([infra, backend, ai], preferences=preferences)
     ranked = JobRanker.rank_by_query(
         [infra, backend, ai], preferences=preferences, primary_families=frozenset({"data"})

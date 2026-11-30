@@ -241,9 +241,13 @@ class JobRanker:
         return sorted(
             entries,
             key=lambda entry: (
-                # A word in the title says what the role is; a word in a long
-                # description only says the company mentions it.
-                -(3 * entry.in_title + 2 * entry.in_primary_family + len(entry.matched_terms)),
+                # The stated role family decides first: a long description that
+                # happens to name every skill must not outrank the title the
+                # candidate says they hold. Below that, a word in the title
+                # says what the role is; a word in a description only says the
+                # company mentions it.
+                -entry.in_primary_family,
+                -(3 * entry.in_title + len(entry.matched_terms)),
                 -entry.job.posted_at.timestamp() if entry.job.posted_at else math.inf,
                 entry.job.fingerprint,
             ),
