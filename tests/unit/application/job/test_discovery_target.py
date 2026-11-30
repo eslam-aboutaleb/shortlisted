@@ -30,9 +30,15 @@ class FakeUow:
                 del candidate_id
                 return None  # no saved choices: nothing is filtered by the tool
 
+        class Profiles:
+            async def get(self, candidate_id: Any) -> Any:
+                del candidate_id
+                return None  # no CV profile either: nothing is filtered
+
         self.repositories = SimpleNamespace(
             applications=Applications(),
             settings=Settings(),
+            candidate_profiles=Profiles(),
             user_decisions=InMemoryUserDecisionRepository(MemorySession()),
         )
 
@@ -267,3 +273,57 @@ async def test_search_arguments_win_over_saved_choices() -> None:
 
 async def test_no_saved_choice_and_no_query_means_nothing_is_required() -> None:
     assert (await _choices_for(None, {}))[:2] == (None, False)
+
+
+async def test_discovery_mode_reads_the_roles_from_the_cv_profile() -> None:
+    from app.domain.candidate.profile import (
+        CandidateProfile,
+        ExperienceEntry,
+        TechnicalSkills,
+    )
+
+    profile = CandidateProfile(
+        experience=(
+            ExperienceEntry(title="Machine Learning Engineer"),
+            ExperienceEntry(title="AI Engineer"),
+        ),
+        technical_skills=TechnicalSkills(programming_ml=("python", "pytorch")),
+    )
+
+    class Uow(FakeUow):
+        def __init__(self) -> None:
+            super().__init__(set())
+            self.repositories.candidate_profiles = SimpleNamespace(get=_profile_returns(profile))  # type: ignore[attr-defined]
+
+    context = FakeContext()
+    context.record.arguments = {}  # no role typed: the CV decides
+    jobs = [
+        item("ml", title="ML Engineer"),
+        item("fde", title="Forward Deployed Engineer"),
+        item("exec", title="Account Executive"),
+        item("qa", title="QA Engineer"),
+    ]
+
+    async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
+        return {"jobs": jobs, "sources_queried": 1, "errors": []}
+
+    cmds = DiscoveryCommands(
+        uow_factory=lambda: Uow(),  # type: ignore[arg-type, return-value]
+        sources=(),
+        fx=None,  # type: ignore[arg-type]
+        events=None,  # type: ignore[arg-type]
+    )
+    result, info = await cmds._until_target(
+        context, one_pass, (SimpleNamespace(name="ashby"),), CandidateId("owner"), 4
+    )
+
+    assert [j["id"] for j in result["jobs"]] == ["ml", "fde"]
+    assert not info["target_met"]
+
+
+def _profile_returns(profile: Any) -> Any:
+    async def get(candidate_id: Any) -> Any:
+        del candidate_id
+        return profile
+
+    return get

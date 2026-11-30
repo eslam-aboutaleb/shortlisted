@@ -161,3 +161,10 @@ def test_a_role_the_families_do_not_know_keeps_its_own_wording_only() -> None:
     relevance = QueryRelevance.build(roles=("technical writer",))
     assert relevance.accepts(title="Senior Technical Writer")
     assert not relevance.accepts(title="Software Engineer", requirement_words=("python",))
+
+
+def test_the_search_phrase_prefers_the_stated_roles() -> None:
+    relevance = QueryRelevance.build(roles=("ai engineer",), technologies=("python",))
+    assert relevance.phrase == "ai engineer python"
+    assert QueryRelevance.build(query="remote ml roles").phrase == "remote ml roles"
+    assert QueryRelevance.build().phrase == ""
