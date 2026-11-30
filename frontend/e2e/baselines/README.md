@@ -18,3 +18,16 @@ Review the image differences, then run the suite in comparison mode, including t
 P1 page updates: the nine Linux job list/detail and application-list captures were reviewed at all three widths from run 40739051261, artifact 12840685848, source head `5ed2a0356b879b9f09455800866fd14bfcac8838`. Original and retry captures are byte-identical. These match the intentional P1 currency/cadence filters, direct application association, receipt-based submission date and attention ordering already represented by the macOS images. All 135 functional tests and the production isolation suite passed in that run. The nine images were promoted locally; CI still only compares committed baselines.
 
 Attention-control update: all 33 Linux captures were reviewed from run 40740324985, artifact 12841475075, source head `650e3654134a7f63c01206b2f8ee81211deabcd6`. Each is byte-identical on retry. Pixel comparisons against the reviewed P1 images confirm that every changed pixel is within the top 56-pixel header, reflecting removal of the unsupported Agent Idle claim. Job/application content is unchanged. Representative desktop/mobile images were inspected; all captures were promoted locally with no CI snapshot updating or tolerance changes.
+
+Sidebar-nav update: 23 of the 33 Linux captures were promoted from CI run
+46528010812, artifact 15432298064, head `f706fb367b19c1ff3110292b84387bf5c63ab30b`.
+The baselines they replace predate two sidebar entries that `AppShell.tsx` now
+renders under Track progress, Activity and Decisions, so every page carried a
+sidebar two rows shorter than the current one. The captures were compared against
+the committed images at the nav strip: the new ones carry those two rows, and the
+extra rows push the last Preferences entry (Connections) below the visible area at
+900px height, which is what the larger settings-page diffs show. No other block
+moved. The attempt and its retry reported the same pixel counts for every
+snapshot; the Playwright report keeps only the final attempt, so byte-identity
+across the two was not re-checked from this artifact. No CI snapshot-update
+command was used and comparison tolerances are unchanged.
