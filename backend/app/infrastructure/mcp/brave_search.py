@@ -33,7 +33,7 @@ class BraveSearchMcpAdapter:
         self,
         mcp_client: McpClient,
         tool_name: str = "brave_web_search",
-        default_country: str = "EG",
+        default_country: str | None = None,
         max_results_quota: int = 20,
     ) -> None:
         self.client = mcp_client

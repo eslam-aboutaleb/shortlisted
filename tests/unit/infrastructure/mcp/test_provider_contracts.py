@@ -48,7 +48,9 @@ async def test_brave_results_are_bounded_attributed_and_never_marked_live():
     assert all(not item.liveness_verified for item in result)
     assert all(item.source_attribution == "Brave Search via MCP" for item in result)
     call = source.call_tool.await_args
-    assert call.args[1] == {"query": "Python", "count": 5, "country": "EG", "freshness": "pd"}
+    assert call.args[1] == {"query": "Python", "count": 5, "freshness": "pd"}  # no country chosen
+    await BraveSearchMcpAdapter(source, default_country="EG").search_jobs("Python")
+    assert source.call_tool.await_args.args[1]["country"] == "EG"
     assert call.kwargs == {"is_read": True}
     with pytest.raises(PermanentError):
         await adapter.search_jobs("Python", count=-1)
