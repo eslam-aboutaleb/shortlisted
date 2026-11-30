@@ -382,3 +382,14 @@ def _resume_returns(document: Any) -> Any:
         return document
 
     return get_original
+
+
+def test_a_placeholder_query_does_not_beat_the_cv_wording() -> None:
+    from app.application.capabilities.discovery import _source_query
+    from app.application.matching.role_relevance import QueryRelevance
+
+    from_cv = QueryRelevance.build(roles=("ai engineer",), technologies=("python",))
+    assert _source_query("jobs", from_cv) == "ai engineer python"
+    assert _source_query("", from_cv) == "ai engineer python"
+    assert _source_query("ml engineer", from_cv) == "ml engineer"
+    assert _source_query("jobs", QueryRelevance.build()) == "jobs"
