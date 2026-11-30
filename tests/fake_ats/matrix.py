@@ -25,7 +25,16 @@ def page(provider: str, scenario: str) -> str:
             '<input id="otp" autocomplete="one-time-code">'
         )
     elif scenario == "captcha":
-        body = '<div id="captcha">Complete the employer challenge manually</div>'
+        # A visible challenge is a widget a person has to solve: an anchored
+        # reCAPTCHA frame that is neither the invisible variant nor the bframe
+        # challenge frame. A bare <div id="captcha"> is the invisible badge,
+        # which the detector rightly treats as no stop at all.
+        body = (
+            '<div class="g-recaptcha" data-sitekey="test-site-key" data-size="normal">'
+            '<iframe src="https://www.google.com/recaptcha/api2/anchor?k=test-site-key"'
+            ' width="304" height="78" title="reCAPTCHA"></iframe>'
+            "</div>"
+        )
     elif scenario == "ambiguous-submit":
         body = (
             '<form action="/silent/submit" method="post">'
