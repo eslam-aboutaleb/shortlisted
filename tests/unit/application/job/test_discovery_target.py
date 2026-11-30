@@ -35,10 +35,16 @@ class FakeUow:
                 del candidate_id
                 return None  # no CV profile either: nothing is filtered
 
+        class Resumes:
+            async def get_original(self, *, candidate_id: Any) -> Any:
+                del candidate_id
+                return None  # no stored CV: nothing is filtered
+
         self.repositories = SimpleNamespace(
             applications=Applications(),
             settings=Settings(),
             candidate_profiles=Profiles(),
+            resumes=Resumes(),
             user_decisions=InMemoryUserDecisionRepository(MemorySession()),
         )
 
@@ -327,3 +333,52 @@ def _profile_returns(profile: Any) -> Any:
         return profile
 
     return get
+
+
+async def test_discovery_mode_reads_the_stored_cv_text_before_a_profile_exists() -> None:
+    class Uow(FakeUow):
+        def __init__(self) -> None:
+            super().__init__(set())
+            self.repositories.resumes = SimpleNamespace(  # type: ignore[attr-defined]
+                get_original=_resume_returns(
+                    SimpleNamespace(
+                        text=(
+                            "Senior AI Fullstack / GenAI Engineer\n"
+                            "Machine Learning Engineer | Beta Jan 2023 - Feb 2025\n"
+                            "Python, PyTorch, Docker\n"
+                        )
+                    )
+                )
+            )
+
+    context = FakeContext()
+    context.record.arguments = {}  # no role typed, no profile extracted yet
+    jobs = [
+        item("ml", title="ML Engineer"),
+        item("genai", title="GenAI Engineer"),
+        item("exec", title="Account Executive"),
+    ]
+
+    async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
+        return {"jobs": jobs, "sources_queried": 1, "errors": []}
+
+    cmds = DiscoveryCommands(
+        uow_factory=lambda: Uow(),  # type: ignore[arg-type, return-value]
+        sources=(),
+        fx=None,  # type: ignore[arg-type]
+        events=None,  # type: ignore[arg-type]
+    )
+    result, info = await cmds._until_target(
+        context, one_pass, (SimpleNamespace(name="ashby"),), CandidateId("owner"), 3
+    )
+
+    assert [j["id"] for j in result["jobs"]] == ["ml", "genai"]
+    assert not info["target_met"]
+
+
+def _resume_returns(document: Any) -> Any:
+    async def get_original(*, candidate_id: Any) -> Any:
+        del candidate_id
+        return document
+
+    return get_original

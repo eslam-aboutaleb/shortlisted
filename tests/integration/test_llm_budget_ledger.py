@@ -319,3 +319,35 @@ async def test_model_revocation_blocks_completion_and_embedding_and_records_deni
             )
         )
         assert count == 2
+
+
+async def test_a_dead_attempts_unknown_charge_does_not_block_new_attempts(ledger):
+    """One crashed attempt must not stop all model work until someone edits the database."""
+    from sqlalchemy import text as sql_text
+
+    candidate = str(uuid.uuid4())
+    scope = BudgetScope(candidate, "run")
+    reservation = await ledger.reserve(scope, CostQuote("fake", Decimal(2), "v1"), "dead")
+    await ledger.reconcile(reservation, None)  # the attempt died with its cost unknown
+    assert (await ledger.status(scope))["unknown_charges"] == 1
+
+    # The same run is still blocked: that attempt may still be in flight.
+    with pytest.raises(BlockedError, match="unknown usage"):
+        await ledger.reserve(scope, CostQuote("fake", Decimal(2), "v1"), "same-run")
+
+    # A new attempt later, in another run, goes through once the old one is old
+    # enough that nothing can still be running it.
+    async with ledger.engine.begin() as connection:
+        await connection.execute(
+            sql_text(
+                "update llm_budget_entries set created_at = created_at - interval '2 hours' "
+                "where candidate_id = :candidate"
+            ),
+            {"candidate": candidate},
+        )
+    later = await ledger.reserve(
+        BudgetScope(candidate, "other"), CostQuote("fake", Decimal(2), "v1"), "later"
+    )
+    assert later
+    # The unknown charge stays visible; it is history, not a lock.
+    assert (await ledger.status(BudgetScope(candidate, "other")))["unknown_charges"] == 1

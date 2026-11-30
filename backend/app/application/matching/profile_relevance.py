@@ -25,6 +25,10 @@ from app.application.matching.role_relevance import (
 )
 from app.domain.candidate.profile import CandidateProfile
 
+#: How long a line of a CV may be and still be read as a role title. A title
+#: is a phrase; a paragraph that happens to name a family is not one.
+MAX_TITLE_LINE_CHARS: Final[int] = 90
+
 #: Technologies the search can expand into neighbouring roles: the curated
 #: technology map plus every family keyword the shared role families list.
 KNOWN_TECHNOLOGIES: Final[frozenset[str]] = frozenset(TECHNOLOGY_RELATED_ROLE_WORDS) | frozenset(
@@ -60,3 +64,51 @@ def _skills_in_order(profile: CandidateProfile) -> tuple[str, ...]:
     """The profile's skills, languages and ML first, then the rest."""
     skills = profile.technical_skills
     return (*skills.programming_ml, *skills.domain_expertise, *skills.software_tools)
+
+
+def query_from_resume_text(text: str) -> QueryRelevance:
+    """The roles and technologies a stored CV's own text stands for.
+
+    Discovery mode must work the moment a CV is uploaded, before the model
+    that extracts the profile has run, so the parsed text is read directly.
+    Nothing is inferred beyond what the text says: a role is a short line that
+    names a role family and an engineering role, and a technology is a word
+    the search already knows how to expand.
+    """
+    roles: list[str] = []
+    technologies: list[str] = []
+    for line in (raw.strip() for raw in text.splitlines()):
+        if not line:
+            continue
+        title = _title_of(line)
+        if title and title not in roles and _family_for(title) != GENERAL_FAMILY:
+            roles.append(title)
+        for token in _tokens_in_order(line):
+            if token in KNOWN_TECHNOLOGIES and token not in technologies:
+                technologies.append(token)
+    return QueryRelevance.build(
+        roles=tuple(roles), technologies=tuple(technologies[:MAX_TECHNOLOGIES])
+    )
+
+
+def _title_of(line: str) -> str:
+    """The role a CV line names, or an empty string when it names none."""
+    if len(line) > MAX_TITLE_LINE_CHARS:
+        return ""
+    # "Senior AI / Fullstack Engineer | Company Mar 2025 - Present"
+    head = line.split("|", 1)[0].strip()
+    tokens = set(_tokens_in_order(head))
+    if not tokens & {"engineer", "developer", "scientist", "analyst", "architect"}:
+        return ""
+    return head
+
+
+def _tokens_in_order(value: str) -> tuple[str, ...]:
+    """The line's keywords, first appearance first, so order is the CV's own."""
+    seen: list[str] = []
+    for word in value.replace("/", " ").replace(",", " ").replace("(", " ").split():
+        cleaned = word.strip(".:;|()[]-").casefold()
+        if not cleaned or cleaned in seen:
+            continue
+        seen.append(cleaned)
+    return tuple(seen)
