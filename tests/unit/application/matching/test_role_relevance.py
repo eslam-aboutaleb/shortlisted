@@ -105,3 +105,59 @@ def test_the_word_engineer_in_the_requested_role_is_not_itself_a_match() -> None
         title="Senior Backend Software Engineer",
         requirement_words=("backend", "engineer", "python"),
     )
+
+
+def ai_engineer_query() -> QueryRelevance:
+    return QueryRelevance.build(roles=("ai engineer",))
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "ML Engineer",
+        "Machine Learning Engineer",
+        "AI Full Stack Engineer",
+        "Forward Deployed Engineer",
+        "LLM Engineer",
+        "GenAI Engineer",
+        "NLP Engineer",
+        "Applied Scientist",
+        "Computer Vision Engineer",
+    ],
+)
+def test_an_ai_engineer_search_brings_back_its_neighbouring_titles(title: str) -> None:
+    assert ai_engineer_query().accepts(title=title)
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["Backend Engineer", "QA Engineer", "Sales Engineer", "Account Executive"],
+)
+def test_a_neighbouring_role_does_not_become_any_role(title: str) -> None:
+    assert not ai_engineer_query().accepts(title=title, requirement_words=("python",))
+
+
+def test_a_plain_title_counts_for_a_stated_role_when_the_requirements_name_its_practice() -> None:
+    assert ai_engineer_query().accepts(
+        title="Software Engineer", requirement_words=("pytorch", "llm")
+    )
+    assert not ai_engineer_query().accepts(
+        title="Software Engineer", requirement_words=("java", "spring")
+    )
+
+
+def test_every_stated_role_expands_the_same_way() -> None:
+    devops = QueryRelevance.build(roles=("devops engineer",))
+    assert devops.accepts(title="Site Reliability Engineer")
+    assert devops.accepts(title="Platform Engineer")
+    assert not devops.accepts(title="Frontend Engineer")
+
+    frontend = QueryRelevance.build(roles=("frontend engineer",))
+    assert frontend.accepts(title="React Developer")
+    assert not frontend.accepts(title="Backend Engineer")
+
+
+def test_a_role_the_families_do_not_know_keeps_its_own_wording_only() -> None:
+    relevance = QueryRelevance.build(roles=("technical writer",))
+    assert relevance.accepts(title="Senior Technical Writer")
+    assert not relevance.accepts(title="Software Engineer", requirement_words=("python",))
