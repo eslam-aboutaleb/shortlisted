@@ -150,7 +150,7 @@ def _settings(tmp_path: Path, **over: Any) -> BrowserSettings:
 
 def _manager(tmp_path: Path, **over: Any) -> BrowserManager:
     return BrowserManagerFactory(settings=_settings(tmp_path, **over)).build(
-        target_host="jobs.example.com", session_id=SessionId("s-1")
+        target_host="lifecycle-fixture.test", session_id=SessionId("s-1")
     )
 
 
@@ -169,7 +169,7 @@ class TestLaunch:
         self, tmp_path: Path, world: _World
     ) -> None:
         manager = _manager(tmp_path, slow_mo_ms=5)
-        await manager.launch(target_host="jobs.example.com")
+        await manager.launch(target_host="lifecycle-fixture.test")
 
         context = world.contexts[0]
         assert manager.is_open
@@ -180,29 +180,29 @@ class TestLaunch:
         assert "storage_state" not in context.options
         assert world.browsers[0].options["headless"] is True
         assert world.browsers[0].options["slow_mo"] == 5
-        assert manager.info.target_host == "jobs.example.com"
-        assert "jobs.example.com" in manager.info.allowed_hosts
+        assert manager.info.target_host == "lifecycle-fixture.test"
+        assert "lifecycle-fixture.test" in manager.info.allowed_hosts
         assert manager.page is context.page
 
     async def test_a_second_launch_is_refused(self, tmp_path: Path, world: _World) -> None:
         manager = _manager(tmp_path)
-        await manager.launch(target_host="jobs.example.com")
+        await manager.launch(target_host="lifecycle-fixture.test")
         with pytest.raises(TransientError, match="already open"):
-            await manager.launch(target_host="jobs.example.com")
+            await manager.launch(target_host="lifecycle-fixture.test")
 
     async def test_a_handed_off_session_state_reaches_the_new_context(
         self, tmp_path: Path, world: _World
     ) -> None:
         manager = _manager(tmp_path)
         state = {"cookies": [], "origins": []}
-        await manager.launch(target_host="jobs.example.com", storage_state=state)
+        await manager.launch(target_host="lifecycle-fixture.test", storage_state=state)
         assert world.contexts[0].options["storage_state"] == state
 
     async def test_a_persistent_launch_binds_the_profile_directory(
         self, tmp_path: Path, world: _World
     ) -> None:
         manager = _manager(tmp_path)
-        await manager.launch(target_host="jobs.example.com", persistent=True)
+        await manager.launch(target_host="lifecycle-fixture.test", persistent=True)
         context = world.contexts[0]
         assert world.browsers == []
         assert context.options["user_data_dir"] == str(tmp_path / "profile")
@@ -215,7 +215,7 @@ class TestLaunch:
         world.launch_error = RuntimeError("no chromium")
         manager = _manager(tmp_path)
         with pytest.raises(TransientError, match="failed to launch chromium: no chromium"):
-            await manager.launch(target_host="jobs.example.com")
+            await manager.launch(target_host="lifecycle-fixture.test")
         assert not manager.is_open
         assert world.playwrights[0].stopped is True
 
@@ -224,7 +224,7 @@ class TestLaunch:
     ) -> None:
         manager = BrowserManager(_settings(tmp_path))
         with pytest.raises(TransientError, match="egress policy"):
-            await manager.launch(target_host="jobs.example.com")
+            await manager.launch(target_host="lifecycle-fixture.test")
         assert not manager.is_open
 
 
@@ -233,7 +233,7 @@ class TestClose:
         self, tmp_path: Path, world: _World
     ) -> None:
         manager = _manager(tmp_path)
-        await manager.launch(target_host="jobs.example.com")
+        await manager.launch(target_host="lifecycle-fixture.test")
         await manager.close()
         assert world.contexts[0].closed
         assert world.browsers[0].closed
@@ -244,7 +244,7 @@ class TestClose:
         self, tmp_path: Path, world: _World
     ) -> None:
         manager = _manager(tmp_path)
-        await manager.launch(target_host="jobs.example.com")
+        await manager.launch(target_host="lifecycle-fixture.test")
 
         async def refuse() -> None:
             raise RuntimeError("stuck")
@@ -257,7 +257,7 @@ class TestClose:
 
     async def test_the_context_manager_closes_on_exit(self, tmp_path: Path, world: _World) -> None:
         async with _manager(tmp_path) as manager:
-            await manager.launch(target_host="jobs.example.com")
+            await manager.launch(target_host="lifecycle-fixture.test")
         assert world.contexts[0].closed
 
 
@@ -266,17 +266,17 @@ class TestNavigation:
         self, tmp_path: Path, world: _World
     ) -> None:
         manager = _manager(tmp_path)
-        await manager.launch(target_host="jobs.example.com")
-        await manager.navigate("https://jobs.example.com/apply")
+        await manager.launch(target_host="lifecycle-fixture.test")
+        await manager.navigate("https://lifecycle-fixture.test/apply")
         [(url, options)] = world.contexts[0].page.visited
-        assert url == "https://jobs.example.com/apply"
+        assert url == "https://lifecycle-fixture.test/apply"
         assert options == {"wait_until": "domcontentloaded", "timeout": 30_000}
 
     async def test_a_url_outside_the_allow_list_never_reaches_the_browser(
         self, tmp_path: Path, world: _World
     ) -> None:
         manager = _manager(tmp_path)
-        await manager.launch(target_host="jobs.example.com")
+        await manager.launch(target_host="lifecycle-fixture.test")
         with pytest.raises(BlockedError) as caught:
             await manager.navigate("https://elsewhere.example.org/")
         assert caught.value.rule is not None
@@ -286,15 +286,15 @@ class TestNavigation:
     async def test_a_navigation_failure_is_transient(self, tmp_path: Path, world: _World) -> None:
         world.goto_error = RuntimeError("timeout")
         manager = _manager(tmp_path)
-        await manager.launch(target_host="jobs.example.com")
+        await manager.launch(target_host="lifecycle-fixture.test")
         with pytest.raises(TransientError, match=r"navigation to .* failed: timeout"):
-            await manager.navigate("https://jobs.example.com/apply")
+            await manager.navigate("https://lifecycle-fixture.test/apply")
 
     async def test_a_refused_request_is_counted_on_the_session(
         self, tmp_path: Path, world: _World
     ) -> None:
         manager = _manager(tmp_path)
-        await manager.launch(target_host="jobs.example.com")
+        await manager.launch(target_host="lifecycle-fixture.test")
         decision = manager.policy.check("https://elsewhere.example.org/x")
         manager._on_decision(decision, True)
         assert manager.info.blocked_count == 1
@@ -309,8 +309,8 @@ class TestInterrupts:
         self, tmp_path: Path, world: _World
     ) -> None:
         manager = _manager(tmp_path)
-        await manager.launch(target_host="jobs.example.com")
-        await manager.navigate("https://jobs.example.com/apply")
+        await manager.launch(target_host="lifecycle-fixture.test")
+        await manager.navigate("https://lifecycle-fixture.test/apply")
 
         await manager.promote_to_headed()
 
@@ -320,7 +320,7 @@ class TestInterrupts:
         assert reopened.options["storage_state"] == {
             "cookies": [{"name": "session", "value": "kept"}]
         }
-        assert reopened.page.visited[0][0] == "https://jobs.example.com/apply"
+        assert reopened.page.visited[0][0] == "https://lifecycle-fixture.test/apply"
         assert manager.info.is_headless is False
         assert manager.info.session_id == SessionId("s-1")
 
@@ -328,7 +328,7 @@ class TestInterrupts:
         self, tmp_path: Path, world: _World
     ) -> None:
         manager = _manager(tmp_path, headless=False)
-        await manager.launch(target_host="jobs.example.com")
+        await manager.launch(target_host="lifecycle-fixture.test")
         await manager.promote_to_headed()
         assert len(world.contexts) == 1
 
@@ -340,7 +340,7 @@ class TestInterrupts:
         self, tmp_path: Path, world: _World
     ) -> None:
         manager = _manager(tmp_path)
-        await manager.launch(target_host="jobs.example.com", persistent=True)
+        await manager.launch(target_host="lifecycle-fixture.test", persistent=True)
         await manager.promote_to_headed()
         reopened = world.contexts[1]
         assert reopened.options["headless"] is False
@@ -351,7 +351,7 @@ class TestInterrupts:
         self, tmp_path: Path, world: _World
     ) -> None:
         manager = _manager(tmp_path)
-        await manager.launch(target_host="jobs.example.com")
+        await manager.launch(target_host="lifecycle-fixture.test")
         with pytest.raises(NeedsUserActionError) as caught:
             await manager.require_user_action(InterruptReason.CAPTCHA, prompt="Solve the check")
         assert "CAPTCHA" in str(caught.value)
