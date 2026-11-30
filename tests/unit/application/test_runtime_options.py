@@ -41,6 +41,10 @@ async def test_feed_switches_reach_the_settings_the_worker_builds_sources_from()
         "remotive": True,
         "arbeitnow": True,
         "remoteok": True,
+        "himalayas": True,
+        "weworkremotely": True,
+        "wuzzuf": True,
+        "bayt": True,
     }
 
     applied = options.apply_overrides(settings, {"feeds": {"arbeitnow": False}})

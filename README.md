@@ -52,7 +52,8 @@ make dev        # API on :8000, worker, scheduled discovery, UI on :5173
 Open http://localhost:5173. On a loopback install there is no login screen.
 No model key is required on the server: searching, screening, rating, answers
 and preparation are either deterministic or evaluated by the agent you connect
-(see step 3). The free job feeds (Remotive, Arbeitnow, Remote OK) are on by
+(see step 3). The free job sources (Remotive, Arbeitnow, Remote OK, Himalayas, We Work
+Remotely, plus the experimental Wuzzuf and Bayt) are on by
 default, so search works with no configuration. You can switch feeds, and the
 scopes a connected agent holds, on the dashboard: **Settings, Job sources and
 agent access**. Secrets and infrastructure settings are in the
@@ -101,7 +102,7 @@ Then ask your agent: "Call `get_capabilities` and tell me what you can do." It
 lists the tools it can see and any it is missing a grant for. The default grant
 covers search, screening, rating, preparation and review links. You can change
 what a connected agent may do on the dashboard: **Settings, Job sources and agent
-access**. Job search works out of the box: the three free feeds (Remotive, Arbeitnow, RemoteOK) are on in `.env.example`. Small models work too: the plugin holds the workflow, the eligibility
+access**. Job search works out of the box: the free sources (Remotive, Arbeitnow, RemoteOK, Himalayas, We Work Remotely and the experimental Wuzzuf and Bayt) are on in `.env.example`. Small models work too: the plugin holds the workflow, the eligibility
 checks and the submission rules, and the agent only calls tools and writes answers.
 Host requirements and size budgets are in
 [docs/mcp/host-requirements.md](docs/mcp/host-requirements.md).
