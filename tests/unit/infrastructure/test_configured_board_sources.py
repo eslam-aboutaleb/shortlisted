@@ -61,7 +61,16 @@ ALL_KINDS: tuple[tuple[str, str], ...] = (
 )
 
 
-_FEEDS_OFF = {name: {"enabled": False} for name in ("remotive", "arbeitnow", "remoteok")}
+ALL_FEEDS = (
+    "remotive",
+    "arbeitnow",
+    "remoteok",
+    "himalayas",
+    "weworkremotely",
+    "wuzzuf",
+    "bayt",
+)
+_FEEDS_OFF = {name: {"enabled": False} for name in ALL_FEEDS}
 
 
 def _settings(**overrides: object) -> Settings:
@@ -114,8 +123,12 @@ def test_free_board_feeds_are_on_by_default() -> None:
     assert settings.sources.remoteok.enabled is True
     assert sorted(source.name for source in build_configured_sources(settings)) == [
         "arbeitnow",
+        "bayt",
+        "himalayas",
         "remoteok",
         "remotive",
+        "weworkremotely",
+        "wuzzuf",
     ]
 
 

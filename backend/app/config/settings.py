@@ -769,6 +769,31 @@ class RemoteOkConfig(BoardFeedConfig):
     """
 
 
+class HimalayasConfig(BoardFeedConfig):
+    """The Himalayas remote-jobs API. Its terms ask for attribution, which the adapter keeps."""
+
+
+class WeWorkRemotelyConfig(BoardFeedConfig):
+    """The We Work Remotely RSS feed. The posting page is kept as the link back."""
+
+
+class WuzzufConfig(BoardFeedConfig):
+    """Wuzzuf through the endpoints its web app calls: EXPERIMENTAL and unofficial.
+
+    Wuzzuf documents no API, so this can break without notice. A break is
+    reported as a failed source with its reason, never as an empty board.
+    On by default; ``APP_SOURCES__WUZZUF__ENABLED=false`` is a real off.
+    """
+
+
+class BaytConfig(BoardFeedConfig):
+    """Bayt through the JobSpy library's Bayt scraper: EXPERIMENTAL.
+
+    Only the Bayt scraper is ever called. On by default;
+    ``APP_SOURCES__BAYT__ENABLED=false`` is a real off.
+    """
+
+
 class LinkedInSourceConfig(_Group):
     """The LinkedIn source's credentials, pacing and profile (spec §11).
 
@@ -868,6 +893,10 @@ class SourcesSettings(_Group):
     workable: WorkableConfig = Field(default_factory=WorkableConfig)
     arbeitnow: ArbeitnowConfig = Field(default_factory=ArbeitnowConfig)
     remoteok: RemoteOkConfig = Field(default_factory=RemoteOkConfig)
+    himalayas: HimalayasConfig = Field(default_factory=HimalayasConfig)
+    weworkremotely: WeWorkRemotelyConfig = Field(default_factory=WeWorkRemotelyConfig)
+    wuzzuf: WuzzufConfig = Field(default_factory=WuzzufConfig)
+    bayt: BaytConfig = Field(default_factory=BaytConfig)
     greenhouse: GreenhouseConfig = Field(default_factory=GreenhouseConfig)
     ashby: AshbyConfig = Field(default_factory=AshbyConfig)
     mcp: MCPConfig = Field(default_factory=MCPConfig)
@@ -908,6 +937,10 @@ class ComplianceSettings(_Group):
         "remotive",
         "arbeitnow",
         "remoteok",
+        "himalayas",
+        "weworkremotely",
+        "wuzzuf",
+        "bayt",
         "mcp",
     )
 

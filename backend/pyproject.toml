@@ -34,6 +34,8 @@ dependencies = [
     "python-docx",
     # html
     "beautifulsoup4",
+    # Bayt search (only its Bayt scraper is ever called)
+    "python-jobspy>=1.5,<2",
     "selectolax",
     # security
     "argon2-cffi",

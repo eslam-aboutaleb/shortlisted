@@ -681,7 +681,7 @@ def _feeds_off(settings: Settings) -> Settings:
             "sources": sources.model_copy(
                 update={
                     name: getattr(sources, name).model_copy(update={"enabled": False})
-                    for name in ("remotive", "arbeitnow", "remoteok")
+                    for name in ("remotive", "arbeitnow", "remoteok", "himalayas", "weworkremotely", "wuzzuf", "bayt")
                 }
             )
         }

@@ -44,6 +44,10 @@ ADVERTISED = {
     "remotive",
     "arbeitnow",
     "remoteok",
+    "himalayas",
+    "weworkremotely",
+    "wuzzuf",
+    "bayt",
     "serpapi_google_jobs",
     "mcp",
     "linkedin",
@@ -67,6 +71,10 @@ IMPLEMENTED = {
     "remotive",
     "arbeitnow",
     "remoteok",
+    "himalayas",
+    "weworkremotely",
+    "wuzzuf",
+    "bayt",
     "serpapi_google_jobs",
     "mcp",
     "linkedin",
@@ -132,7 +140,15 @@ def test_settings_fields_alone_do_not_generate_a_configured_descriptor() -> None
     assert catalog["serpapi_google_jobs"].status is CatalogStatus.CONFIGURED
 
 
-FREE_FEEDS = {"remotive", "arbeitnow", "remoteok"}
+FREE_FEEDS = {
+    "remotive",
+    "arbeitnow",
+    "remoteok",
+    "himalayas",
+    "weworkremotely",
+    "wuzzuf",
+    "bayt",
+}
 
 
 def test_empty_deployment_configures_only_the_free_feeds() -> None:

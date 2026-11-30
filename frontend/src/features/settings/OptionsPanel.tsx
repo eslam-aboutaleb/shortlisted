@@ -8,6 +8,10 @@ const FEED_LABELS: Record<string, string> = {
   remotive: "Remotive",
   arbeitnow: "Arbeitnow",
   remoteok: "Remote OK",
+  himalayas: "Himalayas",
+  weworkremotely: "We Work Remotely",
+  wuzzuf: "Wuzzuf (experimental)",
+  bayt: "Bayt (experimental)",
 };
 
 /** Job sources and the scopes an agent connection holds, kept in the database. */
