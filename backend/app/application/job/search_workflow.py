@@ -168,6 +168,9 @@ async def search_owned_jobs(
             uow_factory=uow_factory,
             uow=uow,
             remote_open_only=bool(args.get("remote_open_only")),
+            primary_families=frozenset(
+                str(family) for family in args.get("primary_role_families") or ()
+            ),
         )
         await uow.commit()
     return {

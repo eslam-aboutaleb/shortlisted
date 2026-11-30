@@ -223,6 +223,10 @@ class QueryRelevance:
     title_words: frozenset[str]
     families: frozenset[str]
     demand_words: frozenset[str]
+    #: The families the candidate's own role titles name, as opposed to the
+    #: ones their skills imply. A posting in one of these is what they said
+    #: they are; the rest is what they can do.
+    primary_families: frozenset[str] = frozenset()
     #: The wording a source query can use when the candidate typed none:
     #: their stated roles first, then their technologies.
     phrase: str = ""
@@ -238,6 +242,7 @@ class QueryRelevance:
         """Read the stated roles, technologies and free text into title words."""
         title_words: set[str] = set()
         families: set[str] = set()
+        primary: set[str] = set()
         demand: set[str] = set()
 
         for role in (item.strip() for item in roles if item and item.strip()):
@@ -254,6 +259,7 @@ class QueryRelevance:
             # role still finds the postings that spell it differently.
             family = _family_for(role)
             if family != GENERAL_FAMILY:
+                primary.add(family)
                 title_words |= _ROLE_FAMILY_KEYWORDS.get(family, frozenset())
                 title_words |= set(FAMILY_NEIGHBOUR_TITLE_WORDS.get(family, ()))
                 demand |= set(FAMILY_DEMAND_WORDS.get(family, ()))
@@ -281,6 +287,7 @@ class QueryRelevance:
             title_words=frozenset(title_words),
             families=frozenset(families),
             demand_words=frozenset(demand),
+            primary_families=frozenset(primary),
             phrase=" ".join((*stated_roles, *stated_technologies)) or (query or "").strip(),
         )
 

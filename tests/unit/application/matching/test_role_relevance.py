@@ -168,3 +168,12 @@ def test_the_search_phrase_prefers_the_stated_roles() -> None:
     assert relevance.phrase == "ai engineer python"
     assert QueryRelevance.build(query="remote ml roles").phrase == "remote ml roles"
     assert QueryRelevance.build().phrase == ""
+
+
+def test_the_primary_families_come_from_the_roles_not_the_skills() -> None:
+    from_cv = QueryRelevance.build(
+        roles=("ai engineer",), technologies=("terraform", "docker", "python")
+    )
+    assert from_cv.primary_families == frozenset({"data"})
+    assert "devops" in from_cv.families
+    assert "devops" not in from_cv.primary_families
