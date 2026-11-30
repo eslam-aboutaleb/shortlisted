@@ -19,15 +19,24 @@ P1 page updates: the nine Linux job list/detail and application-list captures we
 
 Attention-control update: all 33 Linux captures were reviewed from run 40740324985, artifact 12841475075, source head `650e3654134a7f63c01206b2f8ee81211deabcd6`. Each is byte-identical on retry. Pixel comparisons against the reviewed P1 images confirm that every changed pixel is within the top 56-pixel header, reflecting removal of the unsupported Agent Idle claim. Job/application content is unchanged. Representative desktop/mobile images were inspected; all captures were promoted locally with no CI snapshot updating or tolerance changes.
 
-Sidebar-nav update: 23 of the 33 Linux captures were promoted from CI run
-46528010812, artifact 15432298064, head `f706fb367b19c1ff3110292b84387bf5c63ab30b`.
-The baselines they replace predate two sidebar entries that `AppShell.tsx` now
-renders under Track progress, Activity and Decisions, so every page carried a
-sidebar two rows shorter than the current one. The captures were compared against
-the committed images at the nav strip: the new ones carry those two rows, and the
-extra rows push the last Preferences entry (Connections) below the visible area at
-900px height, which is what the larger settings-page diffs show. No other block
-moved. The attempt and its retry reported the same pixel counts for every
-snapshot; the Playwright report keeps only the final attempt, so byte-identity
-across the two was not re-checked from this artifact. No CI snapshot-update
-command was used and comparison tolerances are unchanged.
+UI updates the baselines predated: 23 of the 33 Linux captures were promoted
+from CI run 46528010812, artifact 15432298064, head
+`f706fb367b19c1ff3110292b84387bf5c63ab30b`. Three changes explain every differing
+pixel, and each was checked against the images before promotion:
+
+- The sidebar gained Activity and Decisions under Track progress (`NAV_GROUPS` in
+  `AppShell.tsx`), so every page's sidebar is two rows taller. The nav list is the
+  sidebar's `overflow-y-auto` region and the Setup entry sits outside it, so the
+  last Preferences entry (Connections) is below the fold at 900px height and is
+  reached by scrolling that region, as before.
+- Settings gained the "Job sources and agent access" section: the free job feeds
+  and the connected-agent scopes, each with a switch. It sits above Instant stop,
+  which is why the settings captures differ over their whole height.
+- The jobs card gained an "Exclude <company> from searches" action, which reflows
+  that card's controls onto a second row.
+
+Pages whose only difference is the sidebar are the remaining twenty. The attempt
+and its retry reported the same pixel counts for every snapshot; the Playwright
+report keeps only the final attempt, so byte-identity across the two was not
+re-checked from this artifact. No CI snapshot-update command was used and
+comparison tolerances are unchanged.
