@@ -779,6 +779,7 @@ class DiscoverJobsUseCase:
                 "run_key": run_key,
                 "preferences_hash": _preferences_hash(preferences),
                 "source_health": source_health,
+                "search_plan": _search_plan(preferences),
                 "window_start": since,
                 "window_end": window_end,
                 "status": "COMPLETED",
@@ -1514,6 +1515,27 @@ def _remote_type(remote: bool | None) -> RemoteType:
 def _preferences_hash(preferences: SearchPreferences) -> str:
     """A stable hash of the preferences, for the run row."""
     return stable_hash(json.dumps(preferences.to_dict(), sort_keys=True))
+
+
+def _search_plan(preferences: SearchPreferences) -> dict[str, Any]:
+    """What this cycle searched with, in the words the candidate set.
+
+    The row has to explain itself long after the settings that produced it
+    changed, and a hash cannot be read back. Only the dimensions that
+    actually narrow a search are kept: an empty list is recorded as empty,
+    which the reader states as "not set" rather than inventing a default.
+    """
+    return {
+        "roles": [str(role) for role in preferences.included_roles],
+        "excluded_roles": [str(role) for role in preferences.excluded_roles],
+        "technologies": [str(item) for item in preferences.technologies],
+        "locations": [str(item) for item in preferences.locations],
+        "workplace_types": [str(item) for item in preferences.workplace_types],
+        "seniority_levels": [str(item) for item in preferences.seniority_levels],
+        "remote_scope": str(preferences.remote_scope),
+        "max_age_days": int(preferences.max_age_days),
+        "shortlist": int(preferences.limits.shortlist),
+    }
 
 
 __all__ = [

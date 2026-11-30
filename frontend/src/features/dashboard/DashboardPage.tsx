@@ -38,7 +38,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-state
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiProblem, api, type SearchOverrides } from "@/lib/api";
+import { ApiProblem, api, type DiscoveryRunSummary, type SearchOverrides } from "@/lib/api";
 
 import { fitScoreLabel, funnelStageView, sentenceCase } from "@/features/jobs/state";
 import { dashboardCards, type DashboardCardView } from "@/features/jobs/types";
@@ -236,11 +236,9 @@ function SearchActivity() {
                 <p className="mt-3 text-sm text-secondary">
                   Checking sources and applying your filters…
                 </p>
-              ) : run.jobs_scored !== null ? (
-                <p className="mt-3 text-sm text-secondary">
-                  {run.jobs_scored} {run.jobs_scored === 1 ? "match" : "matches"} scored
-                </p>
-              ) : null}
+              ) : (
+                <RunDetail run={run} />
+              )}
             </li>
           ))}
         </ul>
@@ -255,6 +253,106 @@ function SearchActivity() {
       ) : null}
     </section>
   );
+}
+
+/**
+ * What one run actually did, from what the run recorded.
+ *
+ * Every sentence here is a fact the row holds: the terms the cycle searched
+ * with, which sources answered, and the funnel's own numbers. A run recorded
+ * before those fields existed says "not recorded" rather than showing zeroes
+ * that would read as measurements nobody took, and a run that kept nothing
+ * says which stage emptied it instead of leaving the reader to guess.
+ */
+function RunDetail({ run }: { run: DiscoveryRunSummary }) {
+  const explanation = runExplanation(run);
+  return (
+    <div className="mt-3 space-y-1 text-sm text-secondary">
+      {explanation.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+    </div>
+  );
+}
+
+function runExplanation(run: DiscoveryRunSummary): string[] {
+  return [searchedLine(run), sourcesLine(run), countsLine(run), emptyReason(run)].filter(
+    (line): line is string => line !== null,
+  );
+}
+
+function searchedLine(run: DiscoveryRunSummary): string {
+  const plan = run.search_plan;
+  if (plan === undefined || Object.keys(plan).length === 0) {
+    return "What this run searched for was not recorded.";
+  }
+  const parts: string[] = [];
+  if (plan.roles?.length) parts.push(`Roles: ${plan.roles.join(", ")}`);
+  if (plan.technologies?.length) parts.push(`Technologies: ${plan.technologies.join(", ")}`);
+  if (plan.locations?.length) parts.push(`Locations: ${plan.locations.join(", ")}`);
+  if (parts.length === 0) {
+    return "No roles, technologies or locations were set, so the run used only your saved filters.";
+  }
+  return parts.join(" · ");
+}
+
+function sourcesLine(run: DiscoveryRunSummary): string {
+  const sources = run.sources ?? [];
+  if (sources.length === 0) return "No source results were recorded for this run.";
+  const answered = sources.filter((source) => source.status === "ok");
+  const failed = sources.filter((source) => source.status === "failed");
+  const unavailable = sources.filter((source) => source.status === "unavailable");
+  const parts = [`${answered.length} of ${sources.length} sources answered`];
+  if (failed.length > 0) {
+    parts.push(`${failed.length} failed (${failed.map((source) => source.name).join(", ")})`);
+  }
+  if (unavailable.length > 0) {
+    parts.push(
+      `${unavailable.length} unavailable (${unavailable.map((source) => source.name).join(", ")})`,
+    );
+  }
+  return parts.join(" · ");
+}
+
+function countsLine(run: DiscoveryRunSummary): string | null {
+  if (run.jobs_discovered === null) return null;
+  const parts = [`${run.jobs_discovered} found`];
+  if (run.jobs_deduplicated) parts.push(`${run.jobs_deduplicated} duplicates`);
+  if (run.jobs_filtered_out) parts.push(`${run.jobs_filtered_out} filtered out by your rules`);
+  if (typeof run.jobs_shortlisted === "number") {
+    parts.push(`${run.jobs_shortlisted} kept for scoring`);
+  }
+  if (run.salary_unverified) {
+    parts.push(
+      `${run.salary_unverified} kept with an unverified salary floor (no exchange rate)`,
+    );
+  }
+  if (typeof run.jobs_scored === "number") {
+    parts.push(`${run.jobs_scored} scored`);
+  }
+  return parts.join(" · ");
+}
+
+/** Why a run kept nothing, said only when it did. */
+function emptyReason(run: DiscoveryRunSummary): string | null {
+  if (run.status !== "COMPLETED") return null;
+  const sources = run.sources ?? [];
+  const answered = sources.filter((source) => source.status === "ok").length;
+  if (sources.length > 0 && answered === 0) {
+    return "No source answered, so this run could not find anything.";
+  }
+  if (run.jobs_discovered === 0) {
+    return answered > 0
+      ? "The sources answered but returned no postings for these search terms."
+      : null;
+  }
+  if (run.jobs_shortlisted === 0) {
+    return "Every posting found was filtered out by your saved rules (roles, location, salary, freshness).";
+  }
+  if (run.jobs_scored === 0) {
+    return `${run.jobs_shortlisted} kept, none scored: fit scoring needs a model key.`;
+  }
+  return null;
 }
 
 function DiscoveryActivityError({ error }: { error: unknown }) {

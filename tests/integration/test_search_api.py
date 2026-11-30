@@ -552,6 +552,42 @@ async def _wait_for_run(client: httpx.AsyncClient, run_key: str) -> list[dict[st
     raise AssertionError(f"run {run_key!r} never finished")
 
 
+def test_a_recorded_run_says_what_it_searched_and_which_sources_answered(
+    harness: Harness,
+) -> None:
+    """The run list has to explain a run, not only count it.
+
+    The dashboard card reads these fields to say what was searched, which
+    sources answered and where the funnel emptied. They come from the run's
+    own row: the plan the cycle searched with, and the per-source health it
+    observed. A run recorded before the plan column existed reads `{}`, which
+    the API reports as an empty plan rather than inventing terms.
+    """
+    run_key = harness.key("explained-run")
+    harness.start(run_key)
+    entry = harness.await_run(run_key)
+
+    plan = entry["search_plan"]
+    assert plan["roles"] == ["backend engineer"]
+    assert plan["shortlist"] > 0
+    assert entry["window_start"] is not None
+    assert entry["window_end"] is not None
+
+    # The funnel's own numbers, recorded rather than derived by the reader.
+    assert isinstance(entry["jobs_shortlisted"], int)
+    assert isinstance(entry["jobs_fetched_raw"], int)
+    assert isinstance(entry["jobs_unique_live"], int)
+    assert entry["jobs_unique_live"] <= entry["jobs_fetched_raw"]
+
+    # Every source the cycle touched is named with what it did, so a card can
+    # say "1 of 2 answered" instead of guessing from a total.
+    sources = {source["name"]: source for source in entry["sources"]}
+    assert sources, "a completed run must report the sources it queried"
+    assert all(source["status"] in {"ok", "failed", "unavailable"} for source in sources.values())
+    assert any(source["status"] == "ok" for source in sources.values())
+    assert sum(source["fetched_count"] for source in sources.values()) >= 0
+
+
 def test_a_blank_idempotency_key_is_refused(harness: Harness) -> None:
     response = harness.client.post("/api/search", json={"idempotency_key": "  "})
 

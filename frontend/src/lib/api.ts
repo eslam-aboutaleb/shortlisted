@@ -688,6 +688,26 @@ export interface SearchParseResponse {
   summary: string;
 }
 
+/** One source's observed part in a run, from the run's own record. */
+export interface DiscoverySourceSummary {
+  name: string;
+  status: string;
+  fetched_count: number;
+}
+
+/** What a run searched with, in the words the candidate set. */
+export interface DiscoverySearchPlan {
+  roles?: string[];
+  excluded_roles?: string[];
+  technologies?: string[];
+  locations?: string[];
+  workplace_types?: string[];
+  seniority_levels?: string[];
+  remote_scope?: string;
+  max_age_days?: number;
+  shortlist?: number;
+}
+
 export interface DiscoveryRunSummary {
   run_id: string;
   run_key: string;
@@ -697,6 +717,18 @@ export interface DiscoveryRunSummary {
   jobs_deduplicated: number | null;
   jobs_filtered_out: number | null;
   jobs_scored: number | null;
+  /** The cap the cycle applied to the shortlist it scored. */
+  jobs_shortlisted?: number | null;
+  /** What the sources handed back, and how many were unique and live. */
+  jobs_fetched_raw?: number | null;
+  jobs_unique_live?: number | null;
+  /** Postings kept because their cross-currency floor could not be checked. */
+  salary_unverified?: number | null;
+  window_start?: string | null;
+  window_end?: string | null;
+  /** `{}` when the run predates the record, which reads as "not recorded". */
+  search_plan?: DiscoverySearchPlan;
+  sources?: DiscoverySourceSummary[];
   created_at: string | null;
   updated_at: string | null;
   error: string | null;

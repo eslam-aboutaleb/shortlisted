@@ -297,12 +297,33 @@ class SearchRunResponse(BaseModel):
     replayed: bool
 
 
+class DiscoverySourceSummary(BaseModel):
+    """One source's observed part in a run.
+
+    Read from the run's own `source_health`, which is written from what the
+    cycle saw rather than from what the deployment has configured. A source
+    that answered with nothing is `ok` with a count of zero, and one that
+    raised is `failed`: the two are different sentences and a run list that
+    merged them would be lying about which.
+    """
+
+    name: str
+    status: str
+    fetched_count: int = 0
+
+
 class DiscoveryRunPayload(BaseModel):
     """One run, with the progress a run list is for.
 
-    The counters are the run's funnel. `jobs_scored` is the one the
-    `search_runs` row cannot hold - the schema has no column for it - so it is
-    unknown for a run this process did not execute.
+    The counters are the run's funnel, in the order a posting travels
+    through it: fetched from the sources, discovered as postings, deduplicated,
+    filtered out by the candidate's own rules, kept for scoring, and scored.
+    `jobs_scored` is the one the `search_runs` row cannot hold - the schema has
+    no column for it - so it is unknown for a run this process did not execute.
+
+    `search_plan` is what the run searched with. It is `{}` on a run recorded
+    before the column existed, which a reader states as "not recorded" rather
+    than rendering as an empty search.
     """
 
     run_id: str
@@ -313,6 +334,20 @@ class DiscoveryRunPayload(BaseModel):
     jobs_deduplicated: int
     jobs_filtered_out: int
     jobs_scored: int | None
+    #: The cap the cycle applied to the shortlist it scored.
+    jobs_shortlisted: int | None = None
+    #: What the sources handed back before normalization, and how many of
+    #: those were unique and still live after every filter.
+    jobs_fetched_raw: int | None = None
+    jobs_unique_live: int | None = None
+    #: Postings kept because their cross-currency salary floor could not be
+    #: evaluated. Not rejections: they stay, and the number says the floor
+    #: was not enforced.
+    salary_unverified: int | None = None
+    window_start: datetime | None = None
+    window_end: datetime | None = None
+    search_plan: dict[str, Any] = Field(default_factory=dict)
+    sources: list[DiscoverySourceSummary] = Field(default_factory=list)
     created_at: datetime | None = None
     updated_at: datetime | None = None
     error: str | None = None
@@ -591,7 +626,15 @@ def _payload(
     created_at: datetime | None,
     updated_at: datetime | None,
     error: str | None,
+    record: SearchRunModel | None = None,
 ) -> DiscoveryRunPayload:
+    """One payload, from the live counters and the row behind them.
+
+    A run this process is executing has no row yet, so the recorded-only
+    fields stay unknown rather than being filled with zeroes that would read
+    as measurements.
+    """
+    recorded = _recorded(record) if record is not None else {}
     return DiscoveryRunPayload(
         run_id=run_key,
         run_key=run_key,
@@ -604,7 +647,30 @@ def _payload(
         created_at=created_at,
         updated_at=updated_at,
         error=error,
+        **recorded,
     )
+
+
+def _recorded(record: SearchRunModel) -> dict[str, Any]:
+    """The fields only a stored run carries."""
+    health = dict(record.source_health or {})
+    return {
+        "jobs_shortlisted": int(record.jobs_shortlisted),
+        "jobs_fetched_raw": int(record.jobs_fetched_raw),
+        "jobs_unique_live": int(record.jobs_unique_live),
+        "salary_unverified": int(record.salary_unverified),
+        "window_start": record.window_start,
+        "window_end": record.window_end,
+        "search_plan": dict(record.search_plan or {}),
+        "sources": [
+            DiscoverySourceSummary(
+                name=str(name),
+                status=str(details.get("last_fetch_status") or "unknown"),
+                fetched_count=int(details.get("fetched_count") or 0),
+            )
+            for name, details in sorted(health.items())
+        ],
+    }
 
 
 def _from_row(row: SearchRunModel, live: _LiveRun | None) -> DiscoveryRunPayload:
@@ -622,6 +688,7 @@ def _from_row(row: SearchRunModel, live: _LiveRun | None) -> DiscoveryRunPayload
         created_at=cast(datetime, row.created_at),
         updated_at=cast(datetime, row.updated_at),
         error=row.error,
+        record=row,
     )
 
 
