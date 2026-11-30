@@ -59,3 +59,55 @@ def test_the_per_run_report_carries_the_field_problems() -> None:
     )
     assert report["lever"]["field_problems"] == ["no company on any job"]
     assert report["lever"]["last_fetch_status"] == "ok"
+
+
+def test_a_failed_source_keeps_the_reason_it_gave() -> None:
+    """A `failed` status with no reason leaves the next reader guessing.
+
+    A transient refusal and a broken parser look the same in the status alone,
+    and only the classified error tells them apart on the next run.
+    """
+    report = observed_source_health(
+        jobs=[],
+        checked=[],
+        queried=["lever"],
+        failed=["bayt"],
+        unavailable=[],
+        now=datetime(2026, 11, 29, tzinfo=UTC),
+        previous={},
+        reasons={"bayt": "source_blocked: 403 from the board"},
+    )
+
+    assert report["bayt"]["last_fetch_status"] == "failed"
+    assert report["bayt"]["last_error"] == "source_blocked: 403 from the board"
+    assert report["lever"]["last_error"] is None
+
+
+def test_a_source_that_answered_keeps_no_stale_error() -> None:
+    report = observed_source_health(
+        jobs=[],
+        checked=[],
+        queried=["bayt"],
+        failed=[],
+        unavailable=[],
+        now=datetime(2026, 11, 29, tzinfo=UTC),
+        previous={"bayt": {"last_error": "source_blocked: 403", "last_successful_fetch": None}},
+        reasons={"bayt": "source_blocked: 403"},
+    )
+
+    assert report["bayt"]["last_fetch_status"] == "ok"
+    assert report["bayt"]["last_error"] is None
+
+
+def test_a_failure_with_no_reason_recorded_stays_null() -> None:
+    report = observed_source_health(
+        jobs=[],
+        checked=[],
+        queried=[],
+        failed=["bayt"],
+        unavailable=[],
+        now=datetime(2026, 11, 29, tzinfo=UTC),
+        previous={},
+    )
+
+    assert report["bayt"]["last_error"] is None

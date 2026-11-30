@@ -44,7 +44,15 @@ def observed_source_health(
     unavailable: Sequence[str],
     now: datetime,
     previous: Mapping[str, Any],
+    reasons: Mapping[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:
+    """What this run observed of each source.
+
+    A source that failed keeps the reason it gave. The classified error is the
+    only thing that tells a transient refusal (a block or a timeout, which the
+    next run may not see) from a broken parser (which it will), and a status
+    of `failed` with no reason leaves the next reader guessing which.
+    """
     names = set(queried) | set(failed) | set(unavailable) | set(previous)
     result = {}
     for name in sorted(names):
@@ -87,5 +95,6 @@ def observed_source_health(
             "coverage": "observed_results_only",
             "configured_is_coverage": False,
             "field_problems": field_problems(raw),
+            "last_error": (reasons or {}).get(name) if status == "failed" else None,
         }
     return result

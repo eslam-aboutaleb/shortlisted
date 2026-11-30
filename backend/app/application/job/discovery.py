@@ -591,7 +591,13 @@ class DiscoverJobsUseCase:
             entries=matrix.to_dicts(),
         )
 
-        raw_jobs, sources_skipped, sources_queried, sources_unavailable = await self._search(
+        (
+            raw_jobs,
+            sources_skipped,
+            sources_queried,
+            sources_unavailable,
+            source_failure_reasons,
+        ) = await self._search(
             matrix.queries,
             candidate_id=candidate_id,
             trace_id=trace_id,
@@ -758,6 +764,7 @@ class DiscoverJobsUseCase:
             unavailable=sources_unavailable,
             now=window_end,
             previous=previous_health,
+            reasons=source_failure_reasons,
         )
         await self.search_run_store.insert_run(
             run={
@@ -1094,7 +1101,7 @@ class DiscoverJobsUseCase:
         trace_id: str | None,
         limits: SearchLimits,
         discover_cap: int,
-    ) -> tuple[list[RawJob], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    ) -> tuple[list[RawJob], tuple[str, ...], tuple[str, ...], tuple[str, ...], dict[str, str]]:
         """Search every source with every query.
 
         A source that is not configured, that the compliance policy
@@ -1173,9 +1180,13 @@ class DiscoverJobsUseCase:
             if result.error is not None:
                 failures.append((source.name, result.error))
         skipped: list[str] = []
+        reasons: dict[str, str] = {}
         for name, error in failures:
             if name not in skipped:
                 skipped.append(name)
+            # The classified error is what makes a failure readable later: a
+            # transient refusal and a broken parser look the same as "failed".
+            reasons.setdefault(name, _failure_reason(error))
             await self.event_bus.publish(
                 _source_skipped(
                     occurred_at=self.clock.now(),
@@ -1185,7 +1196,7 @@ class DiscoverJobsUseCase:
                     trace_id=trace_id,
                 )
             )
-        return raw_jobs, tuple(skipped), tuple(queried_sources), tuple(unavailable)
+        return raw_jobs, tuple(skipped), tuple(queried_sources), tuple(unavailable), reasons
 
     async def _carried_deficit(self, candidate_id: CandidateId) -> int:
         """The discover capacity the previous cycle left unspent.
@@ -1251,6 +1262,17 @@ class DiscoverJobsUseCase:
         exponent = min(max(attempt - 1, 0), 32)
         ceiling = min(self.retry_max_seconds, self.retry_base_seconds * 2.0**exponent)
         return ceiling * (_JITTER_FLOOR + self.random_source.random() / 2)
+
+
+def _failure_reason(error: DomainError) -> str:
+    """The reason a source failed, in the words the skip event already uses.
+
+    `code` is the classification - a block, a throttle, a broken response
+    shape - and `message` is what the source said. Both are kept, because
+    neither alone tells the next reader whether the next run will see the
+    same thing, and the pair is what `source_health` shows.
+    """
+    return f"{error.code}: {error.message}"[:300]
 
 
 def _source_skipped(
