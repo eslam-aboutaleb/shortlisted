@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import sys
 
+from app.application.job.board_scan import NO_CHOICES, BoardFit, fit_from_args
 from app.config.settings import get_settings
 from app.infrastructure.sources.board_registry import (
     DEFAULT_CRAWL,
@@ -32,13 +33,14 @@ async def run(
     crawls: tuple[str, ...] = (DEFAULT_CRAWL, FALLBACK_CRAWLS[0]),
     prefixes: str = PREFIXES,
     keep: int = 40,
+    fit: BoardFit = NO_CHOICES,
 ) -> dict[str, int]:
     async with build_source_client(timeout=30) as client:
         candidates = {
             ats: await find_slugs(client, ats, crawls=crawls, prefixes=prefixes)
             for ats in ATS_NAMES
         }
-        best, read = await scan_boards(candidates, adapter_fetcher(client), keep=keep)
+        best, read = await scan_boards(candidates, adapter_fetcher(client), keep=keep, fit=fit)
     save_boards(path, best)
     return {
         "candidates": sum(len(v) for v in candidates.values()),
@@ -52,8 +54,9 @@ def main() -> int:
     if not path:
         sys.stderr.write("Set APP_SOURCES__DISCOVERED_BOARDS_FILE to a writable path.\n")
         return 2
-    prefixes = sys.argv[1] if len(sys.argv) > 1 else PREFIXES
-    sys.stdout.write(f"{asyncio.run(run(path, prefixes=prefixes))}\n")
+    fit, rest = fit_from_args(sys.argv[1:])
+    prefixes = rest[0] if rest else PREFIXES
+    sys.stdout.write(f"{asyncio.run(run(path, prefixes=prefixes, fit=fit))}\n")
     return 0
 
 

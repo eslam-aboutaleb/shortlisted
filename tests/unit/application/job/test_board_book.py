@@ -16,6 +16,7 @@ from app.application.job.board_book import (
     links_in,
     to_json,
 )
+from app.application.job.board_scan import BoardFit
 from app.domain.common.errors import PermanentError, TransientError
 from app.domain.ports import RawJob
 
@@ -67,7 +68,8 @@ async def test_a_good_read_activates_and_scores_and_the_file_round_trips() -> No
     async def read(ats: str, slug: str):
         return [_job("Python Engineer"), _job("Cook", remote=False, place="Cairo")]
 
-    counts = await check(book, read, now=lambda: datetime(2026, 11, 29, tzinfo=UTC))
+    fit = BoardFit(roles=("python",), remote_only=True)
+    counts = await check(book, read, now=lambda: datetime(2026, 11, 29, tzinfo=UTC), fit=fit)
     entry = book[("ashby", "good")]
     assert counts["read"] == 1 and entry.state is BoardState.ACTIVE
     assert (entry.open_roles, entry.suitable) == (2, 1)
