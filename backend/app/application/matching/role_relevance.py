@@ -32,21 +32,16 @@ from app.application.job.search_matrix import (
 from app.domain.common.text_norm import KEYWORD_NORMALIZER
 
 #: Title words that rule a posting out whatever else it says. These name a
-#: different job, not a neighbouring one.
-OFF_TARGET_TITLE_WORDS: Final[frozenset[str]] = frozenset(
-    {
-        "intern",
-        "internship",
-        "trainee",
-        "student",
-        "apprentice",
-        "sales",
-        "solutions",
-        "recruiter",
-        "support",
-        "qa",
-        "quality",
-    }
+#: different job, not a neighbouring one, and no request makes them a match.
+HARD_OFF_TARGET_TITLE_WORDS: Final[frozenset[str]] = frozenset(
+    {"intern", "internship", "trainee", "student", "apprentice"}
+)
+
+#: Title words that rule a posting out for a request that did not ask for
+#: them. Someone searching for a QA role must still find one, so these are
+#: only off-target when the title names nothing the candidate asked for.
+SOFT_OFF_TARGET_TITLE_WORDS: Final[frozenset[str]] = frozenset(
+    {"sales", "solutions", "recruiter", "support", "qa", "quality"}
 )
 
 #: The roles a technology is normally hired for, beyond its own name. The list
@@ -122,6 +117,21 @@ FAMILY_NEIGHBOUR_TITLE_WORDS: Final[dict[str, tuple[str, ...]]] = {
         "cloud",
         "observability",
     ),
+    "mobile": ("mobile", "ios", "android", "swift", "kotlin", "flutter", "react", "app"),
+    "security": (
+        "security",
+        "appsec",
+        "infosec",
+        "cyber",
+        "penetration",
+        "vulnerability",
+        "threat",
+        "iam",
+        "soc",
+    ),
+    "qa": ("qa", "quality", "test", "testing", "sdet", "automation", "regression"),
+    "design": ("design", "designer", "ux", "ui", "figma", "prototype", "wireframe", "research"),
+    "product": ("product", "owner", "manager", "roadmap", "discovery", "growth"),
 }
 
 #: The words that count as evidence in a posting's own requirements when its
@@ -146,6 +156,11 @@ FAMILY_DEMAND_WORDS: Final[dict[str, tuple[str, ...]]] = {
     "backend": ("backend", "api", "server", "microservice", "microservices", "rest", "graphql"),
     "frontend": ("frontend", "react", "vue", "angular", "css", "ui"),
     "devops": ("devops", "sre", "kubernetes", "terraform", "observability"),
+    "mobile": ("ios", "android", "swift", "kotlin", "flutter", "react-native"),
+    "security": ("security", "appsec", "infosec", "pentest", "vulnerability", "iam"),
+    "qa": ("qa", "testing", "sdet", "automation", "regression"),
+    "design": ("figma", "prototype", "wireframe", "usability"),
+    "product": ("roadmap", "product", "discovery"),
 }
 
 #: Title words that name an engineering role without naming its family, so the
@@ -304,15 +319,16 @@ class QueryRelevance:
         if self.empty():
             return True
         title_tokens = _tokens(title or "")
-        if not title_tokens or title_tokens & OFF_TARGET_TITLE_WORDS:
+        if not title_tokens or title_tokens & HARD_OFF_TARGET_TITLE_WORDS:
             return False
         if title_tokens & self.title_words:
             return True
+        if title_tokens & SOFT_OFF_TARGET_TITLE_WORDS:
+            return False
         if not title_tokens & GENERIC_ENGINEERING_WORDS or not self.demand_words:
             return False
-        if not _tokens(" ".join(requirement_words)) & self.demand_words:
-            return False
-        return self._title_in_scope(title_tokens)
+        named = bool(_tokens(" ".join(requirement_words)) & self.demand_words)
+        return named and self._title_in_scope(title_tokens)
 
     def _title_in_scope(self, title_tokens: frozenset[str]) -> bool:
         """Whether a plain engineering title sits in a family the candidate targets.

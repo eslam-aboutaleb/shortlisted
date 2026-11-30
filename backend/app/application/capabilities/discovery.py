@@ -13,13 +13,14 @@ from app.application.job.discovery_loop import discover_until_target, open_to_re
 from app.application.job.refresh import refresh_owned_listings
 from app.application.job.search_workflow import search_owned_jobs
 from app.application.matching.profile_relevance import query_from_profile, query_from_resume_text
+from app.application.matching.role_expansion import expand_role_titles
 from app.application.matching.role_relevance import QueryRelevance
 from app.domain.candidate.profile import CandidateProfile
 from app.domain.common.ids import CandidateId, JobId
 from app.domain.connections.capability import ServiceType
 from app.domain.job.remote_eligibility import ISO_COUNTRIES
 from app.domain.job.user_decision import EXCLUDE_COMPANY
-from app.domain.ports import EventBus, FXRateProvider, JobSource, UnitOfWork
+from app.domain.ports import EventBus, FXRateProvider, JobSource, LLMProvider, UnitOfWork
 
 #: An empty profile, so a discovery search reads "nothing stated" rather than
 #: branching on a missing one.
@@ -53,6 +54,9 @@ class DiscoveryCommands:
     sources: tuple[JobSource, ...]
     fx: FXRateProvider
     events: EventBus
+    #: Optional: only used when a search asks for model-assisted role expansion,
+    #: so a keyless deployment keeps working from the families alone.
+    llm: LLMProvider | None = None
 
     def handlers(self) -> dict[str, OperationHandler]:
         return {"search_jobs": self.search, "verify_job": self.verify}
@@ -161,6 +165,8 @@ class DiscoveryCommands:
         roles = tuple(str(v) for v in args.get("roles") or ()) or (
             tuple(saved.included_roles) if saved else ()
         )
+        if args.get("expand_roles_with_model") and roles:
+            roles = await self._expanded_roles(roles)
         technologies = tuple(str(v) for v in args.get("technologies") or ()) or (
             tuple(saved.technologies) if saved else ()
         )
@@ -188,6 +194,28 @@ class DiscoveryCommands:
         async with self.uow_factory() as uow:
             document = await uow.repositories.resumes.get_original(candidate_id=owner)
         return document.text if document is not None else ""
+
+    async def _expanded_roles(self, roles: tuple[str, ...]) -> tuple[str, ...]:
+        """The stated roles plus the neighbouring titles a model offers.
+
+        Off unless the search asked for it and a model is configured. Any
+        failure keeps the stated roles untouched: the families already answer
+        most titles, and a search must not fail because a model is down.
+        """
+        if self.llm is None:
+            return roles
+        extra: list[str] = []
+        for role in roles[:3]:
+            extra.extend(await self._titles_for(role))
+        return (*roles, *extra)
+
+    async def _titles_for(self, role: str) -> tuple[str, ...]:
+        """One role's neighbouring titles; empty when the model cannot answer."""
+        assert self.llm is not None
+        try:
+            return await expand_role_titles(self.llm, role)
+        except Exception:  # a model must never break a search
+            return ()
 
     async def _profile(self, owner: CandidateId) -> CandidateProfile:
         """The stored profile a discovery search may read its roles from."""
