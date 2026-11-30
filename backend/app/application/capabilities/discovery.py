@@ -131,6 +131,34 @@ class DiscoveryCommands:
         decided = await self._decided_companies(context.record.principal)
         return (*saved, *decided, *asked)
 
+    async def _own_choices(
+        self, context: OperationContext, owner: CandidateId
+    ) -> tuple[str | None, bool, bool]:
+        """The candidate's own residence, remote-only and role choices for this search.
+
+        The search's arguments win over the saved preferences. With nothing
+        chosen the answer is "no country, not remote-only, no role words", so
+        nothing is filtered out on the tool's say-so.
+        """
+        args = context.record.arguments
+        async with self.uow_factory() as uow:
+            stored = await uow.repositories.settings.get(owner)
+        saved = stored[0].preferences if stored else None
+        country = args.get("eligibility_country") or (saved.eligibility_country if saved else None)
+        asked = {str(v).upper() for v in args.get("workplace_types") or ()}
+        remote_only = (
+            asked == {"REMOTE"}
+            if asked
+            else bool(saved) and {w.value for w in saved.workplace_types} == {"REMOTE"}
+        )
+        wants_titles = bool(
+            args.get("query")
+            or args.get("roles")
+            or args.get("technologies")
+            or (saved and (saved.included_roles or saved.technologies))
+        )
+        return country, remote_only, wants_titles
+
     async def _decided_companies(self, principal: str) -> tuple[str, ...]:
         """Companies the user excluded through a stored decision."""
         async with self.uow_factory() as uow:
@@ -156,12 +184,14 @@ class DiscoveryCommands:
         to, and a role word is in its title. Nothing here submits anything.
         """
 
+        country, remote_only, wants_titles = await self._own_choices(context, owner)
+
         async def qualifies(item: dict[str, Any]) -> bool:
             if (item.get("verification") or {}).get("geographic_hiring") == "excluded":
                 return False
-            if not (item.get("ranking") or {}).get("title_matches"):
+            if wants_titles and not (item.get("ranking") or {}).get("title_matches"):
                 return False
-            if not open_to_remote_candidate(item):
+            if not open_to_remote_candidate(item, country=country, remote_only=remote_only):
                 return False
             if excluded_company_name(str(item.get("company") or ""), skipped):
                 return False
@@ -177,7 +207,10 @@ class DiscoveryCommands:
         looped = await discover_until_target(
             one_pass,
             qualifies,
-            base_args={**context.record.arguments, "remote_open_only": True},
+            base_args={
+                **context.record.arguments,
+                "remote_open_only": bool(country or remote_only),
+            },
             source_names=[source.name for source in guarded],
             target=target,
             progress=progress,

@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app.application.job.board_scan import BoardScore
+from app.application.job.board_scan import BoardFit, BoardScore
 from app.domain.ports import RawJob
 from app.infrastructure.sources.board_registry import (
     find_slugs,
@@ -92,7 +92,11 @@ async def test_a_scan_keeps_the_best_boards_and_skips_dead_ones() -> None:
         return boards[slug]
 
     kept, read = await scan_boards(
-        {"ashby": ["good", "weak", "sales", "dead"]}, fetch, keep=2, concurrency=2
+        {"ashby": ["good", "weak", "sales", "dead"]},
+        fetch,
+        keep=2,
+        concurrency=2,
+        fit=BoardFit(roles=("python", "ai engineer")),
     )
 
     assert [s.slug for s in kept] == ["good", "weak"]
