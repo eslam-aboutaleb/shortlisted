@@ -143,7 +143,7 @@ class DiscoveryCommands:
         args = context.record.arguments
         async with self.uow_factory() as uow:
             stored = await uow.repositories.settings.get(owner)
-        saved = stored[0].preferences if stored else None
+        saved = stored[0] if stored else None
         country = args.get("eligibility_country") or (saved.eligibility_country if saved else None)
         asked = {str(v).upper() for v in args.get("workplace_types") or ()}
         remote_only = (

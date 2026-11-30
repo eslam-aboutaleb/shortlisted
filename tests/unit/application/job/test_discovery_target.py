@@ -189,3 +189,52 @@ def test_company_matching_ignores_case_and_spacing() -> None:
     assert match("  Clera   Inc ", ["welo", "CLERA"]) == "CLERA"
     assert match("Acme", ["clera", ""]) is None
     assert match("", ["clera"]) is None
+
+
+def _choices_for(saved: Any, arguments: dict[str, Any]) -> Any:
+    class Settings:
+        async def get(self, candidate_id: Any) -> Any:
+            del candidate_id
+            return (saved, 1) if saved is not None else None
+
+    class Uow(FakeUow):
+        def __init__(self) -> None:
+            super().__init__(set())
+            self.repositories.settings = Settings()  # type: ignore[attr-defined]
+
+    context = FakeContext()
+    context.record.arguments = arguments
+    cmds = DiscoveryCommands(
+        uow_factory=lambda: Uow(),  # type: ignore[arg-type, return-value]
+        sources=(),
+        fx=None,  # type: ignore[arg-type]
+        events=None,  # type: ignore[arg-type]
+    )
+    return cmds._own_choices(context, CandidateId("owner"))  # type: ignore[arg-type]
+
+
+async def test_saved_choices_drive_the_gates() -> None:
+    saved = SimpleNamespace(
+        eligibility_country="EG",
+        workplace_types=(SimpleNamespace(value="REMOTE"),),
+        included_roles=("ml engineer",),
+        technologies=(),
+    )
+
+    assert await _choices_for(saved, {}) == ("EG", True, True)
+
+
+async def test_search_arguments_win_over_saved_choices() -> None:
+    saved = SimpleNamespace(
+        eligibility_country="EG",
+        workplace_types=(SimpleNamespace(value="REMOTE"),),
+        included_roles=(),
+        technologies=(),
+    )
+
+    args = {"eligibility_country": "DE", "workplace_types": ["remote", "hybrid"]}
+    assert await _choices_for(saved, args) == ("DE", False, False)
+
+
+async def test_no_saved_choice_and_no_query_means_nothing_is_required() -> None:
+    assert await _choices_for(None, {}) == (None, False, False)
