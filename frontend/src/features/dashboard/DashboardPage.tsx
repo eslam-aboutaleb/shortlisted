@@ -38,7 +38,13 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-state
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiProblem, api, type DiscoveryRunSummary, type SearchOverrides } from "@/lib/api";
+import {
+  ApiProblem,
+  api,
+  type DiscoveryRunSummary,
+  type DiscoverySourceSummary,
+  type SearchOverrides,
+} from "@/lib/api";
 
 import { fitScoreLabel, funnelStageView, sentenceCase } from "@/features/jobs/state";
 import { dashboardCards, type DashboardCardView } from "@/features/jobs/types";
@@ -299,19 +305,19 @@ function searchedLine(run: DiscoveryRunSummary): string {
 function sourcesLine(run: DiscoveryRunSummary): string {
   const sources = run.sources ?? [];
   if (sources.length === 0) return "No source results were recorded for this run.";
-  const answered = sources.filter((source) => source.status === "ok");
-  const failed = sources.filter((source) => source.status === "failed");
-  const unavailable = sources.filter((source) => source.status === "unavailable");
-  const parts = [`${answered.length} of ${sources.length} sources answered`];
-  if (failed.length > 0) {
-    parts.push(`${failed.length} failed (${failed.map((source) => source.name).join(", ")})`);
+  const by = (status: string) => sources.filter((source) => source.status === status);
+  const named = (list: DiscoverySourceSummary[]) =>
+    list.map((source) => source.name).join(", ");
+  // Every status the run can record is stated. A source the cycle never
+  // asked is "not queried", not a failure, and merging the two would blame
+  // a provider for a run that never called it.
+  const parts = [`${by("ok").length} answered`];
+  if (by("failed").length > 0) parts.push(`${by("failed").length} failed (${named(by("failed"))})`);
+  if (by("unavailable").length > 0) {
+    parts.push(`${by("unavailable").length} unavailable (${named(by("unavailable"))})`);
   }
-  if (unavailable.length > 0) {
-    parts.push(
-      `${unavailable.length} unavailable (${unavailable.map((source) => source.name).join(", ")})`,
-    );
-  }
-  return parts.join(" · ");
+  if (by("not_queried").length > 0) parts.push(`${by("not_queried").length} not queried`);
+  return `Sources: ${parts.join(" · ")}`;
 }
 
 function countsLine(run: DiscoveryRunSummary): string | null {

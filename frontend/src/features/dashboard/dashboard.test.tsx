@@ -471,7 +471,7 @@ describe("dashboard — search activity", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      within(activity).getByText("1 of 2 sources answered · 1 failed (lever)"),
+      within(activity).getByText("Sources: 1 answered · 1 failed (lever)"),
     ).toBeInTheDocument();
     expect(
       within(activity).getByText("40 found · 6 duplicates · 34 filtered out by your rules · 0 kept for scoring · 0 scored"),
