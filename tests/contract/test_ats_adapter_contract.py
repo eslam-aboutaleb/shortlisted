@@ -95,12 +95,29 @@ _FORM_HTML = """<!doctype html>
 class _FakeLocator:
     """A locator that always resolves and records what it was asked to do."""
 
-    def __init__(self, page: _FakePage, description: str) -> None:
+    def __init__(
+        self,
+        page: _FakePage,
+        description: str,
+        attributes: dict[str, str] | None = None,
+    ) -> None:
         self._page = page
         self._description = description
+        self._attributes = dict(attributes or {})
 
     async def count(self) -> int:
         return 1
+
+    async def get_attribute(self, name: str) -> str | None:
+        """The attribute the element carries, or `None` when it carries none.
+
+        Playwright answers `None` for an attribute an element does not have,
+        and that is what `_fill_locator` reads to tell a combobox from a plain
+        input: an element is only a combobox when the markup says so. The page
+        hands every locator the attributes it was built with, so a test that
+        wants a widget answers for itself and a plain field answers `None`.
+        """
+        return self._attributes.get(name)
 
     async def fill(self, value: str) -> None:
         self._page.filled.append((self._description, value))
@@ -127,30 +144,56 @@ class _FakePage:
     assert the answer reached the page.
     """
 
-    def __init__(self, html: str = _FORM_HTML) -> None:
+    def __init__(
+        self,
+        html: str = _FORM_HTML,
+        *,
+        attributes: dict[str, str] | None = None,
+    ) -> None:
         self._html = html
+        self._attributes = dict(attributes or {})
         self.filled: list[tuple[str, str]] = []
 
     async def content(self) -> str:
         return self._html
 
     def get_by_label(self, label: str, *, exact: bool = False) -> _FakeLocator:
-        return _FakeLocator(self, f"label:{label}")
+        return _FakeLocator(self, f"label:{label}", self._attributes)
 
     def get_by_role(self, role: str, *, name: str | None = None) -> _FakeLocator:
-        return _FakeLocator(self, f"role:{role}:{name or ''}")
+        return _FakeLocator(self, f"role:{role}:{name or ''}", self._attributes)
 
     def get_by_placeholder(self, placeholder: str) -> _FakeLocator:
-        return _FakeLocator(self, f"placeholder:{placeholder}")
+        return _FakeLocator(self, f"placeholder:{placeholder}", self._attributes)
 
     def get_by_name(self, name: str) -> _FakeLocator:
-        return _FakeLocator(self, f"name:{name}")
+        return _FakeLocator(self, f"name:{name}", self._attributes)
 
     def get_by_test_id(self, test_id: str) -> _FakeLocator:
-        return _FakeLocator(self, f"testid:{test_id}")
+        return _FakeLocator(self, f"testid:{test_id}", self._attributes)
 
     def locator(self, selector: str) -> _FakeLocator:
-        return _FakeLocator(self, f"selector:{selector}")
+        return _FakeLocator(self, f"selector:{selector}", self._attributes)
+
+
+class TestTheFakeLocatorAnswersAttributesLikePlaywright:
+    """`get_attribute` is the seam `_fill_locator` reads to spot a combobox.
+
+    The adapter asks a control for its `role` before typing, because a
+    combobox needs a suggestion chosen rather than text typed. Playwright
+    answers `None` for an attribute the element does not have, and the double
+    has to answer the same way or the plain-field path is never exercised.
+    """
+
+    async def test_an_element_without_the_attribute_answers_none(self) -> None:
+        page = _FakePage()
+
+        assert await page.get_by_label("First name").get_attribute("role") is None
+
+    async def test_an_element_that_declares_the_attribute_answers_it(self) -> None:
+        page = _FakePage(attributes={"role": "combobox"})
+
+        assert await page.get_by_label("Country").get_attribute("role") == "combobox"
 
 
 class _StubAdapter:
