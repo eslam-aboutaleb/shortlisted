@@ -483,3 +483,55 @@ def test_workable_accounts_are_registered_under_their_own_identity() -> None:
     sources = build_configured_sources(settings)
 
     assert _registrations(sources) == [("workable", "gramian"), ("workable", "other")]
+
+
+def test_discovered_boards_join_the_named_ones_once(tmp_path) -> None:
+    import json
+
+    path = tmp_path / "boards.json"
+    path.write_text(
+        json.dumps(
+            {"boards": {"ashby": ["acme", "newco"], "lever": ["leverco"], "greenhouse": ["ghco"]}}
+        )
+    )
+    settings = _settings(
+        sources={"ashby": {"boards": ["acme"]}, "discovered_boards_file": str(path)}
+    )
+
+    sources = build_configured_sources(settings)
+    names = [pair for pair in _registrations(sources) if pair[0] == "ashby"]
+
+    assert names == [("ashby", "acme"), ("ashby", "newco")]
+    assert {s.name for s in sources} >= {"ashby", "lever", "greenhouse"}
+    assert len(sources) == 4
+
+
+def test_without_a_boards_file_only_the_named_boards_are_read() -> None:
+    settings = _settings(sources={"ashby": {"boards": ["acme"]}})
+
+    assert [s.name for s in build_configured_sources(settings)] == ["ashby"]
+
+
+def test_small_ats_boards_register_from_settings_and_the_discovered_file(tmp_path) -> None:
+    import json
+
+    path = tmp_path / "boards.json"
+    path.write_text(
+        json.dumps({"boards": {"breezy": ["almentor", "almentor"], "smartrecruiters": ["Visa"]}})
+    )
+    settings = _settings(
+        sources={
+            "recruitee": {"boards": ["hostaway"]},
+            "personio": {"boards": ["personio"]},
+            "discovered_boards_file": str(path),
+        }
+    )
+
+    registered = _registrations(build_configured_sources(settings))
+
+    assert registered == [
+        ("recruitee", "hostaway"),
+        ("breezy", "almentor"),
+        ("personio", "personio"),
+        ("smartrecruiters", "Visa"),
+    ]

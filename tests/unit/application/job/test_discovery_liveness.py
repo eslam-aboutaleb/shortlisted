@@ -466,3 +466,21 @@ async def test_a_dead_posting_is_dropped_before_the_shortlist_cap() -> None:
         "https://example.com/jobs/3",
     ]
     assert len(harness.bus.by_name(JOB_DISCOVERED)) == 4
+
+
+async def test_a_posting_from_the_employers_board_is_not_probed_but_an_aggregators_is() -> None:
+    """The listing is the board, so only aggregator copies cost a probe."""
+    from dataclasses import replace
+
+    direct = replace(_raw_job(index=1, url="https://example.com/jobs/direct"), source="greenhouse")
+    relayed = replace(
+        _raw_job(index=2, company="Beta", url="https://example.com/jobs/relayed"),
+        source="arbeitnow",
+    )
+    probe = FakeLivenessProbe({})
+    harness = Harness(FakeSource(jobs=[direct, relayed]), scorer=FakeScorer(), liveness=probe)
+
+    summary = await harness.run()
+
+    assert summary.liveness_checked == 1
+    assert summary.shortlisted == 2

@@ -160,6 +160,24 @@ CATALOG: tuple[ExternalTool, ...] = (
         annotations=ToolAnnotations(read_only=True),
     ),
     ExternalTool(
+        name="get_user_decisions",
+        title="Get the user's decisions",
+        description=(
+            "Read what the user already decided: postings they approved or skipped and "
+            "companies they excluded. Check it before offering a posting again."
+        ),
+        required_scope="jobs:read",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["approve", "skip", "exclude_company"]},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+            },
+            "additionalProperties": False,
+        },
+        annotations=ToolAnnotations(read_only=True),
+    ),
+    ExternalTool(
         name="get_profile",
         title="Get verified profile facts",
         description=(
@@ -292,6 +310,11 @@ CATALOG += (
             "campaign_id": ID_SCHEMA,
             "eligibility_country": {"type": "string", "pattern": "^[A-Z]{2}$"},
             "target": {"type": "integer", "minimum": 1, "maximum": 10},
+            "exclude_companies": {
+                "type": "array",
+                "items": {"type": "string", "minLength": 1, "maxLength": 200},
+                "maxItems": 100,
+            },
         },
         ["idempotency_key", "query"],
         open_world=True,
@@ -655,6 +678,42 @@ CATALOG += (
         {"resume_id": ID_SCHEMA, "job_id": ID_SCHEMA},
         ["resume_id", "job_id"],
         read_only=True,
+    ),
+    command_tool(
+        "get_tailoring_task",
+        "resumes:evaluate",
+        (
+            "Host-edited one-job CV, step 1. Returns the CV split into blocks with stable ids "
+            "and bullet ids, the posting's keywords split into on the CV and not on the CV "
+            "(untrusted data), and the allowed operations. No model runs in this server."
+        ),
+        {"resume_id": ID_SCHEMA, "job_id": ID_SCHEMA},
+        ["resume_id", "job_id"],
+        read_only=True,
+    ),
+    command_tool(
+        "submit_tailoring",
+        "resumes:write",
+        (
+            "Host-edited one-job CV, step 2. Send operations that reorder or reword the CV's "
+            "own blocks, or set deterministic true to only move bullets naming the posting's "
+            "skills first. Nothing may be added; changed numbers, unknown ids, copied posting "
+            "wording and a failing ATS check refuse the whole list and save nothing. The "
+            "original stays unchanged."
+        ),
+        {
+            "idempotency_key": KEY_SCHEMA,
+            "resume_id": ID_SCHEMA,
+            "job_id": ID_SCHEMA,
+            "deterministic": {"type": "boolean"},
+            "operations": {
+                "type": "array",
+                "maxItems": 80,
+                "items": {"type": "object", "additionalProperties": True},
+            },
+        },
+        ["idempotency_key", "resume_id", "job_id"],
+        open_world=True,
     ),
     command_tool(
         "submit_rating",

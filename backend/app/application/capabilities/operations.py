@@ -98,6 +98,40 @@ class OperationRecord:
         }
 
 
+#: The result keys that describe progress. The rest of a result (job lists, text
+#: from postings) is left out of the activity feed.
+_ACTIVITY_RESULT_KEYS = (
+    "phase",
+    "query",
+    "round",
+    "target",
+    "seen",
+    "qualifying_total",
+    "matches_found",
+    "sources_queried",
+)
+
+
+def activity_row(record: OperationRecord) -> dict[str, Any]:
+    """One feed entry: what ran, its state and a few progress numbers."""
+    result = record.result if isinstance(record.result, dict) else {}
+    error = result.get("error")
+    return {
+        "operation_id": record.id,
+        "tool": record.tool,
+        "state": record.state.value,
+        "terminal": record.state in TERMINAL,
+        "created_at": record.created_at.isoformat(),
+        "updated_at": record.updated_at.isoformat(),
+        "progress": {
+            key: result[key]
+            for key in _ACTIVITY_RESULT_KEYS
+            if isinstance(result.get(key), str | int | float)
+        },
+        "error_code": error.get("code") if isinstance(error, dict) else None,
+    }
+
+
 def can_renew(record: OperationRecord) -> bool:
     """Uncertain effects require reconciliation even beyond retention."""
     return record.state in TERMINAL and record.state is not OperationState.UNCERTAIN
@@ -114,6 +148,10 @@ class OperationStore(Protocol):
         ...
 
     async def get(self, principal: str, operation_id: str) -> OperationRecord | None: ...
+
+    async def list_recent(self, principal: str, limit: int) -> list[OperationRecord]:
+        """The principal's newest operations first, at most `limit`."""
+        ...
 
     async def save(self, record: OperationRecord, *, expected_revision: int) -> bool:
         """Compare revisions, including cancellation writes; False if another writer won."""
@@ -151,6 +189,10 @@ class InMemoryOperationStore:
     async def get(self, principal: str, operation_id: str) -> OperationRecord | None:
         record = self._by_id.get(operation_id)
         return record if record is not None and record.principal == principal else None
+
+    async def list_recent(self, principal: str, limit: int) -> list[OperationRecord]:
+        mine = [r for r in self._by_id.values() if r.principal == principal]
+        return sorted(mine, key=lambda r: r.created_at, reverse=True)[:limit]
 
     async def save(self, record: OperationRecord, *, expected_revision: int) -> bool:
         async with self._lock:
@@ -210,6 +252,11 @@ class OperationService:
                 ErrorCode.CONFLICT, "This idempotency key was already used with different input."
             )
         return record, not created
+
+    async def recent(self, principal: str, limit: int = 30) -> list[dict[str, Any]]:
+        """Client-safe activity rows, newest first: no input, no result bodies."""
+        records = await self._store.list_recent(principal, max(1, min(limit, 100)))
+        return [activity_row(record) for record in records]
 
     async def get(self, principal: str, operation_id: str) -> OperationRecord:
         record = await self._store.get(principal, operation_id)

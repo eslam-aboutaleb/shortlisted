@@ -77,6 +77,8 @@ const NAV_GROUPS = [
     label: "Track progress",
     items: [
       { to: "/applications", label: "Applications", icon: ClipboardCheck },
+      { to: "/activity", label: "Activity", icon: Bot },
+      { to: "/decisions", label: "Decisions", icon: ClipboardCheck },
       { to: "/analytics", label: "Analytics", icon: ChartColumn },
     ],
   },

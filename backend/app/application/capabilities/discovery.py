@@ -7,6 +7,7 @@ from typing import Any
 from app.application.capabilities.delivery import OperationContext, OperationHandler
 from app.application.capabilities.external import ErrorCode, ToolError, truncate_text
 from app.application.capabilities.reads import public_job
+from app.application.capabilities.screening import excluded_company_name
 from app.application.connections.effective import EffectiveCapability, guard_sources
 from app.application.job.discovery_loop import discover_until_target, open_to_remote_candidate
 from app.application.job.refresh import refresh_owned_listings
@@ -14,6 +15,7 @@ from app.application.job.search_workflow import search_owned_jobs
 from app.domain.common.ids import CandidateId, JobId
 from app.domain.connections.capability import ServiceType
 from app.domain.job.remote_eligibility import ISO_COUNTRIES
+from app.domain.job.user_decision import EXCLUDE_COMPANY
 from app.domain.ports import EventBus, FXRateProvider, JobSource, UnitOfWork
 
 
@@ -59,6 +61,7 @@ class DiscoveryCommands:
         owner = CandidateId(context.record.principal)
 
         target_set = bool(context.record.arguments.get("target"))
+        skipped = await self._skipped_companies(context)
         passes = 0
 
         async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
@@ -78,7 +81,7 @@ class DiscoveryCommands:
         loop_info: dict[str, Any] | None = None
         if target:
             result, loop_info = await self._until_target(
-                context, one_pass, guarded, owner, int(target)
+                context, one_pass, guarded, owner, int(target), skipped=skipped
             )
         else:
             result = await one_pass(context.record.arguments)
@@ -89,7 +92,7 @@ class DiscoveryCommands:
                 record = await uow.repositories.jobs.get(
                     JobId(str(item["id"])), candidate_id=CandidateId(context.record.principal)
                 )
-                if record is None:
+                if record is None or excluded_company_name(record.company, skipped):
                     continue
                 applied = await uow.repositories.applications.has_confirmed_submission(
                     candidate_id=CandidateId(context.record.principal),
@@ -119,6 +122,51 @@ class DiscoveryCommands:
             **({"discovery": loop_info} if loop_info is not None else {}),
         }
 
+    async def _skipped_companies(self, context: OperationContext) -> tuple[str, ...]:
+        """Companies to leave out: the saved exclusions plus this search's own list."""
+        asked = tuple(str(v) for v in context.record.arguments.get("exclude_companies") or ())
+        async with self.uow_factory() as uow:
+            stored = await uow.repositories.settings.get(CandidateId(context.record.principal))
+        saved = tuple(stored[0].excluded_companies.names) if stored else ()
+        decided = await self._decided_companies(context.record.principal)
+        return (*saved, *decided, *asked)
+
+    async def _own_choices(
+        self, context: OperationContext, owner: CandidateId
+    ) -> tuple[str | None, bool, bool]:
+        """The candidate's own residence, remote-only and role choices for this search.
+
+        The search's arguments win over the saved preferences. With nothing
+        chosen the answer is "no country, not remote-only, no role words", so
+        nothing is filtered out on the tool's say-so.
+        """
+        args = context.record.arguments
+        async with self.uow_factory() as uow:
+            stored = await uow.repositories.settings.get(owner)
+        saved = stored[0] if stored else None
+        country = args.get("eligibility_country") or (saved.eligibility_country if saved else None)
+        asked = {str(v).upper() for v in args.get("workplace_types") or ()}
+        remote_only = (
+            asked == {"REMOTE"}
+            if asked
+            else bool(saved) and {w.value for w in saved.workplace_types} == {"REMOTE"}
+        )
+        wants_titles = bool(
+            args.get("query")
+            or args.get("roles")
+            or args.get("technologies")
+            or (saved and (saved.included_roles or saved.technologies))
+        )
+        return country, remote_only, wants_titles
+
+    async def _decided_companies(self, principal: str) -> tuple[str, ...]:
+        """Companies the user excluded through a stored decision."""
+        async with self.uow_factory() as uow:
+            rows = await uow.repositories.user_decisions.list(
+                principal, kind=EXCLUDE_COMPANY, limit=500
+            )
+        return tuple(row.subject for row in rows)
+
     async def _until_target(
         self,
         context: OperationContext,
@@ -126,6 +174,8 @@ class DiscoveryCommands:
         guarded: tuple[Any, ...],
         owner: CandidateId,
         target: int,
+        *,
+        skipped: tuple[str, ...] = (),
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Search again, rotating wording and sources, until enough jobs qualify.
 
@@ -134,12 +184,16 @@ class DiscoveryCommands:
         to, and a role word is in its title. Nothing here submits anything.
         """
 
+        country, remote_only, wants_titles = await self._own_choices(context, owner)
+
         async def qualifies(item: dict[str, Any]) -> bool:
             if (item.get("verification") or {}).get("geographic_hiring") == "excluded":
                 return False
-            if not (item.get("ranking") or {}).get("title_matches"):
+            if wants_titles and not (item.get("ranking") or {}).get("title_matches"):
                 return False
-            if not open_to_remote_candidate(item):
+            if not open_to_remote_candidate(item, country=country, remote_only=remote_only):
+                return False
+            if excluded_company_name(str(item.get("company") or ""), skipped):
                 return False
             async with self.uow_factory() as uow:
                 return not await uow.repositories.applications.has_confirmed_submission(
@@ -153,7 +207,10 @@ class DiscoveryCommands:
         looped = await discover_until_target(
             one_pass,
             qualifies,
-            base_args={**context.record.arguments, "remote_open_only": True},
+            base_args={
+                **context.record.arguments,
+                "remote_open_only": bool(country or remote_only),
+            },
             source_names=[source.name for source in guarded],
             target=target,
             progress=progress,

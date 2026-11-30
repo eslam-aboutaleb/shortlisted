@@ -132,6 +132,16 @@ class SqlOperationStore:
             ).scalar_one_or_none()
             return _record(row) if row is not None else None
 
+    async def list_recent(self, principal: str, limit: int) -> list[OperationRecord]:
+        async with self._sessions() as session:
+            rows = await session.execute(
+                select(Model)
+                .where(Model.principal == principal)
+                .order_by(Model.created_at.desc())
+                .limit(limit)
+            )
+            return [_record(row) for row in rows.scalars()]
+
     async def find_for_application(
         self, principal: str, application_id: str
     ) -> OperationRecord | None:

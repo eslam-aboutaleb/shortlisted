@@ -25,6 +25,7 @@ try {
         "get_apply_route",
         "get_capabilities",
         "get_job",
+        "get_user_decisions",
         "list_jobs",
     ]);
     assert.equal(client.getServerVersion().name, "shortlisted");

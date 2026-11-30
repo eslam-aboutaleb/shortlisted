@@ -68,7 +68,7 @@ async def require_authority(
             ErrorCode.POLICY_BLOCKED, "This operation is disabled or its authority was revoked."
         )
     if (
-        record.tool in {"rate_resume", "tailor_resume", "prepare_application"}
+        record.tool in {"rate_resume", "tailor_resume", "submit_tailoring", "prepare_application"}
         and not config.preparation_enabled
     ):
         raise ToolError(ErrorCode.POLICY_BLOCKED, "Preparation operations are disabled.")
@@ -126,7 +126,20 @@ def resume_handlers(settings: Settings, uow_factory: Any) -> dict[str, Operation
         finally:
             await llm.aclose()
 
-    return {"rate_resume": run, "tailor_resume": run}
+    async def host_tailoring(context: OperationContext) -> dict[str, Any]:
+        from app.infrastructure.resume.rendering import PlaywrightResumeRenderer
+        from app.infrastructure.resume.services import AtsValidationAdapter, build_resume_storage
+
+        commands = ResumeCommands(
+            uow_factory=uow_factory,
+            llm=None,
+            storage=build_resume_storage(settings),
+            renderer=PlaywrightResumeRenderer(),
+            validator=AtsValidationAdapter(),
+        )
+        return await commands.submit_tailoring(context)
+
+    return {"rate_resume": run, "tailor_resume": run, "submit_tailoring": host_tailoring}
 
 
 def preparation_handlers(

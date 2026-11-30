@@ -91,6 +91,7 @@ from app.domain.common.text_norm import (
     TextNormalizer,
     stable_hash,
 )
+from app.domain.job.canonical_keys import source_rank
 from app.domain.job.company import (
     CompanyRegistry,
     MatchMode,
@@ -120,6 +121,7 @@ from app.domain.job.job import (
     RemoteType,
     enum_or_unknown,
 )
+from app.domain.job.posting_guard import inspect_posting
 from app.domain.job.salary import SalaryInfo
 from app.domain.job.salary_parser import parse_salary_text
 from app.domain.job.salary_policy import SalaryOutcome, evaluate
@@ -145,7 +147,6 @@ logger = logging.getLogger(__name__)
 #: HTML tags are stripped with a pattern, not a parser:
 #: the domain layer is framework-free, and a posting's
 #: description only needs its text.
-_HTML_TAG_RE: Final[re.Pattern[str]] = re.compile(r"<[^>]*>")
 
 #: The normalizer is stateless, so one instance is shared.
 _NORMALIZER = TextNormalizer()
@@ -852,6 +853,8 @@ class DiscoverJobsUseCase:
                     now=self.clock.now(),
                     ids=self.id_generator,
                     timeout_seconds=min(self.source_timeout_seconds, 3),
+                    # Employer-board listings carry the full text already.
+                    listing_is_current=source_rank(job.source) <= 1 and bool(job.description),
                 )
                 return result.job
 
@@ -966,7 +969,11 @@ class DiscoverJobsUseCase:
         kept. A posting with no URL has nothing to probe and
         stays, and is never counted as checked.
         """
-        probe_urls = [job.job_url for job in kept if job.job_url]
+        # A posting read from the employer's own board a moment ago is live by
+        # construction: the listing is the board. Probing it again would cost one
+        # request per posting for no information, so only copies that came through
+        # an aggregator are probed.
+        probe_urls = [job.job_url for job in kept if job.job_url and source_rank(job.source) > 1]
         # Nothing to probe means no probe call: every posting
         # here stays, and the batch would be an empty ask.
         results: dict[str, bool] = {}
@@ -1318,7 +1325,8 @@ def normalize_raw_job(raw: RawJob, *, id_generator: IdGenerator) -> Job:
     because the deterministic requirement guard downstream can only
     fire on requirements the pipeline actually populated.
     """
-    description = _plain_text(raw.description_html)
+    report = inspect_posting(raw.description_html)
+    description = " ".join(report.text.split())
     salary = _parse_salary(raw)
     requirements, preferred = _stated_requirements(description)
     posted_at = raw.posted_at
@@ -1345,7 +1353,8 @@ def normalize_raw_job(raw: RawJob, *, id_generator: IdGenerator) -> Job:
             key: value
             for key, value in raw.raw.items()
             if key not in {"agent_listing_evidence", "agent_search_review"}
-        },
+        }
+        | ({"posting_guard": report.summary()} if report.flagged else {}),
         fingerprint=JobFingerprint.compute(
             company=raw.company_raw,
             title=raw.title,
@@ -1457,11 +1466,6 @@ def _seniority(raw: RawJob, description: str) -> Seniority:
         if mapped is not Seniority.UNKNOWN:
             return mapped
     return _NORMALIZER.detect_seniority(f"{raw.title} {description}")
-
-
-def _plain_text(html: str) -> str:
-    """The text of an HTML fragment, tags stripped."""
-    return " ".join(_HTML_TAG_RE.sub(" ", html).split())
 
 
 def _location_parts(raw: str | None) -> tuple[str, ...]:

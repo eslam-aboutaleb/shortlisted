@@ -189,7 +189,63 @@ def test_remote_roles_that_name_no_closed_country_are_open() -> None:
 def test_onsite_and_country_locked_roles_are_not_open() -> None:
     from app.application.job.discovery_loop import open_to_remote_candidate as ok
 
-    assert not ok({"remote_type": "ONSITE", "location": []})
-    assert not ok({"remote_type": "ONSITE", "location": ["Munich"]})
-    assert not ok({"remote_type": "REMOTE", "location": ["Canada Only"]})
-    assert not ok({"remote_type": "REMOTE", "location": ["United States · Remote"]})
+    def closed(item: dict) -> bool:
+        return not ok(item, country="EG", remote_only=True)
+
+    assert closed({"remote_type": "ONSITE", "location": []})
+    assert closed({"remote_type": "ONSITE", "location": ["Munich"]})
+    assert closed({"remote_type": "REMOTE", "location": ["Canada Only"]})
+    assert closed({"remote_type": "REMOTE", "location": ["United States · Remote"]})
+
+
+def test_with_no_choice_made_nothing_is_closed() -> None:
+    from app.application.job.discovery_loop import open_to_remote_candidate as ok
+
+    assert ok({"remote_type": "ONSITE", "location": ["Munich"]})
+    assert ok({"remote_type": "REMOTE", "location": ["Canada Only"]})
+    assert ok({"remote_type": "REMOTE", "location": ["Remote"], "description": "US only."})
+    # a country chosen without remote-only keeps on-site roles in that country
+    assert ok({"remote_type": "ONSITE", "location": ["Cairo"]}, country="EG")
+    assert not ok({"remote_type": "ONSITE", "location": ["Munich"]}, remote_only=True)
+
+
+def test_another_chosen_country_is_matched_by_the_shared_assessment() -> None:
+    from app.application.job.discovery_loop import open_to_remote_candidate as ok
+
+    text = "Candidates must be based in Canada. Canada only."
+    assert not ok(
+        {"remote_type": "REMOTE", "location": ["Remote"], "description": text}, country="DE"
+    )
+    assert ok(
+        {"remote_type": "REMOTE", "location": ["Remote"], "description": "Worldwide."}, country="DE"
+    )
+
+
+def test_description_wording_closes_a_role_to_egypt() -> None:
+    from app.application.job.discovery_loop import open_to_remote_candidate as ok
+
+    def role(text: str) -> bool:
+        return ok(
+            {"remote_type": "REMOTE", "location": ["Remote"], "description": text}, country="EG"
+        )
+
+    assert not role("This role is US only. You must be located in the United States.")
+    assert not role("Candidates must be based in Canada.")
+    assert not role("We need overlap with EST hours every day.")
+    assert not role("You must be authorized to work in the US.")
+    assert not role("Open worldwide, excluding Egypt and the MENA region.")
+    assert not role("Remote across Europe. UK-based candidates only.")
+
+
+def test_description_that_hires_worldwide_stays_open() -> None:
+    from app.application.job.discovery_loop import open_to_remote_candidate as ok
+
+    def role(text: str) -> bool:
+        return ok(
+            {"remote_type": "REMOTE", "location": ["Remote"], "description": text}, country="EG"
+        )
+
+    assert role("")
+    assert role("Build ML systems with a friendly team.")
+    assert role("We hire worldwide. Overlap with EST hours is a plus, US only for payroll.")
+    assert role("Anywhere in EMEA or Africa. Must be located in Cairo or nearby.")

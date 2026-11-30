@@ -721,6 +721,16 @@ class TeamtailorConfig(_Group):
     boards: BoardTokens = ()
 
 
+class SmallBoardsConfig(_Group):
+    """The public Recruitee, Breezy, Personio and SmartRecruiters boards a deployment watches.
+
+    Each platform serves a zero-auth feed per company, so a board name is a
+    public identifier, not a credential. The empty default watches nothing.
+    """
+
+    boards: BoardTokens = ()
+
+
 class BoardFeedConfig(_Group):
     """A board-wide feed a deployment opts into.
 
@@ -841,12 +851,20 @@ class SourcesSettings(_Group):
     so.
     """
 
+    #: A JSON file of boards found by `python -m app.workers.board_scan`.
+    #: Empty means only the boards named above are read.
+    discovered_boards_file: str = ""
+
     adzuna: SourceConfig = Field(default_factory=SourceConfig)
     usajobs: SourceConfig = Field(default_factory=SourceConfig)
     remotive: RemotiveConfig = Field(default_factory=RemotiveConfig)
     lever: LeverConfig = Field(default_factory=LeverConfig)
     bamboohr: BambooHRConfig = Field(default_factory=BambooHRConfig)
     teamtailor: TeamtailorConfig = Field(default_factory=TeamtailorConfig)
+    recruitee: SmallBoardsConfig = Field(default_factory=SmallBoardsConfig)
+    breezy: SmallBoardsConfig = Field(default_factory=SmallBoardsConfig)
+    personio: SmallBoardsConfig = Field(default_factory=SmallBoardsConfig)
+    smartrecruiters: SmallBoardsConfig = Field(default_factory=SmallBoardsConfig)
     workable: WorkableConfig = Field(default_factory=WorkableConfig)
     arbeitnow: ArbeitnowConfig = Field(default_factory=ArbeitnowConfig)
     remoteok: RemoteOkConfig = Field(default_factory=RemoteOkConfig)
@@ -882,6 +900,10 @@ class ComplianceSettings(_Group):
         "lever",
         "bamboohr",
         "teamtailor",
+        "recruitee",
+        "breezy",
+        "personio",
+        "smartrecruiters",
         "workable",
         "remotive",
         "arbeitnow",

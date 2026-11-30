@@ -96,7 +96,7 @@ async def test_the_greenhouse_boards_are_requested_in_the_order_given(
 
     def handler(request: httpx.Request) -> httpx.Response:
         requested.append(request.url.path)
-        return httpx.Response(200, json={"content": []})
+        return httpx.Response(200, json={"jobs": []})
 
     sources = build_greenhouse_sources(
         settings,

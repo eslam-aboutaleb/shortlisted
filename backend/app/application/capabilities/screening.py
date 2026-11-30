@@ -11,11 +11,13 @@ leaves the server.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Final
 
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId, JobId, ResumeId
+from app.domain.job.posting_gates import FAIL, posting_findings
 from app.domain.ports import JobRecord, UnitOfWork
 
 MAX_JOBS: Final[int] = 50
@@ -70,9 +72,26 @@ def _keywords(job: JobRecord) -> list[str]:
     return out
 
 
+def keyword_split(job: JobRecord, cv_text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The posting's short skills the CV names, and the ones it does not."""
+    haystack = _normalise(cv_text)
+    keywords = _keywords(job)
+    matched = tuple(k for k in keywords if _contains(haystack, k))
+    return matched, tuple(k for k in keywords if k not in matched)
+
+
 def _contains(haystack: str, needle: str) -> bool:
     key = _normalise(needle)
     return bool(key) and re.search(rf"(?<!\w){re.escape(key)}(?!\w)", haystack) is not None
+
+
+def excluded_company_name(company: str, names: Iterable[str]) -> str | None:
+    """The excluded name a company matches (case and spacing aside), if any."""
+    haystack = _normalise(company)
+    for name in names:
+        if _normalise(name) and _normalise(name) in haystack:
+            return name
+    return None
 
 
 def screen_job(
@@ -83,9 +102,8 @@ def screen_job(
     min_coverage: float,
 ) -> ScreenedJob:
     haystack = _normalise(cv_text)
-    company = _normalise(job.company)
     for name in excluded_companies:
-        if _normalise(name) and _normalise(name) in company:
+        if excluded_company_name(job.company, (name,)):
             return ScreenedJob(
                 str(job.id),
                 job.title,
@@ -96,6 +114,20 @@ def screen_job(
                 (),
                 (),
             )
+    gates = posting_findings(job.description_text or "", cv_text)
+    failed = [f for f in gates if f.verdict == FAIL]
+    if failed:
+        return ScreenedJob(
+            str(job.id),
+            job.title,
+            job.company,
+            "drop",
+            tuple(f.reason() for f in failed[:3]),
+            None,
+            (),
+            (),
+        )
+    flagged = tuple(f.reason() for f in gates[:3])
     keywords = _keywords(job)
     if not keywords:
         return ScreenedJob(
@@ -103,7 +135,7 @@ def screen_job(
             job.title,
             job.company,
             "needs_judgement",
-            ("the posting lists no short skills or requirements to compare",),
+            ("the posting lists no short skills or requirements to compare", *flagged),
             None,
             (),
             (),
@@ -117,8 +149,17 @@ def screen_job(
     else:
         decision = "keep"
         reason = f"CV mentions {len(matched)} of {len(keywords)} stated skills"
+    if flagged and decision == "keep":
+        decision = "needs_judgement"
     return ScreenedJob(
-        str(job.id), job.title, job.company, decision, (reason,), coverage, matched, missing
+        str(job.id),
+        job.title,
+        job.company,
+        decision,
+        (reason, *flagged),
+        coverage,
+        matched,
+        missing,
     )
 
 

@@ -58,6 +58,7 @@ async def test_discovery_is_filtered_by_scope() -> None:
         "list_jobs",
         "get_job",
         "get_apply_route",
+        "get_user_decisions",
     }
 
 
@@ -146,6 +147,7 @@ async def test_each_scope_exposes_only_its_own_tools() -> None:
     assert "screen_jobs" not in await names(["jobs:read"])
     assert await names(["resumes:evaluate"]) == {
         "get_rating_task",
+        "get_tailoring_task",
         "submit_rating",
         "screen_jobs",
         "get_answer_task",

@@ -20,13 +20,26 @@ from app.domain.job_search.preferences import SearchPreferences
 from app.domain.ports import FXRateProvider, JobSource, UnitOfWork
 
 
-def only_remote_open(jobs: tuple[Job, ...]) -> tuple[Job, ...]:
-    """The jobs that are remote and whose location does not shut Egypt out."""
+def remote_only_chosen(preferences: SearchPreferences) -> bool:
+    """Whether the candidate chose to see remote roles only."""
+    return {item.value for item in preferences.workplace_types} == {"REMOTE"}
+
+
+def only_remote_open(
+    jobs: tuple[Job, ...], *, country: str | None = None, remote_only: bool = False
+) -> tuple[Job, ...]:
+    """The jobs that pass the candidate's own location choices; no choice filters nothing."""
     return tuple(
         job
         for job in jobs
         if open_to_remote_candidate(
-            {"remote_type": job.remote_type.value, "location": list(job.location)}
+            {
+                "remote_type": job.remote_type.value,
+                "location": list(job.location),
+                "description": job.description,
+            },
+            country=country,
+            remote_only=remote_only,
         )
     )
 
@@ -45,10 +58,14 @@ async def inspect_search_results(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     assert uow.repositories is not None
     if remote_open_only:
-        # Only ten postings are inspected per pass. When the caller wants
-        # roles a remote candidate can take, drop the on-site and
-        # country-locked ones first so they do not use up those ten places.
-        candidates = only_remote_open(candidates)
+        # Only ten postings are inspected per pass. When the candidate chose a
+        # residence country or remote-only, drop the roles those choices rule
+        # out first so they do not use up those ten places.
+        candidates = only_remote_open(
+            candidates,
+            country=country or preferences.eligibility_country,
+            remote_only=remote_only_chosen(preferences),
+        )
     selected = JobRanker.rank_by_query(candidates, preferences=preferences)[
         : min(preferences.limits.shortlist, 10)
     ]

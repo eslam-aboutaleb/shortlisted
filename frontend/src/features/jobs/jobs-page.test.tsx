@@ -141,6 +141,41 @@ describe("jobs list — states", () => {
   });
 });
 
+describe("jobs list — excluding a company", () => {
+  it("records the exclusion on the server and says where to undo it", async () => {
+    const bodies: unknown[] = [];
+    const page = pageWithTwoPostings();
+    server.use(
+      http.put("/api/decisions", async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({
+          kind: "exclude_company",
+          subject: "Example Labs",
+          reason: null,
+          decided_at: null,
+        });
+      }),
+      ...jobHandlers({ pages: [page, page] }),
+    );
+    const user = userEvent.setup();
+    await renderJobs();
+
+    const cards = await screen.findAllByRole("article");
+    await user.click(
+      within(cards[0]!).getByRole("button", { name: /exclude .* from searches/i }),
+    );
+
+    await waitFor(() =>
+      expect(bodies).toEqual([
+        { kind: "exclude_company", subject: "Example Labs", reason: null },
+      ]),
+    );
+    expect(
+      await screen.findByText(/excluded from later searches.*Decisions page/i),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("jobs list — dismissing a posting", () => {
   it("records the decision on the server, says what it did, and re-reads the list", async () => {
     const writes: string[] = [];

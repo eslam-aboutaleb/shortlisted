@@ -191,3 +191,17 @@ async def test_runner_provider_failure_is_uncertain_and_does_not_echo_exception(
     assert "private-provider-token" not in str(result.view())
     assert result.result["phase"] == "provider_started"
     assert not await runner.run_once()
+
+
+async def test_recent_operations_are_newest_first_and_scoped_to_the_principal(operation_store):
+    store, _ = operation_store
+    me, other = str(uuid4()), str(uuid4())
+    service = OperationService(store)
+    for index in range(3):
+        await service.start(me, "search_jobs", f"recent-{index}", {"n": index})
+    await service.start(other, "search_jobs", "recent-x", {})
+    rows = await service.recent(me, limit=2)
+    assert len(rows) == 2
+    assert rows[0]["created_at"] >= rows[1]["created_at"]
+    assert len(await service.recent(me)) == 3
+    assert len(await service.recent(other)) == 1

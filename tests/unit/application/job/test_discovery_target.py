@@ -7,6 +7,11 @@ import pytest
 
 from app.application.capabilities.discovery import DiscoveryCommands
 from app.domain.common.ids import CandidateId
+from app.domain.job.user_decision import build_decision
+from app.infrastructure.db.repositories.in_memory._base import MemorySession
+from app.infrastructure.db.repositories.in_memory.user_decision import (
+    InMemoryUserDecisionRepository,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -20,7 +25,16 @@ class FakeUow:
                 del candidate_id
                 return str(job_id) in confirmed
 
-        self.repositories = SimpleNamespace(applications=Applications())
+        class Settings:
+            async def get(self, candidate_id: Any) -> None:
+                del candidate_id
+                return None  # no saved choices: nothing is filtered by the tool
+
+        self.repositories = SimpleNamespace(
+            applications=Applications(),
+            settings=Settings(),
+            user_decisions=InMemoryUserDecisionRepository(MemorySession()),
+        )
 
     async def __aenter__(self) -> FakeUow:
         return self
@@ -89,3 +103,138 @@ async def test_no_source_answering_reports_unavailable() -> None:
     )
 
     assert result["status"] == "unavailable" and not info["target_met"]
+
+
+async def test_skipped_companies_do_not_count_toward_the_target() -> None:
+    jobs = [
+        {**item("clera1"), "company": "Clera"},
+        {**item("fine1"), "company": "Acme Labs"},
+        {**item("clera2"), "company": "  CLERA  Inc"},
+        {**item("fine2"), "company": "Supabase"},
+    ]
+
+    async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
+        return {"jobs": jobs, "sources_queried": 1, "errors": []}
+
+    result, info = await commands(set())._until_target(
+        FakeContext(),
+        one_pass,
+        (SimpleNamespace(name="ashby"),),
+        CandidateId("owner"),
+        2,
+        skipped=("clera",),
+    )
+
+    assert [j["id"] for j in result["jobs"]] == ["fine1", "fine2"]
+    assert info["target_met"]
+
+
+async def test_the_skip_list_is_the_saved_exclusions_plus_this_searchs_own() -> None:
+    class Settings:
+        async def get(self, candidate_id: Any) -> Any:
+            del candidate_id
+            exclusions = SimpleNamespace(names=("Gramian",))
+            return (SimpleNamespace(excluded_companies=exclusions), 1)
+
+    class Uow(FakeUow):
+        def __init__(self) -> None:
+            super().__init__(set())
+            self.repositories.settings = Settings()  # type: ignore[attr-defined]
+
+    context = FakeContext()
+    context.record.arguments = {"query": "x", "exclude_companies": ["Clera", "Welo"]}
+    context.record.principal = "owner"
+    cmds = DiscoveryCommands(
+        uow_factory=lambda: Uow(),  # type: ignore[arg-type, return-value]
+        sources=(),
+        fx=None,  # type: ignore[arg-type]
+        events=None,  # type: ignore[arg-type]
+    )
+
+    assert await cmds._skipped_companies(context) == ("Gramian", "Clera", "Welo")  # type: ignore[arg-type]
+
+
+async def test_the_skip_list_includes_companies_the_user_excluded_by_decision() -> None:
+    decisions = InMemoryUserDecisionRepository(MemorySession())
+    await decisions.record("owner", build_decision("exclude_company", "Acme, Inc."))
+    await decisions.record("owner", build_decision("skip", "job-1"))
+    await decisions.record("someone-else", build_decision("exclude_company", "Beta"))
+
+    class Uow(FakeUow):
+        def __init__(self) -> None:
+            super().__init__(set())
+            self.repositories.settings = SimpleNamespace(get=_no_saved_settings)  # type: ignore[attr-defined]
+            self.repositories.user_decisions = decisions
+
+    context = FakeContext()
+    context.record.arguments = {"query": "x", "exclude_companies": ["Clera"]}
+    context.record.principal = "owner"
+    cmds = DiscoveryCommands(
+        uow_factory=lambda: Uow(),  # type: ignore[arg-type, return-value]
+        sources=(),
+        fx=None,  # type: ignore[arg-type]
+        events=None,  # type: ignore[arg-type]
+    )
+
+    assert await cmds._skipped_companies(context) == ("Acme, Inc.", "Clera")  # type: ignore[arg-type]
+
+
+async def _no_saved_settings(candidate_id: Any) -> None:
+    del candidate_id
+
+
+def test_company_matching_ignores_case_and_spacing() -> None:
+    from app.application.capabilities.screening import excluded_company_name as match
+
+    assert match("  Clera   Inc ", ["welo", "CLERA"]) == "CLERA"
+    assert match("Acme", ["clera", ""]) is None
+    assert match("", ["clera"]) is None
+
+
+def _choices_for(saved: Any, arguments: dict[str, Any]) -> Any:
+    class Settings:
+        async def get(self, candidate_id: Any) -> Any:
+            del candidate_id
+            return (saved, 1) if saved is not None else None
+
+    class Uow(FakeUow):
+        def __init__(self) -> None:
+            super().__init__(set())
+            self.repositories.settings = Settings()  # type: ignore[attr-defined]
+
+    context = FakeContext()
+    context.record.arguments = arguments
+    cmds = DiscoveryCommands(
+        uow_factory=lambda: Uow(),  # type: ignore[arg-type, return-value]
+        sources=(),
+        fx=None,  # type: ignore[arg-type]
+        events=None,  # type: ignore[arg-type]
+    )
+    return cmds._own_choices(context, CandidateId("owner"))  # type: ignore[arg-type]
+
+
+async def test_saved_choices_drive_the_gates() -> None:
+    saved = SimpleNamespace(
+        eligibility_country="EG",
+        workplace_types=(SimpleNamespace(value="REMOTE"),),
+        included_roles=("ml engineer",),
+        technologies=(),
+    )
+
+    assert await _choices_for(saved, {}) == ("EG", True, True)
+
+
+async def test_search_arguments_win_over_saved_choices() -> None:
+    saved = SimpleNamespace(
+        eligibility_country="EG",
+        workplace_types=(SimpleNamespace(value="REMOTE"),),
+        included_roles=(),
+        technologies=(),
+    )
+
+    args = {"eligibility_country": "DE", "workplace_types": ["remote", "hybrid"]}
+    assert await _choices_for(saved, args) == ("DE", False, False)
+
+
+async def test_no_saved_choice_and_no_query_means_nothing_is_required() -> None:
+    assert await _choices_for(None, {}) == (None, False, False)

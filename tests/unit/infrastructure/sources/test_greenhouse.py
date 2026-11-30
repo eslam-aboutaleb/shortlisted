@@ -24,14 +24,18 @@ pytestmark = pytest.mark.unit
 
 BOARD_TOKEN = "acme"
 
+# The shape boards-api.greenhouse.io/v1/boards/<token>/jobs?content=true returns
+# (checked against gitlab's live board on 2026-11-29): a "jobs" list whose
+# "content" is an HTML-escaped description, with first_published and updated_at.
 _LISTING = {
-    "absolute_url": f"https://boards.greenhouse.io/{BOARD_TOKEN}/jobs",
-    "content": [
+    "jobs": [
         {
             "id": 123456,
             "title": "Senior Engineer",
             "location": {"name": "Remote"},
-            "created_at": "2026-01-15T10:30:00Z",
+            "first_published": "2026-01-15T10:30:00Z",
+            "updated_at": "2026-01-20T10:30:00Z",
+            "content": "&lt;p&gt;Build &amp;amp; run the platform in Python.&lt;/p&gt;",
             "absolute_url": (f"https://boards.greenhouse.io/{BOARD_TOKEN}/jobs/123456"),
             "tags": ["python", "backend"],
         },
@@ -44,9 +48,7 @@ _LISTING = {
             "tags": [],
         },
     ],
-    "page": 1,
-    "total": 2,
-    "total_pages": 1,
+    "meta": {"total": 2},
 }
 
 _DETAILED = {
@@ -114,9 +116,11 @@ async def test_search_maps_the_board_listing() -> None:
     assert jobs[0].posted_at == datetime(2026, 1, 15, 10, 30, tzinfo=UTC)
     assert jobs[0].tags == ("python", "backend")
     assert jobs[0].raw["id"] == 123456
+    assert jobs[0].description_html == "<p>Build &amp; run the platform in Python.</p>"
+    assert jobs[1].description_html == ""
 
 
-async def test_search_requests_the_requested_page() -> None:
+async def test_search_asks_for_the_descriptions() -> None:
     seen: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -124,9 +128,8 @@ async def test_search_requests_the_requested_page() -> None:
         return httpx.Response(200, json=_LISTING)
 
     source = _source(httpx.MockTransport(handler))
-    await source.search(JobQuery(keywords=("x",), page=2, limit=10))
-    assert "page=2" in seen[0]
-    assert "limit=10" in seen[0]
+    await source.search(JobQuery(keywords=("x",)))
+    assert seen[0].endswith("/v1/boards/acme/jobs?content=true")
 
 
 async def test_get_job_fetches_the_full_posting() -> None:
@@ -139,6 +142,20 @@ async def test_get_job_fetches_the_full_posting() -> None:
     assert job.title == "Senior Engineer"
     assert "Requires Python and Kubernetes" in job.description_html
     assert job.remote is True
+
+
+async def test_get_job_asks_the_board_the_url_names() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json=_DETAILED)
+
+    source = _source(httpx.MockTransport(handler))
+    await source.get_job("https://job-boards.greenhouse.io/othercorp/jobs/777?gh_src=x")
+    await source.get_job("https://careers.example.com/jobs/888")
+    assert seen[0].endswith("/v1/boards/othercorp/jobs/777")
+    assert seen[1].endswith(f"/v1/boards/{BOARD_TOKEN}/jobs/888")
 
 
 async def test_get_job_rejects_a_non_greenhouse_url() -> None:
@@ -161,7 +178,7 @@ async def test_a_client_error_is_permanent() -> None:
 
 async def test_a_malformed_payload_is_permanent() -> None:
     source = _source(
-        httpx.MockTransport(lambda request: httpx.Response(200, json={"content": "oops"}))
+        httpx.MockTransport(lambda request: httpx.Response(200, json={"jobs": "oops"}))
     )
     with pytest.raises(PermanentError):
         await source.search(JobQuery(keywords=("x",)))

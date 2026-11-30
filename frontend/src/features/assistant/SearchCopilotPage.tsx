@@ -977,12 +977,36 @@ function EditableList<
       </div>
     </fieldset>
   ) : (
+    <LinesField label={label} value={value} onChange={(next) => onChange(field, next)} />
+  );
+}
+
+/**
+ * A one-entry-per-line editor. It keeps the raw text the user is typing:
+ * the parsed list drops blank lines, so rendering the list back into the
+ * box on every keystroke would swallow each newline as soon as it was typed
+ * and make a second entry impossible to start.
+ */
+function LinesField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: readonly string[];
+  onChange: (raw: string) => void;
+}) {
+  const [raw, setRaw] = useState(() => lines(value));
+  return (
     <label className="block text-xs font-medium text-secondary">
       {label}
       <textarea
         rows={2}
-        value={lines(value)}
-        onChange={(event) => onChange(field, event.target.value)}
+        value={raw}
+        onChange={(event) => {
+          setRaw(event.target.value);
+          onChange(event.target.value);
+        }}
         placeholder="One per line"
         className="mt-1 block w-full rounded-lg border border-border bg-raised px-3 py-2 text-sm text-primary"
       />
