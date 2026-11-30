@@ -121,12 +121,16 @@ async def test_initialize_list_and_call_over_stdio(backend_url: str) -> None:
         assert set(tools) == {
             "get_apply_route",
             "get_capabilities",
+            "get_fit_task",
             "list_jobs",
             "get_job",
             "get_user_decisions",
         }
         assert tools["list_jobs"].annotations is not None
         assert tools["list_jobs"].annotations.readOnlyHint is True
+        # The read-only token may judge fit, so the batch it reads must be a read tool.
+        assert tools["get_fit_task"].annotations is not None
+        assert tools["get_fit_task"].annotations.readOnlyHint is True
 
         result = await session.call_tool("list_jobs", {"limit": 5})
         assert not result.isError
