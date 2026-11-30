@@ -302,6 +302,63 @@ async def test_an_application_with_no_stored_objects_still_loses_its_checkpoints
     assert report.checkpoints_deleted == 1
 
 
+class _BrokenSource(FakeSource):
+    async def stored_objects(self, row: Any) -> tuple[str, ...]:
+        raise TransientError("the object listing is unavailable")
+
+
+class _BrokenCheckpoints(FakeCheckpoints):
+    async def purge(self, *, application_id: ApplicationId, owner: CandidateId) -> int:
+        raise TransientError("the checkpoint row is locked")
+
+
+async def test_objects_that_cannot_be_listed_count_as_a_failure_but_the_sweep_goes_on() -> None:
+    source = _BrokenSource([_row()])
+    checkpoints = FakeCheckpoints()
+
+    report = await purge_retention(
+        source, FakeStorage(), checkpoints, retention_days=1, clock=FrozenClock(NOW)
+    )
+
+    assert report.failed == 1
+    assert checkpoints.purged == [str(APPLICATION)]
+
+
+async def test_checkpoints_that_cannot_be_purged_keep_the_screenshot_rows_for_the_next_sweep() -> (
+    None
+):
+    source = FakeSource([_row()])
+
+    report = await purge_retention(
+        source, FakeStorage(), _BrokenCheckpoints(), retention_days=1, clock=FrozenClock(NOW)
+    )
+
+    assert report.failed == 1
+    assert source.forgotten == []
+
+
+async def test_a_sweep_for_one_candidate_leaves_everyone_elses_applications_alone() -> None:
+    other = _Candidate(
+        application_id=OTHER_APPLICATION,
+        candidate_id=CandidateId("someone-else"),
+        status="SUBMITTED",
+        status_changed_at=NOW - timedelta(days=90),
+    )
+    source = FakeSource([_row(), other])
+
+    report = await purge_retention(
+        source,
+        FakeStorage(),
+        FakeCheckpoints(),
+        retention_days=1,
+        clock=FrozenClock(NOW),
+        candidate_id=CANDIDATE,
+    )
+
+    assert report.applications == 1
+    assert source.forgotten == [str(APPLICATION)]
+
+
 # ---------------------------------------------------------------------------
 # The SQL predicate
 # ---------------------------------------------------------------------------
