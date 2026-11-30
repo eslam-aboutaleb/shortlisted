@@ -31,7 +31,6 @@ from app.infrastructure.sources.polite import PoliteClient
 
 SITE = "bayt"
 BASE_URL = "https://www.bayt.com"
-COUNTRY = "Egypt"
 CACHE_SECONDS = 1800.0
 RESULTS_WANTED = 20
 
@@ -76,7 +75,10 @@ class BaytSource:
 
     async def search(self, query: JobQuery) -> list[RawJob]:
         term = " ".join(query.keywords).strip()
-        return list(await self._cache.get(term, lambda: self._load(term)))
+        # Bayt covers the Middle East and North Africa. The place searched is
+        # the user's own choice: none given means no place is sent.
+        place = (query.location or (query.locations[0] if query.locations else "")).strip()
+        return list(await self._cache.get((term, place), lambda: self._load(term, place)))
 
     async def get_job(self, job_url: str) -> RawJob:
         for job in await self.search(JobQuery(keywords=())):
@@ -90,7 +92,7 @@ class BaytSource:
     async def close(self) -> None:
         await self._http.close()
 
-    async def _load(self, term: str) -> list[RawJob]:
+    async def _load(self, term: str, place: str) -> list[RawJob]:
         scrape = self._scrape or _jobspy_scrape()
         await self._http.ensure_allowed(_search_url(term))
         try:
@@ -98,7 +100,7 @@ class BaytSource:
                 scrape,
                 site_name=[SITE],
                 search_term=term or None,
-                location=COUNTRY,
+                location=place or None,
                 results_wanted=self._results_wanted,
                 verbose=0,
             )

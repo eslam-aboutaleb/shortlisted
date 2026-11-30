@@ -74,7 +74,7 @@ async def test_only_the_bayt_scraper_is_ever_requested_and_the_posting_is_mapped
     (call,) = scrape.calls
     assert call["site_name"] == ["bayt"]
     assert call["search_term"] == "machine learning engineer"
-    assert call["location"] == "Egypt"
+    assert call["location"] is None
     assert call["verbose"] == 0
     assert job.source == "bayt"
     assert job.company_raw == "Acme"
@@ -156,3 +156,13 @@ async def test_get_job_matches_by_url_and_the_source_is_keyless() -> None:
     assert source.requires_credentials is False
     assert await source.supports_application() is False
     await source.close()
+
+
+async def test_the_place_searched_is_only_the_one_the_user_chose() -> None:
+    scrape = _Scrape(_frame(_row()))
+    source = _source(scrape)
+
+    await source.search(JobQuery(keywords=("python",), location="Dubai"))
+    await source.search(JobQuery(keywords=("python",), locations=("Egypt",)))
+
+    assert [c["location"] for c in scrape.calls] == ["Dubai", "Egypt"]
