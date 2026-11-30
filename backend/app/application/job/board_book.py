@@ -22,7 +22,7 @@ from enum import StrEnum
 from typing import Any
 from urllib.parse import unquote
 
-from app.application.job.board_scan import score_board
+from app.application.job.board_scan import NO_CHOICES, BoardFit, score_board
 from app.domain.common.errors import TransientError
 from app.domain.ports import RawJob
 
@@ -117,6 +117,7 @@ async def check(
     limit: int = CHECKS_PER_RUN,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     pause: Callable[[], Any] | None = None,
+    fit: BoardFit = NO_CHOICES,
 ) -> dict[str, int]:
     """Read the due boards and update the book. Returns counts for the run."""
     counts = {"read": 0, "failed": 0, "died": 0, "skipped_throttled": 0}
@@ -143,7 +144,7 @@ async def check(
             counts["died"] += state is BoardState.DEAD
         else:
             throttles[entry.ats] = 0
-            score = score_board(entry.ats, entry.slug, jobs)
+            score = score_board(entry.ats, entry.slug, jobs, fit)
             book[(entry.ats, entry.slug)] = BoardEntry(
                 entry.ats,
                 entry.slug,

@@ -25,8 +25,14 @@ class FakeUow:
                 del candidate_id
                 return str(job_id) in confirmed
 
+        class Settings:
+            async def get(self, candidate_id: Any) -> None:
+                del candidate_id
+                return None  # no saved choices: nothing is filtered by the tool
+
         self.repositories = SimpleNamespace(
             applications=Applications(),
+            settings=Settings(),
             user_decisions=InMemoryUserDecisionRepository(MemorySession()),
         )
 
