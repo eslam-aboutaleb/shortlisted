@@ -321,13 +321,6 @@ export function applicationHandlers(options: {
   return handlers;
 }
 
-/** Handlers for the profile and resumes endpoints. */
-export const profileHandlers = [
-  http.get("/api/profile", () => HttpResponse.json(PROFILE)),
-  http.get("/api/profile/facts", () => HttpResponse.json(CAREER_FACTS)),
-  http.get("/api/resumes", () => HttpResponse.json(RESUMES)),
-];
-
 /* -------------------------------------------------------------------------- */
 /* Review screen (spec §41)                                                    */
 /* -------------------------------------------------------------------------- */

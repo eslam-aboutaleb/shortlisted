@@ -27,9 +27,6 @@ export const WIZARD_STEPS = [1, 2] as const;
 
 export type WizardStep = (typeof WIZARD_STEPS)[number];
 
-/** The last step: the search definition, and the only one that starts a run. */
-export const FINAL_STEP: WizardStep = 2;
-
 export const STEP_LABELS: Record<WizardStep, string> = {
   1: "Your CV",
   2: "Your search",

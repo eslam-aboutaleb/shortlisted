@@ -25,25 +25,6 @@ import type {
   TransitionResponse,
 } from "@/lib/api";
 
-/** The persistence origin column, as `application_answers.origin` stores it. */
-export type PersistedOrigin =
-  "PROFILE" | "RESUME" | "GENERATED" | "MANUAL" | "ANSWER_BANK" | "UNKNOWN";
-
-/** The persistence column -> the review vocabulary. */
-const PERSISTED_TO_REVIEW: Record<PersistedOrigin, FieldOrigin> = {
-  PROFILE: "PROFILE",
-  RESUME: "CV_FACT",
-  GENERATED: "GENERATED_FROM_CV_AND_JD",
-  MANUAL: "USER_PROVIDED",
-  ANSWER_BANK: "PREVIOUS_ANSWER",
-  UNKNOWN: "NEEDS_USER",
-};
-
-/** Translate a persisted answer's origin into the review vocabulary. */
-export function persistedOrigin(origin: string): FieldOrigin {
-  return PERSISTED_TO_REVIEW[origin as PersistedOrigin] ?? "NEEDS_USER";
-}
-
 /**
  * The origin a field shows on the review screen.
  *
