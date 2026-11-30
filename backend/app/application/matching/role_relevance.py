@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from re import compile as re_compile
 from typing import Final
 
 from app.application.job.search_matrix import (
@@ -162,6 +163,108 @@ FAMILY_DEMAND_WORDS: Final[dict[str, tuple[str, ...]]] = {
     "design": ("figma", "prototype", "wireframe", "usability"),
     "product": ("roadmap", "product", "discovery"),
 }
+
+#: The words that make a title a role rather than a description. A title is
+#: read from its head noun: "Compensation Analyst" is an analyst, and being an
+#: analyst is not itself a reason to appear in a data or AI search.
+ROLE_HEAD_NOUNS: Final[frozenset[str]] = frozenset(
+    {
+        "engineer",
+        "developer",
+        "scientist",
+        "analyst",
+        "architect",
+        "programmer",
+        "manager",
+        "designer",
+        "researcher",
+        "specialist",
+        "consultant",
+        "administrator",
+        "owner",
+        "writer",
+        "sdet",
+        "technician",
+        "coordinator",
+        "director",
+        "officer",
+        "lead",
+        "head",
+    }
+)
+
+#: Words that say where a role sits rather than what it is. They qualify a head
+#: noun without turning it into a different job, so "Software Engineer" and
+#: "Computer Vision Engineer" keep their role. A word outside this set and
+#: outside what the candidate asked for ("marketing", "compensation") names
+#: another department, and the title is that other job.
+NEUTRAL_TITLE_MODIFIERS: Final[frozenset[str]] = frozenset(
+    {
+        "software",
+        "computer",
+        "systems",
+        "system",
+        "information",
+        "platform",
+        "cloud",
+        "digital",
+        "technical",
+        "web",
+        "application",
+        "enterprise",
+        "native",
+        "core",
+        "global",
+        "product",
+        "full",
+        "stack",
+        "services",
+        "service",
+        "tools",
+        "tooling",
+    }
+)
+
+#: Level, arrangement and numbering words: they say how senior a role is or
+#: where it is done, never which role it is. Stripped from a title before its
+#: head noun is read.
+_TITLE_LEVEL_WORDS: Final[frozenset[str]] = frozenset(
+    {
+        "senior",
+        "sr",
+        "junior",
+        "jr",
+        "mid",
+        "middle",
+        "staff",
+        "principal",
+        "chief",
+        "entry",
+        "graduate",
+        "trainee",
+        "intern",
+        "remote",
+        "hybrid",
+        "onsite",
+        "contract",
+        "contractor",
+        "freelance",
+        "parttime",
+        "fulltime",
+        "temporary",
+        "permanent",
+        "urgent",
+        "new",
+    }
+)
+
+#: Where one title stops being the role and starts being its team, level or
+#: location. "Senior Data Scientist, Marketing" is a data role; "Marketing Data
+#: Scientist" is a marketing one, and the separator is what tells them apart.
+_TITLE_SEPARATORS: Final = re_compile(r"[,;|/&()\[\]:\u2022\u00b7]|[-\u2013\u2014]")
+
+#: Roman numerals and digits used as a level suffix ("Data Scientist II").
+_TITLE_NUMBERING: Final = re_compile(r"^(?:i{1,3}|iv|v|vi|[1-9])$")
 
 #: Title words that name an engineering role without naming its family, so the
 #: requirements have to carry the rest of the evidence.
@@ -321,14 +424,51 @@ class QueryRelevance:
         title_tokens = _tokens(title or "")
         if not title_tokens or title_tokens & HARD_OFF_TARGET_TITLE_WORDS:
             return False
-        if title_tokens & self.title_words:
+        if title_tokens & self.title_words and self._names_a_covered_role(title):
             return True
-        if title_tokens & SOFT_OFF_TARGET_TITLE_WORDS:
+        if title_tokens & SOFT_OFF_TARGET_TITLE_WORDS or not self.demand_words:
             return False
-        if not title_tokens & GENERIC_ENGINEERING_WORDS or not self.demand_words:
+        if not title_tokens & GENERIC_ENGINEERING_WORDS or not self._names_a_covered_role(title):
             return False
         named = bool(_tokens(" ".join(requirement_words)) & self.demand_words)
         return named and self._title_in_scope(title_tokens)
+
+    def _names_a_covered_role(self, title: str) -> bool:
+        """Whether the title's head noun is a role the candidate's words qualify.
+
+        A relevant word anywhere in a title is not enough: "Staff Compensation
+        Analyst" and "Staff Marketing Data Scientist" both contain a data word
+        and neither is a data role, because "compensation" and "marketing" name
+        another job and the candidate asked for neither. A title qualifies when
+        one of its parts ends in a role head noun and every word in front of
+        that head noun is either a word the candidate asked for or a neutral
+        qualifier. Words after a separator are the team or the level, so
+        "Senior Data Scientist, Marketing" stays a data role.
+        """
+        for segment in _TITLE_SEPARATORS.split(title or ""):
+            words = [
+                word for word in _NORMALIZER.tokens(segment) if not _TITLE_NUMBERING.match(word)
+            ]
+            while len(words) > 1 and words[0] in _TITLE_LEVEL_WORDS:
+                words.pop(0)
+            while len(words) > 1 and words[-1] in _TITLE_LEVEL_WORDS:
+                words.pop()
+            if not words or words[-1] not in ROLE_HEAD_NOUNS:
+                continue
+            if all(self._qualifies(word) for word in words[:-1]):
+                return True
+        return False
+
+    def _qualifies(self, word: str) -> bool:
+        """Whether a word in front of the head noun leaves the role intact.
+
+        The candidate's own words do, a neutral qualifier does, and so does a
+        word that names a family the search already covers: a Python search
+        covers backend, so "Backend Engineer" keeps its role.
+        """
+        if word in self.title_words or word in NEUTRAL_TITLE_MODIFIERS:
+            return True
+        return _family_for(word) in self.families
 
     def _title_in_scope(self, title_tokens: frozenset[str]) -> bool:
         """Whether a plain engineering title sits in a family the candidate targets.

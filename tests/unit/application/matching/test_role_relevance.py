@@ -203,3 +203,60 @@ def test_a_qa_title_is_still_off_target_when_qa_was_not_asked_for() -> None:
     assert not QueryRelevance.build(roles=("backend engineer",)).accepts(
         title="Software Engineer Intern", requirement_words=("backend",)
     )
+
+
+def cv_query() -> QueryRelevance:
+    """What a CV that says AI and data produces, with the skills beside it."""
+    return QueryRelevance.build(
+        roles=("ai engineer", "machine learning engineer", "data scientist"),
+        technologies=("python", "pytorch"),
+    )
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Staff Compensation Analyst",
+        "Staff Marketing Data Scientist",
+        "Group Product Manager, Data Platforms",
+        "Marketing Analytics Manager",
+        "Compensation Manager",
+        "Financial Analyst, Data Team",
+        "Sales Data Analyst",
+    ],
+)
+def test_a_title_in_another_department_does_not_pass_on_one_data_word(title: str) -> None:
+    """A data word in the title is not a data role: the head noun's qualifiers decide."""
+    assert not cv_query().accepts(title=title, requirement_words=("python", "pytorch", "ml"))
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Data Scientist",
+        "Senior Data Analyst",
+        "Machine Learning Engineer II",
+        "Data Scientist, Marketing",
+        "Data Engineer - Payments",
+        "Computer Vision Engineer",
+        "Software Engineer - AI Tooling",
+        "Applied Scientist, Recommendations",
+    ],
+)
+def test_the_candidates_own_roles_and_their_neighbours_still_pass(title: str) -> None:
+    assert cv_query().accepts(title=title)
+
+
+def test_a_role_the_candidate_asked_for_keeps_its_own_qualifier() -> None:
+    """The rule follows what was asked for, not a list of forbidden departments."""
+    marketing = QueryRelevance.build(roles=("marketing data scientist",))
+    assert marketing.accepts(title="Staff Marketing Data Scientist")
+    assert not marketing.accepts(title="Staff Compensation Analyst")
+
+
+def test_a_bare_role_head_noun_does_not_make_a_department_role_a_data_role() -> None:
+    data = QueryRelevance.build(roles=("data scientist",))
+    assert not data.accepts(
+        title="Financial Analyst", requirement_words=("sql", "python", "dashboards")
+    )
+    assert data.accepts(title="Data Analyst", requirement_words=("sql",))
