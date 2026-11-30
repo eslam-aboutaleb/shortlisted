@@ -12,12 +12,18 @@ from app.application.connections.effective import EffectiveCapability, guard_sou
 from app.application.job.discovery_loop import discover_until_target, open_to_remote_candidate
 from app.application.job.refresh import refresh_owned_listings
 from app.application.job.search_workflow import search_owned_jobs
+from app.application.matching.profile_relevance import query_from_profile
 from app.application.matching.role_relevance import QueryRelevance
+from app.domain.candidate.profile import CandidateProfile
 from app.domain.common.ids import CandidateId, JobId
 from app.domain.connections.capability import ServiceType
 from app.domain.job.remote_eligibility import ISO_COUNTRIES
 from app.domain.job.user_decision import EXCLUDE_COMPANY
 from app.domain.ports import EventBus, FXRateProvider, JobSource, UnitOfWork
+
+#: An empty profile, so a discovery search reads "nothing stated" rather than
+#: branching on a missing one.
+_NO_PROFILE = CandidateProfile()
 
 
 @dataclass
@@ -158,12 +164,23 @@ class DiscoveryCommands:
         technologies = tuple(str(v) for v in args.get("technologies") or ()) or (
             tuple(saved.technologies) if saved else ()
         )
+        query = str(args.get("query") or "") or None
         relevance = QueryRelevance.build(
             roles=roles,
             technologies=technologies,
-            query=str(args.get("query") or "") or None,
+            query=query,
         )
+        if relevance.empty():
+            # Discovery mode: the candidate sent a CV and named no role, so the
+            # profile decides what to look for. With no profile either, the
+            # answer stays "nothing stated", which filters nothing.
+            relevance = query_from_profile(await self._profile(owner))
         return country, remote_only, relevance
+
+    async def _profile(self, owner: CandidateId) -> CandidateProfile:
+        """The stored profile a discovery search may read its roles from."""
+        async with self.uow_factory() as uow:
+            return await uow.repositories.candidate_profiles.get(owner) or _NO_PROFILE
 
     async def _decided_companies(self, principal: str) -> tuple[str, ...]:
         """Companies the user excluded through a stored decision."""
@@ -221,6 +238,9 @@ class DiscoveryCommands:
             qualifies,
             base_args={
                 **context.record.arguments,
+                # A discovery search names no role, so the profile's own
+                # wording stands in for the query a source is asked for.
+                "query": str(context.record.arguments.get("query") or relevance.phrase or "jobs"),
                 "remote_open_only": bool(country or remote_only),
             },
             source_names=[source.name for source in guarded],

@@ -223,6 +223,9 @@ class QueryRelevance:
     title_words: frozenset[str]
     families: frozenset[str]
     demand_words: frozenset[str]
+    #: The wording a source query can use when the candidate typed none:
+    #: their stated roles first, then their technologies.
+    phrase: str = ""
 
     @classmethod
     def build(
@@ -272,10 +275,13 @@ class QueryRelevance:
             for token in query_tokens:
                 _add_family(families, token)
 
+        stated_roles = tuple(item.strip() for item in roles if item and item.strip())
+        stated_technologies = tuple(item.strip() for item in technologies if item and item.strip())
         return cls(
             title_words=frozenset(title_words),
             families=frozenset(families),
             demand_words=frozenset(demand),
+            phrase=" ".join((*stated_roles, *stated_technologies)) or (query or "").strip(),
         )
 
     def empty(self) -> bool:
