@@ -26,6 +26,7 @@ from app.application.job.board_book import (
     links_in,
     to_json,
 )
+from app.application.job.board_scan import NO_CHOICES, BoardFit, fit_from_args
 from app.config.settings import get_settings
 from app.infrastructure.sources.board_registry import adapter_fetcher, load_boards
 from app.infrastructure.sources.client import build_source_client
@@ -69,7 +70,13 @@ async def harvest(client: httpx.AsyncClient, urls: list[str]) -> list[tuple[str,
     return found
 
 
-async def run(discovered: str, urls: list[str], *, limit: int = CHECKS_PER_RUN) -> dict[str, int]:
+async def run(
+    discovered: str,
+    urls: list[str],
+    *,
+    limit: int = CHECKS_PER_RUN,
+    fit: BoardFit = NO_CHOICES,
+) -> dict[str, int]:
     path = book_path(discovered)
     book = load_book(path)
     # Boards already named in the discovered file start as candidates too.
@@ -81,6 +88,7 @@ async def run(discovered: str, urls: list[str], *, limit: int = CHECKS_PER_RUN) 
             adapter_fetcher(client),
             limit=limit,
             pause=lambda: asyncio.sleep(PAUSE_SECONDS),
+            fit=fit,
         )
     save_book(path, book)
     chosen = boards_to_search(book)
@@ -98,7 +106,8 @@ def main() -> int:
     if not discovered:
         sys.stderr.write("Set APP_SOURCES__DISCOVERED_BOARDS_FILE to a writable path.\n")
         return 2
-    sys.stdout.write(f"{asyncio.run(run(discovered, sys.argv[1:]))}\n")
+    fit, urls = fit_from_args(sys.argv[1:])
+    sys.stdout.write(f"{asyncio.run(run(discovered, urls, fit=fit))}\n")
     return 0
 
 

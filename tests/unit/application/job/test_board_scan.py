@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from app.application.job.board_scan import (
+    BoardFit,
     BoardScore,
     best_boards,
+    fit_from_args,
     score_board,
     slugs_from_urls,
     suits_remote_candidate,
@@ -42,27 +44,43 @@ def test_greenhouse_boards_on_both_hosts_count() -> None:
     assert slugs_from_urls("greenhouse", urls) == ["acme", "beta"]
 
 
+FIT = BoardFit(roles=("python", "machine learning", "ai engineer"), country="EG", remote_only=True)
+
+
+def test_without_choices_every_role_suits() -> None:
+    assert suits_remote_candidate(raw("Account Executive", "Munich", False))
+    assert score_board("ashby", "x", [raw("Cook", "Rome", False)]).suitable == 1
+
+
+def test_fit_comes_from_the_command_line_flags() -> None:
+    fit, rest = fit_from_args(["--roles", "python, nlp", "--country", "eg", "--remote-only", "u"])
+
+    assert fit == BoardFit(("python", "nlp"), "EG", True) and rest == ["u"]
+    assert fit_from_args([]) == (BoardFit(), [])
+
+
 def test_a_role_of_the_wanted_kind_in_an_open_place_suits_the_candidate() -> None:
-    assert suits_remote_candidate(raw("Senior Python Engineer", "Remote", True))
-    assert suits_remote_candidate(raw("Machine Learning Engineer", "Remote · EMEA", True))
-    assert suits_remote_candidate(raw("AI Engineer", None, None))
+    assert suits_remote_candidate(raw("Senior Python Engineer", "Remote", True), FIT)
+    assert suits_remote_candidate(raw("Machine Learning Engineer", "Remote · EMEA", True), FIT)
+    assert suits_remote_candidate(raw("AI Engineer", None, None), FIT)
 
 
 def test_wrong_kind_onsite_or_country_locked_roles_do_not_suit() -> None:
-    assert not suits_remote_candidate(raw("Account Executive", "Remote", True))
-    assert not suits_remote_candidate(raw("Python Engineer", "Munich", False))
-    assert not suits_remote_candidate(raw("Python Engineer", "Canada Only", True))
-    assert not suits_remote_candidate(raw("Python Engineer", "San Francisco · Remote", True))
+    assert not suits_remote_candidate(raw("Account Executive", "Remote", True), FIT)
+    assert not suits_remote_candidate(raw("Python Engineer", "Munich", False), FIT)
+    assert not suits_remote_candidate(raw("Python Engineer", "Canada Only", True), FIT)
+    assert not suits_remote_candidate(raw("Python Engineer", "San Francisco · Remote", True), FIT)
 
 
 def test_boards_rank_by_suitable_roles_and_empty_ones_are_dropped() -> None:
     scores = [
-        score_board("ashby", "few", [raw("Python Engineer", "Remote", True)]),
-        score_board("ashby", "none", [raw("Account Executive", "Remote", True)]),
+        score_board("ashby", "few", [raw("Python Engineer", "Remote", True)], FIT),
+        score_board("ashby", "none", [raw("Account Executive", "Remote", True)], FIT),
         score_board(
             "lever",
             "many",
             [raw("Python Engineer", "Remote", True), raw("AI Engineer", "Remote", True)],
+            FIT,
         ),
     ]
 

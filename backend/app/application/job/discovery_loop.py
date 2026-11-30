@@ -14,6 +14,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 #: Role wordings tried after the caller's own query, widest last.
@@ -199,15 +200,36 @@ def description_shuts_egypt_out(text: str) -> bool:
     return bool(EXCLUDES_EGYPT.search(lowered)) or not OPEN_PATTERN.search(lowered)
 
 
-def open_to_remote_candidate(item: dict[str, Any]) -> bool:
-    """True when the role is remote and its location does not shut Egypt out.
+def open_to_remote_candidate(
+    item: dict[str, Any],
+    *,
+    country: str | None = None,
+    remote_only: bool = False,
+) -> bool:
+    """Whether a role passes the candidate's OWN location choices.
 
-    A city on-site role, or a remote role tied to another country ("Canada
-    Only", "United States, Remote"), is not. A role that names no place at
-    all stays open: nothing says Egypt is excluded.
+    Nothing here is a default. With no choices made the role is open: the
+    tool filters nothing the candidate did not ask it to filter.
+
+    * `remote_only` is the candidate's choice to see remote roles only; an
+      on-site role is then not open.
+    * `country` is the residence country the candidate chose to be matched
+      against. A role whose location is tied to another country, or whose
+      text shuts that country out, is then not open. A role that names no
+      place stays open: nothing says the country is excluded.
+
+    The wording rules for Egypt are tuned and kept for `EG`; any other
+    country goes through the shared residence-eligibility assessment.
     """
-    if str(item.get("remote_type", "")).upper() == "ONSITE":
+    if remote_only and str(item.get("remote_type", "")).upper() == "ONSITE":
         return False
+    if not country:
+        return True
+    description = str(item.get("description") or "")
+    if country != "EG":
+        places = ", ".join(str(place) for place in item.get("location") or [])
+        text = f"Location: {places}. {description}" if places else description
+        return not _closed_to(text, country)
     for place in item.get("location") or []:
         text = str(place).lower()
         if any(word in text for word in OPEN_LOCATION_WORDS):
@@ -216,4 +238,21 @@ def open_to_remote_candidate(item: dict[str, Any]) -> bool:
             text = text.replace(word, "")
         if text.strip(" ,;·-/()|"):
             return False
-    return not description_shuts_egypt_out(str(item.get("description") or ""))
+    return not description_shuts_egypt_out(description)
+
+
+def _closed_to(text: str, country: str) -> bool:
+    from app.domain.job.remote_eligibility import (
+        EligibilityStatus,
+        assess_remote_eligibility,
+    )
+
+    verdict = assess_remote_eligibility(
+        text,
+        candidate_country=country,
+        posting_url="",
+        observed_at=datetime.now(UTC),
+        source_name="discovery",
+        verified=True,
+    )
+    return verdict.status is EligibilityStatus.INELIGIBLE

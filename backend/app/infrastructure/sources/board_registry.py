@@ -19,6 +19,8 @@ import httpx
 
 from app.application.job.board_scan import (
     ATS_HOSTS,
+    NO_CHOICES,
+    BoardFit,
     BoardScore,
     best_boards,
     score_board,
@@ -167,6 +169,7 @@ async def scan_boards(
     keep: int = 40,
     concurrency: int = 12,
     per_ats_limit: int = 2000,
+    fit: BoardFit = NO_CHOICES,
 ) -> tuple[list[BoardScore], int]:
     """Score every candidate board; return the best and how many were read."""
     gate = asyncio.Semaphore(concurrency)
@@ -181,7 +184,7 @@ async def scan_boards(
             except Exception:
                 return
         read += 1
-        scores.append(score_board(ats, slug, jobs))
+        scores.append(score_board(ats, slug, jobs, fit))
 
     await asyncio.gather(
         *(one(ats, slug) for ats, slugs in slugs_by_ats.items() for slug in slugs[:per_ats_limit])

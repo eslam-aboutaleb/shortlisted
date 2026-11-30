@@ -30,20 +30,47 @@ NOT_SLUGS = frozenset(
 )
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 
-#: Title words of the roles the candidate looks for.
-ROLE_WORDS = (
-    "python",
-    "machine learning",
-    "ml engineer",
-    "ai engineer",
-    "applied ai",
-    "llm",
-    "data scientist",
-    "genai",
-    "nlp",
-    "backend",
-    "software engineer",
-)
+
+@dataclass(frozen=True, slots=True)
+class BoardFit:
+    """What "suits the candidate" means for a board scan: the candidate's own choices.
+
+    All empty, the default, means every role suits: the scan filters nothing
+    the candidate did not ask it to filter. `roles` are title words (the
+    candidate's target roles), `country` the residence country they chose to
+    be matched against, `remote_only` their choice to see remote roles only.
+    """
+
+    roles: tuple[str, ...] = ()
+    country: str | None = None
+    remote_only: bool = False
+
+
+NO_CHOICES = BoardFit()
+
+
+def fit_from_args(argv: Sequence[str]) -> tuple[BoardFit, list[str]]:
+    """The candidate's own choices from a command line, and the arguments left over.
+
+    `--roles python,machine learning`, `--country EG` and `--remote-only` are
+    the only flags. Without them every role suits.
+    """
+    roles: tuple[str, ...] = ()
+    country: str | None = None
+    remote_only = False
+    rest: list[str] = []
+    args = list(argv)
+    while args:
+        arg = args.pop(0)
+        if arg == "--roles" and args:
+            roles = tuple(part.strip() for part in args.pop(0).split(",") if part.strip())
+        elif arg == "--country" and args:
+            country = args.pop(0).strip().upper() or None
+        elif arg == "--remote-only":
+            remote_only = True
+        else:
+            rest.append(arg)
+    return BoardFit(roles, country, remote_only), rest
 
 
 def slugs_from_urls(ats: str, urls: Iterable[str]) -> list[str]:
@@ -61,10 +88,10 @@ def slugs_from_urls(ats: str, urls: Iterable[str]) -> list[str]:
     return list(found)
 
 
-def suits_remote_candidate(job: RawJob) -> bool:
-    """A role of the wanted kind that a remote candidate can take."""
+def suits_remote_candidate(job: RawJob, fit: BoardFit = NO_CHOICES) -> bool:
+    """A role that passes the candidate's own role, location and remote choices."""
     title = job.title.lower()
-    if not any(word in title for word in ROLE_WORDS):
+    if fit.roles and not any(word.lower() in title for word in fit.roles):
         return False
     places = [part.strip() for part in re.split(r"[·,;|/]", job.location_raw or "") if part.strip()]
     kind = {True: "REMOTE", False: "ONSITE"}.get(job.remote, "UNKNOWN")
@@ -73,7 +100,9 @@ def suits_remote_candidate(job: RawJob) -> bool:
             "remote_type": kind,
             "location": places,
             "description": job.description_html or "",
-        }
+        },
+        country=fit.country,
+        remote_only=fit.remote_only,
     )
 
 
@@ -85,8 +114,12 @@ class BoardScore:
     suitable: int
 
 
-def score_board(ats: str, slug: str, jobs: Sequence[RawJob]) -> BoardScore:
-    return BoardScore(ats, slug, len(jobs), sum(1 for job in jobs if suits_remote_candidate(job)))
+def score_board(
+    ats: str, slug: str, jobs: Sequence[RawJob], fit: BoardFit = NO_CHOICES
+) -> BoardScore:
+    return BoardScore(
+        ats, slug, len(jobs), sum(1 for job in jobs if suits_remote_candidate(job, fit))
+    )
 
 
 def best_boards(scores: Iterable[BoardScore], *, keep: int) -> list[BoardScore]:
