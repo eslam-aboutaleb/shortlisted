@@ -55,6 +55,7 @@ async def inspect_search_results(
     uow_factory: Callable[[], UnitOfWork],
     uow: UnitOfWork,
     remote_open_only: bool = False,
+    primary_families: frozenset[str] = frozenset(),
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     assert uow.repositories is not None
     if remote_open_only:
@@ -66,9 +67,9 @@ async def inspect_search_results(
             country=country or preferences.eligibility_country,
             remote_only=remote_only_chosen(preferences),
         )
-    selected = JobRanker.rank_by_query(candidates, preferences=preferences)[
-        : min(preferences.limits.shortlist, 10)
-    ]
+    selected = JobRanker.rank_by_query(
+        candidates, preferences=preferences, primary_families=primary_families
+    )[: min(preferences.limits.shortlist, 10)]
     records = []
     for entry in selected:
         record = await uow.repositories.jobs.get(entry.job.id, candidate_id=candidate_id)
@@ -92,7 +93,9 @@ async def inspect_search_results(
     excluded: list[dict[str, Any]] = []
     by_id = {record.id: record for record in refreshed}
     ranked = JobRanker.rank_by_query(
-        [record_to_job(record) for record in refreshed], preferences=preferences
+        [record_to_job(record) for record in refreshed],
+        preferences=preferences,
+        primary_families=primary_families,
     )
     for entry in ranked:
         job = entry.job
@@ -122,6 +125,7 @@ async def inspect_search_results(
                 "reasons": list(entry.reasons),
                 "title_matches": entry.in_title,
                 "requirement_matches": list(entry.in_requirements),
+                "primary_family": bool(entry.in_primary_family),
             },
         }
         await uow.repositories.jobs.save_listing_details(

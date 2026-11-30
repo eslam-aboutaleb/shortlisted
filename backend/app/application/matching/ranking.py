@@ -166,6 +166,7 @@ class QueryRankedJob:
     reasons: tuple[str, ...]
     in_title: int = 0
     in_requirements: tuple[str, ...] = ()
+    in_primary_family: int = 0
 
 
 class JobRanker:
@@ -203,7 +204,10 @@ class JobRanker:
 
     @staticmethod
     def rank_by_query(
-        jobs: Sequence[Job], *, preferences: SearchPreferences
+        jobs: Sequence[Job],
+        *,
+        preferences: SearchPreferences,
+        primary_families: frozenset[str] = frozenset(),
     ) -> list[QueryRankedJob]:
         wanted = _tokens((*preferences.included_roles, *preferences.technologies))
         entries = []
@@ -213,6 +217,12 @@ class JobRanker:
             # title says: a technology there is what makes a plain engineering
             # title a real match.
             in_requirements = tuple(sorted(wanted & _tokens((job.description, *job.skills))))
+            # What the candidate says they are outranks what they merely can do:
+            # an AI title sits above an infrastructure one that shares the same
+            # query words, without changing which postings qualify at all.
+            in_primary = (
+                1 if primary_families and _families(_tokens((job.title,))) & primary_families else 0
+            )
             matched = tuple(sorted(wanted & _tokens((job.title, job.description, *job.skills))))
             entries.append(
                 QueryRankedJob(
@@ -225,6 +235,7 @@ class JobRanker:
                     ),
                     in_title=len(in_title),
                     in_requirements=in_requirements,
+                    in_primary_family=in_primary,
                 )
             )
         return sorted(
@@ -232,7 +243,7 @@ class JobRanker:
             key=lambda entry: (
                 # A word in the title says what the role is; a word in a long
                 # description only says the company mentions it.
-                -(3 * entry.in_title + len(entry.matched_terms)),
+                -(3 * entry.in_title + 2 * entry.in_primary_family + len(entry.matched_terms)),
                 -entry.job.posted_at.timestamp() if entry.job.posted_at else math.inf,
                 entry.job.fingerprint,
             ),

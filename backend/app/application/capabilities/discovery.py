@@ -256,6 +256,7 @@ class DiscoveryCommands:
                 # it does not get to waste the rounds.
                 "query": _source_query(context.record.arguments.get("query"), relevance),
                 "remote_open_only": bool(country or remote_only),
+                "primary_role_families": sorted(relevance.primary_families),
             },
             source_names=[source.name for source in guarded],
             target=target,

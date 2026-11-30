@@ -122,3 +122,33 @@ async def test_hard_vetoes_are_separate_from_unknown_personal_authorization(
     assert result.checks["personal_work_authorization"] == "unknown"
     assert result.checks["fit"] == "unscored"
     assert result.checks["automatic_submission_authorized"] is False
+
+
+def test_a_title_in_the_candidates_own_role_family_outranks_one_their_skills_only_imply():
+    """The CV's headline role outranks its tool list: an AI title before an infra one."""
+    ids = SequentialGenerator("primary")
+    infra = replace(
+        normalize_raw_job(_raw_job(index=1, title="Site Reliability Engineer"), id_generator=ids),
+        posted_at=NOW,
+    )
+    backend = replace(
+        normalize_raw_job(_raw_job(index=2, title="Backend Engineer"), id_generator=ids),
+        posted_at=NOW,
+    )
+    ai = replace(
+        normalize_raw_job(_raw_job(index=3, title="AI Engineer"), id_generator=ids),
+        posted_at=NOW,
+    )
+    preferences = SearchPreferences(included_roles=("AI Engineer", "Python", "Terraform"))
+
+    without_primary = JobRanker.rank_by_query([infra, backend, ai], preferences=preferences)
+    ranked = JobRanker.rank_by_query(
+        [infra, backend, ai], preferences=preferences, primary_families=frozenset({"data"})
+    )
+
+    assert next(entry.job.id for entry in ranked) == ai.id
+    assert ranked[0].in_primary_family == 1
+    assert all(entry.in_primary_family == 0 for entry in ranked[1:])
+    assert sorted(entry.job.id for entry in without_primary) == sorted(
+        entry.job.id for entry in ranked
+    )
