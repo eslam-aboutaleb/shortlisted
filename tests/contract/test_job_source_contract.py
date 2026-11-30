@@ -74,7 +74,7 @@ class JobSourceContractTests:
 BOARD_TOKEN = "acme"
 
 _GREENHOUSE_LISTING = {
-    "content": [
+    "jobs": [
         {
             "id": 123456,
             "title": "Senior Engineer",
@@ -92,9 +92,7 @@ _GREENHOUSE_LISTING = {
             "tags": [],
         },
     ],
-    "page": 1,
-    "total": 2,
-    "total_pages": 1,
+    "meta": {"total": 2},
 }
 
 _GREENHOUSE_DETAILED = {
@@ -178,7 +176,7 @@ class TestGreenhouseSourceSatisfiesTheContract(JobSourceContractTests):
             ),
             rate_limit_per_host_rps=0,
         )
-        with pytest.raises(PermanentError, match="content is not a list"):
+        with pytest.raises(PermanentError, match="jobs is not a list"):
             await source.search(self.query)
 
     async def test_one_kind_with_one_identity_per_board(self) -> None:
