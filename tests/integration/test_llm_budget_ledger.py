@@ -351,3 +351,43 @@ async def test_a_dead_attempts_unknown_charge_does_not_block_new_attempts(ledger
     assert later
     # The unknown charge stays visible; it is history, not a lock.
     assert (await ledger.status(BudgetScope(candidate, "other")))["unknown_charges"] == 1
+
+
+async def test_a_denied_attempt_does_not_hold_its_key(ledger):
+    """A denial spent nothing: fix what it named and retry under the same key."""
+    candidate = str(uuid.uuid4())
+    scope = BudgetScope(candidate, "run")
+    ledger.limits = LLMBudgetSettings(per_run_usd=1, per_application_usd=1, daily_usd=1)
+    with pytest.raises(BudgetExceeded):
+        await ledger.reserve(scope, CostQuote("fake", Decimal(5), "v1"), "retry-me")
+
+    ledger.limits = LLMBudgetSettings(per_run_usd=10, per_application_usd=10, daily_usd=10)
+    assert await ledger.reserve(scope, CostQuote("fake", Decimal(5), "v1"), "retry-me")
+
+
+async def test_an_attempt_that_spent_nothing_does_not_hold_its_key(ledger):
+    """A provider that rejected the call cost nothing, so nothing is owed twice."""
+    candidate = str(uuid.uuid4())
+    scope = BudgetScope(candidate, "run")
+    first = await ledger.reserve(scope, CostQuote("fake", Decimal(2), "v1"), "free-failure")
+    await ledger.reconcile(first, Decimal(0))
+    assert await ledger.reserve(scope, CostQuote("fake", Decimal(2), "v1"), "free-failure")
+
+
+async def test_a_charge_that_went_through_still_holds_its_key(ledger):
+    """Paying twice for one attempt is exactly what the key exists to prevent."""
+    candidate = str(uuid.uuid4())
+    scope = BudgetScope(candidate, "run")
+    first = await ledger.reserve(scope, CostQuote("fake", Decimal(2), "v1"), "paid")
+    await ledger.reconcile(first, Decimal("0.25"))
+    with pytest.raises(BlockedError, match="already reserved"):
+        await ledger.reserve(scope, CostQuote("fake", Decimal(2), "v1"), "paid")
+
+
+async def test_an_unknown_charge_still_holds_its_key_while_it_could_be_running(ledger):
+    candidate = str(uuid.uuid4())
+    scope = BudgetScope(candidate, "run")
+    first = await ledger.reserve(scope, CostQuote("fake", Decimal(2), "v1"), "uncertain")
+    await ledger.reconcile(first, None)
+    with pytest.raises(BlockedError, match="already reserved"):
+        await ledger.reserve(scope, CostQuote("fake", Decimal(2), "v1"), "uncertain")
