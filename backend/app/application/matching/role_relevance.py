@@ -26,6 +26,7 @@ from typing import Final
 from app.application.job.search_matrix import (
     DEFAULT_ROLE_ALIASES,
     GENERAL_FAMILY,
+    ROLE_FAMILIES,
     _family_for,
 )
 from app.domain.common.text_norm import KEYWORD_NORMALIZER
@@ -85,6 +86,68 @@ TECHNOLOGY_RELATED_ROLE_WORDS: Final[dict[str, tuple[str, ...]]] = {
     "pytorch": ("data",),
 }
 
+#: Neighbouring titles a stated role brings in when the exact wording has no
+#: postings. A person asking for an AI engineer wants the ML engineer and the
+#: forward deployed engineer too, the way a job board shows them. Keyed by the
+#: role family of the stated role, so this works for any role, not only the
+#: ones with a technology word.
+FAMILY_NEIGHBOUR_TITLE_WORDS: Final[dict[str, tuple[str, ...]]] = {
+    "data": (
+        "ml",
+        "machine",
+        "learning",
+        "llm",
+        "genai",
+        "generative",
+        "nlp",
+        "vision",
+        "deep",
+        "neural",
+        "applied",
+        "inference",
+        "forward",
+        "deployed",
+        "research",
+        "scientist",
+        "ai",
+    ),
+    "backend": ("backend", "server", "api", "services", "platform", "fullstack", "stack"),
+    "frontend": ("frontend", "front", "ui", "web", "react", "javascript", "typescript"),
+    "devops": (
+        "devops",
+        "sre",
+        "reliability",
+        "platform",
+        "infrastructure",
+        "cloud",
+        "observability",
+    ),
+}
+
+#: The words that count as evidence in a posting's own requirements when its
+#: title is a plain engineering title. Only the words that name the role or its
+#: practice: the words every description uses ("data", "model", "system") are
+#: left out, or any posting would qualify.
+FAMILY_DEMAND_WORDS: Final[dict[str, tuple[str, ...]]] = {
+    "data": (
+        "ml",
+        "machine",
+        "learning",
+        "llm",
+        "genai",
+        "nlp",
+        "vision",
+        "neural",
+        "inference",
+        "ai",
+        "pytorch",
+        "tensorflow",
+    ),
+    "backend": ("backend", "api", "server", "microservice", "microservices", "rest", "graphql"),
+    "frontend": ("frontend", "react", "vue", "angular", "css", "ui"),
+    "devops": ("devops", "sre", "kubernetes", "terraform", "observability"),
+}
+
 #: Title words that name an engineering role without naming its family, so the
 #: requirements have to carry the rest of the evidence.
 GENERIC_ENGINEERING_WORDS: Final[frozenset[str]] = frozenset(
@@ -136,6 +199,11 @@ _FAMILY_HINTS: Final[dict[str, str]] = {"reliability": "devops", "sre": "devops"
 
 _NORMALIZER = KEYWORD_NORMALIZER
 
+#: The shared keyword sets, read once: the title words of a stated role's family.
+_ROLE_FAMILY_KEYWORDS: Final[dict[str, frozenset[str]]] = {
+    family: frozenset(keywords) for family, keywords in ROLE_FAMILIES.items()
+}
+
 
 def _tokens(value: str) -> frozenset[str]:
     return frozenset(_NORMALIZER.tokens(value))
@@ -179,6 +247,13 @@ class QueryRelevance:
             _add_family(families, role)
             for alias in DEFAULT_ROLE_ALIASES.get(role.casefold(), ()):
                 title_words |= _tokens(alias) - _FILLER_WORDS
+            # The role's own family and its neighbouring titles, so a stated
+            # role still finds the postings that spell it differently.
+            family = _family_for(role)
+            if family != GENERAL_FAMILY:
+                title_words |= _ROLE_FAMILY_KEYWORDS.get(family, frozenset())
+                title_words |= set(FAMILY_NEIGHBOUR_TITLE_WORDS.get(family, ()))
+                demand |= set(FAMILY_DEMAND_WORDS.get(family, ()))
 
         for technology in (item.strip() for item in technologies if item and item.strip()):
             technology_tokens = _tokens(technology)
