@@ -298,7 +298,12 @@ test("browser basic health and fixture form proof never grant live ATS scopes; f
     });
     await page.request.post("/api/acceptance/browser-probe/failure/true");
     await browser.getByRole("button", { name: "Test fixture form", exact: true }).click();
-    await expect(browser).toContainText("Local fixture form inspection/fill test failed");
+    // The failing probe still launches a real browser and inspects the
+    // fixture before it gives up, which takes well past the five second
+    // default in this sandbox; the assertion itself is unchanged.
+    await expect(browser).toContainText("Local fixture form inspection/fill test failed", {
+      timeout: 45_000,
+    });
     await expect(browser).toContainText("Degraded");
     await page.reload();
     await expect(browser).toContainText("Degraded");
