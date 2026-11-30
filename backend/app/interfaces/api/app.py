@@ -64,6 +64,7 @@ from app.interfaces.api.routers import (
     connections,
     dashboard,
     discovery,
+    fit_scans,
     health,
     history,
     jobs,
@@ -296,6 +297,7 @@ def _include_routers(app: FastAPI) -> None:
     app.state.mcp_transport = install_hosted_mcp(app)
     app.include_router(discovery.router, prefix=API_PREFIX)
     app.include_router(dashboard.router, prefix=API_PREFIX)
+    app.include_router(fit_scans.router, prefix=API_PREFIX)
     app.include_router(analytics.router, prefix=API_PREFIX)
     app.include_router(automation.router, prefix=API_PREFIX)
     app.include_router(agentic.router, prefix=API_PREFIX)

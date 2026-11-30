@@ -35,17 +35,21 @@ skipped until they undo it.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
+from app.application.matching.host_fit import HOST_MODEL_VERSION
 from app.domain.common.errors import PermanentError
 from app.domain.common.ids import CandidateId
 from app.domain.common.pagination import Cursor
 from app.domain.common.text_norm import JobStatus
 from app.domain.matching.ports import JobMatchRecord
 from app.domain.ports import ApplicationStatus, JobRecord
+from app.infrastructure.db.models import FitScan as FitScanModel
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.interfaces.api.routers.deps import Depends_principal
 
@@ -149,6 +153,28 @@ class RecommendedJob(BaseModel):
     weighted_score: float
     strengths: list[str] = Field(default_factory=list)
     gaps: list[str] = Field(default_factory=list)
+    #: What judged this posting: `host_agent` for a host verdict, otherwise
+    #: the stored model version. It is what keeps a host judgement from being
+    #: read as a model fit score.
+    evaluated_by: str | None = None
+
+
+class FitScanState(BaseModel):
+    """The candidate's newest explicit fit-scan request.
+
+    Recommendations are a judgement, and a judgement is made by the host
+    agent when the candidate asks for one. This is that ask: `REQUESTED`
+    means it is waiting to be picked up, `ANSWERED` means at least one
+    batch came back and `jobs_reviewed` says how many postings the host
+    actually judged. It never claims the whole shortlist was judged.
+    """
+
+    scan_id: str
+    status: str
+    jobs_requested: int
+    jobs_reviewed: int
+    requested_at: datetime | None = None
+    answered_at: datetime | None = None
 
 
 class DashboardSummary(BaseModel):
@@ -162,6 +188,14 @@ class DashboardSummary(BaseModel):
     #: The exact statuses behind each card, so a number is never a mystery.
     card_statuses: dict[str, list[str]]
     recommendations: list[RecommendedJob] = Field(default_factory=list)
+    #: Who judged the recommended postings. `host_agent` means the calling
+    #: agent judged them and no model ran; `model` means a stored fit score
+    #: exists. The card labels the list by this and never as a model score
+    #: when it was a host judgement.
+    recommended_by: str | None = None
+    #: The candidate's newest scan request, so an empty list can say whether
+    #: a scan is waiting rather than looking like nothing was ever asked.
+    fit_scan: FitScanState | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -263,6 +297,7 @@ def _recommended(job: JobRecord, match: JobMatchRecord) -> RecommendedJob:
         weighted_score=match.weighted_score,
         strengths=list(match.strengths),
         gaps=list(match.gaps),
+        evaluated_by=match.model_version,
     )
 
 
@@ -303,6 +338,45 @@ async def _recommendations(
     return recommended
 
 
+def _judged_by(recommendations: Sequence[RecommendedJob]) -> str | None:
+    """Who produced the stored judgements behind the list, if any.
+
+    Every record carries the version of whatever judged it, so the list can
+    say `host_agent` when the calling agent judged it and `model` when a fit
+    score does. An empty list says nothing rather than guessing.
+    """
+    if not recommendations:
+        return None
+    if all(item.evaluated_by == HOST_MODEL_VERSION for item in recommendations):
+        return HOST_MODEL_VERSION
+    return "model"
+
+
+async def _fit_scan_state(
+    uow: SqlAlchemyUnitOfWork,
+    candidate_id: CandidateId,
+) -> FitScanState | None:
+    """The candidate's newest scan request, or nothing if they never asked."""
+    row = (
+        await uow.session.execute(
+            select(FitScanModel)
+            .where(FitScanModel.candidate_id == str(candidate_id))
+            .order_by(FitScanModel.requested_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        return None
+    return FitScanState(
+        scan_id=str(row.id),
+        status=row.status,
+        jobs_requested=int(row.jobs_requested),
+        jobs_reviewed=int(row.jobs_reviewed),
+        requested_at=row.requested_at,
+        answered_at=row.answered_at,
+    )
+
+
 def _recommendation_limit(requested: int) -> int:
     """Clamp a requested recommendation count into the allowed range."""
     return max(1, min(requested, MAX_RECOMMENDATIONS))
@@ -322,6 +396,7 @@ __all__ = [
     "NEW_MATCH_STATUSES",
     "RECOMMENDATION_SCAN",
     "DashboardSummary",
+    "FitScanState",
     "RecommendedJob",
     "get_uow",
     "router",
@@ -370,6 +445,7 @@ async def dashboard_summary(
             tuple(ApplicationStatus(status) for status in CARD_STATUSES["needs_your_input"]),
         )
         recommendations = await _recommendations(uow, candidate_id, limit=wanted)
+        fit_scan = await _fit_scan_state(uow, candidate_id)
         await uow.commit()
     return DashboardSummary(
         new_matches=new_matches,
@@ -379,4 +455,6 @@ async def dashboard_summary(
         needs_your_input=needs_your_input,
         card_statuses={card: _statuses(card) for card in CARD_STATUSES},
         recommendations=recommendations,
+        recommended_by=_judged_by(recommendations),
+        fit_scan=fit_scan,
     )

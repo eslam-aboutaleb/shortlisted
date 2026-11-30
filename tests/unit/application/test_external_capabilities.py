@@ -53,12 +53,16 @@ def test_schemas_reject_unexpected_fields_and_identity_arguments() -> None:
 
 async def test_discovery_is_filtered_by_scope() -> None:
     assert [t.name for t in await _dispatcher([]).visible_tools()] == ["get_capabilities"]
+    # `get_fit_task` is a read: it hands the host agent the candidate's own
+    # search terms and a batch of their postings, so jobs:read is the whole
+    # grant it needs. The submit half is `submit_fit`, under discovery:write.
     assert {t.name for t in await _dispatcher(["jobs:read"]).visible_tools()} == {
         "get_capabilities",
         "list_jobs",
         "get_job",
         "get_apply_route",
         "get_user_decisions",
+        "get_fit_task",
     }
 
 

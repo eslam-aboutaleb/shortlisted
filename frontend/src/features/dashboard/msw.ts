@@ -9,7 +9,12 @@
 
 import { http, HttpResponse } from "msw";
 
-import type { DashboardSummary, DiscoveryRunSummary, FunnelAnalytics } from "@/lib/api";
+import type {
+  DashboardSummary,
+  DiscoveryRunSummary,
+  FitScanState,
+  FunnelAnalytics,
+} from "@/lib/api";
 import { DISCOVERY_RUNS, problem } from "@/test/handlers";
 
 export { problem };
@@ -32,6 +37,21 @@ export function dashboardSummary(
       needs_your_input: ["BLOCKED", "SUBMISSION_UNCERTAIN"],
     },
     recommendations: [],
+    recommended_by: null,
+    fit_scan: null,
+    ...overrides,
+  };
+}
+
+/** The scan request a press of "Start scan" answers with. */
+export function fitScan(overrides: Partial<FitScanState> = {}): FitScanState {
+  return {
+    scan_id: "scan-1",
+    status: "REQUESTED",
+    jobs_requested: 20,
+    jobs_reviewed: 0,
+    requested_at: "2026-02-01T09:00:00Z",
+    answered_at: null,
     ...overrides,
   };
 }
@@ -128,16 +148,22 @@ export function discoveryRuns(items: DiscoveryRunSummary[]): DiscoveryRunSummary
   return items;
 }
 
-/** Handlers for the three endpoints the dashboard reads. */
+/** Handlers for the endpoints the dashboard reads and the scan it asks for. */
 export function dashboardHandlers(
   options: {
     summary?: DashboardSummary;
     funnel?: FunnelAnalytics;
     /** The runs `GET /api/discovery/runs` answers with. */
     runs?: DiscoveryRunSummary[];
+    /** What a press of "Start scan" answers with. */
+    scan?: FitScanState;
   } = {},
 ) {
   return [
+    http.post("/api/fit-scans", () => HttpResponse.json(options.scan ?? fitScan())),
+    http.get("/api/fit-scans/latest", () =>
+      HttpResponse.json(options.summary?.fit_scan ?? null),
+    ),
     http.get("/api/dashboard/summary", () =>
       HttpResponse.json(options.summary ?? dashboardSummary()),
     ),
