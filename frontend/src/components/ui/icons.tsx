@@ -189,35 +189,11 @@ export function Mic(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-export function Paperclip(props: SVGProps<SVGSVGElement>) {
-  return (
-    <Icon {...props}>
-      <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-    </Icon>
-  );
-}
-
-export function Play(props: SVGProps<SVGSVGElement>) {
-  return (
-    <Icon {...props}>
-      <polygon points="6 3 20 12 6 21 6 3" />
-    </Icon>
-  );
-}
-
 export function Pause(props: SVGProps<SVGSVGElement>) {
   return (
     <Icon {...props}>
       <rect x="6" y="4" width="4" height="16" />
       <rect x="14" y="4" width="4" height="16" />
-    </Icon>
-  );
-}
-
-export function Square(props: SVGProps<SVGSVGElement>) {
-  return (
-    <Icon {...props}>
-      <rect width="18" height="18" x="3" y="3" rx="2" />
     </Icon>
   );
 }
@@ -261,46 +237,11 @@ export function Eye(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-export function Sliders(props: SVGProps<SVGSVGElement>) {
-  return (
-    <Icon {...props}>
-      <line x1="4" x2="4" y1="21" y2="14" />
-      <line x1="4" x2="4" y1="10" y2="3" />
-      <line x1="12" x2="12" y1="21" y2="12" />
-      <line x1="12" x2="12" y1="8" y2="3" />
-      <line x1="20" x2="20" y1="21" y2="16" />
-      <line x1="20" x2="20" y1="12" y2="3" />
-      <line x1="1" x2="7" y1="14" y2="14" />
-      <line x1="9" x2="15" y1="8" y2="8" />
-      <line x1="17" x2="23" y1="16" y2="16" />
-    </Icon>
-  );
-}
-
 export function ArrowDown(props: SVGProps<SVGSVGElement>) {
   return (
     <Icon {...props}>
       <path d="M12 5v14" />
       <path d="m19 12-7 7-7-7" />
-    </Icon>
-  );
-}
-
-export function ExternalLink(props: SVGProps<SVGSVGElement>) {
-  return (
-    <Icon {...props}>
-      <path d="M15 3h6v6" />
-      <path d="M10 14 21 3" />
-      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-    </Icon>
-  );
-}
-
-export function Plus(props: SVGProps<SVGSVGElement>) {
-  return (
-    <Icon {...props}>
-      <path d="M5 12h14" />
-      <path d="M12 5v14" />
     </Icon>
   );
 }

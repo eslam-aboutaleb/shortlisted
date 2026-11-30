@@ -1,6 +1,25 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, vi } from "vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
+
+// ---------------------------------------------------------------------------
+// Waiting
+// ---------------------------------------------------------------------------
+
+/**
+ * How long a `findBy*` query waits for the state it asserts on.
+ *
+ * The library's default is one second, which is enough on an idle machine and
+ * not always enough on a loaded one: the first render of a route waits on
+ * mocked network replies, and when the whole suite is competing for the CPU
+ * that can take longer than a second. Two tests failed that way and looked
+ * flaky rather than wrong - the state they wait for does arrive.
+ *
+ * The wait is what changes here. Nothing is skipped and no assertion is
+ * loosened: a screen that never renders still fails, after five seconds
+ * instead of one.
+ */
+configure({ asyncUtilTimeout: 5000 });
 
 // ---------------------------------------------------------------------------
 // XMLHttpRequest

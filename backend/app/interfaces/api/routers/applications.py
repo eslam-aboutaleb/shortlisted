@@ -1474,6 +1474,15 @@ async def prepare_application(
             plan=_plan_payload(outcome.plan),
         )
     async with uow:
+        # A provider the candidate disabled is a refusal, not a retry, so it is
+        # answered before anything that depends on the listing: the browser
+        # gate used to run only when the engine was built, which is after the
+        # listing check, so a disabled browser could be reported as a listing
+        # problem the candidate cannot act on.
+        from app.domain.connections.capability import ServiceType
+        from app.interfaces.api.capabilities import connection_authorizer
+
+        await connection_authorizer(request, candidate_id, ServiceType.BROWSER, get_uow)()
         job = await _job(uow, candidate_id, body.job_id)
         from app.application.application.policy import enforce_listing_availability
         from app.interfaces.api.submission_policy import enforce_saved_exclusions

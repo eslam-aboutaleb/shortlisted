@@ -71,22 +71,6 @@ export function useBatchRuns() {
   });
 }
 
-export function useBatch(id: string) {
-  return useQuery({
-    queryKey: AUTOMATION_KEYS.batch(id),
-    queryFn: () => api.getBatch(id),
-    enabled: Boolean(id),
-  });
-}
-
-export function useBatchItems(id: string) {
-  return useQuery({
-    queryKey: AUTOMATION_KEYS.batchItems(id),
-    queryFn: () => api.getBatchItems(id),
-    enabled: Boolean(id),
-  });
-}
-
 export function useStartBatch() {
   const qc = useQueryClient();
   return useMutation({
