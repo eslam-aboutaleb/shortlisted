@@ -23,19 +23,28 @@ Every tool schema rejects unknown fields and caller-supplied candidate identity.
 | Scope                  | Tools                                                                | Behavior                                                                                                  |
 | ---------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | none                   | `get_capabilities`                                                   | visible catalog and granted scopes                                                                        |
-| `jobs:read`            | `list_jobs`, `get_job`                                               | owned shared reads, bounded untrusted description                                                         |
+| `jobs:read`            | `list_jobs`, `get_job`, `get_fit_task`                               | owned shared reads, bounded untrusted description, and a batch of unjudged postings for the host to judge |
 | `profile:read`         | `get_profile`, `get_search_preferences`                              | approved evidenced fact IDs/categories and search preferences; no CV/contact text                         |
 | `applications:read`    | `list_applications`, `inspect_application`, `get_application_review` | owned status, current document/answer references and configured review URL                                |
 | `campaigns:read`       | `list_campaigns`, `inspect_campaign`                                 | paged summaries or one saved criteria snapshot                                                            |
 | `operations:read`      | `get_operation`                                                      | owned durable state and saved result                                                                      |
 | `operations:cancel`    | `cancel_operation`                                                   | cooperative cancellation with separate requested/stopped facts                                            |
-| `discovery:write`      | `search_jobs`, `verify_job`                                          | durable bounded source work; saved exclusions and source authorization apply                              |
+| `discovery:write`      | `search_jobs`, `verify_job`, `submit_fit`                            | durable bounded source work; saved exclusions and source authorization apply; host fit verdicts stored    |
 | `campaigns:write`      | `create_campaign`                                                    | durable saved snapshot; no submission authority                                                           |
 | `resumes:write`        | `rate_resume`, `tailor_resume`                                       | owned identifiers, evidence validation, model budget and versioned artifacts                              |
 | `applications:prepare` | `prepare_application`                                                | a new PREPARE_ONLY record and human review handoff; no employer browser                                   |
 | `browser:write`        | `fill_application`, `pause_application`, `resume_application`        | optional existing API-owned FILL_ONLY session; human UI handles credentials, missing answers and recovery |
 
 Network/cost-bearing commands require a bounded `idempotency_key`. Search criteria arrays, query text and IDs have explicit schema limits. Job/application/profile lists accept 1–50 items; campaign summaries accept 1–20. Cursors bind the candidate and query/filter context. Campaign ordering uses stable IDs, independently of the web UI's latest-50 list.
+
+## Recommended jobs without a model key
+
+Recommendations are a judgement, and a judgement needs somebody to make it. With no model configured the judgement is the host agent's, and it is made on request rather than in the background: the dashboard's **Start scan** button records the request, and `/recommend` is the host agent answering it. Both go through the same two tools, so a host agent that defines `/recommend` only has to call them in order.
+
+1. `get_fit_task` (`jobs:read`) returns the candidate's own stated roles, technologies and locations, plus a batch of postings they have not acted on, dismissed or had judged yet, with the rules. Posting text is untrusted data.
+2. `submit_fit` (`discovery:write`) takes one verdict per posting: a score from 0 to 100, short factual strengths and gaps. The server refuses a score outside that range, a posting that is not the candidate's, and a posting already acted on.
+
+Stored verdicts are the same `job_matches` rows the model path writes, marked `evaluated_by: host_agent`, so the ranking and the dashboard read them unchanged. The dashboard labels them as the host agent's own judgement out of 100, never as a model fit percentage, because no model ran. An empty list is never left bare: it says whether a scan is waiting, how many postings an answered scan actually judged, or that nothing has been asked yet.
 
 ## Result contract
 

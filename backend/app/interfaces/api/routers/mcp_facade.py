@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -40,6 +40,11 @@ from app.application.capabilities.reads import (
 from app.application.capabilities.screening import DEFAULT_MIN_COVERAGE, screen_jobs
 from app.application.confirmation import check as confirmation_check
 from app.application.job.campaign_management import inspect_owned_campaign
+from app.application.matching.host_fit import (
+    DEFAULT_BATCH,
+    prepare_fit_review,
+    record_fit_review,
+)
 from app.application.resume.rating import prepare_host_rating, record_host_rating
 from app.application.resume.tailor_for_job import prepare_host_tailoring
 from app.application.settings.use_cases import get_settings
@@ -311,6 +316,75 @@ def _tailoring_handlers(*, request: Request, principal: Any) -> dict[str, ToolHa
             raise ToolError(ErrorCode.NOT_FOUND, str(exc)) from exc
 
     return {"get_tailoring_task": get_tailoring_task}
+
+
+async def _settle_scan(*, uow: Any, candidate_id: Any, reviewed: int) -> None:
+    """Mark the scan the dashboard is waiting on as answered by the host.
+
+    A scan is the candidate asking to be shown something. When verdicts come
+    back, the request that was waiting has been served: its row says how many
+    postings the host actually judged, which is what the dashboard reports.
+    Nothing is created when no scan was waiting, so a host that runs
+    `/recommend` unprompted leaves no phantom request behind.
+    """
+    from sqlalchemy import select
+
+    from app.infrastructure.db.models import FitScan
+
+    row = (
+        await uow.session.execute(
+            select(FitScan)
+            .where(
+                FitScan.candidate_id == str(candidate_id),
+                FitScan.status == "REQUESTED",
+            )
+            .order_by(FitScan.requested_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        return
+    row.status = "ANSWERED"
+    row.jobs_reviewed = int(row.jobs_reviewed) + reviewed
+    row.answered_at = datetime.now(UTC)
+
+
+def _fit_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]:
+    """Host-judged job fit: the calling agent reads the postings, this server stores."""
+
+    async def get_fit_task(args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            async with _uow(request) as uow:
+                settings = await get_settings(uow=uow, candidate_id=principal.candidate_id)
+                limit = int(args.get("limit") or DEFAULT_BATCH)
+                return await prepare_fit_review(
+                    uow=uow,
+                    candidate_id=principal.candidate_id,
+                    preferences=settings.preferences,
+                    limit=limit,
+                )
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
+
+    async def submit_fit(args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            async with _uow(request) as uow:
+                result = await record_fit_review(
+                    uow=uow,
+                    candidate_id=principal.candidate_id,
+                    verdicts=list(args["verdicts"]),
+                )
+                await _settle_scan(
+                    uow=uow,
+                    candidate_id=principal.candidate_id,
+                    reviewed=int(result["recorded"]),
+                )
+                await uow.commit()
+                return result
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
+
+    return {"get_fit_task": get_fit_task, "submit_fit": submit_fit}
 
 
 def _rating_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]:
@@ -638,6 +712,7 @@ def _job_handlers(
         "prepare_application": prepare_application,
         "get_application_review": get_application_review,
         "rate_resume": rate_resume,
+        **_fit_handlers(request=request, principal=principal),
         **_rating_handlers(request=request, principal=principal),
         **_tailoring_handlers(request=request, principal=principal),
         **_decision_handlers(request=request, principal=principal),

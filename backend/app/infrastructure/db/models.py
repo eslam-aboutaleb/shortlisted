@@ -367,6 +367,39 @@ class SearchRun(_Stamped):
     error: Mapped[str | None] = mapped_column(Text)
 
 
+class FitScan(_Stamped):
+    """One explicit "start scan" request from the candidate.
+
+    Recommendations come from a judgement, and a judgement needs somebody to
+    make it. The candidate asks for a scan; the host agent picks the batch up
+    through `get_fit_task` and answers it through `submit_fit`. This row is
+    what lets the dashboard say "waiting for the host agent" honestly instead
+    of showing an empty list that looks like a failure.
+
+    `ANSWERED` means at least one batch came back. It is not "finished":
+    a candidate with hundreds of unjudged postings may run several batches,
+    and the row counts what was judged rather than claiming completeness
+    nobody checked.
+    """
+
+    __tablename__ = "fit_scans"
+    __table_args__ = (
+        CheckConstraint("status IN ('REQUESTED','ANSWERED','CANCELLED')", name="fit_scans_status"),
+        Index("ix_fit_scans_candidate_id_requested_at", "candidate_id", "requested_at"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, default="REQUESTED", server_default="REQUESTED")
+    #: How many postings the candidate's request was for, and how many the
+    #: host agent has judged so far.
+    jobs_requested: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    jobs_reviewed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class SearchMatrixEntry(_Stamped):
     __tablename__ = "search_matrix_entries"
     __table_args__ = (

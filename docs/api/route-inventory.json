@@ -504,6 +504,24 @@
     "handler": "app.interfaces.api.sse.stream.stream"
   },
   {
+    "path": "/api/fit-scans",
+    "method": "GET",
+    "operation_id": "list_scans_api_fit_scans_get",
+    "handler": "app.interfaces.api.routers.fit_scans.list_scans"
+  },
+  {
+    "path": "/api/fit-scans",
+    "method": "POST",
+    "operation_id": "request_scan_api_fit_scans_post",
+    "handler": "app.interfaces.api.routers.fit_scans.request_scan"
+  },
+  {
+    "path": "/api/fit-scans/latest",
+    "method": "GET",
+    "operation_id": "latest_scan_api_fit_scans_latest_get",
+    "handler": "app.interfaces.api.routers.fit_scans.latest_scan"
+  },
+  {
     "path": "/api/health",
     "method": "GET",
     "operation_id": "health_api_health_get",
