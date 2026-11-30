@@ -123,6 +123,71 @@ ROLE_FAMILIES: Final[dict[str, frozenset[str]]] = {
             "linux",
         }
     ),
+    "mobile": frozenset(
+        {
+            "mobile",
+            "ios",
+            "android",
+            "swift",
+            "kotlin",
+            "flutter",
+            "react-native",
+            "xamarin",
+            "app",
+        }
+    ),
+    "security": frozenset(
+        {
+            "security",
+            "appsec",
+            "infosec",
+            "cyber",
+            "cybersecurity",
+            "pentest",
+            "penetration",
+            "vulnerability",
+            "threat",
+            "iam",
+            "cryptography",
+            "soc",
+        }
+    ),
+    "qa": frozenset(
+        {
+            "qa",
+            "quality",
+            "test",
+            "testing",
+            "tester",
+            "sdet",
+            "automation",
+            "regression",
+        }
+    ),
+    "design": frozenset(
+        {
+            "design",
+            "designer",
+            "ux",
+            "ui",
+            "figma",
+            "prototype",
+            "prototyping",
+            "wireframe",
+            "usability",
+        }
+    ),
+    "product": frozenset(
+        {
+            "product",
+            "pm",
+            "owner",
+            "roadmap",
+            "discovery",
+            "stakeholder",
+            "stakeholders",
+        }
+    ),
 }
 
 #: The family of a role that matches no keyword set.

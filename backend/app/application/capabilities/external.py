@@ -274,6 +274,9 @@ SEARCH_CRITERIA.update(
             "maxItems": 3,
             "items": {"enum": ["REMOTE", "HYBRID", "ONSITE"]},
         },
+        # Opt-in: asks the configured model for neighbouring job titles. The
+        # built-in role families work without it and without a model.
+        "expand_roles_with_model": {"type": "boolean"},
     }
 )
 

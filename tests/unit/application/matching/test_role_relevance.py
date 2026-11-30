@@ -177,3 +177,29 @@ def test_the_primary_families_come_from_the_roles_not_the_skills() -> None:
     assert from_cv.primary_families == frozenset({"data"})
     assert "devops" in from_cv.families
     assert "devops" not in from_cv.primary_families
+
+
+def test_a_role_the_families_know_now_includes_the_newer_families() -> None:
+    qa = QueryRelevance.build(roles=("qa engineer",))
+    assert qa.accepts(title="QA Automation Engineer")
+    assert qa.accepts(title="SDET")
+    assert not qa.accepts(title="Backend Engineer")
+
+    ios = QueryRelevance.build(roles=("ios engineer",))
+    assert ios.accepts(title="Android Developer")
+    assert ios.accepts(title="React Native Developer")
+
+    security = QueryRelevance.build(roles=("security engineer",))
+    assert security.accepts(title="Application Security Engineer")
+
+    product = QueryRelevance.build(roles=("product manager",))
+    assert product.accepts(title="Senior Product Manager")
+
+
+def test_a_qa_title_is_still_off_target_when_qa_was_not_asked_for() -> None:
+    assert not QueryRelevance.build(technologies=("python",)).accepts(
+        title="QA Engineer", requirement_words=("python",)
+    )
+    assert not QueryRelevance.build(roles=("backend engineer",)).accepts(
+        title="Software Engineer Intern", requirement_words=("backend",)
+    )

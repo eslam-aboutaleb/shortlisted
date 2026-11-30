@@ -393,3 +393,42 @@ def test_a_placeholder_query_does_not_beat_the_cv_wording() -> None:
     assert _source_query("", from_cv) == "ai engineer python"
     assert _source_query("ml engineer", from_cv) == "ml engineer"
     assert _source_query("jobs", QueryRelevance.build()) == "jobs"
+
+
+async def test_model_assisted_expansion_is_off_unless_the_search_asks_for_it() -> None:
+    from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
+
+    llm = FakeLLMProvider()
+    llm.when(purpose="role_expansion").returns({"titles": ["AI Engineer"]})
+    jobs = [item("ai", title="AI Engineer", requirement_matches=())]
+
+    async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
+        return {"jobs": jobs, "sources_queried": 1, "errors": []}
+
+    def commands_with(arguments: dict[str, Any]) -> Any:
+        context = FakeContext()
+        context.record.arguments = arguments
+        return (
+            DiscoveryCommands(
+                uow_factory=lambda: FakeUow(set()),  # type: ignore[arg-type, return-value]
+                sources=(),
+                fx=None,  # type: ignore[arg-type]
+                events=None,  # type: ignore[arg-type]
+                llm=llm,
+            ),
+            context,
+        )
+
+    off, off_context = commands_with({"roles": ["prompt engineer"]})
+    await off._until_target(
+        off_context, one_pass, (SimpleNamespace(name="ashby"),), CandidateId("owner"), 1
+    )
+    assert llm.call_count == 0
+
+    on, on_context = commands_with({"roles": ["prompt engineer"], "expand_roles_with_model": True})
+    result, info = await on._until_target(
+        on_context, one_pass, (SimpleNamespace(name="ashby"),), CandidateId("owner"), 1
+    )
+    assert llm.call_count == 1
+    assert [j["id"] for j in result["jobs"]] == ["ai"]
+    assert info["target_met"]

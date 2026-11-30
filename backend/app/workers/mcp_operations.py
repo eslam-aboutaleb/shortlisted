@@ -198,6 +198,13 @@ async def _with_dashboard_options(config: Settings, engine: Any) -> Settings:
         return config
 
 
+def _model_gateway(config: Any) -> Any:
+    """The model gateway, imported here so a keyless deployment still starts."""
+    from app.infrastructure.llm.gateway import LiteLLMGateway
+
+    return LiteLLMGateway(config)
+
+
 async def execute(
     settings: Settings | None = None, *, principal: str | None = None
 ) -> dict[str, int]:
@@ -218,6 +225,7 @@ async def execute(
             tuple(registry.job_sources()),
             build_fx_provider(config) or UnavailableFXRateProvider(),
             InProcessEventBus(),
+            llm=_model_gateway(config),
         )
 
         async def authorize(record: OperationRecord) -> None:
