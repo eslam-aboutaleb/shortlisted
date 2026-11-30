@@ -357,6 +357,13 @@ class SearchRun(_Stamped):
     jobs_unique_live: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     discover_deficit: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     source_health: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    #: What the cycle searched with, in the words the candidate set: the
+    #: roles, technologies and locations the effective preferences carried.
+    #: A run has to explain itself later, when the settings that produced it
+    #: have changed; the preferences hash alone cannot. `{}` on a row written
+    #: before this column existed reads as "not recorded", never as a run
+    #: that searched for nothing.
+    search_plan: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     error: Mapped[str | None] = mapped_column(Text)
 
 

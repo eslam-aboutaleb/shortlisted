@@ -400,9 +400,11 @@ describe("dashboard — search activity", () => {
     // number on every run, so the two that are hidden are named by
     // what they scored and asserted absent — a cap that dropped the
     // oldest instead would render those and drop these.
-    expect(within(activity).getByText("5 matches scored")).toBeInTheDocument();
-    expect(within(activity).queryByText("17 matches scored")).toBeNull();
-    expect(within(activity).queryByText("19 matches scored")).toBeNull();
+    // Each card states the whole funnel, so the scored count is read
+    // inside the sentence that carries the rest of it.
+    expect(within(activity).getByText(/^12 found · .*· 5 scored$/)).toBeInTheDocument();
+    expect(within(activity).queryByText(/· 17 scored$/)).toBeNull();
+    expect(within(activity).queryByText(/· 19 scored$/)).toBeNull();
 
     // What the cap hid, in both numbers a reader can check: what is
     // shown, and how many runs exist. A list that simply stopped
@@ -428,6 +430,108 @@ describe("dashboard — search activity", () => {
     // to a list that hid something, and nowhere else.
     expect(within(activity).queryByText(/Showing the/)).toBeNull();
     expect(within(activity).queryByText(/not listed on this page/)).toBeNull();
+  });
+
+  it("explains what a run searched for, who answered, and why it kept nothing", async () => {
+    // A run that recorded everything the row holds: the terms, two
+    // sources where one failed, and a funnel that kept nothing because
+    // the candidate's own rules emptied it.
+    server.use(
+      ...dashboardHandlers({
+        summary: SUMMARY,
+        runs: [
+          discoveryRun({
+            run_id: "run-explained",
+            run_key: "run-key-explained",
+            jobs_discovered: 40,
+            jobs_deduplicated: 6,
+            jobs_filtered_out: 34,
+            jobs_shortlisted: 0,
+            jobs_scored: 0,
+            search_plan: {
+              roles: ["Python Engineer", "Backend Engineer"],
+              technologies: ["PostgreSQL"],
+              locations: ["Cairo"],
+            },
+            sources: [
+              { name: "greenhouse", status: "ok", fetched_count: 31 },
+              { name: "lever", status: "failed", fetched_count: 0 },
+            ],
+          }),
+        ],
+      }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const activity = await screen.findByRole("region", { name: /search activity/i });
+    expect(
+      within(activity).getByText(
+        "Roles: Python Engineer, Backend Engineer · Technologies: PostgreSQL · Locations: Cairo",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(activity).getByText("1 of 2 sources answered · 1 failed (lever)"),
+    ).toBeInTheDocument();
+    expect(
+      within(activity).getByText("40 found · 6 duplicates · 34 filtered out by your rules · 0 kept for scoring · 0 scored"),
+    ).toBeInTheDocument();
+    // The reason is stated only because the run kept nothing, and it
+    // names the stage that emptied it rather than blaming the sources.
+    expect(
+      within(activity).getByText(
+        "Every posting found was filtered out by your saved rules (roles, location, salary, freshness).",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says a run kept postings but nothing scored when no model is configured", async () => {
+    server.use(
+      ...dashboardHandlers({
+        summary: SUMMARY,
+        runs: [
+          discoveryRun({
+            run_id: "run-unscored",
+            run_key: "run-key-unscored",
+            jobs_shortlisted: 7,
+            jobs_scored: 0,
+          }),
+        ],
+      }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const activity = await screen.findByRole("region", { name: /search activity/i });
+    expect(
+      within(activity).getByText("7 kept, none scored: fit scoring needs a model key."),
+    ).toBeInTheDocument();
+  });
+
+  it("says a run recorded no search terms instead of implying it searched for nothing", async () => {
+    server.use(
+      ...dashboardHandlers({
+        summary: SUMMARY,
+        runs: [
+          discoveryRun({
+            run_id: "run-legacy",
+            run_key: "run-key-legacy",
+            search_plan: {},
+            sources: [],
+          }),
+        ],
+      }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const activity = await screen.findByRole("region", { name: /search activity/i });
+    expect(
+      within(activity).getByText("What this run searched for was not recorded."),
+    ).toBeInTheDocument();
+    expect(
+      within(activity).getByText("No source results were recorded for this run."),
+    ).toBeInTheDocument();
   });
 
   it("says there have been no searches rather than showing an empty grid", async () => {

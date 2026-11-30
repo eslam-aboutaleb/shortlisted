@@ -82,6 +82,7 @@ def _to_row(run: Mapping[str, Any]) -> dict[str, Any]:
         "jobs_fetched_raw": run.get("jobs_fetched_raw", 0),
         "jobs_unique_live": run.get("jobs_unique_live", 0),
         "discover_deficit": run.get("discover_deficit", 0),
+        "search_plan": dict(run.get("search_plan") or {}),
     }
 
 
