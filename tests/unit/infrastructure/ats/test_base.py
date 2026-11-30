@@ -754,3 +754,108 @@ def test_a_per_load_uuid_prefix_is_not_part_of_a_field_id() -> None:
     )
     ids = [f.field_id for f in extract_form_from_html(html, step_index=0).fields]
     assert ids == ["q1", "_consent-0"]
+
+
+# ---------------------------------------------------------------------------
+# Submit, the answered-by-name fill, signup and the confirmation text
+# ---------------------------------------------------------------------------
+
+
+async def test_submit_clicks_the_submit_button_and_reports_none_when_absent() -> None:
+    page = FakePage('<html><body><form><button type="submit">Submit application</button></form>')
+    page.will_find("get_by_role", "button:Submit application")
+
+    assert await BaseATSAdapter().submit(page) is True
+    assert page.actions == [("click", "get_by_role('button', name='Submit application')", None)]
+
+    bare = FakePage("<html><body><form><button>Cancel</button></form></body></html>")
+    assert await BaseATSAdapter().submit(bare) is False
+
+
+async def test_a_submit_button_the_page_cannot_find_is_not_clicked() -> None:
+    page = FakePage('<html><body><form><button type="submit">Submit</button></form></body></html>')
+
+    assert await BaseATSAdapter().submit(page) is False
+    assert page.actions == []
+
+
+async def test_an_answer_the_candidate_gave_by_name_is_typed_into_the_resolved_control() -> None:
+    page = FakePage(FORM_HTML)
+    page.will_find("get_by_label", "First name")
+
+    await BaseATSAdapter().fill_unresolved(page, _field(kind=FieldKind.UNKNOWN), "Ada")
+
+    assert page.actions == [("fill", "get_by_label('First name')", "Ada")]
+
+
+async def test_an_unknown_control_with_no_selector_is_refused_loudly() -> None:
+    page = FakePage(FORM_HTML)
+
+    with pytest.raises(PermanentError):
+        await BaseATSAdapter().fill_unresolved(page, _field(kind=FieldKind.UNKNOWN), "Ada")
+
+    assert page.actions == []
+
+
+_SIGNUP = (
+    "<html><body><form>"
+    '<label for="e">Email</label><input id="e" type="email">'
+    '<label for="p">Password</label><input id="p" type="password">'
+    '<input type="hidden" name="csrf"><button type="submit">Create account</button>'
+    "</form></body></html>"
+)
+
+
+async def test_a_plain_signup_form_is_recognised_with_its_two_fields_and_button() -> None:
+    form = await BaseATSAdapter().signup_form(FakePage(_SIGNUP))
+
+    assert form is not None
+    assert [f.input_type for f in form.fields] == ["email", "password"]
+    assert form.submit_label == "Create account"
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<html><body><p>No form here</p></body></html>",
+        '<html><body><form><input type="email"><input type="email"></form></body></html>',
+        '<html><body><form><input type="email"><input type="password">'
+        '<input type="password"></form></body></html>',
+        '<html><body><form><input type="email"><input type="tel" required></form></body></html>',
+    ],
+)
+async def test_a_form_that_is_not_plain_is_not_a_signup(html: str) -> None:
+    assert await BaseATSAdapter().signup_form(FakePage(html)) is None
+
+
+async def test_signup_types_the_credentials_and_clicks_the_button() -> None:
+    page = FakePage(_SIGNUP)
+    page.will_find("get_by_label", "email")
+    page.will_find("get_by_label", "Password")
+    page.will_find("get_by_label", "Email")
+    page.will_find("get_by_role", "button:Create account")
+
+    assert await BaseATSAdapter().signup(page, email="a@b.c", password="pw") is True
+
+    filled = [(target, value) for action, target, value in page.actions if action == "fill"]
+    assert ("get_by_label('Email')", "a@b.c") in filled
+    assert ("get_by_label('Password')", "pw") in filled
+
+
+async def test_signup_without_a_form_does_nothing() -> None:
+    page = FakePage("<html><body>nothing</body></html>")
+
+    assert await BaseATSAdapter().signup(page, email="a@b.c", password="pw") is False
+    assert page.actions == []
+
+
+async def test_the_confirmation_text_is_the_heading_or_a_phrase_from_the_body() -> None:
+    adapter = BaseATSAdapter()
+    heading = FakePage("<html><body><h2>Application received</h2></body></html>")
+    inline = FakePage("<html><body><p>Hello. Your application has been submitted. Bye.</p></body>")
+    nothing = FakePage("<html><body><p>Fill in the form</p></body></html>")
+
+    assert await adapter.confirmation_text(heading) == "Application received"
+    assert "submitted" in await adapter.confirmation_text(inline)
+    assert await adapter.confirmation_text(nothing) == ""
+    assert await adapter.captcha_challenge(nothing) is None
