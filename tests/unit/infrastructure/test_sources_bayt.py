@@ -57,6 +57,34 @@ class _Scrape:
         return self.result
 
 
+def _page_source(page: str, *, status: int = 200) -> BaytSource:
+    """A source whose posting page answers with `page`."""
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("robots.txt"):
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        return httpx.Response(status, text=page)
+
+    http = PoliteClient(
+        label="Bayt", client=httpx.AsyncClient(transport=httpx.MockTransport(serve))
+    )
+    return BaytSource(scrape=_Scrape(_frame()), http=http)
+
+
+_POSTING_PAGE = """
+<html><head><script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "JobPosting",
+ "title": "AI Engineer",
+ "description": "<p>Build models. Kubernetes and Python.</p>",
+ "datePosted": "2026-11-26",
+ "employmentType": "FULL_TIME",
+ "hiringOrganization": {"@type": "Organization", "name": "Acme"},
+ "jobLocation": {"@type": "Place", "address": {"@type": "PostalAddress",
+   "addressLocality": "Cairo", "addressRegion": "Cairo", "addressCountry": "EG"}}}
+</script></head><body></body></html>
+"""
+
+
 def _source(scrape: _Scrape, robots: str = "") -> BaytSource:
     def serve(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text=robots or "User-agent: *\nAllow: /\n")
@@ -147,15 +175,35 @@ def test_the_real_library_resolves_and_exposes_the_scrape_entry_point() -> None:
 
 
 async def test_get_job_matches_by_url_and_the_source_is_keyless() -> None:
-    source = _source(_Scrape(_frame(_row())))
+    source = _page_source(_POSTING_PAGE)
     job = await source.get_job("https://www.bayt.com/en/egypt/jobs/ai-engineer-1")
     assert job.external_id == "bayt-1"
-    with pytest.raises(PermanentError, match="no Bayt posting"):
-        await source.get_job("https://www.bayt.com/en/egypt/jobs/other-2/")
+    assert job.title == "AI Engineer"
+    assert job.company_raw == "Acme"
+    assert "Kubernetes" in job.description_html
+    assert job.location_raw == "Cairo, Egypt"
+    assert job.posted_at is not None and job.posted_at.date() == date(2026, 11, 26)
+    assert job.employment_type == "FULL_TIME"
+    assert job.raw == {"experimental": True, "via": "ld+json"}
     assert await source.is_configured() is True
     assert source.requires_credentials is False
     assert await source.supports_application() is False
     await source.close()
+
+
+async def test_a_posting_that_is_gone_is_a_permanent_named_failure() -> None:
+    with pytest.raises(PermanentError) as gone:
+        await _page_source("", status=404).get_job(
+            "https://www.bayt.com/en/egypt/jobs/ai-engineer-1"
+        )
+    assert gone.value.details["status"] == 404
+
+
+async def test_a_page_without_a_posting_is_a_permanent_named_failure() -> None:
+    with pytest.raises(PermanentError, match="no Bayt posting"):
+        await _page_source("<html><body>nothing here</body></html>").get_job(
+            "https://www.bayt.com/en/egypt/jobs/ai-engineer-1"
+        )
 
 
 async def test_the_place_searched_is_only_the_one_the_user_chose() -> None:

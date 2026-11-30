@@ -18,13 +18,16 @@ role and eligibility gates decide what the candidate sees.
 from __future__ import annotations
 
 import asyncio
+import json
 import math
+import re
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Any
 
 from app.domain.common.errors import PermanentError, TransientError
+from app.domain.job.country_names import country_name
 from app.domain.ports import JobQuery, RawJob
 from app.infrastructure.sources.feed_cache import TtlCache
 from app.infrastructure.sources.polite import PoliteClient
@@ -33,6 +36,11 @@ SITE = "bayt"
 BASE_URL = "https://www.bayt.com"
 CACHE_SECONDS = 1800.0
 RESULTS_WANTED = 20
+
+#: Statuses that mean the posting itself is gone.
+_GONE_STATUSES: frozenset[int] = frozenset({404, 410})
+
+_LD_JSON = re.compile(r'<script[^>]+type="application/ld\+json"[^>]*>(.*?)</script>', re.S | re.I)
 
 Scrape = Callable[..., Any]
 
@@ -81,10 +89,30 @@ class BaytSource:
         return list(await self._cache.get((term, place), lambda: self._load(term, place)))
 
     async def get_job(self, job_url: str) -> RawJob:
-        for job in await self.search(JobQuery(keywords=())):
-            if job.url.rstrip("/") == job_url.strip().rstrip("/"):
-                return job
-        raise PermanentError("no Bayt posting with that URL", details={"url": job_url})
+        """Read one posting from its own page.
+
+        A search scrape answers the query, not the URL, and its rows carry no
+        description - which is why a posting could not be refreshed and why
+        every Bayt posting looked like it named no technology at all. The
+        posting page itself publishes a JSON-LD `JobPosting` with the body, so
+        that is what is read here.
+        """
+        await self._http.ensure_allowed(job_url)
+        response = await self._http.get(job_url)
+        if response.status_code in _GONE_STATUSES:
+            raise PermanentError(
+                "Bayt posting is gone",
+                details={"url": job_url, "status": response.status_code},
+            )
+        if response.status_code >= 400:
+            raise TransientError(
+                f"Bayt answered {response.status_code} for a posting",
+                details={"url": job_url},
+            )
+        job = _posting_from_page(response.text, job_url)
+        if job is None:
+            raise PermanentError("no Bayt posting with that URL", details={"url": job_url})
+        return job
 
     async def supports_application(self) -> bool:
         return False
@@ -141,7 +169,69 @@ def _posted(value: Any) -> datetime | None:
         return value if value.tzinfo else value.replace(tzinfo=UTC)
     if isinstance(value, date):
         return datetime(value.year, value.month, value.day, tzinfo=UTC)
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
     return None
+
+
+def _posting_from_page(page: str, url: str) -> RawJob | None:
+    """The posting a page publishes as JSON-LD, or `None` when it publishes none."""
+    for block in _LD_JSON.findall(page or ""):
+        try:
+            data = json.loads(block.strip())
+        except ValueError:
+            continue
+        for item in data if isinstance(data, list) else [data]:
+            if isinstance(item, dict) and str(item.get("@type", "")).lower() == "jobposting":
+                return _job_from_ld(item, url)
+    return None
+
+
+def _job_from_ld(item: dict[str, Any], url: str) -> RawJob | None:
+    title = _text(item.get("title"))
+    if not title:
+        return None
+    organisation = item.get("hiringOrganization")
+    company = _text(organisation.get("name")) if isinstance(organisation, dict) else ""
+    employment = item.get("employmentType")
+    return RawJob(
+        source="bayt",
+        external_id=_posting_id(url),
+        url=url,
+        title=title,
+        description_html=_text(item.get("description")),
+        company_raw=company,
+        location_raw=_place(item.get("jobLocation")),
+        remote=None,
+        posted_at=_posted(item.get("datePosted")),
+        employment_type=_text(employment) if isinstance(employment, str) else None,
+        raw={"experimental": True, "via": "ld+json"},
+    )
+
+
+def _posting_id(url: str) -> str:
+    """`bayt-<number>`, the identity the listing scrape stamps on the same posting."""
+    match = re.search(r"-(\d+)/?$", url.split("?", 1)[0])
+    return f"bayt-{match.group(1)}" if match else url
+
+
+def _place(job_location: Any) -> str | None:
+    """The posting's place, written the way a person reads it."""
+    address = job_location.get("address") if isinstance(job_location, dict) else None
+    if not isinstance(address, dict):
+        return None
+    code = _text(address.get("addressCountry"))
+    parts = [
+        _text(address.get("addressLocality")),
+        _text(address.get("addressRegion")),
+        country_name(code) or code,
+    ]
+    unique = [part for index, part in enumerate(parts) if part and part not in parts[:index]]
+    return ", ".join(unique) or None
 
 
 def _salary(record: dict[str, Any]) -> tuple[str | None, str | None]:
