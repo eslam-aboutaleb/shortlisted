@@ -170,12 +170,15 @@ class QueryRelevance:
         demand: set[str] = set()
 
         for role in (item.strip() for item in roles if item and item.strip()):
-            role_tokens = _tokens(role)
+            # "Engineer" and "developer" are not role words: every title has
+            # one, so carrying them would make every posting a match. The
+            # family of the role is read from the whole phrase, though.
+            role_tokens = _tokens(role) - _FILLER_WORDS
             title_words |= role_tokens
-            demand |= role_tokens - _FILLER_WORDS
+            demand |= role_tokens
             _add_family(families, role)
             for alias in DEFAULT_ROLE_ALIASES.get(role.casefold(), ()):
-                title_words |= _tokens(alias)
+                title_words |= _tokens(alias) - _FILLER_WORDS
 
         for technology in (item.strip() for item in technologies if item and item.strip()):
             technology_tokens = _tokens(technology)

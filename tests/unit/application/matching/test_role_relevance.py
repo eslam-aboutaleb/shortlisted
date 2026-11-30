@@ -93,3 +93,15 @@ def test_an_unknown_technology_still_matches_its_own_title_word() -> None:
     relevance = QueryRelevance.build(technologies=("elixir",))
     assert relevance.accepts(title="Elixir Developer")
     assert not relevance.accepts(title="Frontend Engineer", requirement_words=("react",))
+
+
+def test_the_word_engineer_in_the_requested_role_is_not_itself_a_match() -> None:
+    relevance = QueryRelevance.build(roles=("backend engineer",), technologies=("python",))
+    assert not relevance.accepts(
+        title="Staff Site Reliability Engineer",
+        requirement_words=("backend", "engineer", "python"),
+    )
+    assert relevance.accepts(
+        title="Senior Backend Software Engineer",
+        requirement_words=("backend", "engineer", "python"),
+    )
