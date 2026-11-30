@@ -51,8 +51,10 @@ logs/
 /*.rtf
 /*.odt
 
-# Documentation (scratch/working docs; keep local, never commit)
-docs/
+# Documentation. The docs/ tree is tracked and published (docs/README.md is
+# its index). Scratch notes stay out of it: keep them in docs/scratch/, which
+# is ignored, or outside the repository entirely.
+/docs/scratch/
 
 # OS / editor
 .DS_Store
