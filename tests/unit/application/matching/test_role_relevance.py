@@ -260,3 +260,12 @@ def test_a_bare_role_head_noun_does_not_make_a_department_role_a_data_role() -> 
         title="Financial Analyst", requirement_words=("sql", "python", "dashboards")
     )
     assert data.accepts(title="Data Analyst", requirement_words=("sql",))
+
+
+def test_a_bare_role_word_does_not_carry_another_department_into_a_data_search() -> None:
+    """The second half of the title is a description; "Manager" is not a request."""
+    assert not cv_query().accepts(
+        title="Manager, Business Risk and AI Automation",
+        requirement_words=("ai", "quality", "stakeholders", "test"),
+    )
+    assert cv_query().accepts(title="Machine Learning Manager")
