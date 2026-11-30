@@ -51,15 +51,6 @@ export function useReadiness(options?: Partial<UseQueryOptions<ReadinessResponse
   });
 }
 
-export function useJobs(params?: Record<string, string>) {
-  return useQuery({
-    queryKey: queryKeys.jobs(params),
-    queryFn: () => api.listJobs(params),
-    staleTime: RESOURCE_STALE_MS,
-    ...QUERY_DEFAULTS,
-  });
-}
-
 export function useApplications(params?: Record<string, string>) {
   return useQuery({
     queryKey: queryKeys.applications(params),
