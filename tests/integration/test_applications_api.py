@@ -2129,3 +2129,26 @@ def test_completed_submission_remains_auditable_after_browser_revocation(harness
     assert replayed.json()["duplicate"] is True
     assert replayed.json()["submitted"] is True
     assert harness.adapter.submit_calls == 1
+
+
+def test_a_disabled_browser_is_refused_before_the_job_is_even_looked_up(harness: Harness) -> None:
+    """The provider refusal comes first, so the UI can point at Connections.
+
+    The browser gate used to run only when the execution engine was built,
+    which is after the listing and exclusion checks. A disabled browser was
+    then reported as whatever those checks happened to raise - a listing that
+    needs a refresh, an excluded employer - and the candidate was sent to fix
+    something that was not the problem. The refusal now comes before the job
+    is read, so it is the same answer whatever state the listing is in.
+    """
+    _disconnect_browser(harness)
+    response = harness.client.post(
+        "/api/applications/prepare",
+        json={
+            "job_id": str(uuid.uuid4()),
+            "mode": OperationMode.FILL_ONLY.value,
+            "idempotency_key": "disabled-before-lookup",
+        },
+    )
+    assert response.status_code == 403, response.text
+    assert response.json()["rule"] == "USER_DISABLED"
