@@ -251,8 +251,10 @@ class DiscoveryCommands:
             base_args={
                 **context.record.arguments,
                 # A discovery search names no role, so the profile's own
-                # wording stands in for the query a source is asked for.
-                "query": str(context.record.arguments.get("query") or relevance.phrase or "jobs"),
+                # wording stands in for the query a source is asked for. A
+                # placeholder the caller sent ("jobs") names no role either, so
+                # it does not get to waste the rounds.
+                "query": _source_query(context.record.arguments.get("query"), relevance),
                 "remote_open_only": bool(country or remote_only),
             },
             source_names=[source.name for source in guarded],
@@ -305,3 +307,11 @@ class DiscoveryCommands:
             "geographic_eligibility": evidence.get("geographic_eligibility"),
             "untrusted_fields": ["job.title", "job.company"],
         }
+
+
+def _source_query(stated: Any, relevance: QueryRelevance) -> str:
+    """The wording a source is asked for: the caller's, when it names a role."""
+    query = str(stated or "").strip()
+    if query and not relevance.empty() and relevance.names_a_role(query):
+        return query
+    return relevance.phrase or query or "jobs"

@@ -288,6 +288,10 @@ class QueryRelevance:
         """Whether the candidate stated nothing that could narrow a title."""
         return not self.title_words and not self.demand_words
 
+    def names_a_role(self, text: str) -> bool:
+        """Whether the wording itself names a role or technology the search knows."""
+        return bool(_tokens(text) & self.title_words)
+
     def accepts(self, *, title: str, requirement_words: Iterable[str] = ()) -> bool:
         """Whether the posting may count as a role the candidate asked for."""
         if self.empty():
