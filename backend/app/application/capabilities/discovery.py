@@ -160,7 +160,7 @@ class DiscoveryCommands:
         remote_only = (
             asked == {"REMOTE"}
             if asked
-            else bool(saved) and {w.value for w in saved.workplace_types} == {"REMOTE"}
+            else saved is not None and {w.value for w in saved.workplace_types} == {"REMOTE"}
         )
         roles = tuple(str(v) for v in args.get("roles") or ()) or (
             tuple(saved.included_roles) if saved else ()

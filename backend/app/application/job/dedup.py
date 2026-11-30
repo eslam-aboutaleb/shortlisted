@@ -135,7 +135,7 @@ def _collapse_same_role(unique: list[Job], exact: list[Duplicate]) -> list[Job]:
             if key is not None:
                 slots.setdefault(key, len(result))
             result.append(job)
-        elif source_rank(job.source) < source_rank(current.source):
+        elif slot is not None and source_rank(job.source) < source_rank(current.source):
             result[slot] = job
             exact.append(Duplicate(kept=job, dropped=current, fingerprint=key or ""))
         else:

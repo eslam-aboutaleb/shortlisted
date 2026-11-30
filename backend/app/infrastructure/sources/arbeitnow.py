@@ -46,6 +46,7 @@ import random
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 from urllib.parse import urlparse
 
@@ -127,7 +128,7 @@ class ArbeitnowSource:
         jobs: list[RawJob] = []
         for offset in range(self._max_pages):
             page = query.page + offset
-            data = await self._pages.get(page, lambda page=page: self._load_page(page))
+            data = await self._pages.get(page, partial(self._load_page, page))
             for entry in data:
                 if not isinstance(entry, dict):
                     raise PermanentError(
@@ -156,7 +157,7 @@ class ArbeitnowSource:
         """
         for offset in range(self._max_pages):
             page = 1 + offset
-            data = await self._pages.get(page, lambda page=page: self._load_page(page))
+            data = await self._pages.get(page, partial(self._load_page, page))
             for entry in data:
                 if isinstance(entry, dict) and str(entry.get("url", "")) == job_url:
                     job = _job(entry)

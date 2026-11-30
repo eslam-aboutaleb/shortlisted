@@ -48,6 +48,9 @@ class BoardFit:
 
 NO_CHOICES = BoardFit()
 
+#: How a feed's own remote flag reads to the candidate's remote choice.
+_REMOTE_KINDS: dict[bool | None, str] = {True: "REMOTE", False: "ONSITE", None: "UNKNOWN"}
+
 
 def fit_from_args(argv: Sequence[str]) -> tuple[BoardFit, list[str]]:
     """The candidate's own choices from a command line, and the arguments left over.
@@ -94,7 +97,7 @@ def suits_remote_candidate(job: RawJob, fit: BoardFit = NO_CHOICES) -> bool:
     if fit.roles and not any(word.lower() in title for word in fit.roles):
         return False
     places = [part.strip() for part in re.split(r"[·,;|/]", job.location_raw or "") if part.strip()]
-    kind = {True: "REMOTE", False: "ONSITE"}.get(job.remote, "UNKNOWN")
+    kind = _REMOTE_KINDS[job.remote]
     return open_to_remote_candidate(
         {
             "remote_type": kind,

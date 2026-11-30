@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import Any
 
 from app.domain.job.user_decision import UserDecision, subject_key
 from app.infrastructure.db.repositories.in_memory._base import MemoryRepository, MemorySession
@@ -21,7 +22,7 @@ class InMemoryUserDecisionRepository(MemoryRepository):
     def __init__(self, session: MemorySession) -> None:
         super().__init__(session)
 
-    def _rows(self) -> list[dict]:
+    def _rows(self) -> list[dict[str, Any]]:
         return [
             *self._session.committed_rows(self.table),
             *self._session.pending.get(self.table, []),
@@ -31,10 +32,11 @@ class InMemoryUserDecisionRepository(MemoryRepository):
         key = subject_key(decision.kind, decision.subject)
         for row in self._rows():
             if (row["candidate_id"], row["kind"], row["key"]) == (candidate_id, decision.kind, key):
-                row["decision"] = replace(
+                updated = replace(
                     decision, decided_at=row["decision"].decided_at or decision.decided_at
                 )
-                return row["decision"]
+                row["decision"] = updated
+                return updated
         stored = replace(decision, decided_at=datetime.now(UTC))
         self._session.stage(
             self.table,

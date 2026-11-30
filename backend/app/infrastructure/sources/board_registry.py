@@ -13,7 +13,7 @@ import json
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Protocol
 
 import httpx
 
@@ -40,6 +40,12 @@ FALLBACK_CRAWLS = ("CC-MAIN-2026-43", "CC-MAIN-2026-39")
 
 #: A fetcher reads one board and returns its postings.
 BoardFetcher = Callable[[str, str], Awaitable[Sequence[RawJob]]]
+
+
+class _Searchable(Protocol):
+    """A source the registry reads one board through."""
+
+    async def search(self, query: JobQuery) -> list[RawJob]: ...
 
 
 def load_boards(path: str) -> dict[str, list[str]]:
@@ -146,7 +152,7 @@ def adapter_fetcher(client: httpx.AsyncClient) -> BoardFetcher:
     """Read a board through the adapter the search itself uses."""
 
     async def fetch(ats: str, slug: str) -> Sequence[RawJob]:
-        source: Any
+        source: _Searchable
         if ats == "ashby":
             source = AshbySource(slug, client=client, company=slug, rate_limit_per_host_rps=5)
         elif ats == "greenhouse":
