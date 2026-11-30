@@ -1,5 +1,11 @@
 [
   {
+    "path": "/api/activity",
+    "method": "GET",
+    "operation_id": "activity_api_activity_get",
+    "handler": "app.interfaces.api.routers.activity.activity"
+  },
+  {
     "path": "/api/agentic/runs",
     "method": "POST",
     "operation_id": "run_agent_api_agentic_runs_post",
@@ -460,6 +466,24 @@
     "method": "GET",
     "operation_id": "dashboard_summary_api_dashboard_summary_get",
     "handler": "app.interfaces.api.routers.dashboard.dashboard_summary"
+  },
+  {
+    "path": "/api/decisions",
+    "method": "DELETE",
+    "operation_id": "remove_decision_api_decisions_delete",
+    "handler": "app.interfaces.api.routers.decisions.remove_decision"
+  },
+  {
+    "path": "/api/decisions",
+    "method": "GET",
+    "operation_id": "list_decisions_api_decisions_get",
+    "handler": "app.interfaces.api.routers.decisions.list_decisions"
+  },
+  {
+    "path": "/api/decisions",
+    "method": "PUT",
+    "operation_id": "record_decision_api_decisions_put",
+    "handler": "app.interfaces.api.routers.decisions.record_decision"
   },
   {
     "path": "/api/discovery/run",
