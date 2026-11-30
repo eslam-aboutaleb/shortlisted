@@ -55,11 +55,18 @@ class FakeContext:
         self.checkpoints.append(data)
 
 
-def item(job_id: str, *, hiring: str = "unknown", title_matches: int = 1) -> dict[str, Any]:
+def item(
+    job_id: str,
+    *,
+    hiring: str = "unknown",
+    title: str = "Backend Engineer",
+    requirement_matches: tuple[str, ...] = ("python",),
+) -> dict[str, Any]:
     return {
         "id": job_id,
+        "title": title,
         "verification": {"geographic_hiring": hiring},
-        "ranking": {"title_matches": title_matches},
+        "ranking": {"title_matches": 1, "requirement_matches": list(requirement_matches)},
     }
 
 
@@ -78,7 +85,7 @@ async def test_only_open_unapplied_title_matching_jobs_count_toward_the_target()
         item("good1"),
         item("excluded", hiring="excluded"),
         item("applied"),
-        item("offtitle", title_matches=0),
+        item("offtitle", title="QA Engineer"),
         item("good2"),
     ]
 
@@ -92,6 +99,26 @@ async def test_only_open_unapplied_title_matching_jobs_count_toward_the_target()
     assert [j["id"] for j in result["jobs"]] == ["good1", "good2"]
     assert info["target_met"] and info["stopped_because"] == "target_met"
     assert context.checkpoints and context.checkpoints[-1]["qualifying_total"] == 2
+
+
+async def test_a_related_title_counts_only_when_the_posting_names_the_technology() -> None:
+    context = FakeContext()
+    jobs = [
+        item("plain", title="Software Engineer", requirement_matches=("python",)),
+        item("plain-other", title="Software Engineer", requirement_matches=("java",)),
+        item("sre", title="Site Reliability Engineer", requirement_matches=("python",)),
+        item("designer", title="Product Designer", requirement_matches=("python",)),
+    ]
+
+    async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
+        return {"jobs": jobs, "sources_queried": 1, "errors": []}
+
+    result, info = await commands(set())._until_target(
+        context, one_pass, (SimpleNamespace(name="ashby"),), CandidateId("owner"), 4
+    )
+
+    assert [j["id"] for j in result["jobs"]] == ["plain"]
+    assert not info["target_met"]
 
 
 async def test_no_source_answering_reports_unavailable() -> None:
@@ -221,7 +248,9 @@ async def test_saved_choices_drive_the_gates() -> None:
         technologies=(),
     )
 
-    assert await _choices_for(saved, {}) == ("EG", True, True)
+    country, remote_only, relevance = await _choices_for(saved, {})
+    assert (country, remote_only) == ("EG", True)
+    assert not relevance.empty() and "ml" in relevance.title_words
 
 
 async def test_search_arguments_win_over_saved_choices() -> None:
@@ -233,8 +262,8 @@ async def test_search_arguments_win_over_saved_choices() -> None:
     )
 
     args = {"eligibility_country": "DE", "workplace_types": ["remote", "hybrid"]}
-    assert await _choices_for(saved, args) == ("DE", False, False)
+    assert (await _choices_for(saved, args))[:2] == ("DE", False)
 
 
 async def test_no_saved_choice_and_no_query_means_nothing_is_required() -> None:
-    assert await _choices_for(None, {}) == (None, False, False)
+    assert (await _choices_for(None, {}))[:2] == (None, False)

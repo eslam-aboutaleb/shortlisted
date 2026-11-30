@@ -165,6 +165,7 @@ class QueryRankedJob:
     matched_terms: tuple[str, ...]
     reasons: tuple[str, ...]
     in_title: int = 0
+    in_requirements: tuple[str, ...] = ()
 
 
 class JobRanker:
@@ -208,6 +209,10 @@ class JobRanker:
         entries = []
         for job in jobs:
             in_title = wanted & _tokens((job.title,))
+            # What the posting's own requirements name, as opposed to what its
+            # title says: a technology there is what makes a plain engineering
+            # title a real match.
+            in_requirements = tuple(sorted(wanted & _tokens((job.description, *job.skills))))
             matched = tuple(sorted(wanted & _tokens((job.title, job.description, *job.skills))))
             entries.append(
                 QueryRankedJob(
@@ -219,6 +224,7 @@ class JobRanker:
                         "Personal fit has not been scored",
                     ),
                     in_title=len(in_title),
+                    in_requirements=in_requirements,
                 )
             )
         return sorted(
