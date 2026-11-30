@@ -1,5 +1,11 @@
 [
   {
+    "path": "/api/activity",
+    "method": "GET",
+    "operation_id": "activity_api_activity_get",
+    "handler": "app.interfaces.api.routers.activity.activity"
+  },
+  {
     "path": "/api/agentic/runs",
     "method": "POST",
     "operation_id": "run_agent_api_agentic_runs_post",
@@ -462,6 +468,24 @@
     "handler": "app.interfaces.api.routers.dashboard.dashboard_summary"
   },
   {
+    "path": "/api/decisions",
+    "method": "DELETE",
+    "operation_id": "remove_decision_api_decisions_delete",
+    "handler": "app.interfaces.api.routers.decisions.remove_decision"
+  },
+  {
+    "path": "/api/decisions",
+    "method": "GET",
+    "operation_id": "list_decisions_api_decisions_get",
+    "handler": "app.interfaces.api.routers.decisions.list_decisions"
+  },
+  {
+    "path": "/api/decisions",
+    "method": "PUT",
+    "operation_id": "record_decision_api_decisions_put",
+    "handler": "app.interfaces.api.routers.decisions.record_decision"
+  },
+  {
     "path": "/api/discovery/run",
     "method": "POST",
     "operation_id": "start_search_api_discovery_run_post",
@@ -478,6 +502,24 @@
     "method": "GET",
     "operation_id": "stream_api_events_stream_get",
     "handler": "app.interfaces.api.sse.stream.stream"
+  },
+  {
+    "path": "/api/fit-scans",
+    "method": "GET",
+    "operation_id": "list_scans_api_fit_scans_get",
+    "handler": "app.interfaces.api.routers.fit_scans.list_scans"
+  },
+  {
+    "path": "/api/fit-scans",
+    "method": "POST",
+    "operation_id": "request_scan_api_fit_scans_post",
+    "handler": "app.interfaces.api.routers.fit_scans.request_scan"
+  },
+  {
+    "path": "/api/fit-scans/latest",
+    "method": "GET",
+    "operation_id": "latest_scan_api_fit_scans_latest_get",
+    "handler": "app.interfaces.api.routers.fit_scans.latest_scan"
   },
   {
     "path": "/api/health",

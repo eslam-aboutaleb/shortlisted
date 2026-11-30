@@ -22,7 +22,15 @@ OPTIONS_KEY = "runtime_options"
 OPTIONS_OWNER = "system"
 
 #: Free, keyless job feeds the dashboard can switch.
-FEEDS: tuple[str, ...] = ("remotive", "arbeitnow", "remoteok")
+FEEDS: tuple[str, ...] = (
+    "remotive",
+    "arbeitnow",
+    "remoteok",
+    "himalayas",
+    "weworkremotely",
+    "wuzzuf",
+    "bayt",
+)
 
 #: Scopes that are granted only while autopilot is enabled.
 LOCKED_OFF_SCOPES: frozenset[str] = frozenset({"applications:submit"})

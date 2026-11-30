@@ -30,6 +30,7 @@ from typing import Any, Final
 
 from app.domain.common.money import SalaryPeriod
 from app.domain.common.text_norm import TextNormalizer
+from app.domain.job.country_names import country_name
 from app.domain.job.salary import (
     DEFAULT_PERIOD_ASSUMPTIONS,
     PeriodAssumptions,
@@ -120,6 +121,71 @@ ROLE_FAMILIES: Final[dict[str, frozenset[str]]] = {
             "monitoring",
             "observability",
             "linux",
+        }
+    ),
+    "mobile": frozenset(
+        {
+            "mobile",
+            "ios",
+            "android",
+            "swift",
+            "kotlin",
+            "flutter",
+            "react-native",
+            "xamarin",
+            "app",
+        }
+    ),
+    "security": frozenset(
+        {
+            "security",
+            "appsec",
+            "infosec",
+            "cyber",
+            "cybersecurity",
+            "pentest",
+            "penetration",
+            "vulnerability",
+            "threat",
+            "iam",
+            "cryptography",
+            "soc",
+        }
+    ),
+    "qa": frozenset(
+        {
+            "qa",
+            "quality",
+            "test",
+            "testing",
+            "tester",
+            "sdet",
+            "automation",
+            "regression",
+        }
+    ),
+    "design": frozenset(
+        {
+            "design",
+            "designer",
+            "ux",
+            "ui",
+            "figma",
+            "prototype",
+            "prototyping",
+            "wireframe",
+            "usability",
+        }
+    ),
+    "product": frozenset(
+        {
+            "product",
+            "pm",
+            "owner",
+            "roadmap",
+            "discovery",
+            "stakeholder",
+            "stakeholders",
         }
     ),
 }
@@ -269,10 +335,17 @@ def expand(prefs: SearchPreferences, *, since: datetime | None = None) -> Search
     Every included role contributes itself plus its
     aliases (user-edited labels win), and every term
     is crossed with every configured location. With no
-    locations the term searches everywhere, and with
-    no roles the matrix is empty.
+    locations the term searches the country the candidate chose, or
+    everywhere when they chose none, and with no roles the matrix is empty.
     """
-    locations = prefs.locations or (None,)
+    # The place a source is asked about is the candidate's own choice: the
+    # locations they named, else the country they chose, else nothing. A code
+    # on its own is not a place a board can search, so a country the table
+    # does not know sends no place rather than a guess.
+    chosen_country = country_name(prefs.eligibility_country)
+    locations: tuple[str | None, ...] = prefs.locations or (
+        (chosen_country,) if chosen_country else (None,)
+    )
     remote_only = prefs.remote_scope in _REMOTE_SCOPES
     floors = _annualized_floors(prefs.salary_floors)
     excluded = prefs.excluded_companies.names

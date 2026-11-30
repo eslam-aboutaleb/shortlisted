@@ -533,6 +533,23 @@ export interface RecommendedJob {
   weighted_score: number;
   strengths: string[];
   gaps: string[];
+  /**
+   * What judged this posting. `host_agent` is the calling agent's own
+   * judgement, made with no model and no API key; anything else is the
+   * stored fit score. The card labels the list by this and never calls a
+   * host verdict a model score.
+   */
+  evaluated_by?: string | null;
+}
+
+/** The candidate's newest explicit fit-scan request. */
+export interface FitScanState {
+  scan_id: string;
+  status: "REQUESTED" | "ANSWERED" | "CANCELLED";
+  jobs_requested: number;
+  jobs_reviewed: number;
+  requested_at: string | null;
+  answered_at: string | null;
 }
 
 export interface DashboardSummary {
@@ -544,6 +561,10 @@ export interface DashboardSummary {
   /** The statuses behind each card, so a number can be read without the code. */
   card_statuses: Record<string, string[]>;
   recommendations: RecommendedJob[];
+  /** Who judged the recommended postings, or null when there are none. */
+  recommended_by?: string | null;
+  /** The newest scan request, or null when the candidate never asked. */
+  fit_scan?: FitScanState | null;
 }
 
 export interface FunnelStage {
@@ -688,6 +709,26 @@ export interface SearchParseResponse {
   summary: string;
 }
 
+/** One source's observed part in a run, from the run's own record. */
+export interface DiscoverySourceSummary {
+  name: string;
+  status: string;
+  fetched_count: number;
+}
+
+/** What a run searched with, in the words the candidate set. */
+export interface DiscoverySearchPlan {
+  roles?: string[];
+  excluded_roles?: string[];
+  technologies?: string[];
+  locations?: string[];
+  workplace_types?: string[];
+  seniority_levels?: string[];
+  remote_scope?: string;
+  max_age_days?: number;
+  shortlist?: number;
+}
+
 export interface DiscoveryRunSummary {
   run_id: string;
   run_key: string;
@@ -697,6 +738,18 @@ export interface DiscoveryRunSummary {
   jobs_deduplicated: number | null;
   jobs_filtered_out: number | null;
   jobs_scored: number | null;
+  /** The cap the cycle applied to the shortlist it scored. */
+  jobs_shortlisted?: number | null;
+  /** What the sources handed back, and how many were unique and live. */
+  jobs_fetched_raw?: number | null;
+  jobs_unique_live?: number | null;
+  /** Postings kept because their cross-currency floor could not be checked. */
+  salary_unverified?: number | null;
+  window_start?: string | null;
+  window_end?: string | null;
+  /** `{}` when the run predates the record, which reads as "not recorded". */
+  search_plan?: DiscoverySearchPlan;
+  sources?: DiscoverySourceSummary[];
   created_at: string | null;
   updated_at: string | null;
   error: string | null;
@@ -1044,6 +1097,16 @@ export const api = {
   getScreenshot: (applicationId: string) =>
     request<ScreenshotResponse>(`/applications/${applicationId}/screenshot`),
   dashboardSummary: () => request<DashboardSummary>("/dashboard/summary"),
+  /**
+   * Ask the host agent to judge the next batch of postings.
+   *
+   * The server only records the request: nothing is scored here, and no
+   * model is called. The agent that hosts this plugin picks the batch up
+   * and sends its verdicts back.
+   */
+  requestFitScan: (jobs = 20) =>
+    request<FitScanState>(`/fit-scans?jobs=${jobs}`, { method: "POST" }),
+  latestFitScan: () => request<FitScanState | null>("/fit-scans/latest"),
   getSettings: () => request<SettingsResponse>("/settings"),
   patchSettings: (payload: SettingsPayload) =>
     request<SettingsResponse>("/settings", {

@@ -357,7 +357,47 @@ class SearchRun(_Stamped):
     jobs_unique_live: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     discover_deficit: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     source_health: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    #: What the cycle searched with, in the words the candidate set: the
+    #: roles, technologies and locations the effective preferences carried.
+    #: A run has to explain itself later, when the settings that produced it
+    #: have changed; the preferences hash alone cannot. `{}` on a row written
+    #: before this column existed reads as "not recorded", never as a run
+    #: that searched for nothing.
+    search_plan: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
     error: Mapped[str | None] = mapped_column(Text)
+
+
+class FitScan(_Stamped):
+    """One explicit "start scan" request from the candidate.
+
+    Recommendations come from a judgement, and a judgement needs somebody to
+    make it. The candidate asks for a scan; the host agent picks the batch up
+    through `get_fit_task` and answers it through `submit_fit`. This row is
+    what lets the dashboard say "waiting for the host agent" honestly instead
+    of showing an empty list that looks like a failure.
+
+    `ANSWERED` means at least one batch came back. It is not "finished":
+    a candidate with hundreds of unjudged postings may run several batches,
+    and the row counts what was judged rather than claiming completeness
+    nobody checked.
+    """
+
+    __tablename__ = "fit_scans"
+    __table_args__ = (
+        CheckConstraint("status IN ('REQUESTED','ANSWERED','CANCELLED')", name="fit_scans_status"),
+        Index("ix_fit_scans_candidate_id_requested_at", "candidate_id", "requested_at"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, default="REQUESTED", server_default="REQUESTED")
+    #: How many postings the candidate's request was for, and how many the
+    #: host agent has judged so far.
+    jobs_requested: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    jobs_reviewed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SearchMatrixEntry(_Stamped):

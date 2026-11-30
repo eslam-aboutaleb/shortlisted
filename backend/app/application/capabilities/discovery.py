@@ -12,11 +12,19 @@ from app.application.connections.effective import EffectiveCapability, guard_sou
 from app.application.job.discovery_loop import discover_until_target, open_to_remote_candidate
 from app.application.job.refresh import refresh_owned_listings
 from app.application.job.search_workflow import search_owned_jobs
+from app.application.matching.profile_relevance import query_from_profile, query_from_resume_text
+from app.application.matching.role_expansion import expand_role_titles
+from app.application.matching.role_relevance import QueryRelevance
+from app.domain.candidate.profile import CandidateProfile
 from app.domain.common.ids import CandidateId, JobId
 from app.domain.connections.capability import ServiceType
 from app.domain.job.remote_eligibility import ISO_COUNTRIES
 from app.domain.job.user_decision import EXCLUDE_COMPANY
-from app.domain.ports import EventBus, FXRateProvider, JobSource, UnitOfWork
+from app.domain.ports import EventBus, FXRateProvider, JobSource, LLMProvider, UnitOfWork
+
+#: An empty profile, so a discovery search reads "nothing stated" rather than
+#: branching on a missing one.
+_NO_PROFILE = CandidateProfile()
 
 
 @dataclass
@@ -46,6 +54,9 @@ class DiscoveryCommands:
     sources: tuple[JobSource, ...]
     fx: FXRateProvider
     events: EventBus
+    #: Optional: only used when a search asks for model-assisted role expansion,
+    #: so a keyless deployment keeps working from the families alone.
+    llm: LLMProvider | None = None
 
     def handlers(self) -> dict[str, OperationHandler]:
         return {"search_jobs": self.search, "verify_job": self.verify}
@@ -133,7 +144,7 @@ class DiscoveryCommands:
 
     async def _own_choices(
         self, context: OperationContext, owner: CandidateId
-    ) -> tuple[str | None, bool, bool]:
+    ) -> tuple[str | None, bool, QueryRelevance]:
         """The candidate's own residence, remote-only and role choices for this search.
 
         The search's arguments win over the saved preferences. With nothing
@@ -151,13 +162,65 @@ class DiscoveryCommands:
             if asked
             else bool(saved) and {w.value for w in saved.workplace_types} == {"REMOTE"}
         )
-        wants_titles = bool(
-            args.get("query")
-            or args.get("roles")
-            or args.get("technologies")
-            or (saved and (saved.included_roles or saved.technologies))
+        roles = tuple(str(v) for v in args.get("roles") or ()) or (
+            tuple(saved.included_roles) if saved else ()
         )
-        return country, remote_only, wants_titles
+        if args.get("expand_roles_with_model") and roles:
+            roles = await self._expanded_roles(roles)
+        technologies = tuple(str(v) for v in args.get("technologies") or ()) or (
+            tuple(saved.technologies) if saved else ()
+        )
+        query = str(args.get("query") or "") or None
+        relevance = QueryRelevance.build(
+            roles=roles,
+            technologies=technologies,
+            query=query,
+        )
+        if relevance.empty():
+            # Discovery mode: the candidate sent a CV and named no role, so the
+            # profile decides what to look for.
+            relevance = query_from_profile(await self._profile(owner))
+        if relevance.empty():
+            # The CV is stored the moment it is uploaded; the profile needs a
+            # model to extract it. Reading the parsed text means discovery
+            # works before that model has run, and still works if it never does.
+            text = await self._resume_text(owner)
+            if text:
+                relevance = query_from_resume_text(text)
+        return country, remote_only, relevance
+
+    async def _resume_text(self, owner: CandidateId) -> str:
+        """The parsed text of the candidate's original CV, if one is stored."""
+        async with self.uow_factory() as uow:
+            document = await uow.repositories.resumes.get_original(candidate_id=owner)
+        return document.text if document is not None else ""
+
+    async def _expanded_roles(self, roles: tuple[str, ...]) -> tuple[str, ...]:
+        """The stated roles plus the neighbouring titles a model offers.
+
+        Off unless the search asked for it and a model is configured. Any
+        failure keeps the stated roles untouched: the families already answer
+        most titles, and a search must not fail because a model is down.
+        """
+        if self.llm is None:
+            return roles
+        extra: list[str] = []
+        for role in roles[:3]:
+            extra.extend(await self._titles_for(role))
+        return (*roles, *extra)
+
+    async def _titles_for(self, role: str) -> tuple[str, ...]:
+        """One role's neighbouring titles; empty when the model cannot answer."""
+        assert self.llm is not None
+        try:
+            return await expand_role_titles(self.llm, role)
+        except Exception:  # a model must never break a search
+            return ()
+
+    async def _profile(self, owner: CandidateId) -> CandidateProfile:
+        """The stored profile a discovery search may read its roles from."""
+        async with self.uow_factory() as uow:
+            return await uow.repositories.candidate_profiles.get(owner) or _NO_PROFILE
 
     async def _decided_companies(self, principal: str) -> tuple[str, ...]:
         """Companies the user excluded through a stored decision."""
@@ -181,15 +244,21 @@ class DiscoveryCommands:
 
         A job qualifies when the search did not exclude it, hiring is not
         known to exclude the candidate's country, it is not already applied
-        to, and a role word is in its title. Nothing here submits anything.
+        to, and its title is a role the candidate asked for or a neighbouring
+        one the posting's own requirements back up. Nothing here submits
+        anything.
         """
 
-        country, remote_only, wants_titles = await self._own_choices(context, owner)
+        country, remote_only, relevance = await self._own_choices(context, owner)
 
         async def qualifies(item: dict[str, Any]) -> bool:
             if (item.get("verification") or {}).get("geographic_hiring") == "excluded":
                 return False
-            if wants_titles and not (item.get("ranking") or {}).get("title_matches"):
+            ranking = item.get("ranking") or {}
+            if not relevance.accepts(
+                title=str(item.get("title") or ""),
+                requirement_words=ranking.get("requirement_matches") or (),
+            ):
                 return False
             if not open_to_remote_candidate(item, country=country, remote_only=remote_only):
                 return False
@@ -209,7 +278,13 @@ class DiscoveryCommands:
             qualifies,
             base_args={
                 **context.record.arguments,
+                # A discovery search names no role, so the profile's own
+                # wording stands in for the query a source is asked for. A
+                # placeholder the caller sent ("jobs") names no role either, so
+                # it does not get to waste the rounds.
+                "query": _source_query(context.record.arguments.get("query"), relevance),
                 "remote_open_only": bool(country or remote_only),
+                "primary_role_families": sorted(relevance.primary_families),
             },
             source_names=[source.name for source in guarded],
             target=target,
@@ -261,3 +336,11 @@ class DiscoveryCommands:
             "geographic_eligibility": evidence.get("geographic_eligibility"),
             "untrusted_fields": ["job.title", "job.company"],
         }
+
+
+def _source_query(stated: Any, relevance: QueryRelevance) -> str:
+    """The wording a source is asked for: the caller's, when it names a role."""
+    query = str(stated or "").strip()
+    if query and not relevance.empty() and relevance.names_a_role(query):
+        return query
+    return relevance.phrase or query or "jobs"

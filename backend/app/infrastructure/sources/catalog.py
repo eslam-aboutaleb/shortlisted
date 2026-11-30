@@ -117,6 +117,7 @@ def _feed_kind(
     label: str,
     enabled: bool,
     env_var: str,
+    experimental: bool = False,
 ) -> ProviderDescriptor:
     allowed = provider_id in settings.compliance.allowed_sources
     return ProviderDescriptor(
@@ -136,7 +137,11 @@ def _feed_kind(
         requires_boards=False,
         config_fields=(env_var,),
         status=_status(implemented=True, allowed=allowed, configured=enabled),
-        detail=None if enabled else f"the operator switches it on with {env_var}=true",
+        detail=(None if enabled else f"the operator switches it on with {env_var}=true")
+        if not experimental
+        else "experimental, unofficial source: it may break, and a break is reported "
+        "as a failed source with its reason"
+        + ("" if enabled else f"; switched off, set {env_var}=true to enable it"),
     )
 
 
@@ -273,6 +278,36 @@ def build_source_catalog(settings: Settings) -> tuple[ProviderDescriptor, ...]:
             label="Remote OK",
             enabled=sources.remoteok.enabled,
             env_var="APP_SOURCES__REMOTEOK__ENABLED",
+        ),
+        _feed_kind(
+            settings,
+            provider_id="himalayas",
+            label="Himalayas",
+            enabled=sources.himalayas.enabled,
+            env_var="APP_SOURCES__HIMALAYAS__ENABLED",
+        ),
+        _feed_kind(
+            settings,
+            provider_id="weworkremotely",
+            label="We Work Remotely",
+            enabled=sources.weworkremotely.enabled,
+            env_var="APP_SOURCES__WEWORKREMOTELY__ENABLED",
+        ),
+        _feed_kind(
+            settings,
+            provider_id="wuzzuf",
+            label="Wuzzuf (experimental)",
+            enabled=sources.wuzzuf.enabled,
+            env_var="APP_SOURCES__WUZZUF__ENABLED",
+            experimental=True,
+        ),
+        _feed_kind(
+            settings,
+            provider_id="bayt",
+            label="Bayt (experimental)",
+            enabled=sources.bayt.enabled,
+            env_var="APP_SOURCES__BAYT__ENABLED",
+            experimental=True,
         ),
     ]
 

@@ -170,6 +170,13 @@ DEFAULT_RETRY_BASE_SECONDS: Final[float] = 0.5
 #: a discovery cycle open for minutes.
 DEFAULT_RETRY_MAX_SECONDS: Final[float] = 8.0
 
+#: How long one posting refresh may take, in seconds. The refresh reads the
+#: posting's own page, and a source that paces itself per host (Bayt at half
+#: a request a second) spends most of the window queueing for its turn: with a
+#: three-second cap eight of the twenty Egypt postings came back unrefreshed,
+#: while the same twenty all refresh when they are read one at a time.
+REFRESH_TIMEOUT_SECONDS: Final[float] = 8.0
+
 #: The event a skipped source is recorded on. Mirrors the spec §59
 #: dotted vocabulary the pipeline's other events use; it is written here
 #: because `domain/job/events.py` owns the posting-level names only.
@@ -591,7 +598,13 @@ class DiscoverJobsUseCase:
             entries=matrix.to_dicts(),
         )
 
-        raw_jobs, sources_skipped, sources_queried, sources_unavailable = await self._search(
+        (
+            raw_jobs,
+            sources_skipped,
+            sources_queried,
+            sources_unavailable,
+            source_failure_reasons,
+        ) = await self._search(
             matrix.queries,
             candidate_id=candidate_id,
             trace_id=trace_id,
@@ -758,6 +771,7 @@ class DiscoverJobsUseCase:
             unavailable=sources_unavailable,
             now=window_end,
             previous=previous_health,
+            reasons=source_failure_reasons,
         )
         await self.search_run_store.insert_run(
             run={
@@ -765,6 +779,7 @@ class DiscoverJobsUseCase:
                 "run_key": run_key,
                 "preferences_hash": _preferences_hash(preferences),
                 "source_health": source_health,
+                "search_plan": _search_plan(preferences),
                 "window_start": since,
                 "window_end": window_end,
                 "status": "COMPLETED",
@@ -852,7 +867,7 @@ class DiscoverJobsUseCase:
                     country=preferences.eligibility_country,
                     now=self.clock.now(),
                     ids=self.id_generator,
-                    timeout_seconds=min(self.source_timeout_seconds, 3),
+                    timeout_seconds=min(self.source_timeout_seconds, REFRESH_TIMEOUT_SECONDS),
                     # Employer-board listings carry the full text already.
                     listing_is_current=source_rank(job.source) <= 1 and bool(job.description),
                 )
@@ -1094,7 +1109,7 @@ class DiscoverJobsUseCase:
         trace_id: str | None,
         limits: SearchLimits,
         discover_cap: int,
-    ) -> tuple[list[RawJob], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    ) -> tuple[list[RawJob], tuple[str, ...], tuple[str, ...], tuple[str, ...], dict[str, str]]:
         """Search every source with every query.
 
         A source that is not configured, that the compliance policy
@@ -1173,9 +1188,13 @@ class DiscoverJobsUseCase:
             if result.error is not None:
                 failures.append((source.name, result.error))
         skipped: list[str] = []
+        reasons: dict[str, str] = {}
         for name, error in failures:
             if name not in skipped:
                 skipped.append(name)
+            # The classified error is what makes a failure readable later: a
+            # transient refusal and a broken parser look the same as "failed".
+            reasons.setdefault(name, _failure_reason(error))
             await self.event_bus.publish(
                 _source_skipped(
                     occurred_at=self.clock.now(),
@@ -1185,7 +1204,7 @@ class DiscoverJobsUseCase:
                     trace_id=trace_id,
                 )
             )
-        return raw_jobs, tuple(skipped), tuple(queried_sources), tuple(unavailable)
+        return raw_jobs, tuple(skipped), tuple(queried_sources), tuple(unavailable), reasons
 
     async def _carried_deficit(self, candidate_id: CandidateId) -> int:
         """The discover capacity the previous cycle left unspent.
@@ -1251,6 +1270,17 @@ class DiscoverJobsUseCase:
         exponent = min(max(attempt - 1, 0), 32)
         ceiling = min(self.retry_max_seconds, self.retry_base_seconds * 2.0**exponent)
         return ceiling * (_JITTER_FLOOR + self.random_source.random() / 2)
+
+
+def _failure_reason(error: DomainError) -> str:
+    """The reason a source failed, in the words the skip event already uses.
+
+    `code` is the classification - a block, a throttle, a broken response
+    shape - and `message` is what the source said. Both are kept, because
+    neither alone tells the next reader whether the next run will see the
+    same thing, and the pair is what `source_health` shows.
+    """
+    return f"{error.code}: {error.message}"[:300]
 
 
 def _source_skipped(
@@ -1485,6 +1515,27 @@ def _remote_type(remote: bool | None) -> RemoteType:
 def _preferences_hash(preferences: SearchPreferences) -> str:
     """A stable hash of the preferences, for the run row."""
     return stable_hash(json.dumps(preferences.to_dict(), sort_keys=True))
+
+
+def _search_plan(preferences: SearchPreferences) -> dict[str, Any]:
+    """What this cycle searched with, in the words the candidate set.
+
+    The row has to explain itself long after the settings that produced it
+    changed, and a hash cannot be read back. Only the dimensions that
+    actually narrow a search are kept: an empty list is recorded as empty,
+    which the reader states as "not set" rather than inventing a default.
+    """
+    return {
+        "roles": [str(role) for role in preferences.included_roles],
+        "excluded_roles": [str(role) for role in preferences.excluded_roles],
+        "technologies": [str(item) for item in preferences.technologies],
+        "locations": [str(item) for item in preferences.locations],
+        "workplace_types": [str(item) for item in preferences.workplace_types],
+        "seniority_levels": [str(item) for item in preferences.seniority_levels],
+        "remote_scope": str(preferences.remote_scope),
+        "max_age_days": int(preferences.max_age_days),
+        "shortlist": int(preferences.limits.shortlist),
+    }
 
 
 __all__ = [

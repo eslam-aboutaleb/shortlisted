@@ -224,9 +224,9 @@ def source_rank(source: str) -> int:
     name = source.strip().lower()
     if name in _DIRECT_SOURCES:
         return 0 if name != "breezy" else 1  # Breezy's feed has no description
-    if name in {"remoteok", "remotive"}:
+    if name in {"remoteok", "remotive", "himalayas", "weworkremotely"}:
         return 2
-    if name == "arbeitnow":
+    if name in {"arbeitnow", "wuzzuf", "bayt"}:
         return 3
     return 4
 

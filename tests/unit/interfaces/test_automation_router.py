@@ -196,3 +196,35 @@ def test_batch_lifecycle_and_idempotency(client: TestClient) -> None:
     cancel_resp = client.post(f"/api/automation/batches/{batch_id}/cancel")
     assert cancel_resp.status_code == 200
     assert cancel_resp.json()["status"] == "CANCELLED"
+
+
+def _start(client: TestClient, key: str) -> str:
+    response = client.post(
+        "/api/automation/batches",
+        json={"job_ids": ["job-101"], "idempotency_key": key, "mode": "REVIEW_EACH"},
+    )
+    assert response.status_code == 200
+    return response.json()["id"]
+
+
+def test_a_paused_batch_can_be_resumed_and_goes_back_in_the_queue(client: TestClient) -> None:
+    batch_id = _start(client, "resume-key")
+    assert client.post(f"/api/automation/batches/{batch_id}/pause").status_code == 200
+
+    resumed = client.post(f"/api/automation/batches/{batch_id}/resume")
+
+    assert resumed.status_code == 200 and resumed.json()["status"] == "QUEUED"
+
+
+def test_only_a_paused_batch_can_be_resumed(client: TestClient) -> None:
+    batch_id = _start(client, "not-paused-key")
+
+    response = client.post(f"/api/automation/batches/{batch_id}/resume")
+
+    assert response.status_code == 400 and "QUEUED" in response.json()["detail"]
+
+
+def test_an_unknown_batch_is_not_found_for_every_action(client: TestClient) -> None:
+    for action in ("resume", "pause", "cancel"):
+        assert client.post(f"/api/automation/batches/nope/{action}").status_code == 404
+    assert client.get("/api/automation/batches/nope").status_code == 404

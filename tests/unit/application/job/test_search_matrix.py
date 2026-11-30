@@ -249,3 +249,29 @@ def test_a_multi_role_preference_expands_every_role() -> None:
         "backend developer",
     ]
     assert len(matrix.entries) == 3
+
+
+def test_the_country_the_candidate_chose_is_where_they_search() -> None:
+    """A candidate who chose a country and no city still searches that country.
+
+    The preference stores `EG`; a job board takes `Egypt`. With no location
+    named, the chosen country is the only place the matrix can ask about.
+    """
+    matrix = expand(_prefs(eligibility_country="EG"))
+
+    assert len(matrix.entries) == 1
+    assert matrix.entries[0].query.location == "Egypt"
+
+
+def test_no_location_and_no_country_searches_everywhere() -> None:
+    """With neither chosen, nothing is sent - not an inferred home country."""
+    matrix = expand(_prefs())
+
+    assert len(matrix.entries) == 1
+    assert matrix.entries[0].query.location is None
+
+
+def test_a_named_location_wins_over_the_chosen_country() -> None:
+    matrix = expand(_prefs(eligibility_country="EG", locations=("Cairo",)))
+
+    assert [entry.query.location for entry in matrix.entries] == ["Cairo"]

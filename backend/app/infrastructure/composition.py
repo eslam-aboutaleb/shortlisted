@@ -94,8 +94,10 @@ from app.infrastructure.retrieval.hybrid import HybridRetriever
 from app.infrastructure.sources.arbeitnow import ArbeitnowSource
 from app.infrastructure.sources.ashby import AshbySource
 from app.infrastructure.sources.bamboohr import BambooHRSource
+from app.infrastructure.sources.bayt import BaytSource
 from app.infrastructure.sources.board_registry import load_boards
 from app.infrastructure.sources.compliance import CompliancePolicy, SourceMode
+from app.infrastructure.sources.himalayas import HimalayasSource
 from app.infrastructure.sources.lever import LeverSource
 from app.infrastructure.sources.linkedin import LinkedInBrowser, LinkedInSource
 from app.infrastructure.sources.mcp import MCPSource
@@ -105,7 +107,9 @@ from app.infrastructure.sources.remotive import RemotiveSource
 from app.infrastructure.sources.serpapi import SerpApiGoogleJobsSource
 from app.infrastructure.sources.small_boards import SMALL_BOARD_SOURCES
 from app.infrastructure.sources.teamtailor import TeamtailorSource
+from app.infrastructure.sources.weworkremotely import WeWorkRemotelySource
 from app.infrastructure.sources.workable import WorkableSource
+from app.infrastructure.sources.wuzzuf import WuzzufSource
 
 logger = logging.getLogger(__name__)
 
@@ -458,6 +462,14 @@ def build_configured_sources(settings: Settings) -> tuple[JobSource, ...]:
         sources.append(build_arbeitnow_source(settings))
     if settings.sources.remoteok.enabled:
         sources.append(build_remoteok_source(settings))
+    if settings.sources.himalayas.enabled:
+        sources.append(HimalayasSource())
+    if settings.sources.weworkremotely.enabled:
+        sources.append(WeWorkRemotelySource())
+    if settings.sources.wuzzuf.enabled:
+        sources.append(WuzzufSource())
+    if settings.sources.bayt.enabled:
+        sources.append(BaytSource())
     serpapi = build_serpapi_source(settings)
     if serpapi is not None:
         sources.append(serpapi)

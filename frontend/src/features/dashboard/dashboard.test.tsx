@@ -44,7 +44,13 @@ import { createGate, loadingNodes, renderAt, waitForRoute } from "@/test/render"
 import { discoveryRun } from "@/test/handlers";
 
 import { greetingFor } from "./greeting";
-import { dashboardHandlers, discoveryRuns, funnelAnalytics, problem } from "./msw";
+import {
+  dashboardHandlers,
+  discoveryRuns,
+  fitScan,
+  funnelAnalytics,
+  problem,
+} from "./msw";
 
 /**
  * The stop state every dashboard test starts from: running.
@@ -305,6 +311,123 @@ describe("dashboard — recommended jobs", () => {
     const section = await screen.findByRole("region", { name: /recommended jobs/i });
     expect(within(section).getByText(/no recommendations yet/i)).toBeInTheDocument();
   });
+
+  it("names both ways to ask for a scan when nothing has been judged", async () => {
+    server.use(...dashboardHandlers({ summary: { ...SUMMARY, recommendations: [] } }));
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const section = await screen.findByRole("region", { name: /recommended jobs/i });
+    // The empty state is a dead end unless it says how to fill it: the button
+    // and the host agent's command are the two ways, and both are named.
+    expect(within(section).getByText(/press start scan/i)).toBeInTheDocument();
+    expect(within(section).getByText(/\/recommend/)).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "Start scan" })).toBeEnabled();
+  });
+
+  it("asks the server for a scan and then says it is waiting", async () => {
+    const posts: string[] = [];
+    // The press has to change what the page reads back, so the summary is
+    // served from a state the POST moves: a static fixture would answer
+    // "never asked" and prove only that the button sent a request.
+    let scan: ReturnType<typeof fitScan> | null = null;
+    server.use(
+      http.post("/api/fit-scans", () => {
+        posts.push("posted");
+        scan = fitScan();
+        return HttpResponse.json(scan);
+      }),
+      http.get("/api/dashboard/summary", () =>
+        HttpResponse.json({ ...SUMMARY, recommendations: [], fit_scan: scan }),
+      ),
+      ...dashboardHandlers({ summary: { ...SUMMARY, recommendations: [] } }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const section = await screen.findByRole("region", { name: /recommended jobs/i });
+    await userEvent.click(within(section).getByRole("button", { name: "Start scan" }));
+
+    // The press is a request, not a score: nothing is judged here, and the
+    // section says so rather than looking as if the click did nothing.
+    await waitFor(() => expect(posts).toHaveLength(1));
+    await waitFor(() =>
+      expect(
+        within(section).getByRole("button", { name: "Waiting for the host agent" }),
+      ).toBeDisabled(),
+    );
+    expect(
+      within(section).getByText(/a scan is waiting for the host agent/i),
+    ).toBeInTheDocument();
+  });
+
+  it("says a waiting scan is waiting rather than that there is nothing to recommend", async () => {
+    server.use(
+      ...dashboardHandlers({
+        summary: {
+          ...SUMMARY,
+          recommendations: [],
+          fit_scan: fitScan({ status: "REQUESTED" }),
+        },
+      }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const section = await screen.findByRole("region", { name: /recommended jobs/i });
+    expect(
+      within(section).getByText(/a scan is waiting for the host agent/i),
+    ).toBeInTheDocument();
+    expect(
+      within(section).queryByText(/no recommendations yet/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reports what an answered scan actually judged, and that it recommended none", async () => {
+    server.use(
+      ...dashboardHandlers({
+        summary: {
+          ...SUMMARY,
+          recommendations: [],
+          fit_scan: fitScan({
+            status: "ANSWERED",
+            jobs_requested: 20,
+            jobs_reviewed: 20,
+            answered_at: "2026-02-01T09:10:00Z",
+          }),
+        },
+      }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const section = await screen.findByRole("region", { name: /recommended jobs/i });
+    expect(
+      within(section).getByText(/judged 20 of the 20 postings/i),
+    ).toBeInTheDocument();
+  });
+
+  it("labels a host verdict as the agent's own judgement, not a fit score", async () => {
+    server.use(
+      ...dashboardHandlers({
+        summary: {
+          ...SUMMARY,
+          recommended_by: "host_agent",
+          recommendations: [
+            { ...SUMMARY.recommendations[0], evaluated_by: "host_agent", score: 78 },
+          ],
+        },
+      }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const section = await screen.findByRole("region", { name: /recommended jobs/i });
+    // No model ran, so "78% fit" would be a claim nobody made.
+    expect(within(section).getByText("78/100, host-judged")).toBeInTheDocument();
+    expect(within(section).queryByText("78% fit")).not.toBeInTheDocument();
+    expect(within(section).getByText(/judged the best fit/i)).toBeInTheDocument();
+  });
 });
 
 describe("dashboard — the funnel", () => {
@@ -400,9 +523,11 @@ describe("dashboard — search activity", () => {
     // number on every run, so the two that are hidden are named by
     // what they scored and asserted absent — a cap that dropped the
     // oldest instead would render those and drop these.
-    expect(within(activity).getByText("5 matches scored")).toBeInTheDocument();
-    expect(within(activity).queryByText("17 matches scored")).toBeNull();
-    expect(within(activity).queryByText("19 matches scored")).toBeNull();
+    // Each card states the whole funnel, so the scored count is read
+    // inside the sentence that carries the rest of it.
+    expect(within(activity).getByText(/^12 found · .*· 5 scored$/)).toBeInTheDocument();
+    expect(within(activity).queryByText(/· 17 scored$/)).toBeNull();
+    expect(within(activity).queryByText(/· 19 scored$/)).toBeNull();
 
     // What the cap hid, in both numbers a reader can check: what is
     // shown, and how many runs exist. A list that simply stopped
@@ -428,6 +553,110 @@ describe("dashboard — search activity", () => {
     // to a list that hid something, and nowhere else.
     expect(within(activity).queryByText(/Showing the/)).toBeNull();
     expect(within(activity).queryByText(/not listed on this page/)).toBeNull();
+  });
+
+  it("explains what a run searched for, who answered, and why it kept nothing", async () => {
+    // A run that recorded everything the row holds: the terms, two
+    // sources where one failed, and a funnel that kept nothing because
+    // the candidate's own rules emptied it.
+    server.use(
+      ...dashboardHandlers({
+        summary: SUMMARY,
+        runs: [
+          discoveryRun({
+            run_id: "run-explained",
+            run_key: "run-key-explained",
+            jobs_discovered: 40,
+            jobs_deduplicated: 6,
+            jobs_filtered_out: 34,
+            jobs_shortlisted: 0,
+            jobs_scored: 0,
+            search_plan: {
+              roles: ["Python Engineer", "Backend Engineer"],
+              technologies: ["PostgreSQL"],
+              locations: ["Cairo"],
+            },
+            sources: [
+              { name: "greenhouse", status: "ok", fetched_count: 31 },
+              { name: "lever", status: "failed", fetched_count: 0 },
+            ],
+          }),
+        ],
+      }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const activity = await screen.findByRole("region", { name: /search activity/i });
+    expect(
+      within(activity).getByText(
+        "Roles: Python Engineer, Backend Engineer · Technologies: PostgreSQL · Locations: Cairo",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(activity).getByText("Sources: 1 answered · 1 failed (lever)"),
+    ).toBeInTheDocument();
+    expect(
+      within(activity).getByText(
+        "40 found · 6 duplicates · 34 filtered out by your rules · 0 kept for scoring · 0 scored",
+      ),
+    ).toBeInTheDocument();
+    // The reason is stated only because the run kept nothing, and it
+    // names the stage that emptied it rather than blaming the sources.
+    expect(
+      within(activity).getByText(
+        "Every posting found was filtered out by your saved rules (roles, location, salary, freshness).",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says a run kept postings but nothing scored when no model is configured", async () => {
+    server.use(
+      ...dashboardHandlers({
+        summary: SUMMARY,
+        runs: [
+          discoveryRun({
+            run_id: "run-unscored",
+            run_key: "run-key-unscored",
+            jobs_shortlisted: 7,
+            jobs_scored: 0,
+          }),
+        ],
+      }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const activity = await screen.findByRole("region", { name: /search activity/i });
+    expect(
+      within(activity).getByText("7 kept, none scored: fit scoring needs a model key."),
+    ).toBeInTheDocument();
+  });
+
+  it("says a run recorded no search terms instead of implying it searched for nothing", async () => {
+    server.use(
+      ...dashboardHandlers({
+        summary: SUMMARY,
+        runs: [
+          discoveryRun({
+            run_id: "run-legacy",
+            run_key: "run-key-legacy",
+            search_plan: {},
+            sources: [],
+          }),
+        ],
+      }),
+    );
+    renderAt("/");
+    await waitForRoute("Dashboard");
+
+    const activity = await screen.findByRole("region", { name: /search activity/i });
+    expect(
+      within(activity).getByText("What this run searched for was not recorded."),
+    ).toBeInTheDocument();
+    expect(
+      within(activity).getByText("No source results were recorded for this run."),
+    ).toBeInTheDocument();
   });
 
   it("says there have been no searches rather than showing an empty grid", async () => {

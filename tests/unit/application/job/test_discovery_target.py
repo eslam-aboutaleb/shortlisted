@@ -30,9 +30,21 @@ class FakeUow:
                 del candidate_id
                 return None  # no saved choices: nothing is filtered by the tool
 
+        class Profiles:
+            async def get(self, candidate_id: Any) -> Any:
+                del candidate_id
+                return None  # no CV profile either: nothing is filtered
+
+        class Resumes:
+            async def get_original(self, *, candidate_id: Any) -> Any:
+                del candidate_id
+                return None  # no stored CV: nothing is filtered
+
         self.repositories = SimpleNamespace(
             applications=Applications(),
             settings=Settings(),
+            candidate_profiles=Profiles(),
+            resumes=Resumes(),
             user_decisions=InMemoryUserDecisionRepository(MemorySession()),
         )
 
@@ -55,11 +67,18 @@ class FakeContext:
         self.checkpoints.append(data)
 
 
-def item(job_id: str, *, hiring: str = "unknown", title_matches: int = 1) -> dict[str, Any]:
+def item(
+    job_id: str,
+    *,
+    hiring: str = "unknown",
+    title: str = "Backend Engineer",
+    requirement_matches: tuple[str, ...] = ("python",),
+) -> dict[str, Any]:
     return {
         "id": job_id,
+        "title": title,
         "verification": {"geographic_hiring": hiring},
-        "ranking": {"title_matches": title_matches},
+        "ranking": {"title_matches": 1, "requirement_matches": list(requirement_matches)},
     }
 
 
@@ -78,7 +97,7 @@ async def test_only_open_unapplied_title_matching_jobs_count_toward_the_target()
         item("good1"),
         item("excluded", hiring="excluded"),
         item("applied"),
-        item("offtitle", title_matches=0),
+        item("offtitle", title="QA Engineer"),
         item("good2"),
     ]
 
@@ -92,6 +111,26 @@ async def test_only_open_unapplied_title_matching_jobs_count_toward_the_target()
     assert [j["id"] for j in result["jobs"]] == ["good1", "good2"]
     assert info["target_met"] and info["stopped_because"] == "target_met"
     assert context.checkpoints and context.checkpoints[-1]["qualifying_total"] == 2
+
+
+async def test_a_related_title_counts_only_when_the_posting_names_the_technology() -> None:
+    context = FakeContext()
+    jobs = [
+        item("plain", title="Software Engineer", requirement_matches=("python",)),
+        item("plain-other", title="Software Engineer", requirement_matches=("java",)),
+        item("sre", title="Site Reliability Engineer", requirement_matches=("python",)),
+        item("designer", title="Product Designer", requirement_matches=("python",)),
+    ]
+
+    async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
+        return {"jobs": jobs, "sources_queried": 1, "errors": []}
+
+    result, info = await commands(set())._until_target(
+        context, one_pass, (SimpleNamespace(name="ashby"),), CandidateId("owner"), 4
+    )
+
+    assert [j["id"] for j in result["jobs"]] == ["plain"]
+    assert not info["target_met"]
 
 
 async def test_no_source_answering_reports_unavailable() -> None:
@@ -221,7 +260,9 @@ async def test_saved_choices_drive_the_gates() -> None:
         technologies=(),
     )
 
-    assert await _choices_for(saved, {}) == ("EG", True, True)
+    country, remote_only, relevance = await _choices_for(saved, {})
+    assert (country, remote_only) == ("EG", True)
+    assert not relevance.empty() and "ml" in relevance.title_words
 
 
 async def test_search_arguments_win_over_saved_choices() -> None:
@@ -233,8 +274,161 @@ async def test_search_arguments_win_over_saved_choices() -> None:
     )
 
     args = {"eligibility_country": "DE", "workplace_types": ["remote", "hybrid"]}
-    assert await _choices_for(saved, args) == ("DE", False, False)
+    assert (await _choices_for(saved, args))[:2] == ("DE", False)
 
 
 async def test_no_saved_choice_and_no_query_means_nothing_is_required() -> None:
-    assert await _choices_for(None, {}) == (None, False, False)
+    assert (await _choices_for(None, {}))[:2] == (None, False)
+
+
+async def test_discovery_mode_reads_the_roles_from_the_cv_profile() -> None:
+    from app.domain.candidate.profile import (
+        CandidateProfile,
+        ExperienceEntry,
+        TechnicalSkills,
+    )
+
+    profile = CandidateProfile(
+        experience=(
+            ExperienceEntry(title="Machine Learning Engineer"),
+            ExperienceEntry(title="AI Engineer"),
+        ),
+        technical_skills=TechnicalSkills(programming_ml=("python", "pytorch")),
+    )
+
+    class Uow(FakeUow):
+        def __init__(self) -> None:
+            super().__init__(set())
+            self.repositories.candidate_profiles = SimpleNamespace(get=_profile_returns(profile))  # type: ignore[attr-defined]
+
+    context = FakeContext()
+    context.record.arguments = {}  # no role typed: the CV decides
+    jobs = [
+        item("ml", title="ML Engineer"),
+        item("fde", title="Forward Deployed Engineer"),
+        item("exec", title="Account Executive"),
+        item("qa", title="QA Engineer"),
+    ]
+
+    async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
+        return {"jobs": jobs, "sources_queried": 1, "errors": []}
+
+    cmds = DiscoveryCommands(
+        uow_factory=lambda: Uow(),  # type: ignore[arg-type, return-value]
+        sources=(),
+        fx=None,  # type: ignore[arg-type]
+        events=None,  # type: ignore[arg-type]
+    )
+    result, info = await cmds._until_target(
+        context, one_pass, (SimpleNamespace(name="ashby"),), CandidateId("owner"), 4
+    )
+
+    assert [j["id"] for j in result["jobs"]] == ["ml", "fde"]
+    assert not info["target_met"]
+
+
+def _profile_returns(profile: Any) -> Any:
+    async def get(candidate_id: Any) -> Any:
+        del candidate_id
+        return profile
+
+    return get
+
+
+async def test_discovery_mode_reads_the_stored_cv_text_before_a_profile_exists() -> None:
+    class Uow(FakeUow):
+        def __init__(self) -> None:
+            super().__init__(set())
+            self.repositories.resumes = SimpleNamespace(  # type: ignore[attr-defined]
+                get_original=_resume_returns(
+                    SimpleNamespace(
+                        text=(
+                            "Senior AI Fullstack / GenAI Engineer\n"
+                            "Machine Learning Engineer | Beta Jan 2023 - Feb 2025\n"
+                            "Python, PyTorch, Docker\n"
+                        )
+                    )
+                )
+            )
+
+    context = FakeContext()
+    context.record.arguments = {}  # no role typed, no profile extracted yet
+    jobs = [
+        item("ml", title="ML Engineer"),
+        item("genai", title="GenAI Engineer"),
+        item("exec", title="Account Executive"),
+    ]
+
+    async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
+        return {"jobs": jobs, "sources_queried": 1, "errors": []}
+
+    cmds = DiscoveryCommands(
+        uow_factory=lambda: Uow(),  # type: ignore[arg-type, return-value]
+        sources=(),
+        fx=None,  # type: ignore[arg-type]
+        events=None,  # type: ignore[arg-type]
+    )
+    result, info = await cmds._until_target(
+        context, one_pass, (SimpleNamespace(name="ashby"),), CandidateId("owner"), 3
+    )
+
+    assert [j["id"] for j in result["jobs"]] == ["ml", "genai"]
+    assert not info["target_met"]
+
+
+def _resume_returns(document: Any) -> Any:
+    async def get_original(*, candidate_id: Any) -> Any:
+        del candidate_id
+        return document
+
+    return get_original
+
+
+def test_a_placeholder_query_does_not_beat_the_cv_wording() -> None:
+    from app.application.capabilities.discovery import _source_query
+    from app.application.matching.role_relevance import QueryRelevance
+
+    from_cv = QueryRelevance.build(roles=("ai engineer",), technologies=("python",))
+    assert _source_query("jobs", from_cv) == "ai engineer python"
+    assert _source_query("", from_cv) == "ai engineer python"
+    assert _source_query("ml engineer", from_cv) == "ml engineer"
+    assert _source_query("jobs", QueryRelevance.build()) == "jobs"
+
+
+async def test_model_assisted_expansion_is_off_unless_the_search_asks_for_it() -> None:
+    from app.infrastructure.llm.fakes.fake_llm import FakeLLMProvider
+
+    llm = FakeLLMProvider()
+    llm.when(purpose="role_expansion").returns({"titles": ["AI Engineer"]})
+    jobs = [item("ai", title="AI Engineer", requirement_matches=())]
+
+    async def one_pass(args: dict[str, Any]) -> dict[str, Any]:
+        return {"jobs": jobs, "sources_queried": 1, "errors": []}
+
+    def commands_with(arguments: dict[str, Any]) -> Any:
+        context = FakeContext()
+        context.record.arguments = arguments
+        return (
+            DiscoveryCommands(
+                uow_factory=lambda: FakeUow(set()),  # type: ignore[arg-type, return-value]
+                sources=(),
+                fx=None,  # type: ignore[arg-type]
+                events=None,  # type: ignore[arg-type]
+                llm=llm,
+            ),
+            context,
+        )
+
+    off, off_context = commands_with({"roles": ["prompt engineer"]})
+    await off._until_target(
+        off_context, one_pass, (SimpleNamespace(name="ashby"),), CandidateId("owner"), 1
+    )
+    assert llm.call_count == 0
+
+    on, on_context = commands_with({"roles": ["prompt engineer"], "expand_roles_with_model": True})
+    result, info = await on._until_target(
+        on_context, one_pass, (SimpleNamespace(name="ashby"),), CandidateId("owner"), 1
+    )
+    assert llm.call_count == 1
+    assert [j["id"] for j in result["jobs"]] == ["ai"]
+    assert info["target_met"]

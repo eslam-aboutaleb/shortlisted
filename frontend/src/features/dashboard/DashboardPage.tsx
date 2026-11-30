@@ -38,7 +38,14 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/page-state
 import { ReadinessNotice } from "@/features/shared/ReadinessNotice";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiProblem, api, type SearchOverrides } from "@/lib/api";
+import {
+  ApiProblem,
+  api,
+  type DiscoveryRunSummary,
+  type DiscoverySourceSummary,
+  type FitScanState,
+  type SearchOverrides,
+} from "@/lib/api";
 
 import { fitScoreLabel, funnelStageView, sentenceCase } from "@/features/jobs/state";
 import { dashboardCards, type DashboardCardView } from "@/features/jobs/types";
@@ -143,7 +150,11 @@ export function DashboardPage({ now = new Date() }: DashboardPageProps = {}) {
 
           <StandingFactsPanel />
 
-          <RecommendedJobs recommendations={summary.data.recommendations} />
+          <RecommendedJobs
+            recommendations={summary.data.recommendations}
+            recommendedBy={summary.data.recommended_by}
+            fitScan={summary.data.fit_scan}
+          />
           <SearchActivity />
           <PipelineFunnel />
         </>
@@ -163,6 +174,19 @@ export function DashboardPage({ now = new Date() }: DashboardPageProps = {}) {
  * all of them", which is a claim about the world nobody checked.
  */
 const SHOWN_RUNS = 6;
+
+/**
+ * The marker the server stores beside a host verdict, and the only value that
+ * may be labelled as the agent's own judgement rather than a fit score.
+ */
+const HOST_JUDGED = "host_agent";
+
+/** How one recommended posting's judgement is labelled. */
+function judgementLabel(job: { score: number; evaluated_by?: string | null }): string {
+  return job.evaluated_by === HOST_JUDGED
+    ? `${job.score}/100, host-judged`
+    : fitScoreLabel(job.score);
+}
 
 /** The latest scheduled and manually started discovery cycles. */
 function SearchActivity() {
@@ -236,11 +260,9 @@ function SearchActivity() {
                 <p className="mt-3 text-sm text-secondary">
                   Checking sources and applying your filters…
                 </p>
-              ) : run.jobs_scored !== null ? (
-                <p className="mt-3 text-sm text-secondary">
-                  {run.jobs_scored} {run.jobs_scored === 1 ? "match" : "matches"} scored
-                </p>
-              ) : null}
+              ) : (
+                <RunDetail run={run} />
+              )}
             </li>
           ))}
         </ul>
@@ -255,6 +277,109 @@ function SearchActivity() {
       ) : null}
     </section>
   );
+}
+
+/**
+ * What one run actually did, from what the run recorded.
+ *
+ * Every sentence here is a fact the row holds: the terms the cycle searched
+ * with, which sources answered, and the funnel's own numbers. A run recorded
+ * before those fields existed says "not recorded" rather than showing zeroes
+ * that would read as measurements nobody took, and a run that kept nothing
+ * says which stage emptied it instead of leaving the reader to guess.
+ */
+function RunDetail({ run }: { run: DiscoveryRunSummary }) {
+  const explanation = runExplanation(run);
+  return (
+    <div className="mt-3 space-y-1 text-sm text-secondary">
+      {explanation.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+    </div>
+  );
+}
+
+function runExplanation(run: DiscoveryRunSummary): string[] {
+  return [searchedLine(run), sourcesLine(run), countsLine(run), emptyReason(run)].filter(
+    (line): line is string => line !== null,
+  );
+}
+
+function searchedLine(run: DiscoveryRunSummary): string {
+  const plan = run.search_plan;
+  if (plan === undefined || Object.keys(plan).length === 0) {
+    return "What this run searched for was not recorded.";
+  }
+  const parts: string[] = [];
+  if (plan.roles?.length) parts.push(`Roles: ${plan.roles.join(", ")}`);
+  if (plan.technologies?.length)
+    parts.push(`Technologies: ${plan.technologies.join(", ")}`);
+  if (plan.locations?.length) parts.push(`Locations: ${plan.locations.join(", ")}`);
+  if (parts.length === 0) {
+    return "No roles, technologies or locations were set, so the run used only your saved filters.";
+  }
+  return parts.join(" · ");
+}
+
+function sourcesLine(run: DiscoveryRunSummary): string {
+  const sources = run.sources ?? [];
+  if (sources.length === 0) return "No source results were recorded for this run.";
+  const by = (status: string) => sources.filter((source) => source.status === status);
+  const named = (list: DiscoverySourceSummary[]) =>
+    list.map((source) => source.name).join(", ");
+  // Every status the run can record is stated. A source the cycle never
+  // asked is "not queried", not a failure, and merging the two would blame
+  // a provider for a run that never called it.
+  const parts = [`${by("ok").length} answered`];
+  if (by("failed").length > 0)
+    parts.push(`${by("failed").length} failed (${named(by("failed"))})`);
+  if (by("unavailable").length > 0) {
+    parts.push(`${by("unavailable").length} unavailable (${named(by("unavailable"))})`);
+  }
+  if (by("not_queried").length > 0) parts.push(`${by("not_queried").length} not queried`);
+  return `Sources: ${parts.join(" · ")}`;
+}
+
+function countsLine(run: DiscoveryRunSummary): string | null {
+  if (run.jobs_discovered === null) return null;
+  const parts = [`${run.jobs_discovered} found`];
+  if (run.jobs_deduplicated) parts.push(`${run.jobs_deduplicated} duplicates`);
+  if (run.jobs_filtered_out)
+    parts.push(`${run.jobs_filtered_out} filtered out by your rules`);
+  if (typeof run.jobs_shortlisted === "number") {
+    parts.push(`${run.jobs_shortlisted} kept for scoring`);
+  }
+  if (run.salary_unverified) {
+    parts.push(
+      `${run.salary_unverified} kept with an unverified salary floor (no exchange rate)`,
+    );
+  }
+  if (typeof run.jobs_scored === "number") {
+    parts.push(`${run.jobs_scored} scored`);
+  }
+  return parts.join(" · ");
+}
+
+/** Why a run kept nothing, said only when it did. */
+function emptyReason(run: DiscoveryRunSummary): string | null {
+  if (run.status !== "COMPLETED") return null;
+  const sources = run.sources ?? [];
+  const answered = sources.filter((source) => source.status === "ok").length;
+  if (sources.length > 0 && answered === 0) {
+    return "No source answered, so this run could not find anything.";
+  }
+  if (run.jobs_discovered === 0) {
+    return answered > 0
+      ? "The sources answered but returned no postings for these search terms."
+      : null;
+  }
+  if (run.jobs_shortlisted === 0) {
+    return "Every posting found was filtered out by your saved rules (roles, location, salary, freshness).";
+  }
+  if (run.jobs_scored === 0) {
+    return `${run.jobs_shortlisted} kept, none scored: fit scoring needs a model key.`;
+  }
+  return null;
 }
 
 function DiscoveryActivityError({ error }: { error: unknown }) {
@@ -349,37 +474,92 @@ function DashboardCard({ card }: { card: DashboardCardView }) {
 }
 
 /**
- * The postings the ranking layer put at the top, for postings the
- * candidate has not acted on.
+ * The postings the candidate should look at, and who judged them.
  *
- * The score is shown as a percentage only because the backend ranked
- * by it and published it; a recommendation with no score cannot exist
- * — one with no stored analysis is not ranked, and therefore is not
- * recommended.
+ * Recommendations are a judgement, and a judgement needs somebody to make
+ * it. Without a model key the judgement is the host agent's: the candidate
+ * presses "Start scan" (or runs `/recommend` in the agent that hosts this
+ * plugin), the agent reads the postings and sends its verdicts back. So the
+ * list has three honest states and never a fourth:
+ *
+ *  - **Waiting.** A scan was asked for and the host agent has not answered
+ *    yet. The section says so and does not pretend the list is empty.
+ *  - **Judged.** The stored verdicts, labelled by who judged them: a host
+ *    verdict is shown as the agent's own score out of 100 and never as a
+ *    model fit percentage, because no model ran.
+ *  - **Never asked.** Nothing has been judged and no scan is waiting, so the
+ *    section names both ways to ask instead of leaving a dead end.
+ *
+ * A recommendation with no stored judgement cannot exist: an unjudged
+ * posting has nothing to rank it by, and inventing a score would be the one
+ * thing this page must never do.
  */
 function RecommendedJobs({
   recommendations,
+  recommendedBy,
+  fitScan,
 }: {
   recommendations: NonNullable<
     ReturnType<typeof api.dashboardSummary> extends Promise<infer T> ? T : never
   >["recommendations"];
+  recommendedBy: string | null | undefined;
+  fitScan: FitScanState | null | undefined;
 }) {
+  const client = useQueryClient();
+  const startScan = useMutation({
+    mutationFn: () => api.requestFitScan(),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["dashboard-summary"] });
+    },
+  });
+  const waiting = fitScan?.status === "REQUESTED";
+
   return (
     <section aria-labelledby="dashboard-recommended-heading" className="mt-8">
-      <h2 id="dashboard-recommended-heading" className="mb-1 text-lg font-semibold">
-        Recommended jobs
-      </h2>
-      <p className="mb-3 text-sm text-secondary">
-        The highest-ranked postings you have not shortlisted or applied to.
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="dashboard-recommended-heading" className="text-lg font-semibold">
+            Recommended jobs
+          </h2>
+          <p className="mb-3 text-sm text-secondary">
+            {recommendedBy === HOST_JUDGED
+              ? "Postings the host agent judged the best fit, from the jobs you have discovered."
+              : "The highest-ranked postings you have not shortlisted or applied to."}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => startScan.mutate()}
+          disabled={startScan.isPending || waiting}
+          className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken disabled:opacity-60"
+        >
+          {startScan.isPending
+            ? "Asking…"
+            : waiting
+              ? "Waiting for the host agent"
+              : recommendations.length > 0
+                ? "Scan more jobs"
+                : "Start scan"}
+        </button>
+      </div>
+
+      {startScan.error ? (
+        <p
+          role="alert"
+          className="mb-3 rounded-md border border-status-danger p-3 text-sm"
+        >
+          The scan could not be requested: {startScan.error.message}
+        </p>
+      ) : null}
 
       {recommendations.length === 0 ? (
-        // "No recommendations yet" is what a candidate who has not
-        // finished setup sees, so it offers the rest of the setup.
         <>
           <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-secondary">
-            No recommendations yet. Start a job search and the strongest matches appear
-            here.
+            {waiting
+              ? "A scan is waiting for the host agent, which has not judged a batch yet. Run /recommend in the agent that hosts this plugin, or press Start scan again once it has."
+              : fitScan?.status === "ANSWERED"
+                ? `The host agent judged ${fitScan.jobs_reviewed} of the ${fitScan.jobs_requested} postings it was asked for and recommended none of them. Start another scan to look at the next batch.`
+                : "No recommendations yet. Press Start scan, or run /recommend in the agent that hosts this plugin: the host agent reads your discovered jobs and judges which fit, with no API key."}
           </p>
           <SetupHint />
         </>
@@ -399,7 +579,7 @@ function RecommendedJobs({
                   ) : null}
                 </div>
                 <div className="flex items-center gap-2">
-                  <StatusBadge status="info">{fitScoreLabel(job.score)}</StatusBadge>
+                  <StatusBadge status="info">{judgementLabel(job)}</StatusBadge>
                   <Link
                     to={`/jobs/${job.job_id}` as never}
                     className="rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-surface-sunken"

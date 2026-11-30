@@ -428,3 +428,119 @@ async def test_looking_up_many_postings_fetches_the_board_once() -> None:
 
     assert (first.external_id, second.external_id) == ("abc-123", "def-456")
     assert len(requests) == 1
+
+
+def _posting(**changes: object) -> dict:
+    base = {
+        "id": "p1",
+        "title": "Engineer",
+        "jobUrl": f"https://jobs.ashbyhq.com/{BOARD_SLUG}/p1",
+        "descriptionPlain": "Work.",
+    }
+    return {**base, **changes}
+
+
+async def _search(*postings: object) -> list:
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"jobs": postings}))
+    return await _source(transport).search(JobQuery(keywords=("x",)))
+
+
+async def test_postings_without_identity_are_skipped_and_a_non_object_posting_is_malformed() -> (
+    None
+):
+    jobs = await _search(_posting(id=""), _posting(jobUrl=""), _posting())
+
+    assert [j.external_id for j in jobs] == ["p1"]
+    with pytest.raises(PermanentError):
+        await _search("not an object")
+
+
+async def test_a_body_that_is_not_json_or_not_an_object_is_permanent() -> None:
+    for response in (httpx.Response(200, text="<html>"), httpx.Response(200, json=[1, 2])):
+        source = _source(httpx.MockTransport(lambda request, r=response: r))
+        with pytest.raises(PermanentError):
+            await source.search(JobQuery(keywords=("x",)))
+
+
+async def test_closing_the_source_releases_the_client_it_made_itself() -> None:
+    source = AshbySource(BOARD_SLUG, company="Acme")
+
+    assert source._http() is source._http()
+    await source.close()
+    assert source._client is None
+    await source.close()
+
+
+async def test_a_url_that_is_not_an_ashby_posting_is_permanent() -> None:
+    source = _source(httpx.MockTransport(lambda request: httpx.Response(200, json=_LISTING)))
+
+    with pytest.raises(PermanentError):
+        await source.get_job("https://example.com/not-ashby")
+
+
+def _salary(**component: object) -> dict:
+    tier = {"components": [{"compensationType": "Salary", "interval": "1 YEAR", **component}]}
+    return {"compensationTiers": [tier]}
+
+
+async def test_salary_bounds_that_are_odd_are_read_safely() -> None:
+    cases = {
+        "one bound": (_salary(minValue=90000, currencyCode="USD"), "90000", "USD"),
+        "string numbers": (_salary(minValue="80000.5", maxValue="90000"), "80000.5-90000", None),
+        "bad string": (_salary(minValue="lots", currencyCode="USD"), None, None),
+        "blank string": (_salary(minValue="  ", currencyCode="USD"), None, None),
+        "negative": (_salary(minValue=-5, currencyCode="USD"), None, None),
+        "boolean": (_salary(minValue=True, currencyCode="USD"), None, None),
+        "a list": (_salary(minValue=[1], currencyCode="USD"), None, None),
+        "tiers not a list": ({"compensationTiers": "x"}, None, None),
+        "tier not an object": ({"compensationTiers": ["x"]}, None, None),
+    }
+    for name, (compensation, salary, currency) in cases.items():
+        (job,) = await _search(_posting(compensation=compensation))
+        expected_currency = currency if salary else None
+        assert (job.salary_raw, job.currency_raw) == (salary, expected_currency), name
+
+
+async def test_components_that_are_not_objects_are_ignored() -> None:
+    tier = {"components": ["x", {"compensationType": "Salary", "interval": "1 YEAR"}]}
+
+    (job,) = await _search(_posting(compensation={"compensationTiers": [tier]}))
+
+    assert job.salary_raw is None
+
+
+async def test_location_is_built_from_postal_parts_without_repeating_the_country() -> None:
+    address = {"postalAddress": {"addressLocality": "London", "addressCountry": "UK"}}
+    (job,) = await _search(
+        _posting(
+            location="London, UK",
+            address=address,
+            secondaryLocations=[
+                "junk",
+                {"location": "Paris", "address": {"postalAddress": {"addressCountry": "France"}}},
+                {"location": "  "},
+            ],
+        )
+    )
+
+    assert job.location_raw == "London, UK · London · Paris · France"
+    (bare,) = await _search(_posting(address={"postalAddress": "nope"}, secondaryLocations="x"))
+    assert not bare.location_raw
+
+
+async def test_the_work_model_falls_back_to_is_remote_and_otherwise_is_unknown() -> None:
+    hybrid, flag, unknown = await _search(
+        _posting(id="a", isRemote=True, workplaceType="Hybrid"),
+        _posting(id="b", isRemote=True),
+        _posting(id="c"),
+    )
+
+    assert (hybrid.remote, flag.remote, unknown.remote) == (False, True, None)
+
+
+async def test_a_publish_time_that_cannot_be_read_is_left_unset() -> None:
+    bad, missing = await _search(
+        _posting(id="a", publishedAt="yesterday"), _posting(id="b", publishedAt=None)
+    )
+
+    assert bad.posted_at is None and missing.posted_at is None

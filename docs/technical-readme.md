@@ -8,7 +8,7 @@ the [root README](../README.md).
 **Nothing here is required from a user.** Environment variables are for secrets
 and infrastructure only. Plain on/off options (the free job feeds, the scopes an
 agent connection holds) are switches on the dashboard's Settings page, stored in
-the database. The free job feeds (Remotive, Arbeitnow, Remote OK) and the local
+the database. The free job sources (Remotive, Arbeitnow, Remote OK, Himalayas, We Work Remotely, and the experimental Wuzzuf and Bayt) and the local
 MCP connection are on by default.
 
 | Variable | Needed when | Notes |

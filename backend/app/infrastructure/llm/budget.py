@@ -6,7 +6,7 @@ import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Final
 
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
@@ -24,6 +24,33 @@ from app.domain.llm_budget import (
 )
 from app.infrastructure.db.models import LLMBudgetEntry as Entry
 from app.infrastructure.db.repositories.sql.tool_connection import SqlToolConnectionRepository
+
+#: How long an attempt with unknown usage is treated as possibly still
+#: running. Past this window its reservation is history, not a lock.
+STALE_UNKNOWN_CHARGE_AFTER: Final[timedelta] = timedelta(minutes=30)
+
+
+def _holds_the_key(entry: Any) -> bool:
+    """Whether an earlier attempt under the same key still blocks a retry.
+
+    A key is a claim on money, not a permanent tombstone. An attempt that was
+    denied spent nothing, and one that completed at no cost has nothing to
+    charge twice, so neither holds its key: the caller fixes what failed and
+    retries with the same key instead of inventing a new one. A reservation
+    still running, a charge that went through, and an attempt whose usage is
+    unknown and recent all hold the key, because paying again is exactly what
+    the key exists to prevent.
+    """
+    if entry.state == "DENIED":
+        return False
+    if entry.state == "RESERVED":
+        return True
+    if entry.state == "CHARGED":
+        return bool(entry.actual_cost)
+    created = entry.created_at
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    return created >= datetime.now(UTC) - STALE_UNKNOWN_CHARGE_AFTER
 
 
 class SqlBudgetLedger:
@@ -43,11 +70,12 @@ class SqlBudgetLedger:
                 {"key": f"llm-budget:{scope.candidate_id}"},
             )
             duplicate = await session.scalar(
-                select(Entry.id).where(
-                    Entry.candidate_id == scope.candidate_id, Entry.idempotency_key == key
-                )
+                select(Entry)
+                .where(Entry.candidate_id == scope.candidate_id, Entry.idempotency_key == key)
+                .order_by(Entry.created_at.desc())
+                .limit(1)
             )
-            if duplicate:
+            if duplicate is not None and _holds_the_key(duplicate):
                 raise BlockedError(
                     "This model attempt was already reserved. Reconcile it before retrying.",
                     rule="LLM_ATTEMPT_REPLAY",
@@ -60,15 +88,25 @@ class SqlBudgetLedger:
                 denied = BlockedError(
                     "Models are disabled for your account", rule=decision.reason or "POLICY_BLOCK"
                 )
+            # An attempt whose process died leaves its cost unknown. That row
+            # must stay visible, but it may not block every later attempt for
+            # the candidate: without a run id the check used to cover the whole
+            # day, so one crash at 3pm stopped all model work until someone
+            # edited the database. A live attempt is still blocked, by run id
+            # or, without one, only while it is recent enough to be running.
+            unresolved_predicate = (
+                Entry.run_id == scope.run_id
+                if scope.run_id
+                else (Entry.billing_day == scope.day)
+                & (Entry.created_at >= datetime.now(UTC) - STALE_UNKNOWN_CHARGE_AFTER)
+            )
             unresolved = await session.scalar(
                 select(Entry.id)
                 .where(
                     Entry.candidate_id == scope.candidate_id,
                     Entry.model == quote.model,
                     Entry.state == "UNKNOWN_CHARGE",
-                    Entry.run_id == scope.run_id
-                    if scope.run_id
-                    else Entry.billing_day == scope.day,
+                    unresolved_predicate,
                 )
                 .limit(1)
             )
@@ -106,22 +144,40 @@ class SqlBudgetLedger:
                 except BudgetExceeded as exc:
                     denied = exc
                     break
-            session.add(
-                Entry(
-                    id=entry_id,
-                    candidate_id=scope.candidate_id,
-                    run_id=scope.run_id,
-                    application_id=scope.application_id,
-                    billing_day=scope.day,
-                    idempotency_key=key,
-                    model=quote.model,
-                    price_version=quote.price_version,
-                    quoted_max=quote.maximum,
-                    actual_cost=None,
-                    state="DENIED" if denied else "RESERVED",
-                    reason=(denied.rule or denied.code) if denied else None,
+            outcome = "DENIED" if denied else "RESERVED"
+            reason = (denied.rule or denied.code) if denied else None
+            if duplicate is not None:
+                # The key is unique per candidate, and the earlier attempt under
+                # it spent nothing, so this is the same slot rather than a new
+                # one: reuse the row instead of inserting a second key.
+                entry_id = duplicate.id
+                duplicate.run_id = scope.run_id
+                duplicate.application_id = scope.application_id
+                duplicate.billing_day = scope.day
+                duplicate.model = quote.model
+                duplicate.price_version = quote.price_version
+                duplicate.quoted_max = quote.maximum
+                duplicate.actual_cost = None
+                duplicate.state = outcome
+                duplicate.reason = reason
+                duplicate.created_at = datetime.now(UTC)
+            else:
+                session.add(
+                    Entry(
+                        id=entry_id,
+                        candidate_id=scope.candidate_id,
+                        run_id=scope.run_id,
+                        application_id=scope.application_id,
+                        billing_day=scope.day,
+                        idempotency_key=key,
+                        model=quote.model,
+                        price_version=quote.price_version,
+                        quoted_max=quote.maximum,
+                        actual_cost=None,
+                        state=outcome,
+                        reason=reason,
+                    )
                 )
-            )
         # Denials must commit rather than disappear in an exception rollback.
         if denied:
             raise denied
