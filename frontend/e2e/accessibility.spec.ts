@@ -50,6 +50,8 @@ const NAV_ORDER = [
   "Automation",
   "Search assistant",
   "Applications",
+  "Activity",
+  "Decisions",
   "Analytics",
   "Profile",
   "Resumes",
