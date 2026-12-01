@@ -414,7 +414,7 @@ describe("dashboard — recommended jobs", () => {
           ...SUMMARY,
           recommended_by: "host_agent",
           recommendations: [
-            { ...SUMMARY.recommendations[0], evaluated_by: "host_agent", score: 78 },
+            { ...SUMMARY.recommendations[0]!, evaluated_by: "host_agent", score: 78 },
           ],
         },
       }),

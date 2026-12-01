@@ -567,6 +567,12 @@ def test_a_recorded_run_says_what_it_searched_and_which_sources_answered(
     harness.start(run_key)
     entry = harness.await_run(run_key)
 
+    # A run that failed never writes a row, so it has no plan to report and the
+    # assertion below would read that absence as a missing field. Name the
+    # failure instead of hiding it behind a KeyError.
+    assert entry["status"] == "COMPLETED", entry.get("error")
+    assert entry["in_progress"] is False
+
     plan = entry["search_plan"]
     assert plan["roles"] == ["backend engineer"]
     assert plan["shortlist"] > 0

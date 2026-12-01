@@ -35,7 +35,15 @@ def _feeds_off(sources):
     return sources.model_copy(
         update={
             name: getattr(sources, name).model_copy(update={"enabled": False})
-            for name in ("remotive", "arbeitnow", "remoteok", "himalayas", "weworkremotely", "wuzzuf", "bayt")
+            for name in (
+                "remotive",
+                "arbeitnow",
+                "remoteok",
+                "himalayas",
+                "weworkremotely",
+                "wuzzuf",
+                "bayt",
+            )
         }
     )
 

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
+from typing import cast
 
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
@@ -13,8 +15,13 @@ from app.infrastructure.db.models import UserDecisionRow
 
 
 def _decision(row: UserDecisionRow) -> UserDecision:
+    # `created_at` is a `declared_attr`, which mypy reads as the descriptor it is
+    # declared as rather than the `datetime` it yields on a row.
     return UserDecision(
-        kind=row.kind, subject=row.subject, reason=row.reason, decided_at=row.created_at
+        kind=row.kind,
+        subject=row.subject,
+        reason=row.reason,
+        decided_at=cast(datetime, row.created_at),
     )
 
 

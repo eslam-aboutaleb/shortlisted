@@ -225,7 +225,7 @@ def captcha_kind(html: str) -> str | None:
             return "visible"
         if "recaptcha" in source and "size=invisible" not in source and "bframe" not in source:
             return "visible"
-    for widget in soup.find_all(attrs={"data-sitekey": True}):
+    for widget in soup.select("[data-sitekey]"):
         if (_attr(widget, "data-size") or "").lower() != "invisible":
             return "visible"
     embedded = (

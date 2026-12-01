@@ -24,6 +24,7 @@ try {
     assert.deepEqual(tools.tools.map((tool) => tool.name).sort(), [
         "get_apply_route",
         "get_capabilities",
+        "get_fit_task",
         "get_job",
         "get_user_decisions",
         "list_jobs",

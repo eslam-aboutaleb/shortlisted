@@ -110,6 +110,11 @@ class _PublicBoard:
         raise NotImplementedError
 
 
+def _mapping(value: Any) -> dict[str, Any]:
+    """The JSON object at ``value``, or an empty one when it is anything else."""
+    return value if isinstance(value, dict) else {}
+
+
 def _slug(value: str, label: str) -> str:
     slug = value.strip().lower()
     if slug and not _SLUG.match(slug):
@@ -197,14 +202,14 @@ class BreezySource(_PublicBoard):
         url = _https(item.get("url"))
         if not title or not url:
             return None
-        location = item.get("location") if isinstance(item.get("location"), dict) else {}
+        location = _mapping(item.get("location"))
         country = location.get("country")
         country_name = country.get("name") if isinstance(country, dict) else None
         detail = location.get("remote_details")
         mode = detail.get("value") if isinstance(detail, dict) else None
         remote = True if mode == "fully" or (location.get("is_remote") and mode is None) else None
-        company = item.get("company") if isinstance(item.get("company"), dict) else {}
-        kind = item.get("type") if isinstance(item.get("type"), dict) else {}
+        company = _mapping(item.get("company"))
+        kind = _mapping(item.get("type"))
         return RawJob(
             source=self.name,
             external_id=str(item.get("id") or url),
@@ -327,16 +332,16 @@ class SmartRecruitersSource(_PublicBoard):
         identifier, title = str(item.get("id") or ""), str(item.get("name") or "").strip()
         if not identifier or not title:
             return None
-        location = item.get("location") if isinstance(item.get("location"), dict) else {}
-        sections = {}
+        location = _mapping(item.get("location"))
+        sections: dict[str, Any] = {}
         if detail:
-            ad = detail.get("jobAd") if isinstance(detail.get("jobAd"), dict) else {}
-            sections = ad.get("sections") if isinstance(ad.get("sections"), dict) else {}
+            ad = _mapping(detail.get("jobAd"))
+            sections = _mapping(ad.get("sections"))
         body = "\n".join(str(s.get("text") or "") for s in sections.values() if isinstance(s, dict))
         url = _https((detail or {}).get("postingUrl")) or (
             f"https://jobs.smartrecruiters.com/{self._token}/{identifier}"
         )
-        company = item.get("company") if isinstance(item.get("company"), dict) else {}
+        company = _mapping(item.get("company"))
         kind = item.get("typeOfEmployment")
         return RawJob(
             source=self.name,
@@ -354,7 +359,7 @@ class SmartRecruitersSource(_PublicBoard):
 
 
 def _wants_detail(item: dict[str, Any]) -> bool:
-    location = item.get("location") if isinstance(item.get("location"), dict) else {}
+    location = _mapping(item.get("location"))
     return location.get("remote") is True
 
 

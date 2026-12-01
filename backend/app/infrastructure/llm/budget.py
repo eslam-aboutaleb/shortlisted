@@ -47,7 +47,7 @@ def _holds_the_key(entry: Any) -> bool:
         return True
     if entry.state == "CHARGED":
         return bool(entry.actual_cost)
-    created = entry.created_at
+    created: datetime = entry.created_at
     if created.tzinfo is None:
         created = created.replace(tzinfo=UTC)
     return created >= datetime.now(UTC) - STALE_UNKNOWN_CHARGE_AFTER

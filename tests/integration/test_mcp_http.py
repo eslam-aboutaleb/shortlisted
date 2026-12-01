@@ -138,10 +138,7 @@ async def test_http_signed_clients_link_explicitly_and_revoke_before_effects(set
                     },
                 )
                 assert case_insensitive.status_code == 200
-                assert (
-                    case_insensitive.json()["result"]["serverInfo"]["name"]
-                    == "shortlisted"
-                )
+                assert case_insensitive.json()["result"]["serverInfo"]["name"] == "shortlisted"
 
             async def sdk_call(access, *, write=False, backend_url=url):
                 async with (
