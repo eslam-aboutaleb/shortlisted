@@ -427,15 +427,13 @@ class TestKubernetesGap:
         assert fit.evidence_fact_ids == ("fact-python",)
         assert fit.fit_score > 0
 
-    async def test_the_answer_pipeline_records_no_for_kubernetes_and_yes_for_python(
+    async def test_the_answer_pipeline_requests_review_for_kubernetes_and_preserves_python(
         self,
     ) -> None:
         """The answer layer: no invented Kubernetes, real Python intact.
 
-        The CV does not mention Kubernetes, so the binary answer is a
-        recorded "No" - a definite, grounded answer, not a guess and
-        not silence. The Python question next to it proves the
-        pipeline is discriminating rather than mute.
+        Missing CV evidence requests review instead of inventing a negative claim.
+        The Python question proves supported skills still receive grounded answers.
         """
         llm = FakeLLMProvider()
         llm.when(purpose="answer_generation").returns(
@@ -449,9 +447,10 @@ class TestKubernetesGap:
                 category=QuestionCategory.YES_NO,
             )
         )
-        assert kubernetes.answer == "No"
-        assert kubernetes.origin is AnswerOrigin.FACT
-        assert kubernetes.grounded is True
+        assert kubernetes.answer == ""
+        assert kubernetes.origin is AnswerOrigin.DEFAULT
+        assert kubernetes.grounded is False
+        assert kubernetes.needs_user_review is True
 
         python = await service.answer(
             ApplicationQuestion(

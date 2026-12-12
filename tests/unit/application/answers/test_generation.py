@@ -174,7 +174,7 @@ class TestYesNoStrategy:
         assert answer.origin is AnswerOrigin.FACT
         assert fake_llm.call_count == 0
 
-    async def test_no_when_facts_exist_but_none_support_the_skill(
+    async def test_review_when_facts_exist_but_none_support_the_skill(
         self, fake_llm: FakeLLMProvider
     ) -> None:
         knowledge = _knowledge(
