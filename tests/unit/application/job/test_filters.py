@@ -902,3 +902,22 @@ async def test_the_chain_is_empty_without_preferences() -> None:
     # Ten spec §67 filters plus the sponsorship policy, which is
     # composed last and is inert under the default `ignore`.
     assert len(chain.specifications(_prefs())) == 11
+
+
+def test_us_location_label_does_not_hide_worldwide_work():
+
+    job = Job(
+        id=JobId("world"),
+        fingerprint="world",
+        source="fixture",
+        source_job_id="world",
+        job_url="https://example.test/world",
+        title="Engineer",
+        company="US company",
+        company_normalized="us company",
+        description="US employer hiring remote engineers worldwide.",
+        remote_type=RemoteType.REMOTE,
+        location=("United States",),
+    )
+    assert LocationFilter(("United States",), RemoteScope.GLOBAL).is_satisfied_by(job)
+    assert not LocationFilter(("United States",), RemoteScope.GLOBAL, False).is_satisfied_by(job)

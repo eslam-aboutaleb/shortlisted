@@ -76,11 +76,10 @@ resolve_node_dir() { resolve_node | xargs dirname; }
 # `pnpm` may be provided by corepack (preferred, matches the plan) or a global install.
 # corepack shims are node scripts, so they only run when their node is on PATH.
 resolve_pnpm() {
-  if have pnpm && [[ "$(pnpm --version 2>/dev/null)" != "not-found" ]]; then
-    command -v pnpm; return 0
+  # The wrapper pins both Node and pnpm without changing the user's globals.
+  if resolve_node >/dev/null; then
+    echo "$REPO_ROOT/scripts/pnpm.sh"; return 0
   fi
-  local nd; nd="$(resolve_node_dir 2>/dev/null || true)"
-  if [[ -n "$nd" && -x "$nd/pnpm" ]]; then echo "$nd/pnpm"; return 0; fi
   return 1
 }
 
@@ -269,7 +268,7 @@ fi
 if [[ -f "$FRONTEND/package.json" ]]; then
   if resolve_pnpm >/dev/null; then
     info "installing frontend dependencies"
-    (cd "$FRONTEND" && PATH="$NODE_DIR:$PATH" "$(resolve_pnpm)" install)
+    (cd "$FRONTEND" && PATH="$NODE_DIR:$PATH" "$(resolve_pnpm)" install --frozen-lockfile)
     ok "frontend dependencies installed"
   else
     warn "pnpm unavailable; skipping frontend install (see warning above)"

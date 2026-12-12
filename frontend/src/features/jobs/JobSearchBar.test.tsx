@@ -14,7 +14,7 @@
  * what the candidate typed, and nothing else in the flow would say so.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -163,4 +163,40 @@ describe("JobSearchBar", () => {
     // rather than being run as an empty search that looks broken.
     expect(await screen.findByText(/searched as written/i)).toBeInTheDocument();
   });
+});
+
+it("keeps parsed residence and worldwide scope separate from employer markets", async () => {
+  parseHandler({
+    ...PARSED_AI_REMOTE_EUROPE,
+    overrides: {
+      included_roles: ["AI engineer"],
+      locations: ["US"],
+      workplace_types: ["REMOTE"],
+      eligibility_country: "EG",
+      include_worldwide_remote: true,
+      remote_scope: "global",
+      technologies: ["Python"],
+    },
+    summary: "AI engineer · Remote · in US · resident in EG · include worldwide remote",
+  });
+  const onSearch = vi.fn();
+  const user = userEvent.setup();
+  await renderInRouter(<JobSearchBar onSearch={onSearch} isSearching={false} />);
+  await user.type(
+    screen.getByRole("searchbox"),
+    "US employers hiring worldwide; I live in Egypt",
+  );
+  await user.click(screen.getByRole("button", { name: "Search jobs" }));
+  await waitFor(() =>
+    expect(onSearch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        locations: ["US"],
+        eligibility_country: "EG",
+        include_worldwide_remote: true,
+        remote_scope: "global",
+        technologies: ["Python"],
+      }),
+    ),
+  );
+  expect(screen.getByLabelText("Location")).toHaveValue("US");
 });

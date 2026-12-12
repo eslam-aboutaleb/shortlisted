@@ -495,7 +495,13 @@ class _AuditSink:
 async def check_llm_gateway(settings: Settings) -> bool:
     """Reachability probe. Cheap, and never raises."""
     try:
-        if not settings.llm.api_key:
+        if settings.llm.gateway_mode == "codex":
+            gateway = build_llm_gateway(settings)
+            try:
+                return bool(await gateway.is_reachable())
+            finally:
+                await gateway.aclose()
+        if not settings.llm.api_key and settings.llm.gateway_mode != "proxy":
             return False
         gateway = LiteLLMGateway(settings)
         try:
@@ -622,3 +628,12 @@ def _missing_keys(value: dict[str, Any], schema: dict[str, Any]) -> set[str]:
 
 
 __all__ = ["LiteLLMGateway", "check_llm_gateway"]
+
+
+def build_llm_gateway(settings: Settings, **kwargs: Any) -> Any:
+    """Choose the explicitly configured provider for API and worker compositions."""
+    if settings.llm.gateway_mode == "codex":
+        from app.infrastructure.llm.codex import CodexGateway
+
+        return CodexGateway(settings, **kwargs)
+    return LiteLLMGateway(settings, **kwargs)

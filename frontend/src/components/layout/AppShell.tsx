@@ -1,3 +1,4 @@
+import { HostBridgeStatus } from "@/features/dashboard/HostBridgeStatus";
 /**
  * Application shell.
  *
@@ -257,6 +258,7 @@ export function AppShell() {
             tabIndex={-1}
             className="mx-auto min-w-0 w-full max-w-7xl flex-1 px-4 py-6 pb-12 focus:outline-none sm:px-6 sm:py-8 lg:px-8"
           >
+            <HostBridgeStatus />
             <Outlet />
           </main>
         </div>

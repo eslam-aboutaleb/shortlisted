@@ -146,3 +146,48 @@ def test_the_summary_limits_each_clause_to_three_items() -> None:
     )
     assert summary == "a or b or c · Remote or Hybrid · Senior or Lead · in l1 or l2 or l3"
     assert discovery._override_summary(discovery.SearchOverrides()) == ""
+
+
+def test_worldwide_hiring_is_separate_from_residence_and_search_market() -> None:
+    body = _parse(
+        _llm(
+            {
+                "roles": ["AI engineer"],
+                "locations": ["US", "worldwide"],
+                "workplace_types": ["REMOTE"],
+                "seniority_levels": ["SENIOR"],
+                "technologies": ["Python"],
+                "employment_types": ["CONTRACT"],
+                "eligibility_country": "EG",
+                "include_worldwide_remote": True,
+                "remote_scope": "global",
+            }
+        ),
+        "US employers hiring worldwide; I live in Egypt",
+    )
+    overrides = body["overrides"]
+    assert overrides["locations"] == ["US"]
+    assert overrides["eligibility_country"] == "EG"
+    assert overrides["include_worldwide_remote"] is True
+    assert overrides["remote_scope"] == "global"
+    assert overrides["employment_types"] == ["contract"]
+    assert "resident in EG" in body["summary"]
+
+
+def test_invalid_residence_and_non_boolean_worldwide_are_not_accepted() -> None:
+    body = _parse(
+        _llm(
+            {
+                "roles": [],
+                "locations": [],
+                "workplace_types": [],
+                "seniority_levels": [],
+                "technologies": [],
+                "employment_types": [],
+                "eligibility_country": "ZZ",
+                "include_worldwide_remote": "yes",
+            }
+        )
+    )
+    assert body["overrides"]["eligibility_country"] is None
+    assert body["overrides"]["include_worldwide_remote"] is None

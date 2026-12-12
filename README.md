@@ -42,7 +42,7 @@ MCP server. The postings in them are test fixtures, not live results.
 
 ### 1. Install
 
-You need Python 3.12 (managed by `uv`), Node 22, pnpm 9+ and Docker Desktop
+You need Python 3.12 (managed by `uv`), Node 22, pnpm 12.8.1 and Docker Desktop
 (PostgreSQL 16 with pgvector, and Redis). Versions and notes are in the
 [development guide](docs/development.md#requirements).
 
@@ -120,6 +120,16 @@ access**. Job search works out of the box: the free sources (Remotive, Arbeitnow
 checks and the submission rules, and the agent only calls tools and writes answers.
 Host requirements and size budgets are in
 [docs/mcp/host-requirements.md](docs/mcp/host-requirements.md).
+
+### Parse a CV without a separate model key
+
+Upload your CV in the local dashboard, then ask the connected agent to call
+`get_cv_parse_task` and `submit_cv_parse`. Shortlisted extracts and pages the text
+locally; the agent only classifies line IDs. Shortlisted validates and saves the
+profile and evidence. Later calls reuse the saved profile without returning the
+CV again. See [compact CV parsing](docs/mcp/host-requirements.md#compact-cv-parsing).
+Browser navigation, form filling and PDF rendering run in Shortlisted's own
+Playwright runtime.
 
 ### Autopilot
 

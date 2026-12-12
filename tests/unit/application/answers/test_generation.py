@@ -189,8 +189,8 @@ class TestYesNoStrategy:
         answer = await service.answer(
             _question("Have you worked with Kubernetes?", QuestionCategory.YES_NO)
         )
-        assert answer.answer == "No"
-        assert answer.grounded is True
+        assert answer.answer == ""
+        assert answer.grounded is False
         assert answer.evidence_ids == ()
         assert fake_llm.call_count == 0
 

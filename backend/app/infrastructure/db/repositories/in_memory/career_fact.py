@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.domain.candidate.career import CareerFact, FactCategory, FactOrigin
+from app.domain.candidate.career import CareerFact, EvidenceKind, FactCategory, FactOrigin
 from app.domain.common.ids import CandidateId, FactId, ResumeId
 from app.infrastructure.db.repositories.in_memory._base import MemoryRepository
 
@@ -127,7 +127,10 @@ def _to_row(fact: CareerFact) -> dict[str, Any]:
             }
             for span in fact.evidence
         ],
-        "resume_id": None,
+        "resume_id": next(
+            (span.source_id for span in fact.evidence if span.source_kind is EvidenceKind.CV_TEXT),
+            None,
+        ),
     }
 
 

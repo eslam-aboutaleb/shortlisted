@@ -39,6 +39,7 @@ from app.application.application.policy import (
     enforce_listing_availability,
     enforce_saved_exclusions,
 )
+from app.application.application.recovery import refuse_unreconciled_job, requires_reconciliation
 from app.application.application.runs import RunEntry, RunRegistry
 from app.application.application.submit import (
     ApprovalDecision,
@@ -235,6 +236,7 @@ class DeterministicApplyCommands:
             stored = await work.repositories.jobs.get(job_id, candidate_id=owner)
             if stored is None:
                 raise ToolError(ErrorCode.NOT_FOUND, "No such job.")
+            await refuse_unreconciled_job(work, owner, job_id)
             job = record_to_job(stored)
             try:
                 await enforce_saved_exclusions(job, candidate_id=owner, uow=work)
@@ -606,6 +608,12 @@ class DeterministicApplyCommands:
                 ErrorCode.POLICY_BLOCKED,
                 "Only an application prepared in AUTOPILOT mode can be submitted over "
                 "MCP. Submit this one from the web UI.",
+            )
+        if requires_reconciliation(record):
+            raise ToolError(
+                ErrorCode.USER_ACTION_REQUIRED,
+                "A prior submission may have reached the employer. Inspect its confirmation "
+                "and reconcile the outcome before opening or submitting another browser run.",
             )
         return record
 

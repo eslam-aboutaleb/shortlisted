@@ -127,3 +127,38 @@ class TestAshbySelectorStrategy:
             ResolutionStrategy.LABEL_PARTIAL,
             ResolutionStrategy.TEST_ID,
         ]
+
+
+async def test_overview_opens_only_the_same_postings_application_tab():
+    class Overview(FakePage):
+        url = "https://jobs.ashbyhq.com/example/posting"
+
+        def __init__(self, html):
+            super().__init__(html)
+            self.visited = []
+
+        async def goto(self, url, **kwargs):
+            self.visited.append(url)
+            self._html = '<form><label for="name">Name</label><input id="name"></form>'
+
+    page = Overview(
+        '<a href="https://other.example/apply">Apply</a>'
+        '<a href="/example/posting/application">Application</a>'
+    )
+    form = await AshbyAdapter().extract_form(page, step_index=0)
+    assert page.visited == [page.url + "/application"]
+    assert form.fields[0].label == "Name"
+
+
+async def test_yes_no_buttons_retain_the_question_and_both_answers():
+    page = FakePage(
+        '<form><div data-field-path="authorization">'
+        '<label for="authorization">Are you authorized to work?</label>'
+        '<button data-option="yes">Yes</button><button data-option="no">No</button>'
+        '<input type="checkbox" name="authorization"></div></form>'
+    )
+    form = await AshbyAdapter().extract_form(page, step_index=0)
+    field = form.fields[0]
+    assert field.label == "Are you authorized to work?"
+    assert field.kind is FieldKind.RADIO
+    assert field.options == ("Yes", "No")

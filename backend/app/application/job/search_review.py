@@ -47,6 +47,12 @@ async def review_search_listing(
     if evidence.get("status") in {"closed", "identity_changed"}:
         reasons.append("listing_" + evidence["status"])
     geography = evidence.get("geographic_eligibility", {})
+    if (
+        preferences.eligibility_country
+        and preferences.eligibility_policy.value == "STRICT_VERIFIED"
+        and geography.get("state") != "confirmed"
+    ):
+        reasons.append("geographic_hiring_unverified")
     if geography.get("state") == "excluded":
         reasons.append("geographic_hiring_excluded")
     try:
@@ -73,6 +79,7 @@ async def review_search_listing(
             "geographic_hiring": geography.get("state", "unknown"),
             "eligibility_country": geography.get("country"),
             "personal_work_authorization": "unknown",
+            "requires_review": geography.get("state") != "confirmed",
             "salary": salary.outcome.value,
             "salary_reasons": list(salary.reasons),
             "application_availability": "unknown",

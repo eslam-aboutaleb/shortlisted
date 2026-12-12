@@ -4,7 +4,6 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV="$REPO_ROOT/backend/.venv"
-NODE_DIR="$(dirname "$(bash "$REPO_ROOT/scripts/bootstrap.sh" --check 2>/dev/null | true; command -v node || true)")"
 BREW_BIN="/opt/homebrew/bin/brew"
 [[ -x "$BREW_BIN" ]] && export PATH="$BREW_BIN:$PATH"
 
@@ -49,7 +48,7 @@ echo "==> scheduler celery beat (discovery cadence from APP_QUEUE__DISCOVERY_CRO
 pids+=($!)
 
 echo "==> frontend  http://localhost:5173"
-(cd "$REPO_ROOT/frontend" && pnpm dev) &
+(cd "$REPO_ROOT/frontend" && "$REPO_ROOT/scripts/pnpm.sh" dev) &
 pids+=($!)
 
 wait

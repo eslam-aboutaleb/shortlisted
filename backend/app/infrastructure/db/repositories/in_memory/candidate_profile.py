@@ -41,6 +41,7 @@ def _to_row(profile: CandidateProfile) -> dict[str, Any]:
         "headline": profile.headline,
         "summary": profile.summary,
         "links": list(profile.links),
+        "source_content_hash": profile.source_content_hash,
         "original_resume_id": str(profile.original_resume_id)
         if profile.original_resume_id
         else None,
@@ -63,4 +64,5 @@ def _to_domain(row: dict[str, Any] | None) -> CandidateProfile:
         links=tuple(row.get("links") or ()),
         original_resume_id=row.get("original_resume_id"),
         extracted_at=datetime.now(UTC),
+        source_content_hash=row.get("source_content_hash"),
     )

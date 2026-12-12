@@ -30,7 +30,7 @@ pytestmark = pytest.mark.unit
             "We are accepting applicants in Egypt. We cannot hire candidates in Egypt.",
             True,
             "EG",
-            "unknown",
+            "excluded",
         ),
     ],
 )

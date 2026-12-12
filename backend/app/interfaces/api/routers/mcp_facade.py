@@ -257,10 +257,16 @@ def _source_for_url(url: str) -> JobSource:
     """The source that can read this one link: Workable by host, else any page."""
     from urllib.parse import urlsplit
 
+    from app.infrastructure.sources.ashby import AshbySource
     from app.infrastructure.sources.generic import GenericSource
     from app.infrastructure.sources.workable import WorkableSource
 
-    if (urlsplit(url).hostname or "").lower() == "apply.workable.com":
+    parsed = urlsplit(url)
+    if (parsed.hostname or "").lower() == "jobs.ashbyhq.com":
+        parts = parsed.path.strip("/").split("/")
+        if len(parts) >= 2 and parts[0]:
+            return AshbySource(parts[0], company=parts[0])
+    if (parsed.hostname or "").lower() == "apply.workable.com":
         return WorkableSource("")
     return GenericSource()
 
@@ -287,6 +293,27 @@ def _import_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandl
 
 
 def _decision_handlers(*, request: Request, principal: Any) -> dict[str, Any]:
+    async def get_dashboard_updates(_args: dict[str, Any]) -> dict[str, Any]:
+        from app.application.answers.standing_facts import _user_facts, _view, slot_for_title
+        from app.application.settings.use_cases import get_settings
+        from app.infrastructure.host_bridge import updates
+
+        owner = principal.candidate_id
+        async with _uow(request) as uow:
+            saved = await get_settings(uow=uow, candidate_id=owner)
+            facts = await _user_facts(uow, owner)
+        return {
+            **(
+                await updates(str(owner), limit=5, compact=True)
+                if request.app.state.settings.host_bridge.enabled
+                else {"events": []}
+            ),
+            "settings_version": saved.version,
+            "preferences": saved.preferences.to_dict(),
+            "standing_answers": [_view(fact, slot_for_title(fact.title)) for fact in facts[:30]],
+            "search_note": "Dashboard search executes in the plugin; do not duplicate it.",
+        }
+
     async def get_user_decisions(args: dict[str, Any]) -> dict[str, Any]:
         kind = args.get("kind")
         if kind is not None and kind not in DECISION_KINDS:
@@ -297,7 +324,10 @@ def _decision_handlers(*, request: Request, principal: Any) -> dict[str, Any]:
             )
         return {"decisions": [decision.to_dict() for decision in decisions]}
 
-    return {"get_user_decisions": get_user_decisions}
+    return {
+        "get_user_decisions": get_user_decisions,
+        "get_dashboard_updates": get_dashboard_updates,
+    }
 
 
 def _tailoring_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]:
@@ -385,6 +415,42 @@ def _fit_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]
             raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
 
     return {"get_fit_task": get_fit_task, "submit_fit": submit_fit}
+
+
+def _cv_parse_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]:
+    async def get_cv_parse_task(args: dict[str, Any]) -> dict[str, Any]:
+        from app.application.candidate.host_parse import prepare_cv_parse
+
+        try:
+            async with _uow(request) as uow:
+                return await prepare_cv_parse(
+                    uow,
+                    principal.candidate_id,
+                    ResumeId(str(args["resume_id"])) if args.get("resume_id") else None,
+                    cursor=int(args.get("cursor", 0)),
+                    force=bool(args.get("force", False)),
+                )
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
+
+    async def submit_cv_parse(args: dict[str, Any]) -> dict[str, Any]:
+        from app.application.candidate.host_parse import record_cv_parse
+
+        try:
+            async with _uow(request) as uow:
+                return await record_cv_parse(
+                    uow,
+                    principal.candidate_id,
+                    ResumeId(str(args["resume_id"])),
+                    content_hash=str(args["content_hash"]),
+                    fields=dict(args.get("fields", {})),
+                    facts=list(args["facts"]),
+                    user_id=getattr(principal, "user_id", None),
+                )
+        except PermanentError as exc:
+            raise ToolError(ErrorCode.INVALID_ARGUMENTS, str(exc)) from exc
+
+    return {"get_cv_parse_task": get_cv_parse_task, "submit_cv_parse": submit_cv_parse}
 
 
 def _rating_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandler]:
@@ -499,7 +565,12 @@ def _rating_handlers(*, request: Request, principal: Any) -> dict[str, ToolHandl
 
         try:
             async with _uow(request) as uow:
-                result = await record_cv_facts(uow, principal.candidate_id, list(args["facts"]))
+                result = await record_cv_facts(
+                    uow,
+                    principal.candidate_id,
+                    list(args["facts"]),
+                    resume_id=ResumeId(str(args["resume_id"])),
+                )
                 await uow.commit()
                 return result
         except PermanentError as exc:
@@ -714,6 +785,7 @@ def _job_handlers(
         "rate_resume": rate_resume,
         **_fit_handlers(request=request, principal=principal),
         **_rating_handlers(request=request, principal=principal),
+        **_cv_parse_handlers(request=request, principal=principal),
         **_tailoring_handlers(request=request, principal=principal),
         **_decision_handlers(request=request, principal=principal),
         **_import_handlers(request=request, principal=principal),

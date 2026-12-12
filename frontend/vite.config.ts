@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
  * request 404s against Vite - including the SSE stream, which then shows the
  * agent as permanently reconnecting.
  */
-const API_PORT = process.env.APP_API_PORT ?? "8010";
+const API_PORT = process.env.APP_API_PORT ?? "8000";
 const API_ORIGIN = process.env.APP_API_ORIGIN ?? `http://127.0.0.1:${API_PORT}`;
 
 export default defineConfig(({ command, mode }) => ({

@@ -27,8 +27,27 @@ export function SearchResults({
   )
     return null;
   const jobs: unknown[] = output.jobs;
+  const diagnostic = record(record(output).diagnostics);
+  const messages: Record<string, string> = {
+    matches_found: "Matching listings found; review eligibility before applying.",
+    partial_results: "Some sources failed. These results do not cover the full search.",
+    no_matches: "The responding sources returned no matching listings.",
+    all_excluded: "Listings were found, but none passed your current filters and checks.",
+    source_failure: "The search is incomplete because a source failed or timed out.",
+    source_unavailable: "No job source could be queried. Check your source connections.",
+  };
+  const explanation = messages[String(diagnostic.outcome)];
   return (
     <section aria-label="Saved search results" className="mt-3 space-y-3">
+      {explanation ? <p role="status">{explanation}</p> : null}
+      {Object.keys(record(diagnostic.exclusion_reasons)).length ? (
+        <p className="text-sm">
+          Exclusion reasons:{" "}
+          {Object.entries(record(diagnostic.exclusion_reasons))
+            .map(([reason, count]) => `${reason.replaceAll("_", " ")}: ${String(count)}`)
+            .join(" · ")}
+        </p>
+      ) : null}
       {"status" in output && output.status === "partial" ? (
         <p role="status">
           Some sources or listing checks were unavailable. Available results are shown
@@ -58,6 +77,9 @@ export function SearchResults({
                     ? `${Math.round(health.duplicate_ratio * 100)}%`
                     : "unknown"}
                   .
+                  {typeof health.last_error === "string" ? (
+                    <p>Source issue: {health.last_error}</p>
+                  ) : null}
                   <p>
                     Last successful fetch:{" "}
                     {typeof health.last_successful_fetch === "string"

@@ -146,10 +146,16 @@ async def test_each_scope_exposes_only_its_own_tools() -> None:
     async def names(scopes: list[str]) -> set[str]:
         return {t.name for t in await _dispatcher(scopes).visible_tools()} - {"get_capabilities"}
 
-    assert await names(["profile:read"]) == {"get_search_preferences", "get_profile"}
+    assert await names(["profile:read"]) == {
+        "get_search_preferences",
+        "get_profile",
+        "get_dashboard_updates",
+    }
     # Returning the CV text is its own grant, not a side effect of resumes:write.
     assert "screen_jobs" not in await names(["jobs:read"])
     assert await names(["resumes:evaluate"]) == {
+        "get_cv_parse_task",
+        "submit_cv_parse",
         "get_rating_task",
         "get_tailoring_task",
         "submit_rating",

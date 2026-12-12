@@ -4,8 +4,7 @@ Submission is the one irreversible act in the system, so these tests are
 about the *persisted* consequences of it rather than about the click:
 
 * a crash between the `SUBMITTING` commit and the vendor's submit
-  control must not leave an application that can never be submitted
-  again and never lands in `FAILED`;
+  control requires confirmation reconciliation before a new click;
 * a `SUBMITTED` row must carry the instant it was sent and the human's
   EEO/LEGAL disposition, because those are what an audit asks for;
 * a failure must leave the screenshot, the DOM and the error on the row,
@@ -409,24 +408,15 @@ def _approved(**kwargs: Any) -> ApprovalDecision:
 # ---------------------------------------------------------------------------
 
 
-async def test_a_crashed_submission_resubmits_without_reapplying_the_approval() -> None:
-    """A process that died between the SUBMITTING commit and the click.
-
-    The persisted status is already `SUBMITTING`, and the transition
-    table has no `SUBMITTING + USER_APPROVED` edge - re-applying the
-    approval raises, and the raise used to happen outside the failure
-    handler, so the application was neither submitted nor failed.
-    """
+async def test_a_crashed_submission_requires_reconciliation_without_another_click() -> None:
+    """SUBMITTING survives a process crash; it does not prove whether the click happened."""
     harness = await _harness(status=ApplicationStatus.SUBMITTING)
-
-    outcome = await harness.use_case.execute(harness.request)
-
-    assert outcome.submitted is True
-    assert outcome.duplicate is False
-    # No second approval: the machine saw only the confirmation.
+    with pytest.raises(NeedsUserActionError, match="Reconcile"):
+        await harness.use_case.execute(harness.request)
+    assert harness.adapter.submit_calls == 0
     assert harness.machine.applied == []
-    assert harness.bus.names() == ["submission_confirmed"]
-    assert await harness.status() is ApplicationStatus.SUBMITTED
+    assert harness.bus.names() == []
+    assert await harness.status() is ApplicationStatus.SUBMITTING
 
 
 async def test_a_fresh_review_still_applies_the_approval_transition() -> None:
@@ -445,7 +435,8 @@ async def test_a_crashed_submission_records_no_failure() -> None:
     """A retry that succeeds must not leave failure evidence behind."""
     harness = await _harness(status=ApplicationStatus.SUBMITTING)
 
-    await harness.use_case.execute(harness.request)
+    with pytest.raises(NeedsUserActionError, match="Reconcile"):
+        await harness.use_case.execute(harness.request)
 
     row = await harness.row()
     assert row.get("failure_evidence") is None

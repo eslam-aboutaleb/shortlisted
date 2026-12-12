@@ -42,6 +42,7 @@ def application_to_model(record: ApplicationRecord) -> ApplicationModel:
         else None,
         confirmation_reference=record.confirmation_ref,
         status_changed_at=record.status_changed_at,
+        plan_snapshot=dict(record.plan_snapshot) if record.plan_snapshot else None,
         created_at=record.created_at,
         updated_at=record.updated_at,
     )
@@ -67,6 +68,7 @@ def application_to_domain(row: ApplicationModel) -> ApplicationRecord:
         confirmation_ref=row.confirmation_reference,
         confirmation_evidence=row.confirmation_evidence,
         status_changed_at=row.status_changed_at,
+        plan_snapshot=row.plan_snapshot,
     )
 
 

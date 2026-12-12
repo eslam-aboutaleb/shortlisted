@@ -63,6 +63,7 @@ class SearchPreferencesSchema(BaseModel):
     #: arrangement, which is the behaviour a candidate who never saw the
     #: option expects. The vocabulary is the posting's own.
     workplace_types: list[RemoteType] = Field(default_factory=list)
+    include_worldwide_remote: bool = True
     eligibility_country: str | None = None
     eligibility_policy: EligibilityPolicy = EligibilityPolicy.ALLOW_UNKNOWN_FOR_REVIEW
     min_experience_years: int = 0

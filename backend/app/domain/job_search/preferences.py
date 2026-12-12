@@ -422,6 +422,7 @@ class SearchPreferences:
     #: `IGNORE` is the default, so a configuration that never heard of
     #: the option keeps exactly the behaviour it always had.
     sponsorship_policy: SponsorshipPolicy = SponsorshipPolicy.IGNORE
+    include_worldwide_remote: bool = True
     eligibility_country: str | None = None
     eligibility_policy: EligibilityPolicy = EligibilityPolicy.ALLOW_UNKNOWN_FOR_REVIEW
     limits: SearchLimits = SearchLimits()
@@ -511,6 +512,7 @@ class SearchPreferences:
         _validated_int(self.min_experience_years, "min_experience_years", minimum=0)
         _validated_int(self.max_age_days, "max_age_days", minimum=1)
         _validated_bool(self.require_disclosed_salary, "require_disclosed_salary")
+        _validated_bool(self.include_worldwide_remote, "include_worldwide_remote")
 
     def _validate_roles(self) -> None:
         if not self.included_roles and self.excluded_roles:
@@ -585,6 +587,7 @@ class SearchPreferences:
             "languages": list(self.languages),
             "industries": list(self.industries),
             "sponsorship_policy": self.sponsorship_policy.value,
+            "include_worldwide_remote": self.include_worldwide_remote,
             "eligibility_country": self.eligibility_country,
             "eligibility_policy": self.eligibility_policy.value,
             "limits": self.limits.to_dict(),
@@ -644,6 +647,7 @@ class SearchPreferences:
                 SponsorshipPolicy,
                 "sponsorship policy",
             ),
+            include_worldwide_remote=data.get("include_worldwide_remote", True),
             eligibility_country=data.get("eligibility_country"),
             eligibility_policy=data.get(
                 "eligibility_policy", EligibilityPolicy.ALLOW_UNKNOWN_FOR_REVIEW

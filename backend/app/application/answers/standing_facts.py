@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
 from app.domain.candidate.career import CareerFact, FactCategory, FactOrigin
 from app.domain.common.errors import PermanentError
-from app.domain.common.ids import CandidateId, FactId
+from app.domain.common.ids import CandidateId, FactId, ResumeId
 from app.domain.ports import UnitOfWork
+from app.domain.resume.resume import ResumeKind
 
 SOURCE_USER = "stated by the user"
 SOURCE_CV = "from CV"
@@ -123,7 +125,42 @@ _NATIONALITY = re.compile(
 _AUTH = re.compile(
     r"(?im)^.*\b(?:authori[sz]ed to work in|work permit|work authori[sz]ation|right to work)\b.*$"
 )
-_LANG_LINE = re.compile(r"(?im)^\s*languages?\s*[:\-]\s*(?P<v>.+)$")
+_LANG_LINE = re.compile(r"(?im)^[ \t]*languages?[ \t]*[:\-][ \t]*(?P<v>[^\r\n]+)$")
+_SECTION_END = re.compile(
+    r"(?i)^(?:professional summary|summary|professional experience|work experience|experience|"
+    r"technical skills|skills|education|certifications?|projects?|references|interests)\s*:?$"
+)
+_EXPLICIT_SLOTS = {
+    "open_remote": r"open to remote work|remote work",
+    "open_relocate": r"open to relocat(?:e|ion)|willing to relocate|relocation",
+    "in_person": r"willing to meet in person",
+    "notice_period": r"notice period",
+    "expected_rate": r"expected (?:salary|rate|compensation)|salary expectation",
+    "availability": r"availability|available from|start date",
+}
+
+
+def _language_section(cv_text: str) -> tuple[str, str] | None:
+    lines = cv_text.splitlines()
+    for index, line in enumerate(lines):
+        if not re.fullmatch(r"\s*languages?\s*:?\s*", line, re.I):
+            continue
+        entries: list[str] = []
+        for following in lines[index + 1 : index + 7]:
+            text = following.strip()
+            if not text:
+                if entries:
+                    break
+                continue
+            if _SECTION_END.fullmatch(text) or len(text) > 150:
+                break
+            entries.append(text)
+        value = " | ".join(entries)
+        if value and len(value) <= 300:
+            return value, "\n".join([line, *entries])
+    return None
+
+
 _LOCATION = re.compile(r"(?m)^.*\|\s*(?P<loc>[A-Z][A-Za-z .'-]+,\s*[A-Z][A-Za-z .'-]+)\s*$")
 
 
@@ -149,6 +186,14 @@ def derive_from_cv(cv_text: str, profile_location: str = "") -> dict[str, tuple[
     lang = _LANG_LINE.search(cv_text)
     if lang:
         found["languages"] = (lang.group("v").strip()[:200], lang.group(0).strip())
+    else:
+        section = _language_section(cv_text)
+        if section:
+            found["languages"] = section
+    for key, labels in _EXPLICIT_SLOTS.items():
+        match = re.search(rf"(?im)^\s*(?:{labels})\s*:\s*([^\r\n]+)$", cv_text)
+        if match and len(match.group(1).strip()) <= 300:
+            found[key] = (match.group(1).strip(), match.group(0).strip())
     return found
 
 
@@ -162,11 +207,15 @@ async def _user_facts(uow: UnitOfWork, candidate_id: CandidateId) -> list[Career
 
 async def _latest_cv(uow: UnitOfWork, candidate_id: CandidateId) -> str:
     documents = await uow.repositories.resumes.list_for_candidate(candidate_id=candidate_id)
-    for document in reversed(list(documents)):
-        text = getattr(document, "text", "") or ""
-        if text.strip() and not getattr(document, "is_scanned", False):
-            return str(text)
-    return ""
+    originals = [document for document in documents if document.kind is ResumeKind.ORIGINAL]
+    document = max(
+        originals,
+        key=lambda doc: doc.uploaded_at or datetime.min.replace(tzinfo=UTC),
+        default=None,
+    )
+    if document is None or document.is_scanned:
+        return ""
+    return document.text or ""
 
 
 async def fill_from_cv(uow: UnitOfWork, candidate_id: CandidateId) -> list[CareerFact]:
@@ -175,7 +224,11 @@ async def fill_from_cv(uow: UnitOfWork, candidate_id: CandidateId) -> list[Caree
     if not cv_text:
         return []
     profile = await uow.repositories.candidate_profiles.get(candidate_id)
-    location = profile.identity.location if profile is not None else ""
+    location = (
+        ", ".join(part for part in (profile.location_city, profile.location_country) if part)
+        if profile is not None
+        else ""
+    )
     derived = derive_from_cv(cv_text, location)
     facts = await _user_facts(uow, candidate_id)
     taken = {slot.key for fact in facts if (slot := slot_for_title(fact.title))}
@@ -283,14 +336,25 @@ def _fold(text: str) -> str:
 
 
 async def record_cv_facts(
-    uow: UnitOfWork, candidate_id: CandidateId, facts: list[dict[str, Any]]
+    uow: UnitOfWork,
+    candidate_id: CandidateId,
+    facts: list[dict[str, Any]],
+    *,
+    resume_id: ResumeId | None = None,
 ) -> dict[str, Any]:
     """The host adds facts it read in the CV. Each needs a verbatim CV quote.
 
     Saved as "from CV", editable on the dashboard. A fact whose slot or title
     already has a value is kept as it is: what the user stated is never replaced.
     """
-    cv_text = _fold(await _latest_cv(uow, candidate_id))
+    if resume_id is None:
+        text = await _latest_cv(uow, candidate_id)
+    else:
+        document = await uow.repositories.resumes.get(resume_id, candidate_id=candidate_id)
+        if document is None:
+            raise PermanentError("no owned CV exists for the requested resume")
+        text = document.text or ""
+    cv_text = _fold(text)
     if not cv_text:
         raise PermanentError("no CV text is stored to read facts from")
     existing = await _user_facts(uow, candidate_id)
@@ -310,6 +374,17 @@ async def record_cv_facts(
         if (slot and slot.key in taken_slots) or _fold(label) in taken_titles:
             kept.append(label)
             continue
+        if _fold(value) not in quote:
+            raise PermanentError(
+                "a CV fact value must occur in its evidence quote", details={"label": label}
+            )
+        if slot and slot.key in {"nationality", "work_authorization"}:
+            derived = derive_from_cv(str(item.get("evidence_quote", ""))).get(slot.key)
+            if derived is None or _fold(value) not in _fold(derived[0]):
+                raise PermanentError(
+                    "the CV quote must explicitly state nationality or work authorization",
+                    details={"label": label},
+                )
         fact = CareerFact(
             id=FactId(str(uuid4())),
             candidate_id=candidate_id,

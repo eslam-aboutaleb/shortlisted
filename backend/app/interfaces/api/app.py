@@ -41,6 +41,7 @@ from app.domain.ports import AuthProvider, EventBus, FXRateProvider, LLMProvider
 from app.infrastructure.auth import build_auth_provider
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.infrastructure.events.bus import InProcessEventBus
+from app.infrastructure.host_bridge import lifespan as host_lifespan
 from app.infrastructure.observability.logging_setup import Redactor, configure_logging
 from app.infrastructure.observability.otel import (
     OTLP_TRACE_HEADER,
@@ -123,13 +124,15 @@ def create_app(
         # A failed startup must not take the process down for a dependency the
         # user may not need yet: the LLM key is optional in `local`.
         try:
-            from app.infrastructure.llm.gateway import LiteLLMGateway
+            from app.infrastructure.llm.gateway import build_llm_gateway
 
-            app.state.llm = llm_provider or LiteLLMGateway(resolved, redactor=redactor)
+            app.state.llm = llm_provider or build_llm_gateway(resolved, redactor=redactor)
         except Exception:
             logger.warning("llm gateway unavailable; the app will start degraded", exc_info=True)
             app.state.llm = llm_provider
-        if app.state.scorer is None and resolved.llm.api_key.strip():
+        if app.state.scorer is None and (
+            resolved.llm.api_key.strip() or resolved.llm.gateway_mode == "codex"
+        ):
             from app.infrastructure.composition import build_embeddings, build_job_scorer
 
             app.state.scorer = build_job_scorer(
@@ -140,7 +143,8 @@ def create_app(
                 candidate_id=DEFAULT_CANDIDATE_ID,
                 clock=SystemClock(),
             )
-        yield
+        async with host_lifespan(resolved):
+            yield
         # An adapter configured without a shared client opens its own httpx
         # transport, and nothing else in the process closes it. Best-effort:
         # one stuck transport must not abort the rest of the teardown, and
@@ -258,6 +262,7 @@ def _publish_providers(
 
 
 def _include_routers(app: FastAPI) -> None:
+    _install_host_bridge(app)
     """Every router, in the order that decides which path answers first.
 
     The lifecycle router for `/applications` is included before the read-only
@@ -331,7 +336,7 @@ def _register_cors(
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["*"],
-        expose_headers=list(expose),
+        expose_headers=[*expose, "X-Shortlisted-Host-Event", "X-Shortlisted-Host-Delivery"],
         max_age=600,
     )
 
@@ -394,3 +399,11 @@ def _wrap(lifespan: Callable[[FastAPI], Any], app: FastAPI) -> Any:
 
 
 __all__ = ["API_PREFIX", "create_app", "get_principal"]
+
+
+def _install_host_bridge(app: FastAPI) -> None:
+    from app.interfaces.api.middleware.host_bridge import HostBridgeMiddleware
+    from app.interfaces.api.routers.host_bridge import router
+
+    app.add_middleware(HostBridgeMiddleware)
+    app.include_router(router, prefix=API_PREFIX)

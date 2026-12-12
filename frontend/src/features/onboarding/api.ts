@@ -129,8 +129,10 @@ export const onboardingApi = {
     return request<ResumeSummary[]>("/resumes");
   },
 
-  extractProfileFromResume(resumeId: string): Promise<{ resume_id: string }> {
-    return request<{ resume_id: string }>(
+  extractProfileFromResume(
+    resumeId: string,
+  ): Promise<{ resume_id: string; parsing_mode?: "server" | "host" }> {
+    return request<{ resume_id: string; parsing_mode?: "server" | "host" }>(
       `/resumes/${encodeURIComponent(resumeId)}/extract-profile`,
       { method: "POST" },
     );

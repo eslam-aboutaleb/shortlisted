@@ -52,3 +52,33 @@ async def test_a_current_listing_is_recorded_as_refreshed_without_a_request() ->
     assert source.fetches == 0
     assert result.evidence["status"] == "refreshed"
     assert result.job.raw_source_data["agent_listing_evidence"]["status"] == "refreshed"
+
+
+def test_cached_source_content_recomputes_old_geographic_verdicts():
+    from dataclasses import replace
+
+    from tests.unit.application.answers.test_host_answers_derived import _job
+
+    from app.application.job.refresh import revalidate_cached_listing
+    from app.domain.common.text_norm import stable_hash
+
+    text = "Our customers are worldwide. Build Python services."
+    now = datetime.now(UTC)
+    record = replace(
+        _job(),
+        description_text=text,
+        raw_source_data={
+            "agent_listing_evidence": {
+                "status": "refreshed",
+                "checked_at": now.isoformat(),
+                "content_hash": stable_hash(text),
+                "remote_eligibility": {"group_version": "old", "status": "ELIGIBLE"},
+                "geographic_eligibility": {"state": "confirmed", "country": "EG"},
+            }
+        },
+    )
+    result = revalidate_cached_listing(record, country="EG", now=now)
+    assert result is not None
+    assert result.evidence["geographic_eligibility"]["state"] == "unknown"
+    assert result.evidence["remote_eligibility"]["status"] == "UNKNOWN"
+    assert result.job.description == text

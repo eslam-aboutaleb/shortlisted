@@ -42,7 +42,7 @@ LogFormat = Literal["json", "console"]
 ApplicationMode = Literal["PREPARE_ONLY", "REVIEW_AND_SUBMIT", "AUTOPILOT"]
 FXProviderName = Literal["frankfurter", "exchangeratehost", "openexchangerates", "manual"]
 StorageBackend = Literal["local", "s3"]
-LLMGatewayMode = Literal["litellm", "proxy"]
+LLMGatewayMode = Literal["litellm", "proxy", "codex"]
 
 
 class ConfigurationError(RuntimeError):
@@ -215,6 +215,13 @@ class LLMBudgetSettings(_Group):
 
 
 class LLMSettings(_Group):
+    embedding_mode: Literal["provider", "local"] = "provider"
+    local_embedding_model: str = "BAAI/bge-small-en-v1.5"
+    local_embedding_cache: str = "var/models"
+    codex_max_concurrent: int = Field(default=1, ge=1, le=4)
+    codex_command: str = "codex"
+    codex_model: str = ""
+    codex_max_input_chars: int = Field(default=64000, ge=1000, le=256000)
     gateway_mode: LLMGatewayMode = "litellm"
     proxy_url: str = "http://127.0.0.1:4000"
     api_key: str = ""
@@ -240,6 +247,8 @@ class LLMSettings(_Group):
 
     @model_validator(mode="after")
     def _roles_present(self) -> LLMSettings:
+        if self.gateway_mode == "codex":
+            return self
         required = {
             "extraction",
             "classification",
@@ -1018,6 +1027,16 @@ class McpServerSettings(_Group):
     ui_base_url: str = "http://localhost:5173"
 
 
+class HostBridgeSettings(_Group):
+    """Opt-in local Codex dispatcher; command/cwd are trusted operator settings."""
+
+    enabled: bool = False
+    command: str = "codex"
+    cwd: str = "."
+    poll_seconds: float = Field(default=3.0, ge=1.0, le=60)
+    timeout_seconds: int = Field(default=180, ge=10, le=600)
+
+
 class Settings(BaseSettings):
     """Root settings object."""
 
@@ -1060,6 +1079,7 @@ class Settings(BaseSettings):
     compliance: ComplianceSettings = Field(default_factory=ComplianceSettings)
     mail_confirmation: MailConfirmationSettings = Field(default_factory=MailConfirmationSettings)
     mcp_server: McpServerSettings = Field(default_factory=McpServerSettings)
+    host_bridge: HostBridgeSettings = Field(default_factory=HostBridgeSettings)
 
     @property
     def is_test(self) -> bool:

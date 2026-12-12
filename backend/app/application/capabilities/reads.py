@@ -130,11 +130,39 @@ def application_review_url(base_url: str, application_id: str) -> str | None:
         return None
 
 
+def application_progress(record: ApplicationRecord) -> dict[str, Any]:
+    uncertain = record.status.value in {"SUBMITTING", "SUBMISSION_UNCERTAIN"}
+    confirmed = (
+        record.status.value == "SUBMITTED"
+        and record.submitted_at is not None
+        and bool(record.confirmation_evidence)
+    )
+    stage = (
+        "submitted_confirmed"
+        if confirmed
+        else "reconciliation_required"
+        if uncertain or record.status.value == "SUBMITTED"
+        else "filled_not_submitted"
+        if record.status.value == "DRY_RUN_COMPLETED"
+        else "prepared_for_review"
+        if record.status.value == "READY_FOR_REVIEW"
+        else "in_progress"
+    )
+    return {
+        "stage": stage,
+        "submission_confirmed": confirmed,
+        "requires_reconciliation": stage == "reconciliation_required",
+        "automatic_retry_allowed": stage != "reconciliation_required" and not confirmed,
+        "is_submission_authorization": False,
+    }
+
+
 def public_application(record: ApplicationRecord, *, ui_base_url: str) -> dict[str, Any]:
     return {
         "id": str(record.id),
         "job_id": str(record.job_id),
         "status": record.status.value,
+        "progress": application_progress(record),
         "job_title": truncate_text(record.job_title, 300)[0],
         "company": truncate_text(record.company, 200)[0],
         "created_at": record.created_at.isoformat(),

@@ -1,6 +1,6 @@
 # Connect an MCP client
 
-Use any client supporting the standard transport. Tested SDK versions and limits are in [contracts.md](contracts.md). Inbound MCP is disabled by default. Configure the existing job/model/browser providers separately; unavailable providers remain unavailable.
+Use any client supporting the standard transport. Tested SDK versions and limits are in [contracts.md](contracts.md). Local loopback MCP is enabled by default; hosted exposure is disabled. Configure the existing job/model/browser providers separately; unavailable providers remain unavailable.
 
 ## Local stdio
 
@@ -8,7 +8,7 @@ Install the repository's pinned dependencies and run migrations using the normal
 
 ```bash
 export APP_MCP_SERVER__ENABLED=true
-export APP_MCP_SERVER__SCOPES='["jobs:read","operations:read","operations:cancel","discovery:write","campaigns:read","campaigns:write","resumes:write","applications:prepare","applications:read","applications:write","applications:submit"]'
+export APP_MCP_SERVER__SCOPES='["jobs:read","operations:read","operations:cancel","discovery:write","campaigns:read","campaigns:write","resumes:write","resumes:evaluate","applications:prepare","applications:read","applications:write","applications:submit"]'
 export APP_MCP_SERVER__DISCOVERY_ENABLED=true
 export APP_MCP_SERVER__PREPARATION_ENABLED=true
 export APP_MCP_SERVER__WORKER_ENABLED=true
@@ -179,3 +179,13 @@ market rate. The server cannot verify a market claim or that a `user_stated` quo
 A `user_stated` answer is also saved as a career fact (origin `user`) beside the CV, so
 later forms see it in `untrusted_profile_facts`. Asking the same question again replaces
 that fact's text.
+
+## Dashboard actions waking Codex
+
+For automatic Search and configuration notifications, enable the local
+[dashboard host bridge](dashboard-host-bridge.md). It reuses a dedicated Codex
+session and shows delivery acknowledgements in the dashboard.
+
+For the dashboard's internal LLM features without a separate model API key,
+configure the [local Codex model provider](codex-model-provider.md). This is
+separate from the dashboard notification bridge.

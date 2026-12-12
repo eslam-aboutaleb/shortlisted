@@ -86,6 +86,19 @@ _POSTING_PAGE = """
 """
 
 
+async def test_detail_identity_decodes_html_entities_like_search_results() -> None:
+    page = _POSTING_PAGE.replace("AI Engineer", "AI &amp; ML Engineer").replace(
+        '"name": "Acme"', '"name": "Acme &amp; Co"'
+    )
+    source = _page_source(page)
+    try:
+        job = await source.get_job("https://www.bayt.com/en/egypt/jobs/ai-engineer-123/")
+        assert job.title == "AI & ML Engineer"
+        assert job.company_raw == "Acme & Co"
+    finally:
+        await source.close()
+
+
 def _source(scrape: _Scrape, robots: str = "") -> BaytSource:
     def serve(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text=robots or "User-agent: *\nAllow: /\n")

@@ -176,6 +176,7 @@ export async function streamAGUIRun(
   onEvent: (event: AGUIEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted();
   let response: Response;
   try {
     response = await fetch(`${API_BASE}/agentic/runs`, {
@@ -188,8 +189,12 @@ export async function streamAGUIRun(
       signal,
     });
   } catch (cause) {
+    signal?.throwIfAborted();
     if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
     throw new NetworkError(undefined, { cause });
+  }
+  if (response.headers.get("X-Shortlisted-Host-Delivery") === "failed") {
+    window.dispatchEvent(new Event("shortlisted-host-delivery-failed"));
   }
   if (!response.ok) throw await toProblem(response);
   if (!response.body) throw new NetworkError("The assistant stream was empty.");
@@ -282,6 +287,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // so the UI always names the network problem; the
     // original error is kept as the cause for debugging.
     throw new NetworkError(undefined, { cause });
+  }
+  if (response.headers.get("X-Shortlisted-Host-Delivery") === "failed") {
+    window.dispatchEvent(new Event("shortlisted-host-delivery-failed"));
   }
   if (!response.ok) throw await toProblem(response);
   // A 204 answers with no body at all, and answering it with `null`
@@ -687,11 +695,13 @@ export interface SearchRunResponse {
  * that filters nothing out and looks broken.
  */
 export interface SearchOverrides {
+  remote_scope?: string;
   included_roles?: string[];
   locations?: string[];
   workplace_types?: string[];
   eligibility_country?: string | null;
   eligibility_policy?: string;
+  include_worldwide_remote?: boolean;
   seniority_levels?: string[];
   technologies?: string[];
   employment_types?: string[];
@@ -798,6 +808,7 @@ export interface SearchSettings {
   workplace_types?: string[];
   eligibility_country?: string | null;
   eligibility_policy?: string;
+  include_worldwide_remote?: boolean;
   employment_types: string[];
   seniority_levels: string[];
   min_experience_years: number;
@@ -1008,6 +1019,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  hostBridge: () =>
+    request<{
+      enabled: boolean;
+      events: Array<{
+        id: string;
+        kind: string;
+        path: string;
+        state: string;
+        summary: string | null;
+        error: string | null;
+      }>;
+    }>("/host-bridge"),
   startSearch: (body: { idempotency_key: string; overrides?: SearchOverrides }) =>
     request<SearchRunResponse>("/search", {
       method: "POST",
@@ -1546,6 +1569,7 @@ export interface ApplicationSummary {
  */
 export interface PrepareRequest {
   job_id: string;
+  resume_id?: string;
   url: string;
   mode: string;
   idempotency_key: string;

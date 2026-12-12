@@ -80,7 +80,7 @@ class ProfileDeps:
     def of(cls, runtime: WorkerRuntime) -> ProfileDeps:
         """The production wiring, from the worker runtime."""
         from app.infrastructure.composition import build_embeddings
-        from app.infrastructure.llm.gateway import LiteLLMGateway
+        from app.infrastructure.llm.gateway import build_llm_gateway
 
         settings: Settings = runtime.settings
         return cls(
@@ -90,7 +90,7 @@ class ProfileDeps:
             # gateway here would ignore the injection the runtime was
             # given.
             llm_factory=lambda: (
-                runtime.llm if runtime.llm is not None else LiteLLMGateway(settings)
+                runtime.llm if runtime.llm is not None else build_llm_gateway(settings)
             ),
             # Built lazily and allowed to be absent: no embeddings provider
             # never blocks the extraction itself.

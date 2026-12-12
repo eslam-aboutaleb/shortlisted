@@ -177,3 +177,35 @@ class TestRenderResumeDocx:
         text = "\n".join(paragraph.text for paragraph in document.paragraphs)
         assert "Jane <Candidate>" in text
         assert "5 < 10 years" in text
+
+
+def test_pdf_wraps_and_short_skills_are_not_section_headings():
+    from app.infrastructure.resume.rendering import build_render_blocks
+
+    text = (
+        "Eslam Example\nAI Engineer\nme@example.test\n\nProfessional Summary\n"
+        "Builds reliable AI systems using\nPython and FastAPI.\n\nTechnical Skills\n"
+        "AI evaluation: RAGAS,\nLangSmith\nBackend: FastAPI,\nFlask\n"
+    )
+    blocks = extract_blocks(text)
+    assert [block.heading for block in blocks] == [None, "Professional Summary", "Technical Skills"]
+    rendered = build_render_blocks(blocks)
+    assert rendered[0].name == "Eslam Example"
+    assert rendered[1].lines[0].text == "Builds reliable AI systems using Python and FastAPI."
+    assert rendered[2].lines[0].text == "AI evaluation: RAGAS, LangSmith"
+    html = render_resume_html(blocks)
+    assert "<h2>LangSmith</h2>" not in html
+    assert "<h2>Flask</h2>" not in html
+    assert "<h1>Eslam Example</h1>" in html
+
+
+def test_bullet_wraps_preserve_bullet_identity_and_numeric_claims():
+    from app.infrastructure.resume.rendering import build_render_blocks
+
+    blocks = extract_blocks(
+        "EXPERIENCE\n- Served 1000 users using\nPython and Go\n- Reduced latency 20%."
+    )
+    lines = build_render_blocks(blocks)[0].lines
+    assert len(lines) == 2
+    assert lines[0].kind == "bullet" and lines[0].text == "Served 1000 users using Python and Go"
+    assert lines[1].text == "Reduced latency 20%."

@@ -170,7 +170,7 @@ def test_a_locked_off_scope_follows_autopilot_and_browser_write_rides_with_it() 
 async def test_resume_rating_without_a_model_provider_says_so() -> None:
     from app.workers.mcp_operations import resume_handlers
 
-    config = Settings()
+    config = Settings(_env_file=None)
     assert not config.llm.api_key
     handlers = resume_handlers(config, lambda: None)
 

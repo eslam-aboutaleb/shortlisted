@@ -12,17 +12,25 @@
   "properties": {
     "roles": {
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
     "locations": {
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
     "workplace_types": {
       "type": "array",
       "items": {
         "type": "string",
-        "enum": ["REMOTE", "HYBRID", "ONSITE"]
+        "enum": [
+          "REMOTE",
+          "HYBRID",
+          "ONSITE"
+        ]
       }
     },
     "seniority_levels": {
@@ -45,7 +53,9 @@
     },
     "technologies": {
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
     "employment_types": {
       "type": "array",
@@ -60,6 +70,29 @@
           "INTERNSHIP"
         ]
       }
+    },
+    "eligibility_country": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Z]{2}$"
+    },
+    "include_worldwide_remote": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "remote_scope": {
+      "enum": [
+        "global",
+        "country",
+        "region",
+        "site_only",
+        "unknown",
+        null
+      ]
     }
   }
 }

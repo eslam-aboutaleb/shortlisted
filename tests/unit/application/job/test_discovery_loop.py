@@ -195,7 +195,8 @@ def test_onsite_and_country_locked_roles_are_not_open() -> None:
     assert closed({"remote_type": "ONSITE", "location": []})
     assert closed({"remote_type": "ONSITE", "location": ["Munich"]})
     assert closed({"remote_type": "REMOTE", "location": ["Canada Only"]})
-    assert closed({"remote_type": "REMOTE", "location": ["United States · Remote"]})
+    # A source location label alone does not establish a work-residence restriction.
+    assert not closed({"remote_type": "REMOTE", "location": ["United States · Remote"]})
 
 
 def test_with_no_choice_made_nothing_is_closed() -> None:
@@ -231,8 +232,9 @@ def test_description_wording_closes_a_role_to_egypt() -> None:
 
     assert not role("This role is US only. You must be located in the United States.")
     assert not role("Candidates must be based in Canada.")
-    assert not role("We need overlap with EST hours every day.")
-    assert not role("You must be authorized to work in the US.")
+    assert role("We need overlap with EST hours every day.")
+    # Personal authorization is unknown, not an inferred residence exclusion.
+    assert role("You must be authorized to work in the US.")
     assert not role("Open worldwide, excluding Egypt and the MENA region.")
     assert not role("Remote across Europe. UK-based candidates only.")
 

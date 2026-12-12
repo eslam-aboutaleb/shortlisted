@@ -105,7 +105,13 @@ async def readiness(request: Request, response: Response) -> ReadinessResponse:
         DependencyHealth(
             name="llm_gateway",
             healthy=await check_llm_gateway(settings),
-            detail=None if settings.llm.api_key else "no API key configured (optional)",
+            detail=(
+                "Codex host login"
+                if settings.llm.gateway_mode == "codex"
+                else None
+                if settings.llm.api_key
+                else "no API key configured (optional)"
+            ),
         ),
         DependencyHealth(
             name="job_search",

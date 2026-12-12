@@ -32,7 +32,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -283,6 +283,7 @@ class PrepareRequest(BaseModel):
     """Create an application and its plan."""
 
     job_id: str
+    resume_id: str | None = None
     url: str = ""
     mode: OperationMode = OperationMode.PREPARE_ONLY
     #: Bounded like the `Idempotency-Key` header the other two guarded
@@ -885,9 +886,15 @@ async def _engine(
     )
 
 
-async def _resumes(uow: SqlAlchemyUnitOfWork, candidate_id: CandidateId) -> tuple[Resume, ...]:
+async def _resumes(
+    uow: SqlAlchemyUnitOfWork, candidate_id: CandidateId, resume_id: str | None = None
+) -> tuple[Resume, ...]:
     """The candidate's selectable resumes."""
     documents = await _repositories(uow).resumes.list_for_candidate(candidate_id=candidate_id)
+    if resume_id is not None:
+        documents = tuple(document for document in documents if str(document.id) == resume_id)
+        if not documents:
+            raise HTTPException(status_code=404, detail="The selected owned resume was not found.")
     return tuple(to_selection_resume(document) for document in documents)
 
 
@@ -1454,6 +1461,7 @@ async def prepare_application(
             clock=clock,
             engine_factory=engine_factory,
             user_answers=body.user_answers,
+            resume_id=ResumeId(body.resume_id) if body.resume_id else None,
             refresh=refresh if getattr(request.app.state, "sources", None) is not None else None,
         )
         outcome = prepared.outcome
@@ -1541,7 +1549,7 @@ async def prepare_application(
                 record=record,
                 job=job,
                 ids=ids,
-                resumes=await _resumes(uow, candidate_id),
+                resumes=await _resumes(uow, candidate_id, body.resume_id),
                 user_answers=body.user_answers,
                 url=body.url or job.apply_url or "",
             )
@@ -3255,6 +3263,16 @@ def _plan_from_rows(
     fields were required, how complex the flow was - is
     left empty rather than guessed.
     """
+    if record.plan_snapshot:
+        plan = PlanPayload.model_validate(dict(record.plan_snapshot))
+        saved = {row.field_id: row for row in rows}
+        for field in plan.fields:
+            row = saved.get(field.field_id)
+            if row is not None:
+                field.answer = row.value or ""
+                if row.edited_by_user:
+                    field.origin = restored_review_origin(row.origin)
+        return plan
     return PlanPayload(
         job_id=str(record.job_id),
         application_id=str(record.id),

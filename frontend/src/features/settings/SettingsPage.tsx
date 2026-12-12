@@ -315,6 +315,23 @@ export function SettingsPage() {
                 </SelectContent>
               </Select>
             </div>
+            <label className="mt-4 flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={draft.include_worldwide_remote ?? true}
+                onChange={(event) =>
+                  update({ include_worldwide_remote: event.target.checked })
+                }
+              />
+              <span>
+                Include worldwide remote jobs from employers in any country
+                <span className="block text-xs text-muted-foreground">
+                  For example, a U.S. employer hiring people working from Egypt. Employer
+                  headquarters do not determine where you may work; explicit residence
+                  restrictions still apply.
+                </span>
+              </span>
+            </label>
             <div className="mt-4 max-w-sm">
               <label
                 htmlFor="settings-eligibility-country"

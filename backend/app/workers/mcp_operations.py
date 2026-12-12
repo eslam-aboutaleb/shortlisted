@@ -103,15 +103,15 @@ async def require_authority(
 
 def resume_handlers(settings: Settings, uow_factory: Any) -> dict[str, OperationHandler]:
     async def run(context: OperationContext) -> dict[str, Any]:
-        from app.infrastructure.llm.gateway import LiteLLMGateway
+        from app.infrastructure.llm.gateway import build_llm_gateway
         from app.infrastructure.resume.rendering import PlaywrightResumeRenderer
         from app.infrastructure.resume.services import AtsValidationAdapter, build_resume_storage
 
-        if not settings.llm.api_key and settings.llm.gateway_mode != "proxy":
+        if not settings.llm.api_key and settings.llm.gateway_mode not in {"proxy", "codex"}:
             raise ToolError(
                 ErrorCode.UNAVAILABLE, "Configure a model provider for resume assistance."
             )
-        llm = LiteLLMGateway(settings)
+        llm = build_llm_gateway(settings)
         try:
             commands = ResumeCommands(
                 uow_factory=uow_factory,
@@ -148,11 +148,11 @@ def preparation_handlers(
     async def prepare(context: OperationContext) -> OperationOutcome:
         from app.application.capabilities.model import OperationModel, UnavailableModel
         from app.infrastructure.application.preparation import build_prepare_only_engine
-        from app.infrastructure.llm.gateway import LiteLLMGateway
+        from app.infrastructure.llm.gateway import build_llm_gateway
 
         llm = (
-            LiteLLMGateway(settings)
-            if settings.llm.api_key or settings.llm.gateway_mode == "proxy"
+            build_llm_gateway(settings)
+            if settings.llm.api_key or settings.llm.gateway_mode in {"proxy", "codex"}
             else None
         )
 
@@ -200,9 +200,9 @@ async def _with_dashboard_options(config: Settings, engine: Any) -> Settings:
 
 def _model_gateway(config: Any) -> Any:
     """The model gateway, imported here so a keyless deployment still starts."""
-    from app.infrastructure.llm.gateway import LiteLLMGateway
+    from app.infrastructure.llm.gateway import build_llm_gateway
 
-    return LiteLLMGateway(config)
+    return build_llm_gateway(config)
 
 
 async def execute(

@@ -34,9 +34,13 @@ async def build_owned_planner(
         for fact in facts
         if fact.origin is FactOrigin.USER and (slot := slot_for_title(fact.title)) is not None
     }
-    profile_location = profile.identity.location if profile is not None else ""
+    profile_location = (
+        ", ".join(part for part in (profile.location_city, profile.location_country) if part)
+        if profile is not None
+        else ""
+    )
     standing = StandingRules.from_record(
-        location=profile_location or stated.get("location", ""),
+        location=stated.get("location", "") or profile_location,
         auto_consent_value=stated.get("auto_consent", ""),
     )
     knowledge = CareerKnowledgeBase(candidate_id=candidate_id, facts=tuple(facts), profile=profile)

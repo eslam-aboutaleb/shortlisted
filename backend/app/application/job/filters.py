@@ -25,7 +25,7 @@ import re
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Final
 
@@ -265,13 +265,18 @@ class LocationFilter(Specification):
 
     locations: tuple[str, ...]
     remote_scope: RemoteScope
+    include_worldwide_remote: bool = True
 
     @property
     def reason(self) -> str:
         return FilterReason.LOCATION_OUT_OF_SCOPE
 
     def is_satisfied_by(self, job: Job) -> bool:
-        if not self.locations and self.remote_scope is RemoteScope.UNKNOWN:
+        if (
+            not self.locations
+            and self.remote_scope is RemoteScope.UNKNOWN
+            and self.include_worldwide_remote
+        ):
             return True
         if job.remote_type is RemoteType.UNKNOWN:
             return False
@@ -285,7 +290,7 @@ class LocationFilter(Specification):
             # remote posting through on its location alone.
             return False
         if job.remote_type is RemoteType.REMOTE:
-            return self._remote_in_scope(job.location)
+            return self._remote_job_in_scope(job)
         if not self.locations:
             return True
         return _location_matches(
@@ -294,9 +299,25 @@ class LocationFilter(Specification):
             exact=self.remote_scope is RemoteScope.SITE_ONLY,
         )
 
+    def _remote_job_in_scope(self, job: Job) -> bool:
+        from app.domain.job.remote_eligibility import assess_remote_eligibility
+
+        reach = assess_remote_eligibility(
+            job.description,
+            candidate_country=None,
+            posting_url=job.job_url,
+            observed_at=datetime.min.replace(tzinfo=UTC),
+            source_name=job.source,
+            verified=False,
+        )
+        if reach.location_scope == "worldwide":
+            # The separate residence gate still checks exclusions/restrictions.
+            return self.include_worldwide_remote
+        return self._remote_in_scope(job.location)
+
     def _remote_in_scope(self, location: tuple[str, ...]) -> bool:
         if _is_worldwide(location):
-            return True
+            return self.include_worldwide_remote
         if self.remote_scope is RemoteScope.GLOBAL:
             return False
         if not self.locations:
@@ -628,7 +649,7 @@ class HardFilterChain:
                 relation=self.company_relation,
             ),
             EmploymentTypeFilter(prefs.employment_types),
-            LocationFilter(prefs.locations, prefs.remote_scope),
+            LocationFilter(prefs.locations, prefs.remote_scope, prefs.include_worldwide_remote),
             WorkplaceFilter(prefs.workplace_types),
             SeniorityFilter(prefs.seniority_levels),
             ExperienceFilter(prefs.min_experience_years),

@@ -59,6 +59,14 @@ async def test_durable_search_and_replay_preserve_owned_jobs_and_run(settings):
         assert completed.result["jobs"][0]["already_seen"] is False
         assert completed.result["jobs"][0]["already_applied"] is False
         assert completed.result["submitted"] is False
+        verification, _ = await service.start(
+            str(owner), "verify_job", "verify", {"job_id": completed.result["jobs"][0]["id"]}
+        )
+        assert await runner.run_once()
+        verified = await service.get(str(owner), verification.id)
+        assert verified.state is OperationState.SUCCEEDED
+        assert verified.result["verification"]["state"] == "refreshed"
+        assert verified.result["verification"]["availability"] == "unknown"
         count = len(source.search_calls)
         replay, replayed = await service.start(
             str(owner), "search_jobs", "same", {"query": "AI Engineer"}

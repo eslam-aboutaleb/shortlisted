@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
@@ -10,6 +11,7 @@ from app.application.job.evidence import RefreshedListing, refresh_listing
 from app.application.job.records import job_to_record, record_to_job
 from app.domain.common.clock import UuidGenerator
 from app.domain.connections.capability import ServiceType
+from app.domain.job.evidence import geographic_evidence
 from app.domain.ports import JobRecord, JobSource, UnitOfWork
 
 
@@ -37,13 +39,11 @@ async def refresh_owned_listings(
 
     async def fetch(record: JobRecord) -> RefreshedListing:
         if reuse_verified:
-            cached = listing_remote_evidence(record, country=country, now=datetime.now(UTC))
-            if cached.verified and cached.is_current(
-                text=record.description_text, country=country, now=datetime.now(UTC)
-            ):
-                return RefreshedListing(
-                    record_to_job(record), record.raw_source_data["agent_listing_evidence"]
-                )
+            cached_listing = revalidate_cached_listing(
+                record, country=country, now=datetime.now(UTC)
+            )
+            if cached_listing is not None:
+                return cached_listing
         async with slots:
             return await refresh_listing(
                 record_to_job(record),
@@ -66,3 +66,27 @@ async def refresh_owned_listings(
             )
         )
     return stored
+
+
+def revalidate_cached_listing(
+    record: JobRecord, *, country: str | None, now: datetime
+) -> RefreshedListing | None:
+    """Reuse fresh source content, never a previous classifier's geographic verdict."""
+    cached = listing_remote_evidence(record, country=country, now=now)
+    if not cached.verified or not cached.is_current(
+        text=record.description_text, country=country, now=now
+    ):
+        return None
+    job = record_to_job(record)
+    evidence = {
+        **record.raw_source_data["agent_listing_evidence"],
+        "remote_eligibility": cached.to_dict(),
+        "geographic_eligibility": geographic_evidence(
+            job,
+            country=country,
+            checked_at=datetime.fromisoformat(cached.observed_at),
+            details_verified=True,
+        ).to_dict(),
+    }
+    job = replace(job, raw_source_data={**job.raw_source_data, "agent_listing_evidence": evidence})
+    return RefreshedListing(job, evidence)

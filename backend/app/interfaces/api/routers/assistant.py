@@ -377,6 +377,12 @@ async def post_message(  # noqa: PLR0915
             context=ExecutionContext(candidate_id=cand_id),
             persist_receipt=persist_receipt,
             can_continue=model_enabled,
+            model_timeout_seconds=(
+                request.app.state.settings.llm.request_timeout_seconds
+                if getattr(getattr(request.app.state, "settings", None), "llm", None)
+                and request.app.state.settings.llm.gateway_mode == "codex"
+                else 30
+            ),
             is_available=provider_availability(
                 request, cand_id, request.app.dependency_overrides.get(get_uow, get_uow)
             ).can_use_tool,

@@ -20,7 +20,7 @@ def _codes(text: str) -> frozenset[str]:
     return frozenset(text.split())
 
 
-GROUP_VERSION = "residence-groups-2026-10-27-v1"
+GROUP_VERSION = "residence-groups-2026-10-27-v4"
 # ISO alpha-2 vocabulary; country codes are identifiers, not inferred citizenship.
 ISO_COUNTRIES = _codes(
     "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN "
@@ -130,7 +130,7 @@ class RemoteEligibilityEvidence:
 def _countries(scope: str) -> set[str]:
     found: set[str] = set()
     # Longest aliases first prevents "European Union" also matching "Europe".
-    remaining = scope
+    remaining = re.sub(r"\bU\.\s*S\.(?:\s*A\.)?", "USA", scope, flags=re.I)
     for name, countries in sorted(GROUPS.items(), key=lambda pair: -len(pair[0])):
         pattern = r"\b" + re.escape(name) + r"\b"
         if re.search(pattern, remaining, re.IGNORECASE):
@@ -147,8 +147,16 @@ def _countries(scope: str) -> set[str]:
 
 def _claims(text: str) -> list[str]:
     normalized = unicodedata.normalize("NFKC", text)
+    # Periods inside country abbreviations are not sentence boundaries. Restore
+    # them in excerpts so every reported restriction remains source text.
+    normalized = re.sub(
+        r"\bU\.\s*S\.(?:\s*A\.)?",
+        lambda match: match.group().replace(".", "\u2024"),
+        normalized,
+        flags=re.I,
+    )
     return [
-        sentence.strip()
+        sentence.strip().replace("\u2024", ".")
         for sentence in re.findall(r"[^.!?;\n]+[.!?]?", normalized)
         if not sentence.rstrip().endswith("?")
         and not re.search(
@@ -159,7 +167,26 @@ def _claims(text: str) -> list[str]:
     ]
 
 
-def assess_remote_eligibility(  # noqa: PLR0912 — conservative independent evidence gates
+def _worldwide_claim(sentence: str) -> bool:
+    wide = (
+        r"(?:worldwide|globally|anywhere(?:\s+in\s+(?:the\s+)?world)?"
+        r"(?=\s*(?:[.,;!?]|$|except\b|excluding\b)))"
+    )
+    context = (
+        r"(?:remote|work(?:ing)? from|hir(?:e|ing)|employ|open|accept|"
+        r"applicants|candidates|contractors|location:)"
+    )
+    label = re.fullmatch(
+        r"(?:anywhere|worldwide|globally|remote|in|the|world|[ ,./&-])+", sentence, re.I
+    )
+    return bool(
+        label
+        or re.search(r"^\s*" + wide, sentence, re.I)
+        or re.search(r"\b" + context + r".{0,80}?\b" + wide, sentence, re.I)
+    )
+
+
+def assess_remote_eligibility(  # noqa: PLR0912, PLR0915 — conservative independent evidence gates
     text: str,
     *,
     candidate_country: str | None,
@@ -174,11 +201,22 @@ def assess_remote_eligibility(  # noqa: PLR0912 — conservative independent evi
     excerpts: list[str] = []
     authorization: list[str] = []
     worldwide = False
+    authorization_applies = False
     for sentence in _claims(text):
         if re.search(
-            r"\b(?:citizenship|citizens|work authori[sz]ation|visa|sponsorship)\b", sentence, re.I
+            r"\b(?:citizenship|citizens|work authori[sz]ation|visa|sponsorship|"
+            r"(?:legal )?eligibility to work|eligible to work|"
+            r"authori[sz]ed to work|right to work)\b",
+            sentence,
+            re.I,
         ):
             authorization.append(sentence)
+            local_scope = re.search(
+                r"^(.*?)\b(?:applicants|candidates|employees|hires)\b", sentence, re.I
+            )
+            scope_countries = _countries(local_scope[1]) if local_scope else set()
+            if not scope_countries or candidate_country in scope_countries:
+                authorization_applies = True
             continue
         if re.search(
             r"\b(?:not|never|no longer)\s+(?:remote|worldwide|anywhere)\b", sentence, re.I
@@ -201,20 +239,20 @@ def assess_remote_eligibility(  # noqa: PLR0912 — conservative independent evi
             and not denied
         ):
             continue
-        world = not denied and bool(
-            re.search(r"\b(?:worldwide|anywhere|globally)\b", sentence, re.I)
-        )
+        world = not denied and bool(_worldwide_claim(sentence))
         if denied and re.search(r"\b(?:except|excluding)\b", sentence, re.I):
-            world = bool(re.search(r"\b(?:worldwide|anywhere|globally)\b", sentence, re.I))
+            world = bool(_worldwide_claim(sentence))
         if world:
             worldwide = True
             excerpts.append(sentence)
         # A bare country in requirements is not a residence statement. A scope
         # heading naming a region is accepted, as are explicit remote/hiring scopes.
         scope = re.search(
-            r"\b(?:remote(?:\s+(?:in|from))?|must reside in|residents? (?:of|in)|"
+            r"\b(?:remote(?:\s+(?:in|from))?|must (?:reside|be (?:based|located)) in|"
+            r"residents? (?:of|in)|"
             r"accept(?:s|ing)? (?:applications|applicants|candidates) (?:from|in)|"
-            r"hir(?:e|ing) (?:in|from)|location\s*:)\s*[-\u2013\u2014:,]?\s*(.+)",
+            r"hir(?:e|ing) (?:in|from)|registered location in|location\s*:)"
+            r"\s*[-\u2013\u2014:,]?\s*(.+)",
             sentence,
             re.I,
         )
@@ -230,7 +268,12 @@ def assess_remote_eligibility(  # noqa: PLR0912 — conservative independent evi
             _countries(scope[1] if scope else sentence) if scope or region_heading else set()
         )
         # US residents only / EU only express restriction even without "remote".
-        only = re.search(r"\b(?:only|must reside|residents? only)\b", sentence, re.I)
+        only = re.search(
+            r"\b(?:only|must (?:reside|be (?:based|located))|"
+            r"residents? only|registered location in)\b",
+            sentence,
+            re.I,
+        )
         if only and not countries:
             countries = _countries(sentence)
         if countries and not denied:
@@ -247,7 +290,9 @@ def assess_remote_eligibility(  # noqa: PLR0912 — conservative independent evi
         refused = candidate_country in excluded or any(
             candidate_country not in group for group in restricted
         )
-        if admitted and refused:
+        if candidate_country in excluded:
+            status = EligibilityStatus.INELIGIBLE
+        elif admitted and refused:
             # A worldwide statement with an explicit exception is consistent.
             status = (
                 EligibilityStatus.INELIGIBLE
@@ -256,7 +301,7 @@ def assess_remote_eligibility(  # noqa: PLR0912 — conservative independent evi
             )
         elif refused:
             status = EligibilityStatus.INELIGIBLE
-        elif admitted and not authorization:
+        elif admitted and not authorization_applies:
             status = EligibilityStatus.ELIGIBLE
     return RemoteEligibilityEvidence(
         status,

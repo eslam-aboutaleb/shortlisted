@@ -79,6 +79,7 @@ from app.domain.job.events import (
     JobScorer,
 )
 from app.domain.job.job import RemoteType
+from app.domain.job.remote_eligibility import ISO_COUNTRIES, EligibilityPolicy
 from app.domain.job_search.preferences import (
     EmploymentType,
     RemoteScope,
@@ -258,6 +259,9 @@ class SearchOverrides(BaseModel):
     included_roles: list[str] | None = None
     locations: list[str] | None = None
     remote_scope: RemoteScope | None = None
+    eligibility_country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+    eligibility_policy: EligibilityPolicy | None = None
+    include_worldwide_remote: bool | None = None
     seniority_levels: list[Seniority] | None = None
     technologies: list[str] | None = None
     employment_types: list[EmploymentType] | None = None
@@ -1083,12 +1087,32 @@ async def parse_search(
 
     parsed = response.parsed if isinstance(response.parsed, dict) else {}
     roles = _bounded_terms(parsed.get("roles"))
-    locations = _bounded_terms(parsed.get("locations"))
+    locations = [
+        term
+        for term in _bounded_terms(parsed.get("locations"))
+        if term.casefold() not in {"worldwide", "global", "anywhere"}
+    ]
+    residence = parsed.get("eligibility_country")
+    residence = residence if isinstance(residence, str) and residence in ISO_COUNTRIES else None
+    worldwide = parsed.get("include_worldwide_remote")
+    worldwide = worldwide if isinstance(worldwide, bool) else None
+    scope = parsed.get("remote_scope")
+    scope = (
+        scope if isinstance(scope, str) and scope in {item.value for item in RemoteScope} else None
+    )
     technologies = _bounded_terms(parsed.get("technologies"))
     workplace_types = _accepted_members(parsed.get("workplace_types"), RemoteType)
     seniority = _accepted_members(parsed.get("seniority_levels"), Seniority)
-    employment = _accepted_members(parsed.get("employment_types"), EmploymentType)
+    employment = _accepted_members(
+        [item.lower() for item in parsed.get("employment_types", []) if isinstance(item, str)]
+        if isinstance(parsed.get("employment_types"), list)
+        else [],
+        EmploymentType,
+    )
     overrides = SearchOverrides(
+        eligibility_country=residence,
+        include_worldwide_remote=worldwide,
+        remote_scope=scope,
         included_roles=roles or None,
         locations=locations or None,
         workplace_types=workplace_types or None,
@@ -1104,6 +1128,9 @@ async def parse_search(
             workplace_types,
             seniority,
             employment,
+            residence,
+            worldwide is not None,
+            scope,
         )
     )
     return ParsedSearchResponse(
@@ -1128,6 +1155,14 @@ def _override_summary(overrides: SearchOverrides) -> str:
         parts.append("in " + " or ".join(overrides.locations[:3]))
     if overrides.employment_types:
         parts.append(", ".join(item.value.capitalize() for item in overrides.employment_types[:3]))
+    if overrides.eligibility_country:
+        parts.append(f"resident in {overrides.eligibility_country}")
+    if overrides.include_worldwide_remote is not None:
+        parts.append(
+            "include worldwide remote"
+            if overrides.include_worldwide_remote
+            else "exclude worldwide remote"
+        )
     return " · ".join(parts)
 
 

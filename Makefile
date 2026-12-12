@@ -7,6 +7,7 @@ FRONTEND := frontend
 VENV := $(abspath $(BACKEND))/.venv
 UV ?= $(shell command -v uv 2>/dev/null || echo /opt/homebrew/bin/uv)
 COMPOSE := docker compose
+PNPM ?= $(abspath scripts/pnpm.sh)
 
 # Everything the backend runs comes from the pinned venv, never the system Python.
 BIN := $(VENV)/bin
@@ -77,13 +78,13 @@ seed: ## Load development seed data
 lint: ## ruff check + format check, frontend eslint/prettier
 	@cd $(BACKEND) && $(RUFF) check --config pyproject.toml ../backend ../tests
 	@cd $(BACKEND) && $(RUFF) format --check --config pyproject.toml ../backend ../tests
-	@cd $(FRONTEND) && pnpm lint
+	@cd $(FRONTEND) && $(PNPM) lint
 
 .PHONY: format
 format: ## Apply formatters
 	@cd $(BACKEND) && $(RUFF) check --fix --config pyproject.toml ../backend ../tests
 	@cd $(BACKEND) && $(RUFF) format --config pyproject.toml ../backend ../tests
-	@cd $(FRONTEND) && pnpm format
+	@cd $(FRONTEND) && $(PNPM) format
 
 .PHONY: precommit
 precommit: ## Run the pre-commit gate over every file
@@ -111,7 +112,7 @@ secrets: ## Fail if anything secret-looking is tracked
 .PHONY: typecheck
 typecheck: ## mypy --strict, tsc --noEmit
 	@cd $(BACKEND) && $(MYPY)
-	@cd $(FRONTEND) && pnpm typecheck
+	@cd $(FRONTEND) && $(PNPM) typecheck
 
 .PHONY: test-mcp
 test-mcp: ## Offline MCP contracts, OIDC verification and real stdio SDK clients; no DB
@@ -145,7 +146,7 @@ coverage: ## Tests with coverage report
 
 .PHONY: e2e
 e2e: ## Browser end-to-end tests (starts the API, the UI and the fake ATS)
-	@cd $(FRONTEND) && pnpm test:e2e $(E2E_ARGS)
+	@cd $(FRONTEND) && $(PNPM) test:e2e $(E2E_ARGS)
 
 .PHONY: test-browser
 test-browser: ## Playwright-driven backend browser tests
@@ -203,7 +204,7 @@ dev-beat: ## Run Celery beat (scheduled discovery)
 
 .PHONY: dev-frontend
 dev-frontend: ## Run Vite dev server
-	@cd $(FRONTEND) && pnpm dev
+	@cd $(FRONTEND) && $(PNPM) dev
 
 .PHONY: fake-ats
 fake-ats: ## Run the local fake ATS server (e2e target)
@@ -217,3 +218,10 @@ clean: ## Remove build/test artifacts
 .PHONY: test-mcp-integration
 test-mcp-integration: ## MCP SQL/SDK/OAuth/review workflows; needs migrated test DB and Chromium
 	@cd $(BACKEND) && $(PYTEST) -c pyproject.toml -m "" ../tests/integration/test_mcp_*.py ../tests/integration/test_capability_operations_sql.py
+
+.PHONY: reliability-benchmark reliability-benchmark-full
+reliability-benchmark: ## Offline reliability and context-size benchmark
+	@$(BIN)/python scripts/benchmark_reliability.py --output var/reliability-benchmark.json
+
+reliability-benchmark-full: ## Real SQL/browser acceptance journeys on disposable infrastructure
+	@$(BIN)/python scripts/benchmark_reliability.py --full --output var/reliability-benchmark.json

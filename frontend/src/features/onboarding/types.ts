@@ -232,6 +232,7 @@ export interface ResumeUploadResponse {
   page_count: number | null;
   warnings: string[];
   already_stored: boolean;
+  parsing_mode?: "server" | "host";
 }
 
 export interface ResumeSummary {

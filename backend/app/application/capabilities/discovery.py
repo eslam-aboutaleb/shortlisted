@@ -9,6 +9,7 @@ from app.application.capabilities.external import ErrorCode, ToolError, truncate
 from app.application.capabilities.reads import public_job
 from app.application.capabilities.screening import excluded_company_name
 from app.application.connections.effective import EffectiveCapability, guard_sources
+from app.application.job.diagnostics import search_diagnostics
 from app.application.job.discovery_loop import discover_until_target, open_to_remote_candidate
 from app.application.job.refresh import refresh_owned_listings
 from app.application.job.search_workflow import search_owned_jobs
@@ -127,6 +128,9 @@ class DiscoveryCommands:
             "jobs": jobs,
             "sources_queried": result.get("sources_queried", 0),
             "matches_found": len(jobs),
+            "source_health": result.get("source_health", {}),
+            "excluded_jobs": result.get("excluded_jobs", [])[:20],
+            "diagnostics": result.get("diagnostics", {}),
             "errors": result.get("errors", [])[:5],
             "untrusted_fields": ["jobs"],
             "submitted": False,
@@ -291,10 +295,25 @@ class DiscoveryCommands:
             progress=progress,
         )
         result = {
-            "status": "completed" if looped.sources_queried else "unavailable",
+            "status": "partial"
+            if looped.errors
+            else "completed"
+            if looped.sources_queried
+            else "unavailable",
             "jobs": looped.jobs,
             "sources_queried": looped.sources_queried,
             "errors": looped.errors,
+            "source_health": looped.source_health,
+            "excluded_jobs": looped.excluded_jobs,
+            "diagnostics": search_diagnostics(
+                jobs=looped.jobs,
+                excluded=looped.excluded_jobs,
+                source_health=looped.source_health,
+                sources_queried=looped.sources_queried,
+                fetched=looped.fetched_observations,
+                filtered=looped.filtered_observations,
+                errors=looped.errors,
+            ),
         }
         return result, {
             "target": looped.target,
@@ -331,7 +350,10 @@ class DiscoveryCommands:
         return {
             "job": public_job(refreshed),
             "verification": {
-                key: evidence.get(key) for key in ["state", "checked_at", "availability", "source"]
+                "state": evidence.get("status", "unknown"),
+                "checked_at": evidence.get("checked_at"),
+                "availability": "unknown",
+                "source": evidence.get("source", refreshed.source),
             },
             "geographic_eligibility": evidence.get("geographic_eligibility"),
             "untrusted_fields": ["job.title", "job.company"],

@@ -1236,6 +1236,7 @@ class ApplicationRecord:
     confirmation_ref: str | None = None
     confirmation_evidence: Mapping[str, Any] | None = None
     status_changed_at: datetime | None = None
+    plan_snapshot: Mapping[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------

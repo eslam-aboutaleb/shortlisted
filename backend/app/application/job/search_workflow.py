@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from app.application.capabilities.external import ErrorCode, ToolError
 from app.application.connections.effective import EffectiveCapabilityResolver, guard_sources
+from app.application.job.diagnostics import search_diagnostics
 from app.application.job.discovery import DiscoverJobsUseCase
 from app.application.job.search_intent import SEARCH_FIELDS, requested_criteria, search_preferences
 from app.application.job.search_results import inspect_search_results
@@ -137,8 +138,6 @@ async def search_owned_jobs(
             job_store=uow.repositories.job_store,
             clock=SystemClock(),
             id_generator=UuidGenerator(),
-            source_timeout_seconds=5,
-            source_budget_seconds=12,
         ).execute(
             candidate_id=CandidateId(str(candidate_id)),
             preferences=preferences,
@@ -180,6 +179,14 @@ async def search_owned_jobs(
         else ("completed" if summary.sources_queried else "unavailable"),
         "run_key": summary.run_key,
         "source_health": dict(summary.source_health),
+        "diagnostics": search_diagnostics(
+            jobs=found,
+            excluded=excluded,
+            source_health=summary.source_health,
+            sources_queried=len(summary.sources_queried),
+            fetched=summary.raw,
+            filtered=summary.filtered_out,
+        ),
         "campaign_id": campaign.id if campaign else None,
         "eligibility_country": country,
         "query_plan": {"requested": requested, "effective_preferences": preferences.to_dict()},

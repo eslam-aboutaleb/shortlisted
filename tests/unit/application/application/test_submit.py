@@ -594,3 +594,31 @@ async def test_a_vendor_side_failure_still_records_failed_with_evidence() -> Non
     assert row["status"] == "FAILED"
     assert "submit control" in row["error"]
     assert row["failure_evidence"]["error"]
+
+
+async def test_crashed_submission_is_not_clicked_again():
+    from app.domain.common.errors import NeedsUserActionError
+
+    store = MemorySession()
+    repository = InMemoryApplicationRepository(store)
+    await _stored(repository, status=ApplicationStatus.SUBMITTING)
+    await _commit(store)
+    adapter = FakeAdapter()
+    request = _request(adapter, FakeSession())
+    with pytest.raises(NeedsUserActionError, match="Reconcile"):
+        await _use_case(repository, RecordingEventBus()).execute(request)
+    assert adapter.submit_calls == 0
+
+
+async def test_new_operation_cannot_bypass_uncertain_job_attempt():
+    from app.application.application.recovery import refuse_unreconciled_job
+    from app.domain.common.errors import NeedsUserActionError
+    from app.infrastructure.db.uow import InMemoryUnitOfWork
+
+    async with InMemoryUnitOfWork() as uow:
+        record = await _stored(
+            uow.repositories.applications, status=ApplicationStatus.SUBMISSION_UNCERTAIN
+        )
+        await uow.commit()
+        with pytest.raises(NeedsUserActionError, match="Reconcile"):
+            await refuse_unreconciled_job(uow, record.candidate_id, record.job_id)

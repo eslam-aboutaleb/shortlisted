@@ -54,6 +54,7 @@ def profile_to_model(profile: CandidateProfile) -> CandidateProfileModel:
         summary=profile.summary,
         links=list(profile.links) if profile.links else None,
         original_resume_id=_to_uuid(profile.original_resume_id),
+        source_content_hash=profile.source_content_hash,
     )
 
 
@@ -70,6 +71,7 @@ def profile_to_domain(row: CandidateProfileModel) -> CandidateProfile:
         links=tuple(row.links or ()),
         original_resume_id=_from_uuid(row.original_resume_id),
         extracted_at=cast(datetime | None, row.created_at),
+        source_content_hash=row.source_content_hash,
     )
 
 

@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import (
@@ -95,8 +95,19 @@ def get_uow() -> UnitOfWork:
     return SqlAlchemyUnitOfWork()
 
 
+def _parsing_mode(request: Request) -> Literal["server", "host"]:
+    settings = request.app.state.settings
+    configured = bool(settings.llm.api_key) or settings.llm.gateway_mode in {"proxy", "codex"}
+    return (
+        "server"
+        if configured or getattr(request.app.state, "model_provider_injected", False)
+        else "host"
+    )
+
+
 def _enqueue_extraction(
     *,
+    request: Request,
     candidate_id: str,
     resume_id: str,
     user_id: str | None,
@@ -111,6 +122,9 @@ def _enqueue_extraction(
     either way, and failing a successful upload would tell the candidate their
     file was rejected when it was not. The router re-enqueues on a re-upload.
     """
+    if _parsing_mode(request) == "host":
+        return
+
     from app.workers.names import PROFILES_TASK
 
     try:
@@ -217,6 +231,7 @@ class UploadResponse(BaseModel):
     #: True when the same bytes were already stored, so
     #: nothing was duplicated.
     already_stored: bool = False
+    parsing_mode: Literal["server", "host"] = "server"
 
 
 class ResumeSummaryResponse(BaseModel):
@@ -241,6 +256,7 @@ class ProfileExtractionResponse(BaseModel):
     """The selected original CV was accepted for profile extraction."""
 
     resume_id: str
+    parsing_mode: Literal["server", "host"] = "server"
 
 
 class ReplaceResponse(ResumeSummaryResponse):
@@ -325,17 +341,20 @@ async def upload_resume(
         page_count=document.page_count,
         warnings=list(result.warnings),
         already_stored=result.already_stored,
+        parsing_mode=_parsing_mode(request),
     )
     if result.already_stored:
         # A duplicate is a success, not a creation: the
         # candidate already has these bytes.
         _enqueue_extraction(
+            request=request,
             candidate_id=str(principal.candidate_id),
             resume_id=str(document.id),
             user_id=principal.user_id,
         )
         return JSONResponse(status_code=status.HTTP_200_OK, content=payload.model_dump())
     _enqueue_extraction(
+        request=request,
         candidate_id=str(principal.candidate_id),
         resume_id=str(document.id),
         user_id=principal.user_id,
@@ -396,11 +415,12 @@ async def extract_profile_from_resume(
         )
         await uow.commit()
     _enqueue_extraction(
+        request=request,
         candidate_id=str(principal.candidate_id),
         resume_id=resume_id,
         user_id=principal.user_id,
     )
-    return ProfileExtractionResponse(resume_id=resume_id)
+    return ProfileExtractionResponse(resume_id=resume_id, parsing_mode=_parsing_mode(request))
 
 
 @router.get(
@@ -640,6 +660,7 @@ async def replace_resume_document(
         except ResumeConflictError as exc:
             return _conflict(request, exc)
     _enqueue_extraction(
+        request=request,
         candidate_id=str(principal.candidate_id),
         resume_id=resume_id,
         user_id=principal.user_id,

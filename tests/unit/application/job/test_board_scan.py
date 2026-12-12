@@ -69,7 +69,8 @@ def test_wrong_kind_onsite_or_country_locked_roles_do_not_suit() -> None:
     assert not suits_remote_candidate(raw("Account Executive", "Remote", True), FIT)
     assert not suits_remote_candidate(raw("Python Engineer", "Munich", False), FIT)
     assert not suits_remote_candidate(raw("Python Engineer", "Canada Only", True), FIT)
-    assert not suits_remote_candidate(raw("Python Engineer", "San Francisco · Remote", True), FIT)
+    # A market/HQ label is not an explicit restriction on remote residence.
+    assert suits_remote_candidate(raw("Python Engineer", "San Francisco · Remote", True), FIT)
 
 
 def test_boards_rank_by_suitable_roles_and_empty_ones_are_dropped() -> None:

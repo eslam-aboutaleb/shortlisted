@@ -45,6 +45,7 @@ def build_capability_provider_factory(
                     and (
                         settings.llm.api_key.strip()
                         or (settings.llm.gateway_mode == "proxy" and settings.llm.proxy_url.strip())
+                        or settings.llm.gateway_mode == "codex"
                     )
                 )
             )
@@ -52,10 +53,22 @@ def build_capability_provider_factory(
 
     factory.register(
         ServiceType.MODELS,
-        "litellm-proxy" if settings and settings.llm.gateway_mode == "proxy" else "litellm",
+        (
+            "codex-host"
+            if settings and settings.llm.gateway_mode == "codex"
+            else "litellm-proxy"
+            if settings and settings.llm.gateway_mode == "proxy"
+            else "litellm"
+        ),
         builder=lambda: llm,
         configured=model_configured,
-        scopes=frozenset({"generate", "embed"}),
+        scopes=frozenset(
+            {"generate"}
+            if settings
+            and settings.llm.gateway_mode == "codex"
+            and settings.llm.embedding_mode != "local"
+            else {"generate", "embed"}
+        ),
         test_only=bool(getattr(llm, "test_only", False)),
     )
     if find_spec("playwright") is not None:

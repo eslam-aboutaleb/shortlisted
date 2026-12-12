@@ -89,6 +89,7 @@ from app.application.application.execute import (
     StartedRun,
 )
 from app.application.application.planner import ApplicationPlan, FieldOrigin, PlannedField
+from app.application.application.recovery import refuse_unreconciled_submission
 from app.application.system.stop_policy import StopPolicy
 from app.config.settings import Settings, get_settings
 from app.domain.application.state_machine import (
@@ -519,6 +520,7 @@ class SubmitApplicationUseCase:
                 submitted=True,
                 duplicate=True,
             )
+        refuse_unreconciled_submission(record)
         autopilot_policy: AutopilotPolicy | None = None
         autopilot_log: AutopilotEventLog | None = None
         if request.mode is OperationMode.AUTOPILOT:

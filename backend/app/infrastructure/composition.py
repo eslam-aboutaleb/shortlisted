@@ -963,6 +963,19 @@ def build_job_scorer(
 
 def build_embeddings(settings: Settings) -> EmbeddingProvider | None:
     """The LiteLLM embedding provider, when one can be constructed."""
+    if settings.llm.embedding_mode == "local":
+        from importlib.util import find_spec
+
+        if find_spec("fastembed") is None:
+            logger.warning(
+                "local embedding dependency is unavailable; reinstall the plugin runtime"
+            )
+            return None
+        from app.infrastructure.embeddings.local import LocalEmbeddingProvider
+
+        return cast("EmbeddingProvider", LocalEmbeddingProvider(settings))
+    if settings.llm.gateway_mode == "codex" and not settings.llm.api_key:
+        return None
     from app.infrastructure.embeddings.litellm_embeddings import LiteLLMEmbeddingProvider
 
     try:

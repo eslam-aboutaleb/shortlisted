@@ -10,6 +10,7 @@ eligibility itself: a job qualifies only when the caller's own check says so.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -51,6 +52,10 @@ class LoopResult:
     stopped_because: str
     errors: list[Any] = field(default_factory=list)
     sources_queried: int = 0
+    source_health: dict[str, Any] = field(default_factory=dict)
+    excluded_jobs: list[dict[str, Any]] = field(default_factory=list)
+    fetched_observations: int = 0
+    filtered_observations: int = 0
 
     @property
     def target_met(self) -> bool:
@@ -74,7 +79,7 @@ def plan_rounds(query: str, source_names: Sequence[str], *, max_rounds: int) -> 
     return rounds[: max(1, max_rounds)]
 
 
-async def discover_until_target(
+async def discover_until_target(  # noqa: PLR0915 - bounded round accounting and cancellation
     search: SearchFn,
     qualifies: QualifyFn,
     *,
@@ -95,6 +100,9 @@ async def discover_until_target(
     log: list[dict[str, Any]] = []
     errors: list[Any] = []
     queried = 0
+    health: dict[str, Any] = {}
+    excluded: dict[str, dict[str, Any]] = {}
+    fetched = filtered = 0
     stopped = "rounds_spent"
     for index, step in enumerate(plan, start=1):
         if clock() - started >= time_cap_seconds:
@@ -106,10 +114,22 @@ async def discover_until_target(
         else:
             args.pop("source_names", None)
         try:
-            result = await search(args)
+            async with asyncio.timeout(max(0.001, time_cap_seconds - (clock() - started))):
+                result = await search(args)
+        except TimeoutError:
+            stopped = "time_cap"
+            errors.append({"status": "timed_out", "round": index})
+            break
         except Exception as exc:  # one failed round never ends the discovery
             log.append({"round": index, "query": step.query, "error": type(exc).__name__})
+            errors.append({"status": "failed", "round": index, "error_type": type(exc).__name__})
             continue
+        health.update(result.get("source_health") or {})
+        for rejected in result.get("excluded_jobs") or []:
+            excluded[str(rejected["id"])] = rejected
+        diagnostic = result.get("diagnostics") or {}
+        fetched += int(diagnostic.get("fetched_observations") or 0)
+        filtered += int(diagnostic.get("filtered_before_inspection") or 0)
         queried += int(result.get("sources_queried") or 0)
         errors.extend(result.get("errors") or [])
         fresh = 0
@@ -142,6 +162,10 @@ async def discover_until_target(
         stopped_because=stopped,
         errors=errors[:5],
         sources_queried=queried,
+        source_health=health,
+        excluded_jobs=list(excluded.values())[:20],
+        fetched_observations=fetched,
+        filtered_observations=filtered,
     )
 
 
@@ -226,19 +250,16 @@ def open_to_remote_candidate(
     if not country:
         return True
     description = str(item.get("description") or "")
-    if country != "EG":
+    places = ", ".join(str(place) for place in item.get("location") or [])
+    if re.search(r"\bonly\b", places, re.I):
+        description = f"{places}. {description}"
+    # Source location/HQ labels are not residence restrictions for remote work.
+    # The shared assessor handles explicit restrictions and contradictory prose.
+    if str(item.get("remote_type", "")).upper() in {"ONSITE", "HYBRID"}:
         places = ", ".join(str(place) for place in item.get("location") or [])
-        text = f"Location: {places}. {description}" if places else description
-        return not _closed_to(text, country)
-    for place in item.get("location") or []:
-        text = str(place).lower()
-        if any(word in text for word in OPEN_LOCATION_WORDS):
-            continue
-        for word in GENERIC_LOCATION_WORDS:
-            text = text.replace(word, "")
-        if text.strip(" ,;·-/()|"):
-            return False
-    return not description_shuts_egypt_out(description)
+        if places:
+            description = f"Must reside in {places}. {description}"
+    return not _closed_to(description, country)
 
 
 def _closed_to(text: str, country: str) -> bool:

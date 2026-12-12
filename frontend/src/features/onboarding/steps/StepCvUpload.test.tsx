@@ -83,6 +83,26 @@ function pdf(name = "cv.pdf") {
 }
 
 describe("StepCvUpload", () => {
+  it("waits for the connected host without a false parsing timeout", async () => {
+    let ready = false;
+    server.use(
+      http.get("/api/resumes", () => HttpResponse.json([resume()])),
+      http.post("/api/resumes/r1/extract-profile", () =>
+        HttpResponse.json({ resume_id: "r1", parsing_mode: "host" }),
+      ),
+      http.get("/api/profile", () => (ready ? HttpResponse.json(PROFILE) : NO_PROFILE())),
+      http.get("/api/profile/facts", () => HttpResponse.json([])),
+    );
+    mount();
+    const picker = await screen.findByRole("combobox");
+    await screen.findByRole("option", { name: /main cv/i });
+    await userEvent.selectOptions(picker, "r1");
+    expect(await screen.findByText(/ask your connected assistant/i)).toBeInTheDocument();
+    ready = true;
+    expect(await screen.findByTestId("extraction-review", {}, T)).toBeInTheDocument();
+    expect(latest.profile?.full_name).toBe(PROFILE.full_name);
+  });
+
   it("rejects an unsupported file type without calling the server", async () => {
     server.use(http.get("/api/resumes", () => HttpResponse.json([])));
     mount();

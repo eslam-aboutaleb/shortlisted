@@ -168,6 +168,7 @@ class CandidateProfile(_Stamped):
     summary: Mapped[str | None] = mapped_column(Text)
     links: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     original_resume_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    source_content_hash: Mapped[str | None] = mapped_column(Text)
     embedding: Mapped[list[float] | None] = mapped_column(_embedding())
 
 
@@ -614,6 +615,7 @@ class Application(_Stamped):
     status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     confirmation_reference: Mapped[str | None] = mapped_column(Text)
+    plan_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     confirmation_evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     failure_evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     blocked_reason: Mapped[str | None] = mapped_column(Text)
@@ -1403,3 +1405,28 @@ class AutopilotEvent(Base):
     dry_run: Mapped[bool] = mapped_column(nullable=False)
     detail: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class DashboardHostEvent(Base):
+    """One dashboard action awaiting acknowledgement by the connected host."""
+
+    __tablename__ = "dashboard_host_events"
+    __table_args__ = (UniqueConstraint("candidate_id", "event_key"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    candidate_id: Mapped[str] = mapped_column(Text, index=True)
+    event_key: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(Text)
+    path: Mapped[str] = mapped_column(Text)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    state: Mapped[str] = mapped_column(Text, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    summary: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class DashboardHostSession(Base):
+    __tablename__ = "dashboard_host_sessions"
+    candidate_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    session_id: Mapped[str] = mapped_column(Text)

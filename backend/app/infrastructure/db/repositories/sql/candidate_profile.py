@@ -55,6 +55,7 @@ class SqlCandidateProfileRepository:
 
 
 def _apply_changes(row: CandidateProfileModel, profile: CandidateProfile) -> None:
+    row.source_content_hash = profile.source_content_hash
     row.full_name = profile.full_name
     row.email = profile.email
     row.phone = profile.phone

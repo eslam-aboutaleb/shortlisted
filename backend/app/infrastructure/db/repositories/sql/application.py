@@ -149,6 +149,7 @@ class SqlApplicationRepository:
         row.mode = record.mode.value
         row.attempt = record.attempt
         row.blocked_reason = record.blocked_reason
+        row.plan_snapshot = dict(record.plan_snapshot) if record.plan_snapshot else None
         # Flushed here, not at commit: the submission
         # controller's compare-and-set reads the status
         # this write changes, in the same transaction,

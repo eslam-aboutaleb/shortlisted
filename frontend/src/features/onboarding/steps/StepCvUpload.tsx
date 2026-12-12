@@ -37,7 +37,14 @@ const POLL_INTERVAL_MS = 500;
 const PARSE_TIMEOUT_MS = 240_000;
 
 type UploadStatus =
-  "idle" | "checking" | "uploading" | "parsing" | "parse-failed" | "extracted" | "error";
+  | "idle"
+  | "checking"
+  | "uploading"
+  | "parsing"
+  | "host-required"
+  | "parse-failed"
+  | "extracted"
+  | "error";
 
 interface StepCvUploadProps {
   readonly draft: OnboardingDraft;
@@ -97,7 +104,7 @@ export function StepCvUpload({
         setResumeIdBeingParsed(upload.id);
         onUpdate({ resumeId: upload.id, resumeFilename: file.name, profile: null });
         void queryClient.invalidateQueries({ queryKey: ["resumes"] });
-        setStatus("parsing");
+        setStatus(upload.parsing_mode === "host" ? "host-required" : "parsing");
       } catch (error) {
         setStatus("error");
         setUploadError(describeError(error));
@@ -148,8 +155,8 @@ export function StepCvUpload({
             return;
           }
 
-          await onboardingApi.extractProfileFromResume(selected.id);
-          setStatus("parsing");
+          const result = await onboardingApi.extractProfileFromResume(selected.id);
+          setStatus(result.parsing_mode === "host" ? "host-required" : "parsing");
         } catch (error) {
           setStatus("error");
           setUploadError(describeError(error));
@@ -165,7 +172,7 @@ export function StepCvUpload({
   // out the timeout on a failure the server already knows about.
   // Polling stops on success, failure, timeout or unmount.
   useEffect(() => {
-    if (status !== "parsing") return;
+    if (status !== "parsing" && status !== "host-required") return;
     let cancelled = false;
     const startedAt = Date.now();
     const checkExtractionFailure = async (): Promise<boolean> => {
@@ -190,7 +197,11 @@ export function StepCvUpload({
         const profile = await onboardingApi.getProfile();
         if (resumeIdBeingParsed && profile.original_resume_id !== resumeIdBeingParsed) {
           if (await checkExtractionFailure()) return;
-          if (!cancelled && Date.now() - startedAt > parseTimeoutMs) {
+          if (
+            !cancelled &&
+            status === "parsing" &&
+            Date.now() - startedAt > parseTimeoutMs
+          ) {
             setStatus("error");
             setUploadError(
               "Reading your CV is taking longer than expected. Extraction may still finish in the background. Check Profile, or choose the CV again to retry.",
@@ -205,7 +216,11 @@ export function StepCvUpload({
         }
       } catch {
         if (await checkExtractionFailure()) return;
-        if (!cancelled && Date.now() - startedAt > parseTimeoutMs) {
+        if (
+          !cancelled &&
+          status === "parsing" &&
+          Date.now() - startedAt > parseTimeoutMs
+        ) {
           setStatus("error");
           setUploadError(
             "Reading your CV is taking longer than expected. Extraction may still finish in the background. Check Profile, or choose the CV again to retry.",
@@ -232,10 +247,10 @@ export function StepCvUpload({
     if (!resumeIdBeingParsed) return;
     setRetrying(true);
     try {
-      await onboardingApi.extractProfileFromResume(resumeIdBeingParsed);
+      const result = await onboardingApi.extractProfileFromResume(resumeIdBeingParsed);
       setParseError(null);
       void queryClient.invalidateQueries({ queryKey: ["resumes"] });
-      setStatus("parsing");
+      setStatus(result.parsing_mode === "host" ? "host-required" : "parsing");
     } catch (error) {
       setParseError(describeError(error));
     } finally {
@@ -337,6 +352,13 @@ export function StepCvUpload({
         <p role="status" aria-live="polite" className="mb-4 text-sm text-secondary">
           Checking the selected CV and preparing its profile…
         </p>
+      ) : null}
+
+      {status === "host-required" ? (
+        <div role="status" aria-live="polite" className="mb-4 text-sm text-secondary">
+          Your CV text is ready. Ask your connected assistant to finish parsing your CV.
+          This page will update when the profile is saved.
+        </div>
       ) : null}
 
       {status === "parsing" ? (

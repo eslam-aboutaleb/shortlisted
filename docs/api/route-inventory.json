@@ -534,6 +534,12 @@
     "handler": "app.interfaces.api.routers.health.readiness"
   },
   {
+    "path": "/api/host-bridge",
+    "method": "GET",
+    "operation_id": "status_api_host_bridge_get",
+    "handler": "app.interfaces.api.routers.host_bridge.status"
+  },
+  {
     "path": "/api/interviews/snapshots",
     "method": "GET",
     "operation_id": "search_snapshots_api_interviews_snapshots_get",

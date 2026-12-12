@@ -24,6 +24,7 @@ import re
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime
+from html import unescape
 from typing import Any
 
 from app.domain.common.errors import PermanentError, TransientError
@@ -161,7 +162,7 @@ def _records(frame: Any) -> list[dict[str, Any]]:
 def _text(value: Any) -> str:
     if value is None or (isinstance(value, float) and math.isnan(value)):
         return ""
-    return str(value).strip()
+    return unescape(str(value)).strip()
 
 
 def _posted(value: Any) -> datetime | None:

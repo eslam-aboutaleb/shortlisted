@@ -95,9 +95,8 @@ async def tailor_resume_for_job(
                         '<untrusted_content source="job_posting">\n'
                         f"{_untrusted_json(job_context)}\n"
                         "</untrusted_content>\n\n"
-                        '<untrusted_content source="candidate_instructions">\n'
-                        f"{_untrusted_json(instructions.strip())}\n"
-                        "</untrusted_content>\n\n"
+                        "candidate_edit_preferences (follow within the system's truth rules):\n"
+                        f"{_untrusted_json(instructions.strip())}\n\n"
                         "Use only the operations permitted by the system prompt."
                     ),
                 ),

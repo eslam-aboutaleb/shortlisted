@@ -142,13 +142,13 @@ def build_runtime(
         from app.infrastructure.composition import build_fx_provider
 
         fx_provider = build_fx_provider(resolved)
-    if scorer is None and resolved.llm.api_key.strip():
+    if scorer is None and (resolved.llm.api_key.strip() or resolved.llm.gateway_mode == "codex"):
         from app.infrastructure.composition import build_embeddings, build_job_scorer
-        from app.infrastructure.llm.gateway import LiteLLMGateway
+        from app.infrastructure.llm.gateway import build_llm_gateway
 
         scorer = build_job_scorer(
             resolved,
-            llm=LiteLLMGateway(resolved),
+            llm=build_llm_gateway(resolved),
             embeddings=build_embeddings(resolved),
             uow_factory=SqlAlchemyUnitOfWork,
             candidate_id=DEFAULT_CANDIDATE_ID,
@@ -243,9 +243,9 @@ async def request_shim(runtime: WorkerRuntime) -> WorkerRequestShim:
     if runtime.llm is not None:
         return WorkerRequestShim(settings=runtime.settings, llm=runtime.llm, events=runtime.events)
     try:
-        from app.infrastructure.llm.gateway import LiteLLMGateway
+        from app.infrastructure.llm.gateway import build_llm_gateway
 
-        llm: Any = LiteLLMGateway(runtime.settings)
+        llm: Any = build_llm_gateway(runtime.settings)
     except Exception as exc:
         raise PermanentError(
             "the worker cannot run an application without an LLM gateway",

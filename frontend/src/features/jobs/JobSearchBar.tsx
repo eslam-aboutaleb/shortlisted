@@ -112,10 +112,16 @@ export function JobSearchBar({ onSearch, isSearching }: JobSearchBarProps) {
     // filled wins; the parse fills only the ones left empty.
     const typed: Filters = { ...filters };
     let effective = typed;
+    let inferred: SearchOverrides = {};
     if (query) {
       setParse({ kind: "parsing" });
       try {
         const parsed = await api.parseSearchQuery({ query });
+        inferred = Object.fromEntries(
+          Object.entries(parsed.overrides).filter(
+            ([, value]) => value != null && (!Array.isArray(value) || value.length > 0),
+          ),
+        );
         const next: Filters = {
           role: typed.role || parsed.overrides.included_roles?.join(", ") || "",
           location: typed.location || parsed.overrides.locations?.join(", ") || "",
@@ -146,7 +152,7 @@ export function JobSearchBar({ onSearch, isSearching }: JobSearchBarProps) {
         });
       }
     }
-    onSearch(overridesFor(effective, query));
+    onSearch({ ...inferred, ...overridesFor(effective, query) });
   };
 
   return (

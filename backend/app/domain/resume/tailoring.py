@@ -34,6 +34,42 @@ from app.domain.resume.validation import validate_claims
 #: real CV heading ("Professional Experience" is three)
 #: and short enough to exclude prose.
 _MAX_HEADING_WORDS: Final[int] = 6
+_SECTION_HEADINGS: Final[frozenset[str]] = frozenset(
+    {
+        "summary",
+        "professional summary",
+        "profile",
+        "professional profile",
+        "objective",
+        "experience",
+        "professional experience",
+        "work experience",
+        "employment",
+        "employment history",
+        "skills",
+        "technical skills",
+        "core skills",
+        "key skills",
+        "competencies",
+        "core competencies",
+        "education",
+        "academic background",
+        "qualifications",
+        "projects",
+        "selected projects",
+        "certifications",
+        "certificates",
+        "languages",
+        "awards",
+        "publications",
+        "volunteering",
+        "interests",
+        "achievements",
+        "professional development",
+        "contact",
+        "contact information",
+    }
+)
 
 #: Lines that start a bullet. A bullet line is content,
 #: never a heading, however short it is. The dashes are
@@ -332,7 +368,8 @@ def _is_heading(line: str) -> bool:
         return False
     if stripped[-1] in ".!?":
         return False
-    return len(stripped.split()) <= _MAX_HEADING_WORDS
+    label = " ".join(stripped.casefold().rstrip(":").split())
+    return len(stripped.split()) <= _MAX_HEADING_WORDS and label in _SECTION_HEADINGS
 
 
 def _is_bullet_line(line: str) -> bool:

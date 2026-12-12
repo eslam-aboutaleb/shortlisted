@@ -7,10 +7,8 @@ One strategy per question category (eng. spec §8):
   from the structured profile. No LLM, because the
   profile is already structured data.
 * **YesNoStrategy** - "Yes" only when a career fact
-  supports the skill; "No" when facts exist but none
-  support it; a review flag when there is nothing to
-  search. The CV is the source of truth, so absence
-  in the CV is a "No", not a guess.
+  supports the skill; missing evidence stays for review.
+  A CV is not an exhaustive account of the candidate's history.
 * **NumericStrategy** - arithmetic on stated
   durations only. Undated facts cannot answer a
   "how many years" question.
@@ -179,6 +177,10 @@ def _location(profile: CandidateProfile) -> str | None:
     return profile.location_city or profile.location_country
 
 
+def _country(profile: CandidateProfile) -> str | None:
+    return profile.location_country
+
+
 #: Profile fields in lookup order: the most specific
 #: marker first, so "first name" is never answered
 #: with the full name. "mail" matches both "email"
@@ -204,7 +206,7 @@ _PROFILE_FIELDS: tuple[tuple[str, Callable[[CandidateProfile], str | None]], ...
     ("city", _location),
     ("location", _location),
     ("address", _location),
-    ("country", _location),
+    ("country", _country),
 )
 
 
@@ -236,6 +238,8 @@ class ProfileStrategy:
         if profile is None:
             return None
         text = DEFAULT_NORMALIZER.normalize(label)
+        if any(marker in text for marker in ("passport", "nationality", "citizenship", "birth")):
+            return None
         for marker, extract in _PROFILE_FIELDS:
             if marker in text:
                 return extract(profile)
@@ -266,16 +270,8 @@ class YesNoStrategy:
                 confidence=0.9,
                 origin=AnswerOrigin.FACT,
             )
-        return GeneratedAnswer(
-            question_id=question.id,
-            question=question.label,
-            category=question.category,
-            answer="No",
-            grounded=True,
-            evidence_ids=(),
-            confidence=0.7,
-            origin=AnswerOrigin.FACT,
-        )
+        # A CV is not an exhaustive history. Missing evidence cannot establish "No".
+        return _needs_review(question)
 
 
 class NumericStrategy:

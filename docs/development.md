@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Python | 3.12 | managed by `uv`; do not use the system Python |
 | Node | 22 LTS | for `frontend/` |
-| pnpm | 9+ | via `corepack` |
+| pnpm | 12.8.1 | pinned in `frontend/package.json`; older versions cannot read the lockfile |
 | Docker Desktop | any recent | provides PostgreSQL 16 + pgvector and Redis |
 
 `make bootstrap` installs the toolchain and dependencies and is idempotent.

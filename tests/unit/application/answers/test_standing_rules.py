@@ -43,9 +43,9 @@ def test_residence_is_the_last_part_of_the_profile_location() -> None:
         "Are you legally authorized to work in Egypt?",
     ],
 )
-def test_authorization_follows_the_country_of_residence(label: str) -> None:
+def test_residence_does_not_establish_work_authorization(label: str) -> None:
     got = _answer(EGYPT, label, QuestionCategory.WORK_AUTHORIZATION, FieldKind.RADIO, ("Yes", "No"))
-    assert got == "Yes"
+    assert got is None
 
 
 def test_a_question_naming_another_country_is_left_to_the_candidate() -> None:
@@ -55,10 +55,10 @@ def test_a_question_naming_another_country_is_left_to_the_candidate() -> None:
     assert _answer(EGYPT, spons, QuestionCategory.SPONSORSHIP, FieldKind.RADIO) is None
 
 
-def test_sponsorship_is_no_where_the_candidate_lives() -> None:
+def test_sponsorship_is_not_inferred_from_residence() -> None:
     label = "Will you now or in the future require employer sponsorship for a work visa?"
     assert (
-        _answer(EGYPT, label, QuestionCategory.SPONSORSHIP, FieldKind.RADIO, ("Yes", "No")) == "No"
+        _answer(EGYPT, label, QuestionCategory.SPONSORSHIP, FieldKind.RADIO, ("Yes", "No")) is None
     )
 
 
@@ -119,4 +119,4 @@ def test_the_candidate_can_switch_consents_off() -> None:
     assert off.auto_consent is False
     assert _answer(off, "I agree", QuestionCategory.UNKNOWN, FieldKind.CHECKBOX) is None
     auth = "Are you authorized to work where you live?"
-    assert _answer(off, auth, QuestionCategory.WORK_AUTHORIZATION, FieldKind.RADIO) == "Yes"
+    assert _answer(off, auth, QuestionCategory.WORK_AUTHORIZATION, FieldKind.RADIO) is None

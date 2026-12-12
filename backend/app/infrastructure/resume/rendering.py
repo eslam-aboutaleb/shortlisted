@@ -204,8 +204,8 @@ def build_render_blocks(
     """
     render_blocks: list[RenderBlock] = []
     for index, block in enumerate(blocks):
-        lines = _render_lines(block.text)
         is_header = index == 0 and block.heading is None
+        lines = _render_lines(block.text, join_wrapped=not is_header)
         name: str | None = None
         if is_header and lines:
             name = lines[0].text
@@ -444,16 +444,35 @@ class PlaywrightResumeRenderer:
         return render_resume_docx(blocks, title=title)
 
 
-def _render_lines(text: str) -> list[RenderLine]:
-    """The render lines of a block's text, in order."""
+def _render_lines(text: str, *, join_wrapped: bool = True) -> list[RenderLine]:
+    """Rejoin PDF wraps without losing source words, bullets or field boundaries."""
     lines: list[RenderLine] = []
-    for line in text.splitlines():
-        if not line.strip():
+    separated = True
+    for raw in text.splitlines():
+        if not raw.strip():
+            separated = True
             continue
-        classified = _classify_line(line)
-        if classified is not None:
+        classified = _classify_line(raw)
+        if classified is None:
+            separated = True
+            continue
+        if join_wrapped and lines and not separated and _continues_line(lines[-1], classified):
+            previous = lines[-1]
+            lines[-1] = RenderLine(kind=previous.kind, text=previous.text + " " + classified.text)
+        else:
             lines.append(classified)
+        separated = False
     return lines
+
+
+def _continues_line(previous: RenderLine, current: RenderLine) -> bool:
+    if current.kind == "bullet" or previous.text.endswith((".", "!", "?", ":")):
+        return False
+    # Contacts, dated role headers and labelled skill groups are independent rows.
+    boundary = r"@|\||\b(?:19|20)\d{2}\b|^[^:]{1,65}:|^(?:B\.Sc|M\.Sc|MBA)\b"
+    if re.search(r"@|\||\b(?:19|20)\d{2}\b", previous.text) or re.search(boundary, current.text):
+        return False
+    return current.kind == "paragraph"
 
 
 def _classify_line(line: str) -> RenderLine | None:

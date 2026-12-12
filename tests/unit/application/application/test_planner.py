@@ -800,8 +800,8 @@ async def test_standing_answers_settle_eligibility_and_consent_without_asking(
 
     plan = await planner.plan(_job(), form, resumes=(BACKEND_RESUME,))
 
-    assert plan.field("auth").answer == "Yes"
-    assert plan.field("spons").answer == "No"
+    assert plan.field("auth").answer == ""
+    assert plan.field("spons").answer == ""
     assert plan.field("consent").answer == "Yes"
     assert plan.field("consent").origin is FieldOrigin.USER_PROVIDED
     assert plan.field("nda").origin is not FieldOrigin.USER_PROVIDED

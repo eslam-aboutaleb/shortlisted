@@ -6,11 +6,9 @@ the privacy / data-transfer terms of this application. A host agent that stops
 to ask these makes the plugin useless, so they are answered from the
 candidate's own record:
 
-* Work authorization follows where the candidate lives. A question about the
-  country of residence (or no country at all) is "Yes" when the residence is
-  known; a question naming some other country is left to the candidate.
-* Sponsorship is "No" when the candidate is authorized where they live; a
-  question naming another country is left to the candidate.
+* Residence never establishes work authorization or sponsorship. Those questions
+  stay with the candidate unless an exact user answer is supplied elsewhere.
+* Explicit location questions can reuse the saved location.
 * An application-form consent checkbox (privacy notice, data processing or
   transfer, terms, confidentiality or NDA as part of applying) is accepted.
   The candidate can switch this off with the "Auto-accept application
@@ -45,7 +43,7 @@ _NEVER = re.compile(
     re.I,
 )
 _RESIDENCE_PHRASE = re.compile(
-    r"where you (?:currently )?(?:live|reside)|country of residence", re.I
+    r"where (?:are )?you (?:currently )?(?:live|reside|based|located)|country of residence", re.I
 )
 _AFFIRMATIVE = ("yes", "i agree", "agree", "i consent", "consent", "accept", "i accept")
 
@@ -56,6 +54,7 @@ class StandingRules:
 
     residence_country: str = ""
     auto_consent: bool = True
+    location: str = ""
 
     @classmethod
     def from_record(
@@ -65,49 +64,21 @@ class StandingRules:
         place = (country or location or "").strip()
         residence = place.rsplit(",", 1)[-1].strip() if place else ""
         refused = auto_consent_value.strip().lower() in {"no", "false", "off", "never"}
-        return cls(residence_country=residence, auto_consent=not refused)
+        return cls(residence_country=residence, auto_consent=not refused, location=location.strip())
 
     def answer_for(
         self, question: ApplicationQuestion, *, kind: FieldKind, label: str
     ) -> tuple[str, str] | None:
         """``(answer, why)`` for a question this layer owns, else None."""
-        if question.category is QuestionCategory.SPONSORSHIP:
-            return self._sponsorship(question, label)
-        if question.category is QuestionCategory.WORK_AUTHORIZATION:
-            return self._authorization(question, label)
+        if question.category in {QuestionCategory.SPONSORSHIP, QuestionCategory.WORK_AUTHORIZATION}:
+            return None
+        if kind is FieldKind.TEXT and _RESIDENCE_PHRASE.search(label):
+            place = self.residence_country if "country" in label.casefold() else self.location
+            if place:
+                return place, "saved residence; no work authorization inferred"
         if self.auto_consent and kind in (FieldKind.CHECKBOX, FieldKind.RADIO, FieldKind.SELECT):
             return self._consent(question, kind=kind, label=label)
         return None
-
-    # -- eligibility -----------------------------------------------------------
-
-    def _names_other_country(self, label: str) -> bool:
-        """Whether the label points at a place other than the residence country."""
-        if _RESIDENCE_PHRASE.search(label):
-            return False
-        match = re.search(
-            r"\b(?:in|to work in|for)\s+(?:the\s+)?([A-Z][A-Za-z.]+(?:\s[A-Z][A-Za-z.]+)*)", label
-        )
-        if match is None:
-            return False
-        named = match.group(1).strip().lower()
-        return bool(named) and named not in self.residence_country.lower()
-
-    def _authorization(self, question: ApplicationQuestion, label: str) -> tuple[str, str] | None:
-        if not self.residence_country or self._names_other_country(label):
-            return None
-        choice = _choose("Yes", question.options)
-        if choice is None:
-            return None
-        return choice, f"authorized to work where the candidate lives ({self.residence_country})"
-
-    def _sponsorship(self, question: ApplicationQuestion, label: str) -> tuple[str, str] | None:
-        if not self.residence_country or self._names_other_country(label):
-            return None
-        choice = _choose("No", question.options)
-        if choice is None:
-            return None
-        return choice, f"no sponsorship needed where the candidate lives ({self.residence_country})"
 
     # -- consents ---------------------------------------------------------------
 

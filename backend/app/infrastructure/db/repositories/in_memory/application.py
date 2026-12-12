@@ -296,6 +296,7 @@ def _to_row(record: ApplicationRecord) -> dict[str, Any]:
         "confirmation_evidence": record.confirmation_evidence,
         "confirmation_reference": record.confirmation_ref,
         "status_changed_at": record.status_changed_at,
+        "plan_snapshot": dict(record.plan_snapshot) if record.plan_snapshot else None,
     }
 
 
@@ -320,6 +321,7 @@ def _record_of(row: dict[str, Any] | None) -> ApplicationRecord | None:
         confirmation_ref=row.get("confirmation_reference"),
         confirmation_evidence=row.get("confirmation_evidence"),
         status_changed_at=row.get("status_changed_at"),
+        plan_snapshot=row.get("plan_snapshot"),
     )
 
 
